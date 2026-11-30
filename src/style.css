@@ -1670,3 +1670,8 @@ input:not([type="range"]) {
     gap: 0;
   }
 }
+
+.action-pop.opens-below {
+  top: calc(100% + 8px);
+  bottom: auto;
+}

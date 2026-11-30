@@ -27,6 +27,7 @@ export default function ComposerActions({
   notify,
 }) {
   const [menu, setMenu] = useState(null);
+  const [below, setBelow] = useState(false);
   const holder = useRef(null),
     file = useRef(null),
     trigger = useRef(null);
@@ -82,6 +83,9 @@ export default function ComposerActions({
   }
   function toggle(k, e) {
     trigger.current = e.currentTarget;
+    setBelow(
+      window.innerHeight - holder.current.getBoundingClientRect().bottom >= 235,
+    );
     setMenu(menu === k ? null : k);
   }
   return (
@@ -131,7 +135,11 @@ export default function ComposerActions({
       )}
       {menu && (
         <div
-          className={"action-pop" + (menu === "effort" ? " model-pop" : "")}
+          className={
+            "action-pop" +
+            (menu === "effort" ? " model-pop" : "") +
+            (below ? " opens-below" : "")
+          }
           aria-label={menu === "effort" ? "选择推理强度" : "学习选项"}
         >
           {menu === "effort" ? (
