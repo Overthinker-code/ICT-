@@ -1,4 +1,9 @@
-import { preferredStyle, contextFor, studyTopic } from "./memory.mjs";
+import {
+  explicitGuidance,
+  preferredStyle,
+  contextFor,
+  studyTopic,
+} from "./memory.mjs";
 import { registry, connectTools, scalars, validExercise } from "./tools.mjs";
 import express from "express";
 import { randomUUID } from "node:crypto";
@@ -18,11 +23,11 @@ import {
   memories,
   db,
 } from "./store.mjs";
-import { invoke } from "./agent.mjs";
+import { createTurn, provider, supportsEffort } from "./model.mjs";
 
 const app = express();
 app.disable("x-powered-by");
-app.use(express.json({ limit: "40kb" }));
+app.use(express.json({ limit: "1mb" }));
 const bad = (status, msg) => Object.assign(new Error(msg), { status });
 function str(v, max) {
   if (typeof v !== "string" || !v.trim() || v.length > max)
@@ -93,9 +98,31 @@ app.put("/api/settings", (req, res) => {
   run("UPDATE users SET auto=? WHERE id=?", Number(req.body.auto), req.user.id);
   res.json(dashboard(req.user.id));
 });
+app.put("/api/instructions", (req, res) => {
+  const { text } = req.body;
+  if (typeof text !== "string" || text.length > 2000)
+    throw bad(400, "学习指令最多 2000 字");
+  run("UPDATE users SET instructions=? WHERE id=?", text.trim(), req.user.id);
+  res.json(dashboard(req.user.id));
+});
 app.post("/api/memory", (req, res) => {
   const text = str(req.body.text, 200);
-  remember(req.user.id, "note", text, "本人编辑");
+  remember(req.user.id, "note:" + randomUUID(), text, "本人添加");
+  res.json(dashboard(req.user.id));
+});
+app.patch("/api/memory/:key", (req, res) => {
+  const key = req.params.key;
+  if (!/^(note(:|$)|style$|goal:|guidance:)/.test(key))
+    throw bad(400, "这条记录由实际活动生成");
+  const changed = run(
+    "UPDATE memories SET value=?,source=?,updated=? WHERE user=? AND key=?",
+    str(req.body.text, 200),
+    "本人纠正",
+    Date.now(),
+    req.user.id,
+    key,
+  );
+  if (!changed.changes) throw bad(404, "记忆不存在");
   res.json(dashboard(req.user.id));
 });
 app.delete("/api/memory/:key", (req, res) => {
@@ -155,13 +182,38 @@ app.patch("/api/projects/:id", (req, res) => {
 });
 app.patch("/api/chats/:id", (req, res) => {
   ownedChat(req.user.id, req.params.id);
-  const p = ownedProject(req.user.id, req.body.project);
-  run("UPDATE chats SET project=? WHERE id=?", p?.id ?? null, req.params.id);
+  const fields = [],
+    values = [];
+  if (Object.hasOwn(req.body, "project")) {
+    fields.push("project=?");
+    values.push(ownedProject(req.user.id, req.body.project)?.id ?? null);
+  }
+  if (Object.hasOwn(req.body, "title")) {
+    fields.push("title=?");
+    values.push(str(req.body.title, 80));
+  }
+  if (Object.hasOwn(req.body, "pinned")) {
+    if (typeof req.body.pinned !== "boolean") throw bad(400, "置顶设置无效");
+    fields.push("pinned=?");
+    values.push(+req.body.pinned);
+  }
+  if (Object.hasOwn(req.body, "archived")) {
+    if (typeof req.body.archived !== "boolean") throw bad(400, "归档设置无效");
+    fields.push("archived=?");
+    values.push(+req.body.archived);
+  }
+  if (!fields.length) throw bad(400, "缺少要修改的字段");
+  run(
+    "UPDATE chats SET " + fields.join(",") + " WHERE id=? AND user=?",
+    ...values,
+    req.params.id,
+    req.user.id,
+  );
   res.json(dashboard(req.user.id));
 });
 function conversation(chat) {
   const messages = rows(
-    "SELECT id,role,body FROM messages WHERE chat=? ORDER BY id",
+    "SELECT id,role,body,image,trace,recall FROM messages WHERE chat=? ORDER BY id",
     chat,
   );
   const artifacts = rows(
@@ -174,6 +226,8 @@ function conversation(chat) {
   );
   return messages.map((m) => ({
     ...m,
+    recall: m.recall ? JSON.parse(m.recall) : [],
+    trace: m.trace ? JSON.parse(m.trace) : [],
     artifacts: artifacts.filter((a) => a.message === m.id),
     exercises: practice.filter((e) => e.message === m.id),
   }));
@@ -184,7 +238,7 @@ app.get("/api/chats/:id", (req, res) => {
 });
 function artifact(uid, id) {
   const a = row(
-    "SELECT a.*,c.project FROM artifacts a JOIN messages m ON m.id=a.message JOIN chats c ON c.id=m.chat WHERE a.id=? AND c.user=?",
+    "SELECT a.*,m.can_learn,c.project FROM artifacts a JOIN messages m ON m.id=a.message JOIN chats c ON c.id=m.chat WHERE a.id=? AND c.user=?",
     id,
     uid,
   );
@@ -195,6 +249,7 @@ app.get("/api/artifacts/:id", (req, res) => {
   const a = artifact(req.user.id, req.params.id);
   const config =
     req.user.auto &&
+    a.can_learn &&
     row(
       "SELECT value FROM memories WHERE user=? AND key=?",
       req.user.id,
@@ -214,7 +269,7 @@ app.get("/api/artifacts/:id", (req, res) => {
     server: a.server,
     tool: a.tool,
     defaults,
-    preferenceKeys: keys,
+    preferenceKeys: a.can_learn ? keys : [],
   });
 });
 app.post("/api/artifacts/:id/config", (req, res) => {
@@ -227,7 +282,7 @@ app.post("/api/artifacts/:id/config", (req, res) => {
         typeof v === typeof defaults[k],
     ),
   );
-  if (req.user.auto && Object.keys(values).length) {
+  if (req.user.auto && a.can_learn && Object.keys(values).length) {
     const key = "config:" + a.server + "/" + a.tool,
       prior = row(
         "SELECT value FROM memories WHERE user=? AND key=?",
@@ -247,7 +302,7 @@ app.post("/api/artifacts/:id/config", (req, res) => {
 });
 app.post("/api/exercises/:id", (req, res) => {
   const a = row(
-    "SELECT * FROM exercises WHERE user=? AND id=?",
+    "SELECT e.*,m.can_learn FROM exercises e JOIN messages m ON m.id=e.message WHERE e.user=? AND e.id=?",
     req.user.id,
     req.params.id,
   );
@@ -268,7 +323,7 @@ app.post("/api/exercises/:id", (req, res) => {
         +ok,
         a.id,
       );
-      if (req.user.auto) {
+      if (req.user.auto && a.can_learn) {
         const stats = rows(
           "SELECT correct FROM exercises WHERE user=? AND topic=? AND submitted IS NOT NULL ORDER BY created DESC LIMIT 5",
           req.user.id,
@@ -321,32 +376,90 @@ async function answer(req, res) {
     chat = req.body.chat ? ownedChat(user.id, req.body.chat) : null;
   const id = chat?.id || randomUUID(),
     project = ownedProject(user.id, chat ? chat.project : req.body.project);
+  const effort =
+    req.body.effort ?? (supportsEffort ? chat?.effort : null) ?? "none";
+  if (
+    !["none", "low", "high"].includes(effort) ||
+    (!supportsEffort && effort !== "none")
+  )
+    throw bad(400, "当前模型不支持该推理强度");
   const history = rows(
-    "SELECT role,body FROM messages WHERE chat=? ORDER BY id DESC LIMIT 10",
+    "SELECT role,body,image FROM messages WHERE chat=? ORDER BY id DESC LIMIT 10",
     id,
   ).reverse();
-  const memory = contextFor(memories(user.id), q, user.auto, project?.id);
+  const useMemory = req.body.useMemory !== false;
+  const image = req.body.image ?? null;
+  if (
+    image !== null &&
+    (!supportsEffort ||
+      typeof image !== "string" ||
+      image.length > 700000 ||
+      !/^data:image\/jpeg;base64,\/9j\/[A-Za-z0-9+/]+=*$/u.test(image))
+  )
+    throw bad(400, "请选择一张有效的小尺寸 JPEG 题图");
+  const memory = contextFor(
+    memories(user.id),
+    q,
+    useMemory && user.auto,
+    project?.id,
+  );
+  const live = req.get("accept") === "application/x-ndjson";
+  const abort = new AbortController();
+  const emit = live
+    ? (event) => {
+        if (!res.destroyed) res.write(JSON.stringify(event) + "\n");
+      }
+    : undefined;
+  if (live) {
+    res.type("application/x-ndjson");
+    res.set("X-Accel-Buffering", "no");
+    res.flushHeaders();
+    res.once("close", () => {
+      if (!res.writableEnded) abort.abort();
+    });
+    emit({ type: "start" });
+  }
+  const trace = [];
   const results = [],
     exercises = [];
   let text = "",
     warnings = [],
-    reportedTopic = null;
-  if (process.env.AGENTARTS_URL && process.env.AGENTARTS_KEY) {
+    reportedTopic = null,
+    usage = null;
+  if (provider !== "offline") {
     const clients = await connectTools(available(user.id));
     warnings = clients.errors;
     try {
       const observations = [];
       let count = 0;
+      const next = createTurn({
+        sessionId: id,
+        image,
+        emit,
+        signal: abort.signal,
+        instructions: user.instructions,
+        effort,
+        query: q,
+        history,
+        memory,
+        project: project?.name || null,
+        tools: clients.menu,
+      });
       for (let i = 0; i < 3; i++) {
-        const response = await invoke({
-          sessionId: id,
-          query: q,
-          history,
-          memory,
-          project: project?.name || null,
-          tools: clients.menu,
-          observations,
-        });
+        abort.signal.throwIfAborted();
+        const response = await next(observations);
+        if (response.usage) {
+          const { prompt_tokens, completion_tokens } = response.usage;
+          if (
+            Number.isSafeInteger(prompt_tokens) &&
+            Number.isSafeInteger(completion_tokens)
+          ) {
+            usage ??= { input: 0, output: 0, requests: 0 };
+            usage.input += prompt_tokens;
+            usage.output += completion_tokens;
+            usage.requests++;
+          }
+        }
         if (!response.calls.length) {
           text = response.text;
           reportedTopic = response.topic;
@@ -364,9 +477,14 @@ async function answer(req, res) {
         for (const call of response.calls) {
           if (!available(user.id).some((s) => s.id === call.server))
             throw Error("工具尚未安装");
+          const action = { server: call.server, name: call.name };
+          emit?.({ type: "tool-start", ...action });
           const result = await clients.call(call);
+          trace.push(action);
+          emit?.({ type: "tool-end", ...action, view: !!result.html });
           count++;
           observations.push({
+            callId: call.id,
             server: result.server,
             tool: result.tool,
             summary: result.summary,
@@ -389,27 +507,57 @@ async function answer(req, res) {
     text =
       "已把你的问题保存到" +
       (project ? "课题「" + project.name + "」" : "普通对话") +
-      "。当前尚未连接云端模型，配置 AgentArts 后可继续回答或按需调用实验工具。";
+      "。当前尚未连接云端模型，配置 MaaS 或 AgentArts 后可继续回答或按需调用实验工具。";
   }
+  abort.signal.throwIfAborted();
   const style = preferredStyle(q);
   db.exec("BEGIN");
   try {
     if (!chat)
       run(
-        "INSERT INTO chats VALUES(?,?,?,?,?)",
+        "INSERT INTO chats(id,user,title,created,project) VALUES(?,?,?,?,?)",
         id,
         user.id,
         q.slice(0, 26),
         Date.now(),
         project?.id ?? null,
       );
-    run("INSERT INTO messages(chat,role,body) VALUES(?,?,?)", id, "user", q);
-    const auto = row("SELECT auto FROM users WHERE id=?", user.id)?.auto;
+    run("UPDATE chats SET effort=? WHERE id=?", effort, id);
+    run(
+      "INSERT INTO messages(chat,role,body,image) VALUES(?,?,?,?)",
+      id,
+      "user",
+      q,
+      image,
+    );
+    const auto =
+      useMemory && row("SELECT auto FROM users WHERE id=?", user.id)?.auto;
     const focus = studyTopic(q, reportedTopic);
+    const guidance = explicitGuidance(q);
+    if (auto && guidance)
+      remember(
+        user.id,
+        guidance.key,
+        guidance.value,
+        "来自你明确提出的长期要求",
+      );
+
+    const goal = q.match(
+      /(?:^|[。！？])\s*(?:我的学习目标是|我的目标是|我计划掌握)([^。！？\n]{2,80})/,
+    );
+    if (auto && goal)
+      remember(
+        user.id,
+        "goal:" + (project?.id || "personal"),
+        goal[1].trim(),
+        goal[0].trim(),
+        null,
+        project?.id ?? null,
+      );
     if (focus && auto)
       remember(
         user.id,
-        "recent:question:" + focus,
+        "recent:question:" + (project?.id || "personal") + ":" + focus,
         "最近问过「" + focus + "」",
         q.slice(0, 120),
         focus,
@@ -423,10 +571,17 @@ async function answer(req, res) {
       text += "\n暂未连通的工具：" + warnings.join("、") + "。";
     const msg = Number(
       run(
-        "INSERT INTO messages(chat,role,body) VALUES(?,?,?)",
+        "INSERT INTO messages(chat,role,body,trace,can_learn,recall) VALUES(?,?,?,?,?,?)",
         id,
         "assistant",
         text,
+        JSON.stringify(trace),
+        Number(!!auto),
+        JSON.stringify(
+          provider === "offline"
+            ? []
+            : memory.map(({ key, updated }) => ({ key, updated })),
+        ),
       ).lastInsertRowid,
     );
     for (const a of results) {
@@ -473,17 +628,27 @@ async function answer(req, res) {
     throw e;
   }
   const messages = conversation(id);
-  res.json({
+  const output = {
     id,
     messages,
     active: messages.at(-1).artifacts[0]?.id || null,
+    ...(usage && { usage }),
     state: dashboard(user.id),
-  });
+  };
+  if (live) {
+    emit({ type: "done", result: output });
+    res.end();
+  } else res.json(output);
 }
 app.use("/api", (req, res) => res.status(404).json({ error: "接口不存在" }));
 app.use(express.static(path.resolve("dist")));
 app.get("/", (_, res) => res.sendFile(path.resolve("dist/index.html")));
 app.use((e, req, res, next) => {
+  if (res.destroyed) return;
+  if (res.headersSent) {
+    res.end(JSON.stringify({ type: "error", message: e.message }) + "\n");
+    return;
+  }
   res.status(e.status || 400).json({
     error:
       e.status >= 500 ? "工作流或工具未能完成请求：" + e.message : e.message,

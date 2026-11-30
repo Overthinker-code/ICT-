@@ -1,0 +1,83 @@
+"""What If's AgentArts Runtime entry point, usable locally and on managed hosting."""
+import hmac
+import os
+from contextlib import AsyncExitStack
+from pathlib import Path
+
+import httpx
+from agentarts.sdk import AgentArtsRuntimeApp, RequestContext
+from dotenv import load_dotenv
+from starlette.responses import JSONResponse, StreamingResponse
+
+here = Path(__file__).resolve().parent
+if __name__ == "__main__":
+    load_dotenv(here.parent / ".env")
+    if os.environ.get("MAAS_ENV_FILE"):
+        load_dotenv(os.environ["MAAS_ENV_FILE"])
+
+instructions = (here / "tutor.txt").read_text(encoding="utf-8").strip()
+app = AgentArtsRuntimeApp()
+
+
+@app.entrypoint
+async def tutor(payload: dict, context: RequestContext):
+    local_key = os.environ.get("WHATIF_LOCAL_TOKEN")
+    if local_key and not hmac.compare_digest(
+        context.request.headers.get("authorization", ""), "Bearer " + local_key
+    ):
+        return JSONResponse({"error": "运行时认证失败"}, status_code=401)
+    messages = payload.get("messages")
+    effort = payload.get("effort", "none")
+    if effort not in ("none", "low", "high") or not isinstance(messages, list) or not messages:
+        return JSONResponse({"error": "无效的学习请求"}, status_code=400)
+    if any(not isinstance(m, dict) or m.get("role") not in ("user", "assistant", "tool") for m in messages):
+        return JSONResponse({"error": "无效的对话角色"}, status_code=400)
+    body = {
+        "model": os.environ.get("MAAS_MODEL", "deepseek-v4.1-flash-1017"),
+        "messages": [{"role": "system", "content": instructions}, *messages],
+        "thinking": {"type": "disabled" if effort == "none" else "enabled"},
+        "max_tokens": 2048 if effort == "none" else 8192,
+    }
+    if payload.get("practice") is True:
+        body["response_format"] = {"type": "json_object"}
+    if effort != "none":
+        body["reasoning_effort"] = effort
+    if payload.get("tools"):
+        body["tools"] = payload["tools"]
+    key = os.environ.get("MAAS_API_KEY")
+    if not key:
+        return JSONResponse({"error": "运行时缺少模型凭证"}, status_code=503)
+    base = os.environ.get("MAAS_BASE_URL", "https://api.modelarts-maas.com/openai/v1")
+    streaming = payload.get("stream") is True
+    if streaming:
+        body.update(stream=True, stream_options={"include_usage": True})
+    resources = AsyncExitStack()
+    owns_stream = False
+    try:
+        client = await resources.enter_async_context(httpx.AsyncClient(timeout=85.0))
+        response = await resources.enter_async_context(client.stream(
+            "POST", base.rstrip("/") + "/chat/completions",
+            headers={"Authorization": "Bearer " + key}, json=body))
+        if not response.is_success:
+            return JSONResponse({"error": f"MaaS HTTP {response.status_code}"}, status_code=502)
+        if streaming:
+            async def chunks():
+                async with resources:
+                    async for chunk in response.aiter_bytes():
+                        yield chunk
+            result = StreamingResponse(chunks(), media_type="text/event-stream")
+            owns_stream = True
+            return result
+        await response.aread()
+        return response.json()
+    finally:
+        if not owns_stream:
+            await resources.aclose()
+
+
+if __name__ == "__main__":
+    hosted = os.environ.get("AGENTARTS_HOSTED") == "1"
+    if not hosted and not os.environ.get("WHATIF_LOCAL_TOKEN"):
+        raise SystemExit("本地调试需配置 WHATIF_LOCAL_TOKEN")
+    app.run(host="0.0.0.0" if hosted else "127.0.0.1",
+            port=int(os.environ.get("RUNTIME_PORT", "8080" if hosted else "4422")))

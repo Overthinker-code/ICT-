@@ -24,6 +24,7 @@ export function Dialog({ dialog, close, state, onResult }) {
     title = {
       create: "新建课题",
       rename: "重命名课题",
+      chatname: "重命名对话",
       move: "整理对话",
       runtime: state.runtime,
       auth: register ? "创建学习账号" : "登录 " + brand,
@@ -42,6 +43,8 @@ export function Dialog({ dialog, close, state, onResult }) {
           password: secret,
         });
       if (kind === "create") result = await api("projects", "POST", { name });
+      if (kind === "chatname")
+        result = await api("chats/" + dialog.id, "PATCH", { title: name });
       if (kind === "rename")
         result = await api("projects/" + dialog.id, "PATCH", { name });
       if (kind === "move")
@@ -71,9 +74,19 @@ export function Dialog({ dialog, close, state, onResult }) {
       <h2>{title}</h2>
       {kind === "runtime" ? (
         <p>
-          {state.runtime === "AgentArts"
-            ? "已配置 AgentArts 工作流。模型根据这次提问和已启用的工具决定是否打开互动画布。"
-            : "当前可以整理课题、保存对话和管理记忆。服务端配置 AgentArts 工作流后，就可以用模型回答问题。"}
+          {state.provider === "agentarts-sdk"
+            ? "提问由 " +
+              state.runtime +
+              " 运行时处理，通过华为云 MaaS 调用 " +
+              state.model +
+              "。模型会根据问题和已启用工具决定是否打开画布。"
+            : state.provider === "maas"
+              ? "当前工作台在本机运行，使用华为云 MaaS 上的 " +
+                state.model +
+                " 生成回答，并按需调用已启用的 MCP 工具。"
+              : state.runtime === "AgentArts"
+                ? "已配置 AgentArts 工作流。模型根据这次提问和已启用的工具决定是否打开互动画布。"
+                : "当前可以整理课题、保存对话和管理记忆。服务端配置 MaaS 或 AgentArts 工作流后，就可以用模型回答问题。"}
         </p>
       ) : (
         <form onSubmit={submit}>
@@ -81,6 +94,7 @@ export function Dialog({ dialog, close, state, onResult }) {
             <label>
               保存到
               <select
+                aria-label="保存到"
                 value={target}
                 onChange={(e) => setTarget(e.target.value)}
               >
@@ -94,10 +108,14 @@ export function Dialog({ dialog, close, state, onResult }) {
             </label>
           ) : (
             <label>
-              {kind === "auth" ? "用户名" : "课题名称"}
+              {kind === "auth"
+                ? "用户名"
+                : kind === "chatname"
+                  ? "对话名称"
+                  : "课题名称"}
               <input
                 required
-                maxLength={kind === "auth" ? 40 : 50}
+                maxLength={kind === "auth" ? 40 : kind === "chatname" ? 80 : 50}
                 autoComplete={kind === "auth" ? "username" : "off"}
                 placeholder={kind === "auth" ? "输入用户名" : "例如，运动与力"}
                 value={name}

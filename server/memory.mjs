@@ -14,6 +14,23 @@ export function preferredStyle(question) {
   if (/步/.test(choice[0])) return "分步";
   return choice[0] === "简短" ? "简洁" : choice[0];
 }
+// Keep the learner's own words, and replace the prior preference on the same subject.
+export function explicitGuidance(question) {
+  const match = question.match(
+    /(?:^|[。！？])\s*(?:请记住|帮我记住|以后请|今后请)[，,:：\s]*([^。！？\n]{2,100})/,
+  );
+  if (!match || /只限这次|仅这次|今天先|假如|举例/.test(match[1])) return null;
+  const subjects = [
+    ["hint", /提示|公布答案|给.{0,2}答案/],
+    ["units", /单位|量纲/],
+    ["notation", /符号|公式|记号/],
+    ["examples", /举例|例子|例题/],
+  ];
+  const subject = subjects.find(([, pattern]) => pattern.test(match[1]));
+  return subject
+    ? { key: "guidance:" + subject[0], value: match[1].trim() }
+    : null;
+}
 export function studyTopic(question, reported) {
   if (
     typeof reported === "string" &&
@@ -41,7 +58,17 @@ export function contextFor(memories, query, enabled, project) {
     scored = [];
   const recall = /上次|我最近|接着学|继续复习|复习建议/.test(query);
   for (const memory of memories) {
-    let rank = memory.key === "note" ? 20 : memory.key === "style" ? 18 : 0;
+    if (memory.project && project && memory.project !== project) continue;
+    if (memory.key.startsWith("config:")) continue;
+    let rank =
+      memory.key === "note" || memory.key.startsWith("note:")
+        ? 10
+        : memory.key === "style" || memory.key.startsWith("guidance:")
+          ? 18
+          : memory.key.startsWith("goal:") &&
+              (!memory.project || memory.project === project)
+            ? 12
+            : 0;
     if (memory.project && memory.project === project) rank += 3;
     if (
       recall &&
@@ -56,5 +83,10 @@ export function contextFor(memories, query, enabled, project) {
   return scored
     .sort((a, b) => b.rank - a.rank || b.memory.updated - a.memory.updated)
     .slice(0, 8)
-    .map(({ memory: { key, value, source } }) => ({ key, value, source }));
+    .map(({ memory: { key, value, source, updated } }) => ({
+      key,
+      value,
+      source,
+      updated,
+    }));
 }

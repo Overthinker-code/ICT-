@@ -9,6 +9,7 @@ import {
 import { promisify } from "node:util";
 import { mkdirSync } from "node:fs";
 import path from "node:path";
+import { runtimeLabel, provider, modelId, supportsEffort } from "./model.mjs";
 import { registry } from "./tools.mjs";
 const scrypt = promisify(hash);
 const filename = process.env.DB_PATH || ".data/workspace.sqlite";
@@ -35,6 +36,27 @@ if (
   db.exec(
     "ALTER TABLE artifacts ADD COLUMN preference_keys TEXT NOT NULL DEFAULT '[]'",
   );
+}
+for (const [table, columns] of Object.entries({
+  messages: {
+    image: "TEXT",
+    trace: "TEXT",
+    recall: "TEXT",
+    can_learn: "INTEGER NOT NULL DEFAULT 1",
+  },
+  users: { instructions: "TEXT NOT NULL DEFAULT ''" },
+  chats: {
+    archived: "INTEGER DEFAULT 0",
+    pinned: "INTEGER DEFAULT 0",
+    effort: "TEXT DEFAULT 'none'",
+  },
+})) {
+  const existing = db.prepare("PRAGMA table_info(" + table + ")").all();
+  for (const [name, definition] of Object.entries(columns))
+    if (!existing.some((c) => c.name === name))
+      db.exec(
+        "ALTER TABLE " + table + " ADD COLUMN " + name + " " + definition,
+      );
 }
 export function run(sql, ...args) {
   return db.prepare(sql).run(...args);
@@ -121,14 +143,14 @@ export function available(id) {
   return registry().filter((s) => ids.includes(s.id));
 }
 export function dashboard(id) {
-  const u = row("SELECT name,auto FROM users WHERE id=?", id),
+  const u = row("SELECT name,auto,instructions FROM users WHERE id=?", id),
     installed = new Set(available(id).map((s) => s.id));
   return {
-    user: { name: u.name, auto: !!u.auto },
-    runtime:
-      process.env.AGENTARTS_URL && process.env.AGENTARTS_KEY
-        ? "AgentArts"
-        : "本地工作台",
+    user: { name: u.name, auto: !!u.auto, instructions: u.instructions },
+    runtime: runtimeLabel,
+    provider,
+    supportsEffort,
+    model: ["maas", "agentarts-sdk"].includes(provider) ? modelId : null,
     tools: registry().map((s) => ({
       id: s.id,
       title: s.title,
@@ -140,7 +162,7 @@ export function dashboard(id) {
       id,
     ),
     chats: rows(
-      "SELECT id,title,project FROM chats WHERE user=? ORDER BY created DESC",
+      "SELECT id,title,project,pinned,effort,archived FROM chats WHERE user=? ORDER BY pinned DESC,created DESC",
       id,
     ),
     memories: memories(id),

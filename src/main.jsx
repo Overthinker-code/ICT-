@@ -16,11 +16,15 @@ import {
   Pencil,
   Box,
   ArrowUpRight,
-  CornerDownLeft,
-  SlidersHorizontal,
+  Archive,
+  Copy,
+  Pin,
+  Search,
+  X,
 } from "lucide-react";
-import { api } from "./api.js";
+import { api, streamChat } from "./api.js";
 import { brand } from "./brand.js";
+import ComposerActions from "./ComposerActions.jsx";
 import CanvasPane from "./CanvasPane.jsx";
 import { Dialog } from "./Dialogs.jsx";
 import { Profile, Tools } from "./Personal.jsx";
@@ -87,6 +91,28 @@ function Exercise({ item, onSubmit }) {
     </form>
   );
 }
+function Recall({ refs, memories }) {
+  const records = (refs || []).flatMap((ref) => {
+    const current = memories.find((m) => m.key === (ref.key || ref));
+    return current
+      ? [{ current, newer: ref.updated && ref.updated !== current.updated }]
+      : [];
+  });
+  if (!records.length) return null;
+  return (
+    <details className="tool-trace">
+      <summary>本次参考的学习记忆</summary>
+      {records.map(({ current, newer }) => (
+        <small key={current.key}>
+          {newer
+            ? "这条记忆已更新，当前为「" + current.value + "」"
+            : current.value}{" "}
+          · {current.source}
+        </small>
+      ))}
+    </details>
+  );
+}
 function App() {
   const [state, setState] = useState(null),
     [fatal, setFatal] = useState(""),
@@ -97,15 +123,27 @@ function App() {
     [open, setOpen] = useState(null),
     [query, setQuery] = useState(""),
     [busy, setBusy] = useState(false),
+    [effort, setEffort] = useState("none"),
+    [image, setImage] = useState(null),
+    [useMemory, setUseMemory] = useState(true),
+    [search, setSearch] = useState(""),
+    [archive, setArchive] = useState(false),
     [dialog, setDialog] = useState(null),
     [collapsed, setCollapsed] = useState(false),
     [mobile, setMobile] = useState(false),
     [toast, setToast] = useState("");
+  const [live, setLive] = useState(null);
+  const controller = useRef(null);
   const epoch = useRef(0),
     identity = useRef(0),
     tail = useRef(null),
     input = useRef(null),
     timer = useRef(null);
+  const followTail = useRef(true);
+  useEffect(() => {
+    if (live?.text && followTail.current)
+      tail.current?.scrollIntoView({ block: "nearest" });
+  }, [live?.text]);
   const notify = (m) => {
     setToast(m);
     clearTimeout(timer.current);
@@ -123,11 +161,16 @@ function App() {
   }, [messages, busy]);
   function reset(v = "home", p = null) {
     epoch.current++;
+    setLive(null);
+    controller.current = null;
     setBusy(false);
     setView(v);
     setProject(p);
     setChat(null);
     setMessages([]);
+    setEffort("none");
+    setImage(null);
+    setUseMemory(true);
     setQuery("");
     setOpen(null);
     setMobile(false);
@@ -145,6 +188,7 @@ function App() {
     reset("home", c.project);
     const seq = epoch.current;
     setChat(c.id);
+    setEffort(state.supportsEffort ? c.effort || "none" : "none");
     setBusy(true);
     try {
       const rows = await api("chats/" + c.id);
@@ -157,16 +201,52 @@ function App() {
   }
   async function send(e) {
     e?.preventDefault();
-    const text = query.trim();
+    const text = query.trim() || (image ? "请帮我分析这张题图。" : "");
     if (!text || busy) return;
     const seq = epoch.current,
       who = identity.current,
       previous = messages;
+    const ctrl = new AbortController();
+    controller.current = ctrl;
+    setLive({ label: "正在连接", text: "", tools: [] });
     setBusy(true);
     setQuery("");
-    setMessages([...messages, { role: "user", body: text }]);
+    setMessages([...messages, { role: "user", body: text, image }]);
     try {
-      const r = await api("chat", "POST", { query: text, chat, project });
+      const r = await streamChat(
+        { query: text, chat, project, effort, image, useMemory },
+        (e) => {
+          if (epoch.current !== seq) return;
+          setLive((v) => {
+            if (!v) return v;
+            if (e.type === "text")
+              return { ...v, label: "正在回答", text: v.text + e.text };
+            if (e.type === "tool-start")
+              return {
+                ...v,
+                text: "",
+                label: "正在调用工具",
+                tools: [
+                  ...v.tools,
+                  { name: e.server + " / " + e.name, done: false },
+                ],
+              };
+            if (e.type === "tool-end")
+              return {
+                ...v,
+                label: "正在整理结果",
+                tools: v.tools.map((t, i) =>
+                  i === v.tools.length - 1 ? { ...t, done: true } : t,
+                ),
+              };
+            return {
+              ...v,
+              label: e.type === "reasoning" ? "正在推理" : "正在处理",
+            };
+          });
+        },
+        ctrl.signal,
+      );
       if (identity.current !== who) return;
       if (epoch.current !== seq) {
         const latest = await api("boot");
@@ -175,16 +255,24 @@ function App() {
       }
       setState(r.state);
       setChat(r.id);
+      setImage(null);
+      setUseMemory(true);
       setMessages(r.messages);
       if (r.active) setOpen(r.active);
     } catch (e) {
       if (epoch.current === seq) {
         setMessages(previous);
         setQuery(text);
-        notify(e.message);
+        notify(
+          ctrl.signal.aborted ? "已停止生成，问题已放回输入框" : e.message,
+        );
       }
     } finally {
-      if (epoch.current === seq) setBusy(false);
+      if (epoch.current === seq) {
+        setBusy(false);
+        setLive(null);
+        controller.current = null;
+      }
     }
   }
   async function mutate(url, method, data) {
@@ -208,7 +296,7 @@ function App() {
       identity.current++;
       reset("profile");
     }
-    if (kind === "move") setProject(target);
+    if (kind === "move" && dialog.id === chat) setProject(target);
     setState(result);
   }
   async function logout() {
@@ -236,6 +324,19 @@ function App() {
     thread = state.chats.find((c) => c.id === chat);
   const composer = (
     <form className="composer" onSubmit={send}>
+      {image && (
+        <div className="attach-preview">
+          <img src={image} alt="待发送题图" />
+          <button
+            type="button"
+            aria-label="移除题图"
+            onClick={() => setImage(null)}
+          >
+            <X size={14} />
+          </button>
+        </div>
+      )}
+      {!useMemory && <small className="memory-off">本轮停用自动记忆</small>}
       <textarea
         ref={input}
         placeholder={
@@ -258,43 +359,89 @@ function App() {
         }}
       />
       <div className="composerbar">
-        <button
-          type="button"
-          className="chip"
-          onClick={() => navigate("tools")}
-        >
-          <SlidersHorizontal size={14} />
-          工具
-          {state.tools.some((t) => t.installed) && (
-            <small>{state.tools.filter((t) => t.installed).length}</small>
-          )}
-        </button>
+        <ComposerActions
+          supports={state.supportsEffort}
+          model={
+            state.model === "deepseek-v4.1-flash-1017"
+              ? "DeepSeek Flash"
+              : state.model
+          }
+          runtime={state.runtime}
+          effort={effort}
+          onEffort={setEffort}
+          tools={state.tools}
+          mutate={mutate}
+          busy={busy}
+          useMemory={useMemory}
+          onMemory={setUseMemory}
+          onImage={setImage}
+          notify={notify}
+          onPractice={() => {
+            setQuery(
+              (v) =>
+                (v ? v + "\n" : "") +
+                "请出一道可评分的自测题，等我作答后再解释。",
+            );
+            input.current?.focus();
+          }}
+        />
         <div className="sendright">
-          <span>
-            <CornerDownLeft size={12} /> 发送
-          </span>
-          <button
-            type="submit"
-            className="send"
-            disabled={busy || !query.trim()}
-            aria-label="发送问题"
-          >
-            <ArrowUp size={19} />
-          </button>
+          {busy && controller.current ? (
+            <button
+              type="button"
+              className="send"
+              aria-label="停止生成"
+              key="stop"
+              onClick={(e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                controller.current?.abort();
+              }}
+            >
+              ■
+            </button>
+          ) : (
+            <button
+              key="send"
+              type="submit"
+              className="send"
+              disabled={busy || (!query.trim() && !image)}
+              aria-label="发送问题"
+            >
+              <ArrowUp size={19} />
+            </button>
+          )}
         </div>
       </div>
     </form>
   );
+  const visibleChats = state.chats.filter(
+    (c) => Boolean(c.archived) === archive,
+  );
   function historyItem(c) {
     return (
-      <button
+      <div
+        className={"thread-row" + (c.id === chat ? " selected" : "")}
         key={c.id}
-        className={chat === c.id ? "chosen" : ""}
-        onClick={() => history(c)}
       >
-        <MessageSquare size={13} />
-        {c.title}
-      </button>
+        <button
+          className="thread-link"
+          title={c.title}
+          onClick={() => history(c)}
+        >
+          {c.pinned ? <Pin size={13} /> : <MessageSquare size={13} />}
+          <span>{c.title}</span>
+        </button>
+        <button
+          className="row-edit"
+          aria-label={"重命名 " + c.title}
+          onClick={() =>
+            setDialog({ type: "chatname", id: c.id, name: c.title })
+          }
+        >
+          <Pencil size={13} />
+        </button>
+      </div>
     );
   }
   return (
@@ -371,43 +518,88 @@ function App() {
           新对话
           <Plus size={14} />
         </button>
+        <label className="history-search">
+          <Search size={14} />
+          <input
+            aria-label="搜索对话"
+            placeholder="搜索对话"
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+          />
+        </label>
         <div className="history">
-          <div className="sidelabel">
-            课题
-            <button
-              className="icon add"
-              title="新建课题"
-              aria-label="新建课题"
-              onClick={() => setDialog({ type: "create" })}
-            >
-              <Plus size={14} />
-            </button>
-          </div>
-          {state.projects.map((p) => (
-            <button
-              key={p.id}
-              onClick={() => reset("home", p.id)}
-              className={view === "home" && project === p.id ? "chosen" : ""}
-            >
-              <Folder size={14} />
-              {p.name}
-            </button>
-          ))}
-          {!state.projects.length && (
-            <button
-              className="first-project"
-              onClick={() => setDialog({ type: "create" })}
-            >
-              <Folder size={14} />
-              创建第一个课题
-            </button>
-          )}
-          <div className="sidelabel recent-label">普通对话</div>
-          {state.chats.filter((c) => !c.project).map(historyItem)}
-          {!state.chats.some((c) => !c.project) && (
-            <small>新对话会出现在这里</small>
+          {archive || search.trim() ? (
+            <>
+              <div className="sidelabel">{archive ? "已归档" : "搜索结果"}</div>
+              {visibleChats
+                .filter((c) =>
+                  c.title.toLowerCase().includes(search.trim().toLowerCase()),
+                )
+                .map(historyItem)}
+              {!visibleChats.some((c) =>
+                c.title.toLowerCase().includes(search.trim().toLowerCase()),
+              ) && <small>没有匹配的对话</small>}
+            </>
+          ) : (
+            <>
+              {visibleChats.some((c) => c.pinned) && (
+                <>
+                  <div className="sidelabel">置顶</div>
+                  {visibleChats.filter((c) => c.pinned).map(historyItem)}
+                </>
+              )}
+              <div className="sidelabel">
+                课题
+                <button
+                  className="icon add"
+                  title="新建课题"
+                  aria-label="新建课题"
+                  onClick={() => setDialog({ type: "create" })}
+                >
+                  <Plus size={14} />
+                </button>
+              </div>
+              {state.projects.map((p) => (
+                <button
+                  key={p.id}
+                  onClick={() => reset("home", p.id)}
+                  className={
+                    view === "home" && project === p.id ? "chosen" : ""
+                  }
+                >
+                  <Folder size={14} />
+                  {p.name}
+                </button>
+              ))}
+              {!state.projects.length && (
+                <button
+                  className="first-project"
+                  onClick={() => setDialog({ type: "create" })}
+                >
+                  <Folder size={14} />
+                  创建第一个课题
+                </button>
+              )}
+              <div className="sidelabel recent-label">普通对话</div>
+              {visibleChats
+                .filter((c) => !c.project && !c.pinned)
+                .map(historyItem)}
+              {!visibleChats.some((c) => !c.project && !c.pinned) && (
+                <small>新对话会出现在这里</small>
+              )}
+            </>
           )}
         </div>
+        {(archive || state.chats.some((c) => c.archived)) && (
+          <button
+            className="archive-view"
+            aria-pressed={archive}
+            onClick={() => setArchive(!archive)}
+          >
+            <Archive size={14} />
+            {archive ? "返回对话列表" : "已归档的对话"}
+          </button>
+        )}
         <div className="sidefoot">
           <span className="avatar">
             <UserRound size={15} />
@@ -460,6 +652,53 @@ function App() {
                 <section className="chatview">
                   <div className="chat-tools">
                     <strong>{thread?.title || "新对话"}</strong>
+                    {thread && (
+                      <>
+                        <button
+                          className="icon"
+                          aria-label="重命名对话"
+                          onClick={() =>
+                            setDialog({
+                              type: "chatname",
+                              id: chat,
+                              name: thread.title,
+                            })
+                          }
+                        >
+                          <Pencil size={15} />
+                        </button>
+                        <button
+                          className="icon"
+                          aria-label={thread.pinned ? "取消置顶" : "置顶对话"}
+                          aria-pressed={!!thread.pinned}
+                          onClick={() =>
+                            mutate("chats/" + chat, "PATCH", {
+                              pinned: !thread.pinned,
+                            })
+                          }
+                        >
+                          <Pin size={15} />
+                        </button>
+                        <button
+                          className="icon"
+                          aria-label={thread.archived ? "恢复对话" : "归档对话"}
+                          onClick={async () => {
+                            if (
+                              await mutate("chats/" + chat, "PATCH", {
+                                archived: !thread.archived,
+                              })
+                            ) {
+                              notify(
+                                thread.archived ? "已恢复对话" : "已归档对话",
+                              );
+                              reset();
+                            }
+                          }}
+                        >
+                          <Archive size={15} />
+                        </button>
+                      </>
+                    )}
                     {chat && (
                       <button
                         disabled={busy}
@@ -475,7 +714,14 @@ function App() {
                       </button>
                     )}
                   </div>
-                  <div className="thread">
+                  <div
+                    className="thread"
+                    onScroll={(e) => {
+                      const el = e.currentTarget;
+                      followTail.current =
+                        el.scrollHeight - el.scrollTop - el.clientHeight < 110;
+                    }}
+                  >
                     {messages.map((m, i) => (
                       <div
                         key={m.id || "pending" + i}
@@ -487,6 +733,13 @@ function App() {
                             {brand}
                           </div>
                         )}
+                        {m.image && (
+                          <img
+                            className="question-image"
+                            alt="学习者上传的题图"
+                            src={m.image}
+                          />
+                        )}
                         <React.Suspense fallback={<p>{m.body}</p>}>
                           {m.role === "assistant" ? (
                             <Answer text={m.body} />
@@ -494,6 +747,33 @@ function App() {
                             <p>{m.body}</p>
                           )}
                         </React.Suspense>
+                        {m.role === "assistant" && (
+                          <button
+                            className="copy-answer"
+                            aria-label="复制回答"
+                            onClick={async () => {
+                              try {
+                                await navigator.clipboard.writeText(m.body);
+                                notify("已复制回答");
+                              } catch {
+                                notify("当前浏览器未允许复制");
+                              }
+                            }}
+                          >
+                            <Copy size={13} />
+                          </button>
+                        )}
+                        <Recall refs={m.recall} memories={state.memories} />
+                        {m.trace?.length > 0 && (
+                          <details className="tool-trace">
+                            <summary>已调用 {m.trace.length} 次工具</summary>
+                            {m.trace.map((t, i) => (
+                              <small key={i}>
+                                {t.server} / {t.name}
+                              </small>
+                            ))}
+                          </details>
+                        )}
                         {m.artifacts?.map((a) => (
                           <button
                             key={a.id}
@@ -525,7 +805,27 @@ function App() {
                         ))}
                       </div>
                     ))}
-                    {busy && <small role="status">正在处理…</small>}
+                    {busy && (
+                      <div className="live-reply">
+                        <span className="pulse-label" role="status">
+                          {live?.label || "正在读取"}
+                        </span>
+                        {live?.tools.map((t, i) => (
+                          <small className="tool-stage" key={i}>
+                            {t.done ? "✓" : "◌"} {t.name}
+                          </small>
+                        ))}
+                        {live?.text && (
+                          <React.Suspense
+                            fallback={
+                              <div className="stream-text">{live.text}</div>
+                            }
+                          >
+                            <Answer text={live.text} />
+                          </React.Suspense>
+                        )}
+                      </div>
+                    )}
                     <div ref={tail} />
                   </div>
                   {composer}
@@ -568,9 +868,11 @@ function App() {
                       <div className="project-threads">
                         <h2>课题对话</h2>
                         {state.chats
-                          .filter((c) => c.project === project)
+                          .filter((c) => !c.archived && c.project === project)
                           .map(historyItem)}
-                        {!state.chats.some((c) => c.project === project) && (
+                        {!state.chats.some(
+                          (c) => !c.archived && c.project === project,
+                        ) && (
                           <small>在上方提问，或将已有对话移入这个课题。</small>
                         )}
                       </div>
@@ -581,8 +883,10 @@ function App() {
             {view === "tools" && <Tools tools={state.tools} mutate={mutate} />}
             {view === "profile" && (
               <Profile
+                key={state.user.name || "guest"}
                 state={state}
                 mutate={mutate}
+                resume={history}
                 auth={() => setDialog({ type: "auth" })}
                 logout={logout}
                 review={(a) => {

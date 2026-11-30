@@ -11,7 +11,17 @@ export function parseFrame(frame) {
   return packet;
 }
 export async function invoke(
-  { sessionId, query, history, memory, project, tools, observations },
+  {
+    sessionId,
+    query,
+    history,
+    memory,
+    project,
+    tools,
+    observations,
+    instructions,
+    signal,
+  },
   fetcher = fetch,
 ) {
   const url = process.env.AGENTARTS_URL,
@@ -22,6 +32,7 @@ export async function invoke(
     history,
     learner_context: memory,
     project,
+    instructions,
     available_tools: tools,
     observations,
     tool_protocol:
@@ -29,13 +40,16 @@ export async function invoke(
   });
   const resp = await fetcher(url, {
     method: "POST",
+    redirect: "error",
     headers: {
       "Content-Type": "application/json",
       Authorization: "Bearer " + key,
       "x-hw-agentarts-session-id": sessionId,
     },
     body: JSON.stringify({ inputs: { query: input } }),
-    signal: AbortSignal.timeout(90000),
+    signal: signal
+      ? AbortSignal.any([signal, AbortSignal.timeout(90000)])
+      : AbortSignal.timeout(90000),
   });
   if (!resp.ok) throw new Error("AgentArts HTTP " + resp.status);
   const consume = (p) => {

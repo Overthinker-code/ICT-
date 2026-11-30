@@ -1,0 +1,277 @@
+import { validExercise } from "./tools.mjs";
+import { createHash } from "node:crypto";
+import { readFileSync } from "node:fs";
+import { readCompletion } from "./stream.mjs";
+import { invoke } from "./agent.mjs";
+
+if (process.env.MAAS_ENV_FILE) process.loadEnvFile(process.env.MAAS_ENV_FILE);
+
+const maasKey = process.env.MAAS_API_KEY;
+const hasWorkflow = !!(process.env.AGENTARTS_URL && process.env.AGENTARTS_KEY);
+export const provider =
+  process.env.MODEL_PROVIDER ||
+  (maasKey ? "maas" : hasWorkflow ? "agentarts" : "offline");
+export const modelId = process.env.MAAS_MODEL || "deepseek-v4.1-flash-1017";
+if (!["maas", "agentarts", "agentarts-sdk", "offline"].includes(provider))
+  throw Error("MODEL_PROVIDER 无效");
+if (provider === "maas" && !maasKey) throw Error("MaaS 模式缺少 MAAS_API_KEY");
+if (provider === "agentarts" && !hasWorkflow)
+  throw Error("AgentArts 模式缺少工作流地址或凭证");
+const sdkURL = process.env.AGENTARTS_RUNTIME_URL;
+const localSdk =
+  sdkURL &&
+  ["127.0.0.1", "localhost", "[::1]"].includes(new URL(sdkURL).hostname);
+const runtimeKey = localSdk
+  ? process.env.WHATIF_LOCAL_TOKEN
+  : process.env.AGENTARTS_KEY;
+if (
+  provider === "agentarts-sdk" &&
+  (!sdkURL ||
+    !runtimeKey ||
+    (!localSdk && new URL(sdkURL).protocol !== "https:"))
+)
+  throw Error("AgentArts SDK 缺少有效地址或凭证");
+export const supportsEffort =
+  ["maas", "agentarts-sdk"].includes(provider) &&
+  modelId === "deepseek-v4.1-flash-1017";
+export const runtimeLabel = {
+  maas: modelId === "deepseek-v4.1-flash-1017" ? "DeepSeek Flash" : modelId,
+  agentarts: "AgentArts",
+  "agentarts-sdk": localSdk ? "AgentArts · 本地" : "AgentArts · 云端",
+  offline: "本地工作台",
+}[provider];
+const guide = readFileSync(
+  new URL("../runtime/tutor.txt", import.meta.url),
+  "utf8",
+).trim();
+
+function makeFunctions(menu) {
+  const entries = new Map();
+  for (const tool of menu) {
+    const readable = tool.name.replace(/[^\w-]/g, "_").slice(0, 43);
+    const suffix = createHash("sha256")
+      .update(JSON.stringify([tool.server, tool.name]))
+      .digest("hex")
+      .slice(0, 14);
+    entries.set(readable + "_" + suffix, tool);
+  }
+  return entries;
+}
+
+export function createTurn(context) {
+  if (provider === "agentarts")
+    return (observations) => invoke({ ...context, observations });
+  if (!["maas", "agentarts-sdk"].includes(provider))
+    throw Error("没有配置模型");
+  return maasTurn(context);
+}
+
+export function maasTurn(
+  {
+    sessionId,
+    query,
+    history,
+    memory,
+    project,
+    tools,
+    instructions = "",
+    effort = "none",
+    image = null,
+    emit,
+    signal,
+  },
+  fetcher = fetch,
+) {
+  const base = new URL(
+    process.env.MAAS_BASE_URL || "https://api.modelarts-maas.com/openai/v1",
+  );
+  if (
+    base.protocol !== "https:" &&
+    !(
+      base.protocol === "http:" &&
+      ["localhost", "127.0.0.1", "[::1]"].includes(base.hostname)
+    )
+  )
+    throw Error("MaaS 地址需要 HTTPS");
+  const endpoint = base.href.replace(/\/$/, "") + "/chat/completions";
+  const practice = /可评分|自测题|出[一两]?道|出.{0,8}变式|等我作答/.test(
+    query,
+  );
+  const functions = makeFunctions(tools);
+  const definitions = [...functions]
+    .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+    .map(([name, t]) => ({
+      type: "function",
+      function: {
+        name,
+        description: t.server + " / " + (t.description || t.name),
+        parameters: t.inputSchema,
+      },
+    }));
+  const messages = [
+    { role: "system", content: guide },
+    ...history.map(({ role, body, image }) => ({
+      role,
+      content: image
+        ? [
+            { type: "text", text: body },
+            { type: "image_url", image_url: { url: image } },
+          ]
+        : body,
+    })),
+  ];
+  const prompt =
+    memory.length || project || instructions
+      ? JSON.stringify({
+          question: query,
+          project,
+          learner_context: memory,
+          instructions,
+        })
+      : query;
+  messages.push({
+    role: "user",
+    content: image
+      ? [
+          { type: "text", text: prompt },
+          { type: "image_url", image_url: { url: image } },
+        ]
+      : prompt,
+  });
+  let observed = 0;
+  return async (observations) => {
+    for (const result of observations.slice(observed)) {
+      messages.push({
+        role: "tool",
+        tool_call_id: result.callId,
+        content: JSON.stringify({
+          summary: result.summary,
+          has_view: result.has_view,
+        }),
+      });
+    }
+    observed = observations.length;
+    const body = {
+      model: modelId,
+      messages,
+      stream: false,
+      ...(practice && { response_format: { type: "json_object" } }),
+      thinking: { type: "disabled" },
+      max_tokens: 2048,
+    };
+    if (definitions.length && (!practice || /画布|可视化|交互/.test(query)))
+      body.tools = definitions;
+    if (effort !== "none") {
+      body.thinking.type = "enabled";
+      body.reasoning_effort = effort;
+      body.max_tokens = 8192;
+    }
+    if (emit) {
+      body.stream = true;
+      body.stream_options = { include_usage: true };
+    }
+    const sdk = provider === "agentarts-sdk";
+    const res = await fetcher(sdk ? sdkURL : endpoint, {
+      method: "POST",
+      redirect: "error",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: "Bearer " + (sdk ? runtimeKey : maasKey),
+        ...(sdk && { "x-hw-agentarts-session-id": sessionId }),
+      },
+      body: JSON.stringify(
+        sdk
+          ? {
+              messages: messages.slice(1),
+              effort,
+              stream: !!emit,
+              practice,
+              tools: body.tools,
+            }
+          : body,
+      ),
+      signal: signal
+        ? AbortSignal.any([signal, AbortSignal.timeout(95000)])
+        : AbortSignal.timeout(95000),
+    });
+    if (!res.ok)
+      throw Error((sdk ? "AgentArts Runtime" : "MaaS") + " HTTP " + res.status);
+    const packet = res.headers
+        .get("content-type")
+        ?.includes("text/event-stream")
+        ? await readCompletion(res, (event) => {
+            if (!practice || event.type !== "text") emit?.(event);
+          })
+        : await res.json(),
+      choice = packet.choices?.[0],
+      msg = choice?.message;
+    if (!msg || choice.finish_reason === "length")
+      throw Error("MaaS 回答为空或超过长度限制，请缩小问题范围");
+    const text = typeof msg.content === "string" ? msg.content.trim() : "";
+    const native = msg.tool_calls ?? [];
+    if (!Array.isArray(native)) throw Error("MaaS 工具请求格式错误");
+    const ids = new Set();
+    const calls = native.map((c) => {
+      const entry = functions.get(c.function?.name);
+      if (
+        !entry ||
+        c.type !== "function" ||
+        typeof c.id !== "string" ||
+        !c.id ||
+        ids.has(c.id)
+      )
+        throw Error("MaaS 返回了无效的工具调用");
+      ids.add(c.id);
+      let args;
+      try {
+        args = JSON.parse(c.function.arguments);
+      } catch {
+        throw Error("MaaS 工具参数不是有效 JSON");
+      }
+      if (!args || typeof args !== "object" || Array.isArray(args))
+        throw Error("MaaS 工具参数需要对象");
+      return {
+        id: c.id,
+        server: entry.server,
+        name: entry.name,
+        arguments: args,
+      };
+    });
+    if (calls.length) {
+      messages.push({
+        role: "assistant",
+        content: msg.content || null,
+        tool_calls: native,
+        ...(typeof msg.reasoning_content === "string" && {
+          reasoning_content: msg.reasoning_content,
+        }),
+      });
+      return { calls, text: "", usage: packet.usage };
+    }
+    if (!text) throw Error("MaaS 返回空回答");
+    const fenced = text.match(/```(?:json)?\s*(\{[\s\S]*?\})\s*```/i);
+    if (practice || text.startsWith("{") || fenced) {
+      let envelope;
+      try {
+        envelope = JSON.parse(fenced?.[1] || text);
+      } catch {}
+      if (
+        typeof envelope?.reply === "string" &&
+        envelope.reply.trim() &&
+        (envelope.exercise || envelope.topic)
+      ) {
+        if (practice && !validExercise(envelope.exercise))
+          throw Error("练习格式不完整，请重试");
+        return {
+          calls,
+          text: envelope.reply,
+          exercise: envelope.exercise,
+          topic: envelope.topic,
+          usage: packet.usage,
+        };
+      }
+      if (practice) throw Error("模型未生成可评分的练习，请重试");
+    }
+    return { calls, text, usage: packet.usage };
+  };
+}

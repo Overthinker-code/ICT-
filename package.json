@@ -9,7 +9,8 @@
   "scripts": {
     "build": "vite build",
     "start": "node --env-file-if-exists=.env server/index.mjs",
-    "test": "node --test server/*.test.mjs"
+    "test": "node --test server/*.test.mjs",
+    "mcp:preview": "node scripts/preview-mcp.mjs"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.32.2",

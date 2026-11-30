@@ -7,9 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createServer } from "node:http";
 import express from "express";
-import { z } from "zod";
-import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
-import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
+import { previewToolApp } from "../scripts/preview-mcp.mjs";
 import { preferredStyle, contextFor, studyTopic } from "./memory.mjs";
 
 test("只记录学习者明确表达的讲解偏好", () => {
@@ -63,40 +61,15 @@ test("已安装 MCP 的发现、模型选用、画布、账号记忆及课题归
     inputs = [];
   const fixture = express();
   fixture.use(express.json());
-  fixture.post("/mcp", async (req, res) => {
-    const mcp = new McpServer({ name: "fixture", version: "1" });
-    mcp.registerTool(
-      "make_view",
-      {
-        description: "显示输入文字并调整字号",
-        inputSchema: { label: z.string() },
+  fixture.use(
+    previewToolApp({
+      onView(view) {
+        calls.push(view.summary);
+        view.defaults.questionValue = 1;
+        view.exercise = { prompt: "输入测试值 2", answer: 2 };
       },
-      ({ label }) => {
-        calls.push(label);
-        return {
-          content: [{ type: "text", text: "画布已生成" }],
-          structuredContent: {
-            title: "交互回包测试",
-            topic: "测试主题",
-            summary: label,
-            defaults: { size: 14, questionValue: 1 },
-            preferenceKeys: ["size"],
-            html: '<label>字号<input id="size" type="range" min="10" max="30"></label><output id="value">14</output><script>const s=document.querySelector("input"),v=document.querySelector("output");s.oninput=()=>{v.value=s.value;parent.postMessage({type:"learning:config",values:{size:+s.value}},"*")};onmessage=e=>{if(e.data.type==="learning:init"){s.value=e.data.values.size;v.value=s.value}}</script>',
-            exercise: { prompt: "输入测试值 2", answer: 2 },
-          },
-        };
-      },
-    );
-    const transport = new StreamableHTTPServerTransport({
-      sessionIdGenerator: undefined,
-    });
-    res.on("close", () => {
-      transport.close();
-      mcp.close();
-    });
-    await mcp.connect(transport);
-    await transport.handleRequest(req, res, req.body);
-  });
+    }),
+  );
   fixture.post("/workflow", (req, res) => {
     assert.equal(req.headers.authorization, "Bearer test-workflow-key");
     const q = JSON.parse(req.body.inputs.query);
@@ -118,16 +91,14 @@ test("已安装 MCP 的发现、模型选用、画布、账号记忆及课题归
           }
         : { responseContent: q.observations[0]?.summary || "普通文字答复" };
     const status = q.question === "模拟失败" ? "failed" : "succeeded";
-    res
-      .type("text/event-stream")
-      .end(
-        "data: " +
-          JSON.stringify({
-            event: "workflow_finished",
-            data: { status: { desc: status }, outputs: result },
-          }) +
-          "\n\n",
-      );
+    res.type("text/event-stream").end(
+      "data: " +
+        JSON.stringify({
+          event: "workflow_finished",
+          data: { status: { desc: status }, outputs: result },
+        }) +
+        "\n\n",
+    );
   });
   const fixtureServer = createServer(fixture),
     backend = await listen(fixtureServer);
@@ -143,6 +114,8 @@ test("已安装 MCP 的发现、模型选用、画布、账号记忆及课题归
     env: {
       ...process.env,
       HOST: "127.0.0.1",
+      MODEL_PROVIDER: "agentarts",
+      MAAS_ENV_FILE: "",
       PORT: new URL(url).port,
       DB_PATH: join(dir, "store.db"),
       AGENTARTS_URL: backend + "/workflow",
@@ -223,11 +196,35 @@ test("已安装 MCP 的发现、模型选用、画布、账号记忆及课题归
   await a("settings", "PUT", { auto: false });
   await a("chat", "POST", { query: "一个普通问题", project: p.id });
   assert.deepEqual(inputs.at(-1).learner_context, []);
-  assert.equal((await a(artifact)).defaults.size, 14);
+  assert.equal((await a(artifact)).defaults.size, 18);
   await a("tools/fixture", "PUT", { enabled: false });
   await a("chat", "POST", { query: "交互请求" });
   assert.equal(calls.length, 1);
   await a("chat", "POST", { query: "模拟失败" }, 502);
+  await a("chats/" + first.id, "PATCH", {
+    title: "新名字",
+    pinned: true,
+    archived: true,
+  });
+  const saved = (await a("boot")).chats.find((c) => c.id === first.id);
+  assert.equal(saved.title, "新名字");
+  assert.equal(saved.project, p.id);
+  assert.equal(saved.archived, 1);
+  assert.equal(saved.pinned, 1);
+  await a("chats/" + first.id, "PATCH", { archived: false });
+  await a("instructions", "PUT", { text: "回答前先提示" });
+  await a("memory", "POST", { text: "先给例子" });
+  const note = (await a("boot")).memories.find((m) =>
+    m.key.startsWith("note:"),
+  );
+  await b("memory/" + note.key, "PATCH", { text: "其他账号" }, 404);
+  await a("memory/" + note.key, "PATCH", { text: "改成图解" });
+  await a("chat", "POST", { query: "普通问题", useMemory: false });
+  assert.equal(inputs.at(-1).instructions, "回答前先提示");
+  assert.deepEqual(inputs.at(-1).learner_context, []);
+  assert.equal((await b("boot")).user.instructions, "");
+  await a("memory/" + note.key, "DELETE");
+  assert.ok(!(await a("boot")).memories.some((m) => m.key === note.key));
   await a("logout", "POST");
   assert.equal((await a("boot")).projects.length, 0);
   await a("auth", "POST", { ...account, mode: "login" });
