@@ -11,6 +11,8 @@ import { previewToolApp } from "../scripts/preview-mcp.mjs";
 import { preferredStyle, contextFor, studyTopic } from "./memory.mjs";
 
 test("只记录学习者明确表达的讲解偏好", () => {
+  assert.equal(preferredStyle("我希望这次用分步讲解"), null);
+  assert.equal(preferredStyle("这次我希望回答简短"), null);
   assert.equal(preferredStyle("我喜欢分步讲解"), "分步");
   assert.equal(preferredStyle("我希望不要用公式"), null);
   assert.equal(preferredStyle("这里的图像是什么意思？"), null);
@@ -74,10 +76,16 @@ test("已安装 MCP 的发现、模型选用、画布、账号记忆及课题归
     assert.equal(req.headers.authorization, "Bearer test-workflow-key");
     const q = JSON.parse(req.body.inputs.query);
     inputs.push(q);
-    const result =
-      q.question.includes("交互") &&
-      q.available_tools.length &&
-      !q.observations.length
+    const result = q.question.includes("可评分变式")
+      ? {
+          user_fields: {
+            exercise: { prompt: "新条件：3 加 4 等于几？", answer: 7 },
+          },
+          responseContent: "请填写数值",
+        }
+      : q.question.includes("交互") &&
+          q.available_tools.length &&
+          !q.observations.length
         ? {
             user_fields: {
               tool_calls: [
@@ -187,6 +195,53 @@ test("已安装 MCP 的发现、模型选用、画布、账号记忆及课题归
     false,
   );
   assert.equal((await a("boot")).attempts.length, 1);
+  const mistakePage = () => a("mistakes?filter=all");
+  const root = exercise.id;
+  assert.equal((await a("boot")).reviewCounts.pending, 1);
+  assert.equal((await mistakePage()).items[0].reference, 2);
+  assert.equal((await b("mistakes")).count, 0);
+  await b("mistakes/" + root + "/note", "PUT", { text: "跨账号" }, 404);
+  await b("chat", "POST", { query: "生成变式", reviewOf: root }, 404);
+  await a("mistakes/" + root + "/note", "PUT", { text: " 忘记检查单位 " });
+  assert.equal(
+    (await a("mistakes?q=" + encodeURIComponent("检查单位"))).items[0].note,
+    "忘记检查单位",
+  );
+  const variant = async () => {
+    const r = await a("chat", "POST", {
+      query: "换一个条件",
+      reviewOf: root,
+      project: p.id,
+    });
+    return r.messages.at(-1).exercises[0].id;
+  };
+  const v1 = await variant();
+  assert.equal((await mistakePage()).items[0].unfinished.id, v1);
+  assert.equal((await mistakePage()).items[0].tries, 0);
+  const v2 = await variant();
+  await a("exercises/" + v2, "POST", { answer: "７" });
+  assert.equal((await a("mistakes?filter=done")).count, 1);
+  await a("exercises/" + v1, "POST", { answer: "0" });
+  assert.equal((await a("mistakes?filter=pending")).count, 1);
+  await a("exercises/" + v1, "POST", { answer: "7" });
+  assert.equal((await mistakePage()).items[0].tries, 2);
+  assert.equal((await mistakePage()).items[0].unfinished, null);
+  assert.equal((await mistakePage()).count, 1);
+  await a("chat", "POST", { query: "生成变式", reviewOf: v1 }, 404);
+  await a("mistakes?page=-1", "GET", undefined, 400);
+  await a("mistakes?filter=other", "GET", undefined, 400);
+  const configKey = encodeURIComponent("config:fixture/make_view");
+  await a("memory/" + configKey, "PATCH", { paused: true });
+  assert.equal((await a(artifact)).defaults.size, 18);
+  await a(artifact + "/config", "POST", { values: { size: 30 } }, 204);
+  await a("memory/" + configKey, "PATCH", { paused: false });
+  assert.equal((await a(artifact)).defaults.size, 19);
+  await a("memory/style", "PATCH", { paused: true });
+  await a("chat", "POST", { query: "继续复习", project: p.id });
+  assert.ok(!inputs.at(-1).learner_context.some((m) => m.key === "style"));
+  await a("memory/style", "PATCH", { paused: false });
+  await a("chat", "POST", { query: "继续复习", project: p.id });
+  assert.ok(inputs.at(-1).learner_context.some((m) => m.key === "style"));
   for (const id of ["chats/" + first.id, artifact])
     await b(id, "GET", undefined, 404);
   await b("chats/" + first.id, "PATCH", { project: null }, 404);

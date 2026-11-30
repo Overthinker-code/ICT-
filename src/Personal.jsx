@@ -1,3 +1,4 @@
+import MistakeBook from "./MistakeBook.jsx";
 import React, { useState, useRef } from "react";
 import {
   Blocks,
@@ -5,7 +6,9 @@ import {
   Plus,
   Trash2,
   UserRound,
-  BookOpen,
+  Pause,
+  Play,
+  Search,
   RotateCcw,
   Pencil,
   FileText,
@@ -92,11 +95,21 @@ export function Profile({ state, mutate, auth, logout, review, resume }) {
     return "学习偏好";
   }
 
-  const goal = state.memories.find((m) => m.key.startsWith("goal:"));
-  const latest = state.chats.find(
-    (c) => !c.archived && (!goal?.project || c.project === goal.project),
+  const goal = state.memories.find(
+    (m) => !m.paused && state.user.auto && m.key.startsWith("goal:"),
   );
-  const errors = state.attempts.filter((a) => !a.correct);
+  const latest = [...state.chats]
+    .sort((a, b) => b.activity - a.activity)
+    .find((c) => !c.archived && (!goal?.project || c.project === goal.project));
+  const [search, setSearch] = useState("");
+  const visible = state.memories.filter(
+    (m) =>
+      (filter === "全部" ||
+        (filter === "已暂停" ? m.paused : category(m) === filter)) &&
+      (m.value + " " + m.source + " " + (m.topic || ""))
+        .toLowerCase()
+        .includes(search.trim().toLowerCase()),
+  );
   return (
     <section className="page">
       <h1>个人主页</h1>
@@ -129,7 +142,7 @@ export function Profile({ state, mutate, auth, logout, review, resume }) {
         {[
           [Layers, "课题", state.projects.length],
           [BookMarked, "学习记忆", state.memories.length],
-          [RotateCcw, "待复习", errors.length],
+          [RotateCcw, "待复习", state.reviewCounts.pending],
         ].map(([Icon, label, n]) => (
           <div key={label}>
             <Icon size={15} />
@@ -139,7 +152,7 @@ export function Profile({ state, mutate, auth, logout, review, resume }) {
         ))}
       </div>
       <div className="tabs">
-        {["学习记忆", "错题与建议", "学习指令"].map((t, i) => (
+        {["学习记忆", "个人错题本", "学习指令"].map((t, i) => (
           <button
             key={t}
             className={tab === i ? "selected" : ""}
@@ -195,8 +208,17 @@ export function Profile({ state, mutate, auth, logout, review, resume }) {
               </button>
             </div>
           </form>
+          <label className="book-search">
+            <Search size={15} />
+            <input
+              aria-label="搜索学习记忆"
+              placeholder="搜偏好、学习目标或来源"
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+            />
+          </label>
           <div className="memory-filters">
-            {["全部", "学习偏好", "学习进展", "画布设置"].map((k) => (
+            {["全部", "学习偏好", "学习进展", "画布设置", "已暂停"].map((k) => (
               <button
                 aria-pressed={filter === k}
                 key={k}
@@ -206,84 +228,100 @@ export function Profile({ state, mutate, auth, logout, review, resume }) {
               </button>
             ))}
           </div>
-          {!state.memories.some(
-            (m) => filter === "全部" || category(m) === filter,
-          ) && (
+          {!visible.length && (
             <p className="quiet">
-              这里还没有{filter === "全部" ? "学习记忆" : filter}记录。
+              {search
+                ? "没有匹配的学习记忆。"
+                : "这里还没有" +
+                  (filter === "全部" ? "学习记忆" : filter) +
+                  "记录。"}
             </p>
           )}
-          {state.memories
-            .filter((m) => filter === "全部" || category(m) === filter)
-            .map((m) => (
-              <div key={m.key} className="record">
-                <div>
-                  <small>
-                    {category(m)} · {m.source}
-                  </small>
-                  {editing?.key === m.key ? (
-                    <form
-                      className="memory-edit"
-                      onSubmit={async (e) => {
-                        e.preventDefault();
-                        if (
-                          await mutate(
-                            "memory/" + encodeURIComponent(m.key),
-                            "PATCH",
-                            { text: editing.value },
-                          )
+          {visible.map((m) => (
+            <div
+              key={m.key}
+              className={
+                "record memory-record" + (m.paused ? " paused-record" : "")
+              }
+            >
+              <div>
+                <small>
+                  {category(m)} · {m.source}
+                  {m.paused ? " · 已暂停使用" : ""}
+                </small>
+                {editing?.key === m.key ? (
+                  <form
+                    className="memory-edit"
+                    onSubmit={async (e) => {
+                      e.preventDefault();
+                      if (
+                        await mutate(
+                          "memory/" + encodeURIComponent(m.key),
+                          "PATCH",
+                          { text: editing.value },
                         )
-                          setEditing(null);
-                      }}
-                    >
-                      <input
-                        aria-label="修正记忆内容"
-                        maxLength={200}
-                        value={editing.value}
-                        onChange={(e) =>
-                          setEditing({ ...editing, value: e.target.value })
-                        }
-                      />
-                      <button disabled={!editing.value.trim()}>保存修改</button>
-                      <button type="button" onClick={() => setEditing(null)}>
-                        取消
-                      </button>
-                    </form>
-                  ) : (
-                    <b>{memoryText(m)}</b>
-                  )}
-                  <small>
-                    {new Date(m.updated).toLocaleDateString("zh-CN")}
-                  </small>
-                </div>
-                {/^(note(:|$)|style$|goal:|guidance:)/.test(m.key) &&
-                  editing?.key !== m.key && (
-                    <button
-                      aria-label="纠正这条记忆"
-                      className="icon"
-                      onClick={() => setEditing({ key: m.key, value: m.value })}
-                    >
-                      <Pencil size={14} />
+                      )
+                        setEditing(null);
+                    }}
+                  >
+                    <input
+                      aria-label="修正记忆内容"
+                      maxLength={200}
+                      value={editing.value}
+                      onChange={(e) =>
+                        setEditing({ ...editing, value: e.target.value })
+                      }
+                    />
+                    <button disabled={!editing.value.trim()}>保存修改</button>
+                    <button type="button" onClick={() => setEditing(null)}>
+                      取消
                     </button>
-                  )}
-                <button
-                  aria-label="删除这条记忆"
-                  className="icon"
-                  onClick={async () => {
-                    if (
-                      (await mutate(
-                        "memory/" + encodeURIComponent(m.key),
-                        "DELETE",
-                      )) &&
-                      m.key === "note"
-                    )
-                      setNote("");
-                  }}
-                >
-                  <Trash2 size={15} />
-                </button>
+                  </form>
+                ) : (
+                  <b>{memoryText(m)}</b>
+                )}
+                <small>{new Date(m.updated).toLocaleDateString("zh-CN")}</small>
               </div>
-            ))}
+              {/^(note(:|$)|style$|goal:|guidance:)/.test(m.key) &&
+                editing?.key !== m.key && (
+                  <button
+                    aria-label="纠正这条记忆"
+                    className="icon"
+                    onClick={() => setEditing({ key: m.key, value: m.value })}
+                  >
+                    <Pencil size={14} />
+                  </button>
+                )}
+              <button
+                className="icon"
+                aria-label={m.paused ? "恢复使用这条记忆" : "暂停使用这条记忆"}
+                title={m.paused ? "恢复使用" : "暂停使用"}
+                onClick={() =>
+                  mutate("memory/" + encodeURIComponent(m.key), "PATCH", {
+                    paused: !m.paused,
+                  })
+                }
+              >
+                {m.paused ? <Play size={14} /> : <Pause size={14} />}
+              </button>
+              <button
+                aria-label="删除这条记忆"
+                className="icon"
+                onClick={async () => {
+                  if (
+                    (await mutate(
+                      "memory/" + encodeURIComponent(m.key),
+                      "DELETE",
+                    )) &&
+                    m.key === "note"
+                  )
+                    setNote("");
+                }}
+              >
+                <Trash2 size={15} />
+              </button>
+            </div>
+          ))}
         </>
       ) : tab === 2 ? (
         <section className="instruction-sheet">
@@ -346,32 +384,14 @@ export function Profile({ state, mutate, auth, logout, review, resume }) {
           <small role="status">{feedback}</small>
         </section>
       ) : (
-        <>
-          {errors.length > 0 ? (
-            <>
-              <p className="subtitle">
-                可以从最近一次答错的「{errors[0].topic}」开始复习。
-              </p>
-              {errors.map((e) => (
-                <div key={e.id} className="record">
-                  <div>
-                    <small>{e.topic}</small>
-                    <b>{e.prompt}</b>
-                  </div>
-                  <button onClick={() => review(e)}>
-                    <RotateCcw size={14} /> 练一道变式
-                  </button>
-                </div>
-              ))}
-            </>
-          ) : (
-            <div className="empty">
-              <BookOpen />
-              <h3>还没有错题</h3>
-              <p>提交随堂练习后，答错的题会保存在这里。</p>
-            </div>
-          )}
-        </>
+        <MistakeBook
+          counts={state.reviewCounts}
+          review={review}
+          original={(item) => {
+            const chat = state.chats.find((c) => c.id === item.chat);
+            if (chat) resume(chat, item.id);
+          }}
+        />
       )}
     </section>
   );

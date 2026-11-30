@@ -10,6 +10,7 @@ import {
   Plus,
   Folder,
   ArrowUp,
+  RotateCcw,
   ChevronRight,
   MessageSquare,
   FolderInput,
@@ -53,6 +54,8 @@ function Exercise({ item, onSubmit }) {
   return (
     <form
       className="quiz"
+      id={"exercise-" + item.id}
+      tabIndex={-1}
       onSubmit={async (e) => {
         e.preventDefault();
         if (!value.trim() || busy) return;
@@ -125,6 +128,7 @@ function App() {
     [busy, setBusy] = useState(false),
     [effort, setEffort] = useState("none"),
     [image, setImage] = useState(null),
+    [reviewOrigin, setReviewOrigin] = useState(null),
     [useMemory, setUseMemory] = useState(true),
     [search, setSearch] = useState(""),
     [archive, setArchive] = useState(false),
@@ -139,6 +143,7 @@ function App() {
     tail = useRef(null),
     input = useRef(null),
     timer = useRef(null);
+  const focusExercise = useRef(null);
   const followTail = useRef(true);
   useEffect(() => {
     if (live?.text && followTail.current)
@@ -157,10 +162,20 @@ function App() {
     return () => clearTimeout(timer.current);
   }, []);
   useEffect(() => {
-    tail.current?.scrollIntoView({ block: "nearest" });
+    const target =
+      focusExercise.current &&
+      document.getElementById("exercise-" + focusExercise.current);
+    if (target) {
+      target.scrollIntoView({ block: "center" });
+      target.focus({ preventScroll: true });
+      focusExercise.current = null;
+    } else if (!focusExercise.current)
+      tail.current?.scrollIntoView({ block: "nearest" });
   }, [messages, busy]);
   function reset(v = "home", p = null) {
     epoch.current++;
+    focusExercise.current = null;
+    setReviewOrigin(null);
     setLive(null);
     controller.current = null;
     setBusy(false);
@@ -184,8 +199,9 @@ function App() {
         .catch((e) => notify(e.message));
     }
   }
-  async function history(c) {
+  async function history(c, exerciseId = null) {
     reset("home", c.project);
+    focusExercise.current = exerciseId;
     const seq = epoch.current;
     setChat(c.id);
     setEffort(state.supportsEffort ? c.effort || "none" : "none");
@@ -214,7 +230,15 @@ function App() {
     setMessages([...messages, { role: "user", body: text, image }]);
     try {
       const r = await streamChat(
-        { query: text, chat, project, effort, image, useMemory },
+        {
+          query: text,
+          chat,
+          project,
+          effort,
+          image,
+          useMemory,
+          reviewOf: reviewOrigin?.id,
+        },
         (e) => {
           if (epoch.current !== seq) return;
           setLive((v) => {
@@ -255,6 +279,7 @@ function App() {
       }
       setState(r.state);
       setChat(r.id);
+      setReviewOrigin(null);
       setImage(null);
       setUseMemory(true);
       setMessages(r.messages);
@@ -324,6 +349,22 @@ function App() {
     thread = state.chats.find((c) => c.id === chat);
   const composer = (
     <form className="composer" onSubmit={send}>
+      {reviewOrigin && (
+        <div className="review-context">
+          <RotateCcw size={14} />
+          错题变式 · {reviewOrigin.topic}
+          {reviewOrigin.note && state.user.auto && useMemory
+            ? " · 参考错因笔记"
+            : ""}
+          <button
+            type="button"
+            aria-label="取消关联原题"
+            onClick={() => setReviewOrigin(null)}
+          >
+            ×
+          </button>
+        </div>
+      )}
       {image && (
         <div className="attach-preview">
           <img src={image} alt="待发送题图" />
@@ -890,7 +931,8 @@ function App() {
                 auth={() => setDialog({ type: "auth" })}
                 logout={logout}
                 review={(a) => {
-                  reset();
+                  reset("home", a.project || null);
+                  setReviewOrigin(a);
                   setQuery(
                     "我上次在「" +
                       a.topic +

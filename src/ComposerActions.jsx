@@ -1,5 +1,5 @@
 import { EffortPicker, effortLevels } from "./EffortPicker.jsx";
-import React, { useRef, useState, useEffect } from "react";
+import React, { useRef, useState, useEffect, useLayoutEffect } from "react";
 import {
   Plus,
   ImagePlus,
@@ -27,7 +27,7 @@ export default function ComposerActions({
   notify,
 }) {
   const [menu, setMenu] = useState(null);
-  const [below, setBelow] = useState(false);
+  const [placement, setPlacement] = useState({ below: false, height: 280 });
   const holder = useRef(null),
     file = useRef(null),
     trigger = useRef(null);
@@ -47,6 +47,37 @@ export default function ComposerActions({
     return () => {
       document.removeEventListener("pointerdown", outside);
       document.removeEventListener("keydown", esc);
+    };
+  }, [menu]);
+  useLayoutEffect(() => {
+    if (!menu) return;
+    const owner = holder.current,
+      boundary = owner.closest(".content");
+    function measure() {
+      const anchor = owner.getBoundingClientRect(),
+        bounds = boundary?.getBoundingClientRect();
+      const above = anchor.top - Math.max(0, bounds?.top ?? 0) - 9;
+      const below =
+        Math.min(window.innerHeight, bounds?.bottom ?? window.innerHeight) -
+        anchor.bottom -
+        9;
+      const down = below >= 235 || below > above;
+      const height = Math.max(0, Math.min(280, down ? below : above));
+      setPlacement((prev) =>
+        prev.below === down && prev.height === height
+          ? prev
+          : { below: down, height },
+      );
+    }
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(owner);
+    window.addEventListener("resize", measure);
+    window.addEventListener("scroll", measure, true);
+    return () => {
+      observer.disconnect();
+      window.removeEventListener("resize", measure);
+      window.removeEventListener("scroll", measure, true);
     };
   }, [menu]);
   async function attach(e) {
@@ -83,9 +114,6 @@ export default function ComposerActions({
   }
   function toggle(k, e) {
     trigger.current = e.currentTarget;
-    setBelow(
-      window.innerHeight - holder.current.getBoundingClientRect().bottom >= 235,
-    );
     setMenu(menu === k ? null : k);
   }
   return (
@@ -138,8 +166,9 @@ export default function ComposerActions({
           className={
             "action-pop" +
             (menu === "effort" ? " model-pop" : "") +
-            (below ? " opens-below" : "")
+            (placement.below ? " opens-below" : "")
           }
+          style={{ maxHeight: placement.height }}
           aria-label={menu === "effort" ? "选择推理强度" : "学习选项"}
         >
           {menu === "effort" ? (

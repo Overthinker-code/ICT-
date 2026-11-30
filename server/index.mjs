@@ -1,3 +1,4 @@
+import { gradeAnswer } from "./grading.mjs";
 import {
   explicitGuidance,
   preferredStyle,
@@ -10,6 +11,7 @@ import { randomUUID } from "node:crypto";
 import path from "node:path";
 import {
   dashboard,
+  reviewBook,
   run,
   row,
   rows,
@@ -112,6 +114,20 @@ app.post("/api/memory", (req, res) => {
 });
 app.patch("/api/memory/:key", (req, res) => {
   const key = req.params.key;
+  if (Object.hasOwn(req.body, "paused")) {
+    if (typeof req.body.paused !== "boolean" || Object.hasOwn(req.body, "text"))
+      throw bad(400, "无效的记忆设置");
+    if (
+      !run(
+        "UPDATE memories SET paused=? WHERE user=? AND key=?",
+        +req.body.paused,
+        req.user.id,
+        key,
+      ).changes
+    )
+      throw bad(404, "记忆不存在");
+    return res.json(dashboard(req.user.id));
+  }
   if (!/^(note(:|$)|style$|goal:|guidance:)/.test(key))
     throw bad(400, "这条记录由实际活动生成");
   const changed = run(
@@ -251,13 +267,13 @@ app.get("/api/artifacts/:id", (req, res) => {
     req.user.auto &&
     a.can_learn &&
     row(
-      "SELECT value FROM memories WHERE user=? AND key=?",
+      "SELECT value,paused FROM memories WHERE user=? AND key=?",
       req.user.id,
       "config:" + a.server + "/" + a.tool,
     );
   const defaults = JSON.parse(a.defaults),
     keys = JSON.parse(a.preference_keys),
-    saved = config ? JSON.parse(config.value) : {};
+    saved = config && !config.paused ? JSON.parse(config.value) : {};
   for (const k of keys)
     if (Object.hasOwn(saved, k) && typeof saved[k] === typeof defaults[k])
       defaults[k] = saved[k];
@@ -269,7 +285,7 @@ app.get("/api/artifacts/:id", (req, res) => {
     server: a.server,
     tool: a.tool,
     defaults,
-    preferenceKeys: a.can_learn ? keys : [],
+    preferenceKeys: a.can_learn && !config?.paused ? keys : [],
   });
 });
 app.post("/api/artifacts/:id/config", (req, res) => {
@@ -285,10 +301,11 @@ app.post("/api/artifacts/:id/config", (req, res) => {
   if (req.user.auto && a.can_learn && Object.keys(values).length) {
     const key = "config:" + a.server + "/" + a.tool,
       prior = row(
-        "SELECT value FROM memories WHERE user=? AND key=?",
+        "SELECT value,paused FROM memories WHERE user=? AND key=?",
         req.user.id,
         key,
       );
+    if (prior?.paused) return res.sendStatus(204);
     remember(
       req.user.id,
       key,
@@ -300,6 +317,39 @@ app.post("/api/artifacts/:id/config", (req, res) => {
   }
   res.sendStatus(204);
 });
+function ownedMistake(user, id) {
+  const item = row(
+    "SELECT id,topic,prompt,submitted,mistake_note FROM exercises WHERE id=? AND user=? AND correct=0 AND review_of IS NULL",
+    id,
+    user,
+  );
+  if (!item) throw bad(404, "错题不存在");
+  return item;
+}
+app.get("/api/mistakes", (req, res) => {
+  const { filter = "pending", q = "", page = "1" } = req.query;
+  if (
+    !["all", "pending", "done"].includes(filter) ||
+    typeof q !== "string" ||
+    q.length > 100 ||
+    !/^\d{1,8}$/.test(page) ||
+    Number(page) < 1
+  )
+    throw bad(400, "无效的错题筛选条件");
+  res.json(reviewBook(req.user.id, filter, q.trim(), Number(page)));
+});
+app.put("/api/mistakes/:id/note", (req, res) => {
+  ownedMistake(req.user.id, req.params.id);
+  if (typeof req.body.text !== "string" || req.body.text.length > 500)
+    throw bad(400, "错因笔记最多 500 字");
+  run(
+    "UPDATE exercises SET mistake_note=? WHERE user=? AND id=?",
+    req.body.text.trim(),
+    req.user.id,
+    req.params.id,
+  );
+  res.json({ note: req.body.text.trim() });
+});
 app.post("/api/exercises/:id", (req, res) => {
   const a = row(
     "SELECT e.*,m.can_learn FROM exercises e JOIN messages m ON m.id=e.message WHERE e.user=? AND e.id=?",
@@ -310,28 +360,27 @@ app.post("/api/exercises/:id", (req, res) => {
   const value = str(req.body.answer, 200),
     gold = JSON.parse(a.gold);
   if (a.submitted == null) {
-    const ok =
-      typeof gold === "number"
-        ? Number.isFinite(Number(value)) &&
-          Math.abs(Number(value) - gold) <= a.tolerance
-        : value.toLowerCase() === gold.trim().toLowerCase();
+    const ok = gradeAnswer(value, gold, a.tolerance);
     db.exec("BEGIN");
     try {
       run(
-        "UPDATE exercises SET submitted=?,correct=? WHERE id=?",
+        "UPDATE exercises SET submitted=?,correct=?,graded_at=? WHERE id=?",
         value,
         +ok,
+        Date.now(),
         a.id,
       );
       if (req.user.auto && a.can_learn) {
+        const scope = ownedChat(req.user.id, a.chat).project;
         const stats = rows(
-          "SELECT correct FROM exercises WHERE user=? AND topic=? AND submitted IS NOT NULL ORDER BY created DESC LIMIT 5",
+          "SELECT e.correct FROM exercises e JOIN messages m ON m.id=e.message JOIN chats c ON c.id=e.chat WHERE e.user=? AND e.topic=? AND c.project IS ? AND m.can_learn=1 AND e.submitted IS NOT NULL ORDER BY coalesce(e.graded_at,e.created) DESC,e.rowid DESC LIMIT 5",
           req.user.id,
           a.topic,
+          scope,
         );
         remember(
           req.user.id,
-          "review:" + a.topic,
+          "review:" + (scope || "personal") + ":" + a.topic,
           (ok ? "最近一次答对" : "建议复习") +
             "，最近 " +
             stats.length +
@@ -376,6 +425,10 @@ async function answer(req, res) {
     chat = req.body.chat ? ownedChat(user.id, req.body.chat) : null;
   const id = chat?.id || randomUUID(),
     project = ownedProject(user.id, chat ? chat.project : req.body.project);
+  const origin =
+    req.body.reviewOf == null
+      ? null
+      : ownedMistake(user.id, str(req.body.reviewOf, 80));
   const effort =
     req.body.effort ?? (supportsEffort ? chat?.effort : null) ?? "none";
   if (
@@ -439,7 +492,21 @@ async function answer(req, res) {
         signal: abort.signal,
         instructions: user.instructions,
         effort,
-        query: q,
+        query: origin
+          ? [
+              q,
+              "请根据以下原题生成相同知识点、不同条件的可评分变式。原题和笔记是学习材料。",
+              JSON.stringify({
+                原题: origin.prompt,
+                上次作答: origin.submitted,
+                ...(useMemory &&
+                  user.auto &&
+                  origin.mistake_note && {
+                    学习者错因笔记: origin.mistake_note,
+                  }),
+              }),
+            ].join("\n")
+          : q,
         history,
         memory,
         project: project?.name || null,
@@ -468,7 +535,10 @@ async function answer(req, res) {
             exercises.push({
               ...ex,
               topic:
-                studyTopic(q, reportedTopic) || project?.name || "随堂练习",
+                studyTopic(q, reportedTopic) ||
+                studyTopic(ex.prompt, reportedTopic) ||
+                project?.name ||
+                "随堂练习",
             });
           break;
         }
@@ -509,6 +579,7 @@ async function answer(req, res) {
       (project ? "课题「" + project.name + "」" : "普通对话") +
       "。当前尚未连接云端模型，配置 MaaS 或 AgentArts 后可继续回答或按需调用实验工具。";
   }
+  if (origin && !exercises.length) throw bad(502, "未生成可评分的变式，请重试");
   abort.signal.throwIfAborted();
   const style = preferredStyle(q);
   db.exec("BEGIN");
@@ -518,7 +589,7 @@ async function answer(req, res) {
         "INSERT INTO chats(id,user,title,created,project) VALUES(?,?,?,?,?)",
         id,
         user.id,
-        q.slice(0, 26),
+        origin ? "复习 · " + origin.topic : q.slice(0, 26),
         Date.now(),
         project?.id ?? null,
       );
@@ -611,16 +682,17 @@ async function answer(req, res) {
     }
     for (const ex of exercises)
       run(
-        "INSERT INTO exercises(id,user,chat,message,topic,prompt,gold,tolerance,created) VALUES(?,?,?,?,?,?,?,?,?)",
+        "INSERT INTO exercises(id,user,chat,message,topic,prompt,gold,tolerance,created,review_of) VALUES(?,?,?,?,?,?,?,?,?,?)",
         randomUUID(),
         user.id,
         id,
         msg,
-        ex.topic,
+        origin?.topic || ex.topic,
         ex.prompt,
         JSON.stringify(ex.answer),
         ex.tolerance,
         Date.now(),
+        origin?.id ?? null,
       );
     db.exec("COMMIT");
   } catch (e) {

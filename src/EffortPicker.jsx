@@ -1,6 +1,7 @@
 // Adapted from zai-org/ZCode, ComposerModelMenu and composer-thought-slider (Apache-2.0).
 // The model is fixed for this workspace. Only the three supported study modes are exposed.
-import React from "react";
+import React, { useState } from "react";
+import "./effort-slider.css";
 import { Check } from "lucide-react";
 export const effortLevels = [
   { id: "none", title: "快速", detail: "直接作答，适合查概念和简短追问。" },
@@ -11,36 +12,86 @@ export const effortLevels = [
   },
   { id: "high", title: "深入", detail: "留出更多推理空间，适合多条件综合题。" },
 ];
+const EFFORT_BUBBLES = [
+  { top: 4, size: 2, duration: 2.6, delay: -0.4 },
+  { top: 14, size: 3, duration: 3.2, delay: -2.1 },
+  { top: 8, size: 4, duration: 2.8, delay: -1.1 },
+  { top: 18, size: 2, duration: 3.6, delay: -0.8 },
+  { top: 3, size: 3, duration: 3, delay: -2.5 },
+  { top: 12, size: 2, duration: 3.4, delay: -1.7 },
+  { top: 6, size: 3, duration: 3.1, delay: -0.9 },
+  { top: 17, size: 4, duration: 2.9, delay: -2.3 },
+  { top: 10, size: 2, duration: 3.5, delay: -0.2 },
+  { top: 2, size: 2, duration: 2.7, delay: -1.8 },
+  { top: 15, size: 3, duration: 3.3, delay: -1.2 },
+  { top: 7, size: 4, duration: 3.6, delay: -3.1 },
+];
 export function EffortPicker({ value, onChange, model, runtime }) {
   const index = effortLevels.findIndex((level) => level.id === value),
     current = effortLevels[index];
+  const [hover, setHover] = useState(null);
+  const fraction = index / (effortLevels.length - 1);
   return (
     <section className="model-picker" aria-label="模型与推理强度">
+      <div className="picker-provider">
+        <span>华为云 MaaS</span>
+        <small>{runtime}</small>
+      </div>
       <div className="picker-model">
-        <div>
-          <strong>{model}</strong>
-          <small>{runtime} · 华为云 MaaS</small>
-        </div>
+        <strong>{model}</strong>
         <Check size={15} />
       </div>
       <div className="picker-heading">
         <span>推理强度</span>
         <strong>{current.title}</strong>
       </div>
-      <div
-        className="effort-range"
-        style={{
-          "--progress": (index / (effortLevels.length - 1)) * 100 + "%",
-        }}
-      >
-        <div className="range-rail">
-          <div className="range-fill" />
-          {effortLevels.map((l, i) => (
-            <i key={l.id} style={{ left: i * 50 + "%" }} />
-          ))}
-          <b className="range-thumb" />
+      <div className="composer-thought-slider">
+        <div aria-hidden="true" className="thought-visual">
+          <div className="thought-track">
+            <div
+              className="composer-thought-slider-fill"
+              data-max={index === effortLevels.length - 1}
+              style={{
+                width:
+                  index > 0 ? `calc(14px + (100% - 28px) * ${fraction})` : "0",
+              }}
+            >
+              {index === effortLevels.length - 1 && (
+                <span className="composer-thought-bubbles">
+                  {EFFORT_BUBBLES.map((b, i) => (
+                    <span
+                      key={i}
+                      className="composer-thought-bubble"
+                      style={{
+                        top: b.top,
+                        animationDuration: b.duration + "s",
+                        animationDelay: b.delay + "s",
+                      }}
+                    >
+                      <i style={{ width: b.size, height: b.size }} />
+                    </span>
+                  ))}
+                </span>
+              )}
+            </div>
+          </div>
+          <div className="thought-stops">
+            {effortLevels.map((l, i) => (
+              <i
+                key={l.id}
+                className="composer-thought-slider-stop"
+                data-filled={index > 0 && i <= index}
+                data-hovered={hover === i}
+              />
+            ))}
+          </div>
+          <span
+            className="composer-thought-slider-thumb"
+            style={{ left: `calc((100% - 28px) * ${fraction})` }}
+          />
         </div>
         <input
+          className="composer-thought-range"
           aria-label="调整推理强度"
           aria-valuetext={current.title}
           type="range"
@@ -48,6 +99,18 @@ export function EffortPicker({ value, onChange, model, runtime }) {
           max={effortLevels.length - 1}
           step="1"
           value={index}
+          onPointerLeave={() => setHover(null)}
+          onPointerMove={(e) => {
+            const rect = e.currentTarget.getBoundingClientRect(),
+              step = (rect.width - 28) / (effortLevels.length - 1),
+              x = e.clientX - rect.left - 14,
+              i = Math.round(x / step);
+            setHover(
+              e.pointerType !== "touch" && Math.abs(x - step * i) <= 10
+                ? i
+                : null,
+            );
+          }}
           onChange={(e) => onChange(effortLevels[Number(e.target.value)].id)}
         />
       </div>

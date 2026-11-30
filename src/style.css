@@ -1540,8 +1540,10 @@ input:not([type="range"]) {
 }
 .action-pop.model-pop {
   padding: 0;
-  width: min(268px, calc(100vw - 90px));
-  left: 0;
+  width: min(288px, 100%);
+  min-width: 0;
+  right: 0;
+  left: auto;
 }
 .model-picker {
   padding: 13px 14px 10px;
@@ -1579,61 +1581,6 @@ input:not([type="range"]) {
 .picker-heading strong {
   font-weight: 550;
   color: #345a46;
-}
-.effort-range {
-  position: relative;
-  height: 32px;
-  margin: 0 7px;
-}
-.range-rail {
-  position: absolute;
-  inset: 14px 0 auto;
-  height: 5px;
-  border-radius: 10px;
-  background: #d9e2d9;
-}
-.range-fill {
-  width: var(--progress);
-  height: 100%;
-  background: #41866b;
-  border-radius: inherit;
-  transition: width 120ms ease-out;
-}
-.range-rail i,
-.range-thumb {
-  position: absolute;
-  top: 50%;
-  transform: translate(-50%, -50%);
-  border-radius: 50%;
-}
-.range-rail i {
-  width: 6px;
-  height: 6px;
-  background: #829e8c;
-}
-.range-thumb {
-  left: var(--progress);
-  width: 15px;
-  height: 15px;
-  background: white;
-  box-shadow:
-    0 0 0 1px #739582,
-    0 1px 3px #27473830;
-  transition: left 120ms ease-out;
-}
-.effort-range input {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  margin: 0;
-  opacity: 0;
-  cursor: pointer;
-}
-.effort-range:focus-within {
-  outline: 2px solid #628e79;
-  outline-offset: 2px;
-  border-radius: 7px;
 }
 .range-labels {
   display: flex;
@@ -1674,4 +1621,238 @@ input:not([type="range"]) {
 .action-pop.opens-below {
   top: calc(100% + 8px);
   bottom: auto;
+}
+
+.composerbar .composer-actions {
+  flex: 1;
+  min-width: 0;
+}
+.composerbar .action-plus {
+  margin-right: auto;
+  flex: none;
+}
+.picker-provider {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12px;
+  padding-bottom: 8px;
+  color: #48574f;
+}
+.picker-provider small {
+  font-size: 11px;
+  color: #708075;
+}
+.picker-model {
+  border: 0;
+  background: #eff4ee;
+  border-radius: 7px;
+  padding: 8px;
+  margin: 0 0 12px;
+}
+.picker-heading {
+  border-top: 1px solid #e4eae3;
+  padding-top: 10px;
+  margin-bottom: 6px;
+}
+.action-pop {
+  max-height: min(280px, 50dvh);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.book-title,
+.book-controls,
+.mistake-links,
+.mistake-card header,
+.book-pages,
+.note-footer,
+.review-context,
+.book-search {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+}
+.book-title {
+  margin: 18px 0 12px;
+  color: var(--ink);
+}
+.book-title h2 {
+  font:
+    500 24px/1.4 "Songti SC",
+    serif;
+  margin: 0;
+}
+.book-controls {
+  justify-content: space-between;
+  flex-wrap: wrap;
+  margin-bottom: 13px;
+}
+.book-controls .memory-filters {
+  margin: 0;
+}
+.book-controls .memory-filters span {
+  color: #587767;
+  font-variant-numeric: tabular-nums;
+}
+.book-search {
+  max-width: 100%;
+  border: 1px solid #d4ddd5;
+  border-radius: 9px;
+  padding: 0 9px;
+  background: #fff;
+  color: #6d8175;
+}
+.book-search input:not([type="range"]) {
+  width: 100%;
+  min-width: 0;
+  font-size: 13px;
+  border: 0;
+  padding: 8px 0;
+  background: transparent;
+}
+.book-search:focus-within {
+  outline: 2px solid #84a593;
+}
+.book-search input:focus {
+  outline: none;
+}
+.mistake-card {
+  border: 1px solid #d4dfd6;
+  border-radius: 13px;
+  padding: 17px 19px;
+  background: white;
+  margin: 9px 0;
+}
+.mistake-card header {
+  justify-content: space-between;
+}
+.mistake-card small,
+.book-pages {
+  font-size: 12px;
+  color: #65786d;
+}
+.mistake-card .answer {
+  font-size: 15px;
+  line-height: 1.65;
+  margin: 12px 0;
+}
+.review-state {
+  font-size: 11px;
+  color: #775337;
+  background: #f5efe6;
+  padding: 3px 7px;
+  border-radius: 5px;
+}
+.review-state.passed {
+  color: #316749;
+  background: #e8f2e8;
+}
+.mistake-links {
+  flex-wrap: wrap;
+}
+.mistake-links button,
+.note-footer button,
+.book-pages button {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 12px;
+  padding: 6px 9px;
+  border: 1px solid #d7e0d8;
+  border-radius: 7px;
+  color: #466658;
+  background: white;
+}
+.mistake-links .retry-mistake {
+  background: #edf5ee;
+  border-color: #c5d8c8;
+}
+.mistake-card details {
+  margin-top: 13px;
+  border-top: 1px solid #e4e9e2;
+  padding-top: 10px;
+}
+.mistake-card summary {
+  font-size: 12px;
+  color: #607769;
+  cursor: pointer;
+}
+.answer-pair {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+  margin: 12px 0;
+  padding: 10px;
+  background: #f5f8f3;
+  border-radius: 7px;
+}
+.answer-pair small,
+.answer-pair span,
+.answer-pair strong {
+  display: block;
+  overflow-wrap: anywhere;
+}
+.mistake-card label {
+  display: block;
+  font-size: 13px;
+  color: #436052;
+}
+.mistake-card textarea {
+  width: 100%;
+  font: inherit;
+  color: var(--ink);
+  resize: vertical;
+  min-height: 56px;
+  margin: 5px 0;
+  border: 1px solid #cbd7cd;
+  border-radius: 7px;
+  padding: 8px;
+}
+.note-footer,
+.book-pages {
+  justify-content: flex-end;
+}
+.book-pages {
+  margin: 14px 0;
+}
+.review-context {
+  width: fit-content;
+  color: #467057;
+  background: #f0f5eb;
+  padding: 4px 8px;
+  border-radius: 6px;
+  font-size: 12px;
+}
+.review-context button {
+  background: transparent;
+  border: 0;
+  color: inherit;
+}
+.paused-record {
+  background: #f3f5f2;
+}
+.quiz:focus-visible {
+  outline: 2px solid #74a387;
+}
+@media (max-width: 640px) {
+  .mistake-card {
+    padding: 13px;
+  }
+  .book-controls .book-search {
+    flex: 1 0 100%;
+  }
+  .memory-record {
+    gap: 2px;
+  }
+  .memory-record > div {
+    min-width: 0;
+  }
+  .memory-record .icon {
+    width: 26px;
+    padding: 2px;
+  }
+  .book-controls {
+    gap: 6px;
+  }
 }

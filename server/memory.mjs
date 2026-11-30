@@ -4,6 +4,17 @@ export function preferredStyle(question) {
     /(?:以后|今后|我喜欢|我更喜欢|我偏好|我希望|请记住)([^。！？\n]{0,80})/,
   );
   if (!intent) return null;
+  const lead = question
+    .slice(0, intent.index)
+    .split(/[。！？；，,\n]/)
+    .at(-1);
+  const preference = intent[1].split(/[。！？；，,\n]/)[0];
+  if (
+    /这次|本次|这道题|今天先|暂时/.test(lead + preference) &&
+    !/^(以后|今后)/.test(intent[0])
+  )
+    return null;
+
   const clause = intent[1]
     .split(/改成|改用|而是|换成|希望用|更喜欢|改为/)
     .at(-1);
@@ -19,7 +30,7 @@ export function explicitGuidance(question) {
   const match = question.match(
     /(?:^|[。！？])\s*(?:请记住|帮我记住|以后请|今后请)[，,:：\s]*([^。！？\n]{2,100})/,
   );
-  if (!match || /只限这次|仅这次|今天先|假如|举例/.test(match[1])) return null;
+  if (!match || /只限这次|仅这次|今天先|假如/.test(match[1])) return null;
   const subjects = [
     ["hint", /提示|公布答案|给.{0,2}答案/],
     ["units", /单位|量纲/],
@@ -58,6 +69,7 @@ export function contextFor(memories, query, enabled, project) {
     scored = [];
   const recall = /上次|我最近|接着学|继续复习|复习建议/.test(query);
   for (const memory of memories) {
+    if (memory.paused) continue;
     if (memory.project && project && memory.project !== project) continue;
     if (memory.key.startsWith("config:")) continue;
     let rank =
