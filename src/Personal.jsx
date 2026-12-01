@@ -1,9 +1,6 @@
 import MistakeBook from "./MistakeBook.jsx";
 import React, { useState, useRef } from "react";
 import {
-  Blocks,
-  Check,
-  Plus,
   Trash2,
   UserRound,
   Pause,
@@ -15,57 +12,6 @@ import {
   BookMarked,
   Layers,
 } from "lucide-react";
-export function Tools({ tools, mutate }) {
-  const [installed, setInstalled] = useState(false);
-  const list = tools.filter((t) => !installed || t.installed);
-  return (
-    <section className="page">
-      <h1>工具中心</h1>
-      <p className="subtitle">添加工具后，模型可以在对话中调用它。</p>
-      <div className="tabs">
-        {["全部工具", "已添加"].map((t, i) => (
-          <button
-            key={t}
-            className={installed === !!i ? "selected" : ""}
-            onClick={() => setInstalled(!!i)}
-          >
-            {t}
-          </button>
-        ))}
-      </div>
-      {list.map((t) => (
-        <div className="record" key={t.id}>
-          <span className="avatar">
-            <Blocks size={18} />
-          </span>
-          <div className="grow">
-            <b>{t.title}</b>
-            <small>{t.description || t.id}</small>
-          </div>
-          <button
-            onClick={() =>
-              mutate("tools/" + t.id, "PUT", { enabled: !t.installed })
-            }
-          >
-            {t.installed ? <Check size={14} /> : <Plus size={14} />}{" "}
-            {t.installed ? "移除" : "添加"}
-          </button>
-        </div>
-      ))}
-      {!list.length && (
-        <div className="empty">
-          <Blocks />
-          <h3>{installed ? "还没有添加工具" : "暂无已发布工具"}</h3>
-          <p>
-            {installed
-              ? "在「全部工具」里选择需要的工具。"
-              : "团队发布 MCP 服务后，就可以在这里选择并启用。"}
-          </p>
-        </div>
-      )}
-    </section>
-  );
-}
 function memoryText(m) {
   if (!m.key.startsWith("config:")) return m.value;
   try {
@@ -76,8 +22,16 @@ function memoryText(m) {
     return m.value;
   }
 }
-export function Profile({ state, mutate, auth, logout, review, resume }) {
-  const [tab, setTab] = useState(0),
+export function Profile({
+  state,
+  mutate,
+  auth,
+  logout,
+  review,
+  resume,
+  initialTab = 0,
+}) {
+  const [tab, setTab] = useState(initialTab),
     [note, setNote] = useState(""),
     [instruction, setInstruction] = useState(state.user.instructions || ""),
     [feedback, setFeedback] = useState(""),
@@ -100,7 +54,15 @@ export function Profile({ state, mutate, auth, logout, review, resume }) {
   );
   const latest = [...state.chats]
     .sort((a, b) => b.activity - a.activity)
-    .find((c) => !c.archived && (!goal?.project || c.project === goal.project));
+    .find(
+      (c) =>
+        !c.deleted &&
+        !state.projects.some(
+          (p) => p.id === c.project && (p.deleted || p.archived),
+        ) &&
+        !c.archived &&
+        (!goal?.project || c.project === goal.project),
+    );
   const [search, setSearch] = useState("");
   const visible = state.memories.filter(
     (m) =>

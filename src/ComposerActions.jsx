@@ -1,3 +1,4 @@
+import { accept } from "./Materials.jsx";
 import { EffortPicker, effortLevels } from "./EffortPicker.jsx";
 import React, { useRef, useState, useEffect, useLayoutEffect } from "react";
 import {
@@ -5,7 +6,6 @@ import {
   ImagePlus,
   SlidersHorizontal,
   NotebookPen,
-  Gauge,
   ChevronDown,
   Check,
   EyeOff,
@@ -19,7 +19,9 @@ export default function ComposerActions({
   onEffort,
   tools,
   mutate,
-  onImage,
+  onFiles,
+  toolScope,
+  onTools,
   onPractice,
   useMemory,
   onMemory,
@@ -80,38 +82,6 @@ export default function ComposerActions({
       window.removeEventListener("scroll", measure, true);
     };
   }, [menu]);
-  async function attach(e) {
-    const f = e.target.files?.[0];
-    e.target.value = "";
-    if (!f) return;
-    let url;
-    try {
-      if (
-        !["image/jpeg", "image/png", "image/webp"].includes(f.type) ||
-        f.size > 12 * 1024 * 1024
-      )
-        throw Error("支持 12 MB 以内的 JPG、PNG 或 WebP 题图");
-      url = URL.createObjectURL(f);
-      const img = new Image();
-      img.src = url;
-      await img.decode();
-      const scale = Math.min(1, 1400 / Math.max(img.width, img.height)),
-        cv = document.createElement("canvas");
-      cv.width = Math.max(1, Math.round(img.width * scale));
-      cv.height = Math.max(1, Math.round(img.height * scale));
-      const ctx = cv.getContext("2d");
-      ctx.fillStyle = "white";
-      ctx.fillRect(0, 0, cv.width, cv.height);
-      ctx.drawImage(img, 0, 0, cv.width, cv.height);
-      const data = cv.toDataURL("image/jpeg", 0.77);
-      if (data.length > 700000) throw Error("题图过大，请裁剪到题目区域");
-      onImage(data);
-    } catch (err) {
-      notify(err.message);
-    } finally {
-      if (url) URL.revokeObjectURL(url);
-    }
-  }
   function toggle(k, e) {
     trigger.current = e.currentTarget;
     setMenu(menu === k ? null : k);
@@ -122,8 +92,12 @@ export default function ComposerActions({
         ref={file}
         type="file"
         hidden
-        accept="image/png,image/jpeg,image/webp"
-        onChange={attach}
+        accept={accept}
+        multiple
+        onChange={(e) => {
+          onFiles([...e.target.files]);
+          e.target.value = "";
+        }}
       />
       <button
         type="button"
@@ -146,18 +120,9 @@ export default function ComposerActions({
             onClick={(e) => toggle("effort", e)}
           >
             {model}
+            <span className="model-sep">/</span>
+            {effortLevels.find((l) => l.id === effort)?.title}{" "}
             <ChevronDown size={12} />
-          </button>
-          <button
-            className="effort"
-            type="button"
-            aria-label="推理强度"
-            aria-expanded={menu === "effort"}
-            disabled={busy}
-            onClick={(e) => toggle("effort", e)}
-          >
-            <Gauge size={15} />
-            {effortLevels.find((l) => l.id === effort)?.title}
           </button>
         </>
       )}
@@ -183,26 +148,30 @@ export default function ComposerActions({
               <button type="button" onClick={() => setMenu("add")}>
                 ‹ 返回学习选项
               </button>
-              {tools.length ? (
-                tools.map((t) => (
-                  <button
-                    type="button"
-                    key={t.id}
-                    onClick={() =>
-                      mutate("tools/" + t.id, "PUT", { enabled: !t.installed })
-                    }
-                  >
-                    <span>{t.title}</span>
-                    {t.installed ? <Check size={16} /> : <Plus size={16} />}
-                  </button>
-                ))
+              {tools.some((t) => t.installed) ? (
+                tools
+                  .filter((t) => t.installed)
+                  .map((t) => (
+                    <button
+                      type="button"
+                      key={t.id}
+                      onClick={() => onTools(t.id)}
+                    >
+                      <span>{t.title}</span>
+                      {toolScope === null || toolScope.includes(t.id) ? (
+                        <Check size={16} />
+                      ) : (
+                        <Plus size={16} />
+                      )}
+                    </button>
+                  ))
               ) : (
-                <small>工具目录暂无服务</small>
+                <small>在工具中心添加后即可在此启用</small>
               )}
             </>
           ) : (
             <>
-              {supports && (
+              {
                 <button
                   type="button"
                   onClick={() => {
@@ -211,9 +180,9 @@ export default function ComposerActions({
                   }}
                 >
                   <ImagePlus size={16} />
-                  添加题图
+                  添加题图或文件
                 </button>
-              )}
+              }
               <button type="button" onClick={() => setMenu("tools")}>
                 <SlidersHorizontal size={16} />
                 对话可用工具

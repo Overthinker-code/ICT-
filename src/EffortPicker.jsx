@@ -1,16 +1,17 @@
 // Adapted from zai-org/ZCode, ComposerModelMenu and composer-thought-slider (Apache-2.0).
-// The model is fixed for this workspace. Only the three supported study modes are exposed.
+// Use the native effort values passed through the AgentArts runtime.
 import React, { useState } from "react";
 import "./effort-slider.css";
 import { Check } from "lucide-react";
 export const effortLevels = [
-  { id: "none", title: "快速", detail: "直接作答，适合查概念和简短追问。" },
+  { id: "none", title: "关闭", detail: "直接作答，适合查概念和简短追问。" },
   {
     id: "low",
-    title: "增强",
+    title: "低",
     detail: "增加推导步骤，适合常规计算和题目讲解。",
   },
-  { id: "high", title: "深入", detail: "留出更多推理空间，适合多条件综合题。" },
+  { id: "high", title: "高", detail: "留出更多推理空间，适合多条件综合题。" },
+  { id: "max", title: "最高", detail: "给复杂问题更多推理时间。" },
 ];
 const EFFORT_BUBBLES = [
   { top: 4, size: 2, duration: 2.6, delay: -0.4 },

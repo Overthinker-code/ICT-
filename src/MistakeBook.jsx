@@ -18,7 +18,7 @@ function MistakeCard({ item, onReview, onOriginal, onSaved }) {
       <header>
         <div>
           <small>
-            {item.project_name || "普通对话"} · {item.topic}
+            {item.project_name || "对话"} · {item.topic}
           </small>
         </div>
         <span className={"review-state" + (item.last_correct ? " passed" : "")}>
@@ -45,7 +45,11 @@ function MistakeCard({ item, onReview, onOriginal, onSaved }) {
           <RotateCcw size={14} />
           练一道变式
         </button>
-        <button onClick={() => onOriginal(item)}>回到原题</button>
+        {item.recycled ? (
+          <small>来源已回收</small>
+        ) : (
+          <button onClick={() => onOriginal(item)}>回到原题</button>
+        )}
         {item.tries > 0 && <small>已完成 {item.tries} 次变式</small>}
       </div>
       <details>

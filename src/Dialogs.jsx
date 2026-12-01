@@ -98,12 +98,14 @@ export function Dialog({ dialog, close, state, onResult }) {
                 value={target}
                 onChange={(e) => setTarget(e.target.value)}
               >
-                <option value="">普通对话</option>
-                {state.projects.map((p) => (
-                  <option key={p.id} value={p.id}>
-                    {p.name}
-                  </option>
-                ))}
+                <option value="">对话</option>
+                {state.projects
+                  .filter((p) => !p.archived && !p.deleted)
+                  .map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {p.name}
+                    </option>
+                  ))}
               </select>
             </label>
           ) : (

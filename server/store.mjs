@@ -38,20 +38,28 @@ if (
   );
 }
 for (const [table, columns] of Object.entries({
+  projects: { archived: "INTEGER DEFAULT 0", deleted: "INTEGER DEFAULT 0" },
   memories: { paused: "INTEGER NOT NULL DEFAULT 0" },
   exercises: {
     review_of: "TEXT REFERENCES exercises(id)",
+    detached_variant: "INTEGER NOT NULL DEFAULT 0",
     graded_at: "INTEGER",
     mistake_note: "TEXT NOT NULL DEFAULT ''",
   },
   messages: {
+    citations: "TEXT DEFAULT '[]'",
     image: "TEXT",
     trace: "TEXT",
     recall: "TEXT",
     can_learn: "INTEGER NOT NULL DEFAULT 1",
   },
-  users: { instructions: "TEXT NOT NULL DEFAULT ''" },
+  users: {
+    preferences: "TEXT NOT NULL DEFAULT '{}'",
+    instructions: "TEXT NOT NULL DEFAULT ''",
+  },
   chats: {
+    deleted: "INTEGER DEFAULT 0",
+    tool_scope: "TEXT",
     archived: "INTEGER DEFAULT 0",
     pinned: "INTEGER DEFAULT 0",
     effort: "TEXT DEFAULT 'none'",
@@ -67,6 +75,39 @@ for (const [table, columns] of Object.entries({
 db.exec(
   "CREATE INDEX IF NOT EXISTS exercise_review ON exercises(user,review_of,graded_at DESC)",
 );
+db.exec(`
+CREATE TABLE IF NOT EXISTS materials(id TEXT PRIMARY KEY,user TEXT NOT NULL REFERENCES users(id),hash TEXT NOT NULL,name TEXT NOT NULL,mime TEXT NOT NULL,size INTEGER NOT NULL,original BLOB NOT NULL,created INTEGER NOT NULL,UNIQUE(user,hash));
+CREATE TABLE IF NOT EXISTS material_pages(material TEXT REFERENCES materials(id) ON DELETE CASCADE,page INTEGER,body TEXT NOT NULL,ocr INTEGER DEFAULT 0,PRIMARY KEY(material,page));
+CREATE TABLE IF NOT EXISTS project_materials(project TEXT REFERENCES projects(id) ON DELETE CASCADE,material TEXT REFERENCES materials(id) ON DELETE CASCADE,PRIMARY KEY(project,material));
+CREATE TABLE IF NOT EXISTS message_materials(message INTEGER REFERENCES messages(id) ON DELETE CASCADE,material TEXT REFERENCES materials(id) ON DELETE CASCADE,kind TEXT NOT NULL,PRIMARY KEY(message,material,kind));
+CREATE INDEX IF NOT EXISTS material_message ON message_materials(material);
+`);
+export const defaults = {
+  saving: "auto",
+  quota: 1024,
+  effort: "none",
+  shortcut: "enter",
+  reduceMotion: false,
+};
+export function prefs(user) {
+  return {
+    ...defaults,
+    ...JSON.parse(
+      row("SELECT preferences FROM users WHERE id=?", user).preferences,
+    ),
+  };
+}
+export function atomic(action) {
+  db.exec("BEGIN IMMEDIATE");
+  try {
+    const result = action();
+    db.exec("COMMIT");
+    return result;
+  } catch (e) {
+    db.exec("ROLLBACK");
+    throw e;
+  }
+}
 export function run(sql, ...args) {
   return db.prepare(sql).run(...args);
 }
@@ -141,7 +182,7 @@ export function remember(
 }
 export function memories(id) {
   return rows(
-    "SELECT key,value,source,updated,topic,project,paused FROM memories WHERE user=? ORDER BY updated DESC",
+    "SELECT key,value,source,updated,topic,project,paused FROM memories WHERE user=? AND NOT EXISTS (SELECT 1 FROM projects p WHERE p.id=memories.project AND p.deleted>0) ORDER BY updated DESC",
     id,
   );
 }
@@ -159,11 +200,11 @@ const reviewEntries = `WITH variants AS (
   FROM exercises WHERE user=? AND review_of IS NOT NULL AND submitted IS NOT NULL
 ), entries AS (
   SELECT e.id,e.user AS owner,e.chat,e.topic,e.prompt,e.submitted,e.gold,e.mistake_note AS note,e.created,
-    c.project,p.name AS project_name,COALESCE(v.tries,0) AS tries,v.correct AS last_correct,
+    (c.deleted>0 OR COALESCE(p.deleted,0)>0) AS recycled,c.project,p.name AS project_name,COALESCE(v.tries,0) AS tries,v.correct AS last_correct,
     COALESCE(v.graded_at,e.graded_at,e.created) AS touched
   FROM exercises e JOIN chats c ON c.id=e.chat LEFT JOIN projects p ON p.id=c.project
   LEFT JOIN variants v ON v.review_of=e.id AND v.position=1
-  WHERE e.user=? AND e.correct=0 AND e.review_of IS NULL
+  WHERE e.user=? AND e.correct=0 AND e.review_of IS NULL AND e.detached_variant=0
 )`;
 export function reviewBook(id, filter, query, page) {
   const where = ` WHERE (?='all' OR (?='done')=COALESCE(last_correct,0))
@@ -177,7 +218,7 @@ export function reviewBook(id, filter, query, page) {
   const current = Math.min(page, Math.max(1, Math.ceil(count / size)));
   const items = rows(
     reviewEntries +
-      ` SELECT entries.*, (SELECT json_object('id',x.id,'chat',x.chat) FROM exercises x WHERE x.user=entries.owner AND x.review_of=entries.id AND x.submitted IS NULL ORDER BY x.created DESC,x.rowid DESC LIMIT 1) AS unfinished FROM entries` +
+      ` SELECT entries.*, (SELECT json_object('id',x.id,'chat',x.chat) FROM exercises x JOIN chats xc ON xc.id=x.chat LEFT JOIN projects xp ON xp.id=xc.project WHERE xc.deleted=0 AND coalesce(xp.deleted,0)=0 AND x.user=entries.owner AND x.review_of=entries.id AND x.submitted IS NULL ORDER BY x.created DESC,x.rowid DESC LIMIT 1) AS unfinished FROM entries` +
       where +
       " ORDER BY touched DESC,id LIMIT ? OFFSET ?",
     ...args,
@@ -194,7 +235,13 @@ export function dashboard(id) {
   const u = row("SELECT name,auto,instructions FROM users WHERE id=?", id),
     installed = new Set(available(id).map((s) => s.id));
   return {
+    accountKey: id,
     user: { name: u.name, auto: !!u.auto, instructions: u.instructions },
+    preferences: prefs(id),
+    storage: row(
+      "SELECT coalesce(sum(size),0) bytes,count(*) files FROM materials WHERE user=?",
+      id,
+    ),
     runtime: runtimeLabel,
     provider,
     supportsEffort,
@@ -203,14 +250,21 @@ export function dashboard(id) {
       id: s.id,
       title: s.title,
       description: s.description || "",
+      subject: s.subject || "通用",
+      purposes: s.purposes || ["互动展示"],
+      sample:
+        s.sample?.prompt ||
+        (["preview", "canvas-preview"].includes(s.id)
+          ? "请调用文字画布，展示我的学习目标。"
+          : null),
       installed: installed.has(s.id),
     })),
     projects: rows(
-      "SELECT id,name FROM projects WHERE user=? ORDER BY created DESC",
+      "SELECT id,name,archived,deleted,(SELECT coalesce(sum(m.size),0) FROM project_materials pm JOIN materials m ON m.id=pm.material WHERE pm.project=p.id) bytes,(SELECT count(*) FROM chats WHERE project=p.id) chatCount,(SELECT count(*) FROM exercises e JOIN chats c ON c.id=e.chat WHERE c.project=p.id AND e.correct=0 AND e.review_of IS NULL AND e.detached_variant=0) mistakes FROM projects p WHERE user=? ORDER BY created DESC",
       id,
     ),
     chats: rows(
-      "SELECT c.id,c.title,c.project,c.pinned,c.effort,c.archived,(SELECT max(m.id) FROM messages m WHERE m.chat=c.id) AS activity FROM chats c WHERE user=? ORDER BY pinned DESC,activity DESC,c.created DESC",
+      "SELECT c.id,c.title,c.project,c.pinned,c.effort,c.archived,c.deleted,c.tool_scope,(SELECT count(*) FROM exercises WHERE chat=c.id AND correct=0 AND review_of IS NULL AND detached_variant=0) mistakes,(SELECT max(m.id) FROM messages m WHERE m.chat=c.id) AS activity FROM chats c WHERE user=? ORDER BY pinned DESC,activity DESC,c.created DESC",
       id,
     ),
     memories: memories(id),
@@ -221,7 +275,7 @@ export function dashboard(id) {
       id,
     ),
     attempts: rows(
-      "SELECT id,chat,topic,prompt,correct,created FROM exercises WHERE user=? AND submitted IS NOT NULL ORDER BY created DESC LIMIT 40",
+      "SELECT id,chat,topic,prompt,correct,created FROM exercises WHERE user=? AND chat IN (SELECT id FROM chats WHERE deleted=0 AND project NOT IN (SELECT id FROM projects WHERE deleted>0) OR deleted=0 AND project IS NULL) AND submitted IS NOT NULL ORDER BY created DESC LIMIT 40",
       id,
     ),
   };

@@ -28,7 +28,7 @@ async def tutor(payload: dict, context: RequestContext):
         return JSONResponse({"error": "运行时认证失败"}, status_code=401)
     messages = payload.get("messages")
     effort = payload.get("effort", "none")
-    if effort not in ("none", "low", "high") or not isinstance(messages, list) or not messages:
+    if effort not in ("none", "low", "high", "max") or not isinstance(messages, list) or not messages:
         return JSONResponse({"error": "无效的学习请求"}, status_code=400)
     if any(not isinstance(m, dict) or m.get("role") not in ("user", "assistant", "tool") for m in messages):
         return JSONResponse({"error": "无效的对话角色"}, status_code=400)

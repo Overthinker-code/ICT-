@@ -19,6 +19,8 @@ export async function invoke(
     project,
     tools,
     observations,
+    sources,
+    sourceMenu,
     instructions,
     signal,
   },
@@ -29,6 +31,8 @@ export async function invoke(
   if (!url || !key) throw new Error("未配置工作流调用凭证");
   const input = JSON.stringify({
     question: query,
+    source_passages: sources,
+    source_catalog: sourceMenu,
     history,
     learner_context: memory,
     project,

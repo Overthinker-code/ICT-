@@ -77,6 +77,9 @@ export function maasTurn(
     instructions = "",
     effort = "none",
     image = null,
+    images = [],
+    sources = null,
+    sourceMenu = [],
     emit,
     signal,
   },
@@ -121,22 +124,29 @@ export function maasTurn(
     })),
   ];
   const prompt =
-    memory.length || project || instructions
+    memory.length || project || instructions || sources
       ? JSON.stringify({
           question: query,
           project,
           learner_context: memory,
+          ...(sources && {
+            source_passages: sources,
+            source_catalog: sourceMenu,
+          }),
           instructions,
         })
       : query;
   messages.push({
     role: "user",
-    content: image
-      ? [
-          { type: "text", text: prompt },
-          { type: "image_url", image_url: { url: image } },
-        ]
-      : prompt,
+    content:
+      image || images.length
+        ? [
+            { type: "text", text: prompt },
+            ...[image, ...images]
+              .filter(Boolean)
+              .map((url) => ({ type: "image_url", image_url: { url } })),
+          ]
+        : prompt,
   });
   let observed = 0;
   return async (observations) => {

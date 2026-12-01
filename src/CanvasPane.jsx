@@ -10,7 +10,7 @@ import { api } from "./api.js";
 
 const policy =
   "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; media-src blob: data:; connect-src 'none'; form-action 'none'; base-uri 'none'";
-export default function CanvasPane({ id, auto, close }) {
+export default function CanvasPane({ id, sample, auto, close }) {
   const [data, setData] = useState(null),
     [error, setError] = useState(""),
     [wide, setWide] = useState(false),
@@ -21,7 +21,7 @@ export default function CanvasPane({ id, auto, close }) {
     pending = useRef(null);
   useEffect(() => {
     let active = true;
-    api("artifacts/" + id)
+    (sample ? Promise.resolve(sample) : api("artifacts/" + id))
       .then((a) => {
         if (active) {
           values.current = a.defaults;
@@ -32,9 +32,9 @@ export default function CanvasPane({ id, auto, close }) {
     return () => {
       active = false;
     };
-  }, [id]);
+  }, [id, sample]);
   useEffect(() => {
-    if (!auto || !data) return;
+    if (sample || !auto || !data) return;
     let timer,
       active = true;
     function save() {

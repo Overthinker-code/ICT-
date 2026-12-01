@@ -1,6 +1,9 @@
 import React, { useEffect, useState, useRef } from "react";
 import { createRoot } from "react-dom/client";
 import {
+  Library,
+  Wrench,
+  Paperclip,
   PanelsTopLeft,
   Blocks,
   UserRound,
@@ -13,26 +16,37 @@ import {
   RotateCcw,
   ChevronRight,
   MessageSquare,
-  FolderInput,
   Pencil,
   Box,
   ArrowUpRight,
-  Archive,
   Copy,
   Pin,
-  Search,
-  X,
 } from "lucide-react";
 import { api, streamChat } from "./api.js";
 import { brand } from "./brand.js";
 import ComposerActions from "./ComposerActions.jsx";
 import CanvasPane from "./CanvasPane.jsx";
 import { Dialog } from "./Dialogs.jsx";
-import { Profile, Tools } from "./Personal.jsx";
+import { useDraft, forgetDraft } from "./drafts.js";
+import WorkspaceNav from "./WorkspaceNav.jsx";
+import { SettingsPage, ToolCenter } from "./WorkspacePages.jsx";
+import {
+  useQueue,
+  FileQueue,
+  SourceViewer,
+  LibraryPanel,
+} from "./Materials.jsx";
+import { Profile } from "./Personal.jsx";
 const Answer = React.lazy(() => import("./Answer.jsx"));
 import "./style.css";
+import "./workspace.css";
 
-const sections = { home: "学习空间", tools: "工具中心", profile: "个人主页" };
+const sections = {
+  settings: "设置",
+  home: "学习空间",
+  tools: "工具中心",
+  profile: "个人主页",
+};
 function Mark({ large = false }) {
   return (
     <span className={large ? "glyph hero-mark" : "glyph"} aria-hidden="true">
@@ -68,7 +82,9 @@ function Exercise({ item, onSubmit }) {
       }}
     >
       <b>随堂练习</b>
-      <p>{item.prompt}</p>
+      <React.Suspense fallback={<p>{item.prompt}</p>}>
+        <Answer text={item.prompt} />
+      </React.Suspense>
       {done ? (
         <small>
           {(result ? result.correct : item.correct)
@@ -127,11 +143,8 @@ function App() {
     [query, setQuery] = useState(""),
     [busy, setBusy] = useState(false),
     [effort, setEffort] = useState("none"),
-    [image, setImage] = useState(null),
     [reviewOrigin, setReviewOrigin] = useState(null),
     [useMemory, setUseMemory] = useState(true),
-    [search, setSearch] = useState(""),
-    [archive, setArchive] = useState(false),
     [dialog, setDialog] = useState(null),
     [collapsed, setCollapsed] = useState(false),
     [mobile, setMobile] = useState(false),
@@ -154,10 +167,86 @@ function App() {
     clearTimeout(timer.current);
     timer.current = setTimeout(() => setToast(""), 4200);
   };
+  const queue = useQueue(notify);
+  const [docs, setDocs] = useState([]),
+    [library, setLibrary] = useState(false),
+    [source, setSource] = useState(null),
+    [exclude, setExclude] = useState([]),
+    [saving, setSaving] = useState(""),
+    [toolScope, setToolScope] = useState(null),
+    [profileTab, setProfileTab] = useState(0),
+    [sample, setSample] = useState(null),
+    [drag, setDrag] = useState(false);
+  const draftKey = state?.accountKey
+    ? state.accountKey + "/" + (chat || "new:" + (project || "home"))
+    : null;
+  const draftPolicy = JSON.stringify({
+    exclude,
+    saving,
+    useMemory,
+    effort,
+    toolScope,
+  });
+  useDraft(draftKey, query, queue, setQuery, notify, draftPolicy, (policy) => {
+    const p = JSON.parse(policy);
+    setExclude(p.exclude ?? []);
+    setSaving(p.saving ?? "");
+    setUseMemory(p.useMemory !== false);
+    setToolScope(p.toolScope ?? null);
+    setEffort(state?.supportsEffort ? p.effort || "none" : "none");
+  });
+  const [trashVisit, setTrashVisit] = useState(0);
+  const dragDepth = useRef(0);
+  const currentProject = useRef(project);
+  currentProject.current = project;
+  async function refreshLibrary() {
+    if (!project) {
+      setDocs([]);
+      return;
+    }
+    try {
+      const docs = await api("projects/" + project + "/materials");
+      if (currentProject.current === project) setDocs(docs);
+    } catch (e) {
+      if (currentProject.current === project) notify(e.message);
+    }
+  }
+  useEffect(() => {
+    setDocs([]);
+    void refreshLibrary();
+  }, [project]);
+  useEffect(() => {
+    document.documentElement.dataset.reduceMotion = state?.preferences
+      .reduceMotion
+      ? "true"
+      : "false";
+  }, [state?.preferences.reduceMotion]);
+  const scopeSave = useRef(Promise.resolve());
+  function toggleTool(id) {
+    const ids =
+      toolScope ?? state.tools.filter((t) => t.installed).map((t) => t.id);
+    const next = ids.includes(id) ? ids.filter((x) => x !== id) : [...ids, id];
+    setToolScope(next);
+    if (chat) {
+      const who = identity.current;
+      scopeSave.current = scopeSave.current.then(async () => {
+        if (who !== identity.current) return;
+        try {
+          const r = await api("chats/" + chat, "PATCH", { tools: next });
+          if (who === identity.current) setState(r);
+        } catch (e) {
+          if (who === identity.current) notify(e.message);
+        }
+      });
+    }
+  }
   useEffect(() => {
     document.title = brand + " · 学习空间";
     api("boot")
-      .then(setState)
+      .then((s) => {
+        setState(s);
+        setEffort(s.supportsEffort ? s.preferences.effort : "none");
+      })
       .catch((e) => setFatal(e.message));
     return () => clearTimeout(timer.current);
   }, []);
@@ -183,15 +272,26 @@ function App() {
     setProject(p);
     setChat(null);
     setMessages([]);
-    setEffort("none");
-    setImage(null);
+    setEffort(state?.supportsEffort ? state.preferences.effort : "none");
+    queue.clear();
+    setSaving("");
+    setExclude([]);
+    setToolScope(null);
+    setSource(null);
+    setLibrary(false);
+    setSample(null);
+    setDrag(false);
+    dragDepth.current = 0;
     setUseMemory(true);
     setQuery("");
     setOpen(null);
     setMobile(false);
   }
   function navigate(v) {
-    reset(v);
+    setView(v);
+    setMobile(false);
+    setOpen(null);
+    setSample(null);
     if (v === "profile" || v === "tools") {
       const seq = identity.current;
       api("boot")
@@ -204,6 +304,7 @@ function App() {
     focusExercise.current = exerciseId;
     const seq = epoch.current;
     setChat(c.id);
+    setToolScope(c.tool_scope ? JSON.parse(c.tool_scope) : null);
     setEffort(state.supportsEffort ? c.effort || "none" : "none");
     setBusy(true);
     try {
@@ -217,8 +318,14 @@ function App() {
   }
   async function send(e) {
     e?.preventDefault();
-    const text = query.trim() || (image ? "请帮我分析这张题图。" : "");
-    if (!text || busy) return;
+    const text = query.trim() || (queue.items.length ? "请根据附件讲解。" : "");
+    if (!text || busy || queue.items.some((f) => !f.doc)) return;
+    const policy = saving || state.preferences.saving;
+    if (project && queue.items.length && policy === "ask") {
+      notify("请选择附件归入方式");
+      return;
+    }
+
     const seq = epoch.current,
       who = identity.current,
       previous = messages;
@@ -226,18 +333,24 @@ function App() {
     controller.current = ctrl;
     setLive({ label: "正在连接", text: "", tools: [] });
     setBusy(true);
-    setQuery("");
-    setMessages([...messages, { role: "user", body: text, image }]);
+    setMessages([
+      ...messages,
+      { role: "user", body: text, files: queue.items.map((i) => i.doc) },
+    ]);
     try {
+      await scopeSave.current;
       const r = await streamChat(
         {
           query: text,
           chat,
           project,
           effort,
-          image,
           useMemory,
           reviewOf: reviewOrigin?.id,
+          files: queue.items.map((f) => f.doc.id),
+          saving: policy,
+          exclude,
+          tools: toolScope,
         },
         (e) => {
           if (epoch.current !== seq) return;
@@ -278,9 +391,14 @@ function App() {
         return;
       }
       setState(r.state);
+      await forgetDraft(draftKey);
+      setQuery("");
       setChat(r.id);
+      queue.clear();
+      setSaving("");
+      setExclude([]);
+      void refreshLibrary();
       setReviewOrigin(null);
-      setImage(null);
       setUseMemory(true);
       setMessages(r.messages);
       if (r.active) setOpen(r.active);
@@ -301,8 +419,10 @@ function App() {
     }
   }
   async function mutate(url, method, data) {
+    const who = identity.current;
     try {
       const s = await api(url, method, data);
+      if (who !== identity.current) return false;
       setState(s);
       return true;
     } catch (e) {
@@ -347,8 +467,113 @@ function App() {
     );
   const current = state.projects.find((p) => p.id === project),
     thread = state.chats.find((c) => c.id === chat);
+  const sources = new Map(
+    messages.flatMap((m) =>
+      (m.files || []).map((f) => [f.id, { ...f, chatOnly: true }]),
+    ),
+  );
+  for (const doc of docs) sources.set(doc.id, doc);
   const composer = (
-    <form className="composer" onSubmit={send}>
+    <form
+      className={"composer" + (drag ? " dragging" : "")}
+      onSubmit={send}
+      onDragEnter={(e) => {
+        if (e.dataTransfer.types.includes("Files")) {
+          e.preventDefault();
+          dragDepth.current++;
+          setDrag(true);
+        }
+      }}
+      onDragOver={(e) => {
+        if (e.dataTransfer.types.includes("Files")) {
+          e.preventDefault();
+          e.dataTransfer.dropEffect = "copy";
+        }
+      }}
+      onDragLeave={(e) => {
+        if (dragDepth.current > 0 && --dragDepth.current === 0) setDrag(false);
+      }}
+      onDrop={(e) => {
+        e.preventDefault();
+        dragDepth.current = 0;
+        setDrag(false);
+        if (!busy) queue.add(e.dataTransfer.files);
+      }}
+      onPaste={(e) => {
+        if (e.clipboardData.files.length && !busy) {
+          e.preventDefault();
+          queue.add(e.clipboardData.files);
+        }
+      }}
+    >
+      {drag && (
+        <div className="drop-layer">
+          <Paperclip size={22} />
+          松开以添加附件
+        </div>
+      )}
+      <div className="composer-context">
+        {(current || sources.size > 0) && (
+          <button type="button" onClick={() => setLibrary(true)}>
+            <Library size={13} />
+            {current ? current.name + " · 资料" : "本轮来源"} {sources.size}
+          </button>
+        )}
+        {state.tools.some((t) => t.installed) && (
+          <details>
+            <summary>
+              <Wrench size={12} />
+              工具{" "}
+              {
+                state.tools.filter(
+                  (t) =>
+                    t.installed &&
+                    (toolScope === null || toolScope.includes(t.id)),
+                ).length
+              }
+            </summary>
+            <div>
+              {state.tools
+                .filter((t) => t.installed)
+                .map((t) => (
+                  <label key={t.id}>
+                    <input
+                      type="checkbox"
+                      checked={toolScope === null || toolScope.includes(t.id)}
+                      onChange={() => toggleTool(t.id)}
+                    />
+                    {t.title}
+                  </label>
+                ))}
+            </div>
+          </details>
+        )}
+      </div>
+      <FileQueue
+        queue={queue}
+        preview={setSource}
+        busy={busy}
+        exclude={exclude}
+        toggle={(id) =>
+          setExclude((v) =>
+            v.includes(id) ? v.filter((x) => x !== id) : [...v, id],
+          )
+        }
+      />
+      {queue.items.length > 0 && project && (
+        <label className="save-policy">
+          附件归属
+          <select
+            aria-label="本轮附件归属"
+            value={saving || state.preferences.saving}
+            onChange={(e) => setSaving(e.target.value)}
+          >
+            <option value="ask">请选择</option>
+            <option value="auto">存入课题</option>
+            <option value="chat">仅本对话</option>
+          </select>
+        </label>
+      )}
       {reviewOrigin && (
         <div className="review-context">
           <RotateCcw size={14} />
@@ -365,24 +590,13 @@ function App() {
           </button>
         </div>
       )}
-      {image && (
-        <div className="attach-preview">
-          <img src={image} alt="待发送题图" />
-          <button
-            type="button"
-            aria-label="移除题图"
-            onClick={() => setImage(null)}
-          >
-            <X size={14} />
-          </button>
-        </div>
-      )}
       {!useMemory && <small className="memory-off">本轮停用自动记忆</small>}
       <textarea
         ref={input}
         placeholder={
           current ? "在这个课题中提问…" : "提出问题，或描述你想探索的现象…"
         }
+        readOnly={busy}
         aria-label="学习问题"
         maxLength={3000}
         value={query}
@@ -391,6 +605,9 @@ function App() {
           if (
             e.key === "Enter" &&
             !e.shiftKey &&
+            (state.preferences.shortcut === "enter" ||
+              e.metaKey ||
+              e.ctrlKey) &&
             !e.nativeEvent.isComposing &&
             e.keyCode !== 229
           ) {
@@ -415,7 +632,9 @@ function App() {
           busy={busy}
           useMemory={useMemory}
           onMemory={setUseMemory}
-          onImage={setImage}
+          onFiles={queue.add}
+          toolScope={toolScope}
+          onTools={toggleTool}
           notify={notify}
           onPractice={() => {
             setQuery(
@@ -446,7 +665,11 @@ function App() {
               key="send"
               type="submit"
               className="send"
-              disabled={busy || (!query.trim() && !image)}
+              disabled={
+                busy ||
+                queue.items.some((i) => !i.doc) ||
+                (!query.trim() && !queue.items.length)
+              }
               aria-label="发送问题"
             >
               <ArrowUp size={19} />
@@ -455,9 +678,6 @@ function App() {
         </div>
       </div>
     </form>
-  );
-  const visibleChats = state.chats.filter(
-    (c) => Boolean(c.archived) === archive,
   );
   function historyItem(c) {
     return (
@@ -559,88 +779,22 @@ function App() {
           新对话
           <Plus size={14} />
         </button>
-        <label className="history-search">
-          <Search size={14} />
-          <input
-            aria-label="搜索对话"
-            placeholder="搜索对话"
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-          />
-        </label>
-        <div className="history">
-          {archive || search.trim() ? (
-            <>
-              <div className="sidelabel">{archive ? "已归档" : "搜索结果"}</div>
-              {visibleChats
-                .filter((c) =>
-                  c.title.toLowerCase().includes(search.trim().toLowerCase()),
-                )
-                .map(historyItem)}
-              {!visibleChats.some((c) =>
-                c.title.toLowerCase().includes(search.trim().toLowerCase()),
-              ) && <small>没有匹配的对话</small>}
-            </>
-          ) : (
-            <>
-              {visibleChats.some((c) => c.pinned) && (
-                <>
-                  <div className="sidelabel">置顶</div>
-                  {visibleChats.filter((c) => c.pinned).map(historyItem)}
-                </>
-              )}
-              <div className="sidelabel">
-                课题
-                <button
-                  className="icon add"
-                  title="新建课题"
-                  aria-label="新建课题"
-                  onClick={() => setDialog({ type: "create" })}
-                >
-                  <Plus size={14} />
-                </button>
-              </div>
-              {state.projects.map((p) => (
-                <button
-                  key={p.id}
-                  onClick={() => reset("home", p.id)}
-                  className={
-                    view === "home" && project === p.id ? "chosen" : ""
-                  }
-                >
-                  <Folder size={14} />
-                  {p.name}
-                </button>
-              ))}
-              {!state.projects.length && (
-                <button
-                  className="first-project"
-                  onClick={() => setDialog({ type: "create" })}
-                >
-                  <Folder size={14} />
-                  创建第一个课题
-                </button>
-              )}
-              <div className="sidelabel recent-label">普通对话</div>
-              {visibleChats
-                .filter((c) => !c.project && !c.pinned)
-                .map(historyItem)}
-              {!visibleChats.some((c) => !c.project && !c.pinned) && (
-                <small>新对话会出现在这里</small>
-              )}
-            </>
-          )}
-        </div>
-        {(archive || state.chats.some((c) => c.archived)) && (
-          <button
-            className="archive-view"
-            aria-pressed={archive}
-            onClick={() => setArchive(!archive)}
-          >
-            <Archive size={14} />
-            {archive ? "返回对话列表" : "已归档的对话"}
-          </button>
-        )}
+        <WorkspaceNav
+          {...{
+            state,
+            project,
+            chat,
+            reset,
+            history,
+            mutate,
+            notify,
+            view,
+            trashVisit,
+          }}
+          update={setState}
+          dialog={setDialog}
+          settings={() => navigate("settings")}
+        />
         <div className="sidefoot">
           <span className="avatar">
             <UserRound size={15} />
@@ -674,7 +828,7 @@ function App() {
             {view === "home" && (
               <>
                 <ChevronRight size={12} />
-                <b>{current?.name || "普通对话"}</b>
+                <b>{current?.name || "对话"}</b>
               </>
             )}
           </div>
@@ -693,65 +847,14 @@ function App() {
                 <section className="chatview">
                   <div className="chat-tools">
                     <strong>{thread?.title || "新对话"}</strong>
-                    {thread && (
-                      <>
-                        <button
-                          className="icon"
-                          aria-label="重命名对话"
-                          onClick={() =>
-                            setDialog({
-                              type: "chatname",
-                              id: chat,
-                              name: thread.title,
-                            })
-                          }
-                        >
-                          <Pencil size={15} />
-                        </button>
-                        <button
-                          className="icon"
-                          aria-label={thread.pinned ? "取消置顶" : "置顶对话"}
-                          aria-pressed={!!thread.pinned}
-                          onClick={() =>
-                            mutate("chats/" + chat, "PATCH", {
-                              pinned: !thread.pinned,
-                            })
-                          }
-                        >
-                          <Pin size={15} />
-                        </button>
-                        <button
-                          className="icon"
-                          aria-label={thread.archived ? "恢复对话" : "归档对话"}
-                          onClick={async () => {
-                            if (
-                              await mutate("chats/" + chat, "PATCH", {
-                                archived: !thread.archived,
-                              })
-                            ) {
-                              notify(
-                                thread.archived ? "已恢复对话" : "已归档对话",
-                              );
-                              reset();
-                            }
-                          }}
-                        >
-                          <Archive size={15} />
-                        </button>
-                      </>
-                    )}
-                    {chat && (
+                    {current && (
                       <button
-                        disabled={busy}
-                        title="整理对话"
-                        aria-label="整理对话"
                         className="chip"
-                        onClick={() =>
-                          setDialog({ type: "move", id: chat, project })
-                        }
+                        aria-label="打开课题资料库"
+                        onClick={() => setLibrary(true)}
                       >
-                        <FolderInput size={15} />
-                        归类
+                        <Library size={14} />
+                        课题资料
                       </button>
                     )}
                   </div>
@@ -774,6 +877,16 @@ function App() {
                             {brand}
                           </div>
                         )}
+                        {m.files?.length > 0 && (
+                          <div className="sent-files">
+                            {m.files.map((f) => (
+                              <button key={f.id} onClick={() => setSource(f)}>
+                                <Paperclip size={13} />
+                                {f.name}
+                              </button>
+                            ))}
+                          </div>
+                        )}
                         {m.image && (
                           <img
                             className="question-image"
@@ -783,7 +896,11 @@ function App() {
                         )}
                         <React.Suspense fallback={<p>{m.body}</p>}>
                           {m.role === "assistant" ? (
-                            <Answer text={m.body} />
+                            <Answer
+                              text={m.body}
+                              citations={m.citations}
+                              openSource={setSource}
+                            />
                           ) : (
                             <p>{m.body}</p>
                           )}
@@ -862,7 +979,7 @@ function App() {
                               <div className="stream-text">{live.text}</div>
                             }
                           >
-                            <Answer text={live.text} />
+                            <Answer text={live.text} streaming />
                           </React.Suspense>
                         )}
                       </div>
@@ -909,10 +1026,16 @@ function App() {
                       <div className="project-threads">
                         <h2>课题对话</h2>
                         {state.chats
-                          .filter((c) => !c.archived && c.project === project)
+                          .filter(
+                            (c) =>
+                              !c.deleted &&
+                              !c.archived &&
+                              c.project === project,
+                          )
                           .map(historyItem)}
                         {!state.chats.some(
-                          (c) => !c.archived && c.project === project,
+                          (c) =>
+                            !c.deleted && !c.archived && c.project === project,
                         ) && (
                           <small>在上方提问，或将已有对话移入这个课题。</small>
                         )}
@@ -921,17 +1044,66 @@ function App() {
                   </div>
                 </section>
               ))}
-            {view === "tools" && <Tools tools={state.tools} mutate={mutate} />}
+            {view === "settings" && (
+              <SettingsPage
+                {...{ state, mutate, notify }}
+                update={setState}
+                manageProject={(id) => {
+                  reset("home", id);
+                  setLibrary(true);
+                }}
+                trash={() => {
+                  reset();
+                  setCollapsed(false);
+                  setMobile(window.innerWidth <= 740);
+                  setTrashVisit((n) => n + 1);
+                }}
+                profile={(i) => {
+                  setProfileTab(i);
+                  navigate("profile");
+                }}
+              />
+            )}
+            {view === "tools" && (
+              <ToolCenter
+                tools={state.tools}
+                {...{ mutate, notify }}
+                sample={(s) => {
+                  setSample(s);
+                  setOpen("sample");
+                }}
+                usePrompt={(t) => {
+                  setSample(null);
+                  setOpen(null);
+                  setView("home");
+                  setToolScope((prev) =>
+                    prev === null ? null : [...new Set([...prev, t.id])],
+                  );
+                  setQuery((v) =>
+                    v.trim()
+                      ? v +
+                        "\n请用「" +
+                        t.title +
+                        "」展示这道题，并保留题设条件。"
+                      : chat
+                        ? "请用「" + t.title + "」解释刚才的问题。"
+                        : t.sample,
+                  );
+                  requestAnimationFrame(() => input.current?.focus());
+                }}
+              />
+            )}
             {view === "profile" && (
               <Profile
                 key={state.user.name || "guest"}
                 state={state}
+                initialTab={profileTab}
                 mutate={mutate}
                 resume={history}
                 auth={() => setDialog({ type: "auth" })}
                 logout={logout}
                 review={(a) => {
-                  reset("home", a.project || null);
+                  reset("home", a.recycled ? null : a.project || null);
                   setReviewOrigin(a);
                   setQuery(
                     "我上次在「" +
@@ -949,12 +1121,29 @@ function App() {
             <CanvasPane
               key={open}
               id={open}
+              sample={open === "sample" ? sample : null}
               auto={state.user.auto}
               close={() => setOpen(null)}
             />
           )}
         </div>
       </main>
+      {library && (
+        <LibraryPanel
+          {...{ project, exclude, setExclude, notify }}
+          docs={[...sources.values()]}
+          refresh={refreshLibrary}
+          close={() => setLibrary(false)}
+          preview={setSource}
+        />
+      )}
+      {source && (
+        <SourceViewer
+          key={source.id}
+          source={source}
+          close={() => setSource(null)}
+        />
+      )}
       {dialog && (
         <Dialog
           key={dialog.type}

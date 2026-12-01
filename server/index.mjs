@@ -27,6 +27,18 @@ import {
 } from "./store.mjs";
 import { createTurn, provider, supportsEffort } from "./model.mjs";
 
+import {
+  materialRoutes,
+  fileList,
+  fileInProject,
+  selectEvidence,
+  bindFiles,
+  storedFiles,
+  libraryCall,
+  libraryTools,
+} from "./materials.mjs";
+import { workspaceRoutes } from "./workspace.mjs";
+import { prefs } from "./store.mjs";
 const app = express();
 app.disable("x-powered-by");
 app.use(express.json({ limit: "1mb" }));
@@ -56,6 +68,8 @@ app.use("/api", (req, res, next) =>
     ? next()
     : res.status(401).json({ error: "请刷新页面，重新进入学习空间" }),
 );
+materialRoutes(app);
+workspaceRoutes(app);
 const throttles = new Map();
 app.post("/api/auth", async (req, res) => {
   const ip = req.ip,
@@ -164,7 +178,7 @@ app.put("/api/tools/:id", (req, res) => {
 function ownedProject(uid, id) {
   if (id == null) return null;
   const result = row(
-    "SELECT id,name FROM projects WHERE user=? AND id=?",
+    "SELECT id,name FROM projects WHERE user=? AND id=? AND deleted=0",
     uid,
     id,
   );
@@ -172,14 +186,18 @@ function ownedProject(uid, id) {
   return result;
 }
 function ownedChat(uid, id) {
-  const c = row("SELECT * FROM chats WHERE user=? AND id=?", uid, id);
+  const c = row(
+    "SELECT * FROM chats WHERE user=? AND id=? AND deleted=0 AND NOT EXISTS(SELECT 1 FROM projects WHERE projects.id=chats.project AND projects.deleted>0)",
+    uid,
+    id,
+  );
   if (!c) throw bad(404, "对话不存在");
   return c;
 }
 app.post("/api/projects", (req, res) => {
   const id = randomUUID();
   run(
-    "INSERT INTO projects VALUES(?,?,?,?)",
+    "INSERT INTO projects(id,user,name,created) VALUES(?,?,?,?)",
     id,
     req.user.id,
     str(req.body.name, 50),
@@ -189,11 +207,18 @@ app.post("/api/projects", (req, res) => {
 });
 app.patch("/api/projects/:id", (req, res) => {
   ownedProject(req.user.id, req.params.id);
-  run(
-    "UPDATE projects SET name=? WHERE id=?",
-    str(req.body.name, 50),
-    req.params.id,
-  );
+  if (typeof req.body.archived === "boolean")
+    run(
+      "UPDATE projects SET archived=? WHERE id=?",
+      +req.body.archived,
+      req.params.id,
+    );
+  else
+    run(
+      "UPDATE projects SET name=? WHERE id=?",
+      str(req.body.name, 50),
+      req.params.id,
+    );
   res.json(dashboard(req.user.id));
 });
 app.patch("/api/chats/:id", (req, res) => {
@@ -218,6 +243,20 @@ app.patch("/api/chats/:id", (req, res) => {
     fields.push("archived=?");
     values.push(+req.body.archived);
   }
+  if (Object.hasOwn(req.body, "tools")) {
+    const tools = req.body.tools;
+    if (
+      !Array.isArray(tools) ||
+      tools.length > 24 ||
+      tools.some((x) => typeof x !== "string")
+    )
+      throw bad(400, "无效的工具选择");
+    const installed = new Set(available(req.user.id).map((s) => s.id));
+    fields.push("tool_scope=?");
+    values.push(
+      JSON.stringify([...new Set(tools)].filter((x) => installed.has(x))),
+    );
+  }
   if (!fields.length) throw bad(400, "缺少要修改的字段");
   run(
     "UPDATE chats SET " + fields.join(",") + " WHERE id=? AND user=?",
@@ -229,7 +268,7 @@ app.patch("/api/chats/:id", (req, res) => {
 });
 function conversation(chat) {
   const messages = rows(
-    "SELECT id,role,body,image,trace,recall FROM messages WHERE chat=? ORDER BY id",
+    "SELECT id,role,body,image,trace,recall,citations FROM messages WHERE chat=? ORDER BY id",
     chat,
   );
   const artifacts = rows(
@@ -242,6 +281,8 @@ function conversation(chat) {
   );
   return messages.map((m) => ({
     ...m,
+    files: storedFiles(m.id),
+    citations: JSON.parse(m.citations || "[]"),
     recall: m.recall ? JSON.parse(m.recall) : [],
     trace: m.trace ? JSON.parse(m.trace) : [],
     artifacts: artifacts.filter((a) => a.message === m.id),
@@ -259,6 +300,7 @@ function artifact(uid, id) {
     uid,
   );
   if (!a) throw bad(404, "实验不存在");
+  ownedChat(uid, row("SELECT chat FROM messages WHERE id=?", a.message).chat);
   return a;
 }
 app.get("/api/artifacts/:id", (req, res) => {
@@ -319,7 +361,7 @@ app.post("/api/artifacts/:id/config", (req, res) => {
 });
 function ownedMistake(user, id) {
   const item = row(
-    "SELECT id,topic,prompt,submitted,mistake_note FROM exercises WHERE id=? AND user=? AND correct=0 AND review_of IS NULL",
+    "SELECT id,topic,prompt,submitted,mistake_note FROM exercises WHERE id=? AND user=? AND correct=0 AND review_of IS NULL AND detached_variant=0",
     id,
     user,
   );
@@ -430,9 +472,11 @@ async function answer(req, res) {
       ? null
       : ownedMistake(user.id, str(req.body.reviewOf, 80));
   const effort =
-    req.body.effort ?? (supportsEffort ? chat?.effort : null) ?? "none";
+    req.body.effort ??
+    (supportsEffort ? chat?.effort : null) ??
+    (supportsEffort ? prefs(user.id).effort : "none");
   if (
-    !["none", "low", "high"].includes(effort) ||
+    !["none", "low", "high", "max"].includes(effort) ||
     (!supportsEffort && effort !== "none")
   )
     throw bad(400, "当前模型不支持该推理强度");
@@ -455,6 +499,50 @@ async function answer(req, res) {
     q,
     useMemory && user.auto,
     project?.id,
+  );
+  const files = fileList(user.id, req.body.files ?? []),
+    ids = files.map((f) => f.id);
+  if (
+    req.body.saving !== undefined &&
+    !["auto", "ask", "chat"].includes(req.body.saving)
+  )
+    throw bad(400, "附件归属无效");
+  const saveFiles =
+    project &&
+    ids.length &&
+    (req.body.saving ?? prefs(user.id).saving) === "auto";
+  if (saveFiles) fileInProject(user.id, project.id, ids);
+  if (
+    project &&
+    ids.length &&
+    (req.body.saving ?? prefs(user.id).saving) === "ask"
+  )
+    throw bad(400, "请选择附件归入方式");
+  const evidence = await selectEvidence({
+    user: user.id,
+    project: project?.id ?? null,
+    chat: id,
+    files,
+    exclude: req.body.exclude ?? [],
+    query: q,
+  });
+  if (evidence.images.length && !supportsEffort)
+    throw bad(400, "当前模型未启用题图识别，请选择支持图片的模型");
+  const scope =
+    req.body.tools === undefined
+      ? chat?.tool_scope
+        ? JSON.parse(chat.tool_scope)
+        : null
+      : req.body.tools;
+  if (
+    scope !== null &&
+    (!Array.isArray(scope) ||
+      scope.length > 24 ||
+      scope.some((x) => typeof x !== "string"))
+  )
+    throw bad(400, "对话工具设置无效");
+  const enabled = available(user.id).filter(
+    (s) => scope === null || scope.includes(s.id),
   );
   const live = req.get("accept") === "application/x-ndjson";
   const abort = new AbortController();
@@ -480,7 +568,7 @@ async function answer(req, res) {
     reportedTopic = null,
     usage = null;
   if (provider !== "offline") {
-    const clients = await connectTools(available(user.id));
+    const clients = await connectTools(enabled);
     warnings = clients.errors;
     try {
       const observations = [];
@@ -488,6 +576,13 @@ async function answer(req, res) {
       const next = createTurn({
         sessionId: id,
         image,
+        images: evidence.images,
+        sources: evidence.scoped ? evidence.refs : null,
+        sourceMenu: evidence.selected.map(({ id, name, pages }) => ({
+          id,
+          name,
+          pages,
+        })),
         emit,
         signal: abort.signal,
         instructions: user.instructions,
@@ -507,10 +602,19 @@ async function answer(req, res) {
               }),
             ].join("\n")
           : q,
-        history,
+        history: evidence.restricted
+          ? []
+          : history.map((h) => ({
+              ...h,
+              body: h.body.replace(/【S\d+】/g, ""),
+              image: evidence.scoped ? null : h.image,
+            })),
         memory,
         project: project?.name || null,
-        tools: clients.menu,
+        tools: [
+          ...clients.menu,
+          ...(evidence.selected.length ? libraryTools : []),
+        ],
       });
       for (let i = 0; i < 3; i++) {
         abort.signal.throwIfAborted();
@@ -545,11 +649,17 @@ async function answer(req, res) {
         if (i === 2 || count + response.calls.length > 4)
           throw Error("本轮工具调用超出上限，请缩小问题范围");
         for (const call of response.calls) {
-          if (!available(user.id).some((s) => s.id === call.server))
+          if (
+            call.server !== "whatif.library" &&
+            !available(user.id).some((s) => s.id === call.server)
+          )
             throw Error("工具尚未安装");
           const action = { server: call.server, name: call.name };
           emit?.({ type: "tool-start", ...action });
-          const result = await clients.call(call);
+          const result =
+            call.server === "whatif.library"
+              ? libraryCall(call, evidence)
+              : await clients.call(call);
           trace.push(action);
           emit?.({ type: "tool-end", ...action, view: !!result.html });
           count++;
@@ -576,7 +686,7 @@ async function answer(req, res) {
   } else {
     text =
       "已把你的问题保存到" +
-      (project ? "课题「" + project.name + "」" : "普通对话") +
+      (project ? "课题「" + project.name + "」" : "对话") +
       "。当前尚未连接云端模型，配置 MaaS 或 AgentArts 后可继续回答或按需调用实验工具。";
   }
   if (origin && !exercises.length) throw bad(502, "未生成可评分的变式，请重试");
@@ -584,6 +694,10 @@ async function answer(req, res) {
   const style = preferredStyle(q);
   db.exec("BEGIN");
   try {
+    if (chat && ownedChat(user.id, id).project !== chat.project)
+      throw bad(409, "对话归属已变更，请重试");
+    if (project) ownedProject(user.id, project.id);
+    if (saveFiles) fileInProject(user.id, project.id, ids);
     if (!chat)
       run(
         "INSERT INTO chats(id,user,title,created,project) VALUES(?,?,?,?,?)",
@@ -593,14 +707,27 @@ async function answer(req, res) {
         Date.now(),
         project?.id ?? null,
       );
-    run("UPDATE chats SET effort=? WHERE id=?", effort, id);
     run(
+      "UPDATE chats SET effort=?,tool_scope=? WHERE id=?",
+      effort,
+      scope === null ? null : JSON.stringify(scope),
+      id,
+    );
+    const userMsg = run(
       "INSERT INTO messages(chat,role,body,image) VALUES(?,?,?,?)",
       id,
       "user",
       q,
       image,
     );
+    bindFiles(Number(userMsg.lastInsertRowid), ids, "attachment");
+    if (saveFiles)
+      for (const file of ids)
+        run(
+          "INSERT OR IGNORE INTO project_materials VALUES(?,?)",
+          project.id,
+          file,
+        );
     const auto =
       useMemory && row("SELECT auto FROM users WHERE id=?", user.id)?.auto;
     const focus = studyTopic(q, reportedTopic);
@@ -654,6 +781,19 @@ async function answer(req, res) {
             : memory.map(({ key, updated }) => ({ key, updated })),
         ),
       ).lastInsertRowid,
+    );
+    const cited = evidence.refs.filter((r) =>
+      text.includes("【" + r.key + "】"),
+    );
+    run(
+      "UPDATE messages SET citations=? WHERE id=?",
+      JSON.stringify(cited),
+      msg,
+    );
+    bindFiles(
+      msg,
+      cited.map((c) => c.id),
+      "citation",
     );
     for (const a of results) {
       if (a.html)
@@ -723,7 +863,11 @@ app.use((e, req, res, next) => {
   }
   res.status(e.status || 400).json({
     error:
-      e.status >= 500 ? "工作流或工具未能完成请求：" + e.message : e.message,
+      e.type === "entity.too.large"
+        ? "每个文件最多 20 MB"
+        : e.status >= 500
+          ? "工作流或工具未能完成请求：" + e.message
+          : e.message,
   });
 });
 app.listen(
