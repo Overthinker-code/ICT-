@@ -135,3 +135,67 @@ test("普通对话不传工具，拒绝未登记函数、非法参数、截断�
   );
   await assert.rejects(malformed([]), /有效 JSON/);
 });
+
+test("论文最终整理使用带页码证据，超时后以高强度重试", async () => {
+  const requests = [],
+    events = [];
+  const next = maasTurn(
+    {
+      ...context,
+      sources: [{ key: "S1", excerpt: "摘要", page: 1 }],
+      reading: { name: "论文", total: 27, covered: 27 },
+      effort: "max",
+      emit: (event) => events.push(event),
+      tools: [{ ...tool, server: "math" }],
+    },
+    async (_, req) => {
+      const body = JSON.parse(req.body);
+      requests.push(body);
+      if (requests.length === 1)
+        return packet(
+          {
+            content: null,
+            reasoning_content: "只用于规划的推理",
+            tool_calls: [
+              {
+                id: "abc",
+                type: "function",
+                function: {
+                  name: body.tools[0].function.name,
+                  arguments: "{}",
+                },
+              },
+            ],
+          },
+          "tool_calls",
+        );
+      assert.equal(body.tools, undefined);
+      assert.equal(
+        body.messages.some((m) => m.reasoning_content || m.role === "tool"),
+        false,
+      );
+      assert.deepEqual(JSON.parse(body.messages.at(-1).content).evidence, [
+        { key: "S2", excerpt: "方法", page: 3 },
+      ]);
+      if (requests.length === 2)
+        throw new DOMException("simulated timing", "TimeoutError");
+      return packet({ content: "方法见【S2】。" });
+    },
+  );
+  const first = await next([]);
+  const answer = await next(
+    [
+      {
+        callId: first.calls[0].id,
+        summary: JSON.stringify([{ key: "S2", excerpt: "方法", page: 3 }]),
+      },
+    ],
+    { final: true, note: "请使用已有证据整理回答" },
+  );
+  assert.match(answer.text, /方法见/);
+  assert.deepEqual(
+    requests.map((r) => r.reasoning_effort),
+    ["max", "max", "high"],
+  );
+  assert.ok(events.some((e) => e.type === "retry-synthesis"));
+});

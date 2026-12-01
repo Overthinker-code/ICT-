@@ -60,7 +60,13 @@ function makeFunctions(menu) {
 
 export function createTurn(context) {
   if (provider === "agentarts")
-    return (observations) => invoke({ ...context, observations });
+    return (observations, { final, note } = {}) =>
+      invoke({
+        ...context,
+        observations,
+        tools: final ? [] : context.tools,
+        finalNote: note,
+      });
   if (!["maas", "agentarts-sdk"].includes(provider))
     throw Error("没有配置模型");
   return maasTurn(context);
@@ -79,6 +85,8 @@ export function maasTurn(
     image = null,
     images = [],
     sources = null,
+    reading = null,
+    verifiedPapers = [],
     sourceMenu = [],
     emit,
     signal,
@@ -124,7 +132,7 @@ export function maasTurn(
     })),
   ];
   const prompt =
-    memory.length || project || instructions || sources
+    memory.length || project || instructions || sources || verifiedPapers.length
       ? JSON.stringify({
           question: query,
           project,
@@ -132,7 +140,9 @@ export function maasTurn(
           ...(sources && {
             source_passages: sources,
             source_catalog: sourceMenu,
+            ...(reading && { document_coverage: reading }),
           }),
+          ...(verifiedPapers.length && { verified_papers: verifiedPapers }),
           instructions,
         })
       : query;
@@ -148,8 +158,9 @@ export function maasTurn(
           ]
         : prompt,
   });
+  const initial = messages.slice();
   let observed = 0;
-  return async (observations) => {
+  return async (observations, { final, note } = {}) => {
     for (const result of observations.slice(observed)) {
       messages.push({
         role: "tool",
@@ -161,63 +172,176 @@ export function maasTurn(
       });
     }
     observed = observations.length;
+    // The final read uses the cited evidence directly. Replaying every planning
+    // message would resend both the long tool transcript and hidden reasoning.
+    const finalMessages = () => {
+      if (!reading) return [...messages, { role: "user", content: note }];
+      const unique = [
+        ...new Map(
+          observations.filter((o) => !o.error).map((o) => [o.summary, o]),
+        ).values(),
+      ];
+      const evidence = unique.flatMap((o) => {
+        try {
+          const items = JSON.parse(o.summary);
+          if (Array.isArray(items))
+            return items.map((item) => ({
+              ...item,
+              ...(item.excerpt && { excerpt: item.excerpt.slice(0, 1050) }),
+            }));
+        } catch {}
+        return [
+          { tool: o.tool, summary: String(o.summary || "").slice(0, 1000) },
+        ];
+      });
+      return [
+        ...initial,
+        {
+          role: "user",
+          content: JSON.stringify({
+            instructions:
+              note +
+              " 请直接给一份结构清楚的中文精读，控制在约 1500–2200 字，优先保留方法、关键实验与 3–5 篇最相关工作。",
+            evidence: [...new Set(evidence.map((o) => JSON.stringify(o)))]
+              .slice(0, 45)
+              .map((entry) => JSON.parse(entry)),
+          }),
+        },
+      ];
+    };
     const body = {
       model: modelId,
-      messages,
+      messages: final ? finalMessages() : messages,
       stream: false,
       ...(practice && { response_format: { type: "json_object" } }),
       thinking: { type: "disabled" },
       max_tokens: 2048,
     };
-    if (definitions.length && (!practice || /画布|可视化|交互/.test(query)))
+    if (
+      !final &&
+      definitions.length &&
+      (!practice || /画布|可视化|交互/.test(query))
+    )
       body.tools = definitions;
     if (effort !== "none") {
       body.thinking.type = "enabled";
       body.reasoning_effort = effort;
       body.max_tokens = 8192;
     }
+    if (reading) {
+      body.max_tokens = effort === "none" ? 4096 : 12288;
+    }
     if (emit) {
       body.stream = true;
       body.stream_options = { include_usage: true };
     }
     const sdk = provider === "agentarts-sdk";
-    const res = await fetcher(sdk ? sdkURL : endpoint, {
-      method: "POST",
-      redirect: "error",
-      headers: {
-        "Content-Type": "application/json",
-        Authorization: "Bearer " + (sdk ? runtimeKey : maasKey),
-        ...(sdk && { "x-hw-agentarts-session-id": sessionId }),
-      },
-      body: JSON.stringify(
-        sdk
-          ? {
-              messages: messages.slice(1),
-              effort,
-              stream: !!emit,
-              practice,
-              tools: body.tools,
-            }
-          : body,
-      ),
-      signal: signal
-        ? AbortSignal.any([signal, AbortSignal.timeout(95000)])
-        : AbortSignal.timeout(95000),
-    });
-    if (!res.ok)
-      throw Error((sdk ? "AgentArts Runtime" : "MaaS") + " HTTP " + res.status);
-    const packet = res.headers
-        .get("content-type")
-        ?.includes("text/event-stream")
-        ? await readCompletion(res, (event) => {
-            if (!practice || event.type !== "text") emit?.(event);
-          })
-        : await res.json(),
-      choice = packet.choices?.[0],
+    let visibleText = "",
+      usedFallback = false;
+    async function request(effectiveEffort, timeoutMs) {
+      const startup = new AbortController();
+      const timer =
+        reading && final && effectiveEffort === "max" && emit
+          ? setTimeout(
+              () =>
+                startup.abort(
+                  new DOMException("等待首段正文超时", "TimeoutError"),
+                ),
+              45000,
+            )
+          : null;
+      timer?.unref();
+      const deadline = AbortSignal.any([
+        AbortSignal.timeout(timeoutMs),
+        startup.signal,
+      ]);
+      try {
+        const requestBody = { ...body };
+        if (effectiveEffort !== "none")
+          requestBody.reasoning_effort = effectiveEffort;
+        const res = await fetcher(sdk ? sdkURL : endpoint, {
+          method: "POST",
+          redirect: "error",
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: "Bearer " + (sdk ? runtimeKey : maasKey),
+            ...(sdk && { "x-hw-agentarts-session-id": sessionId }),
+          },
+          body: JSON.stringify(
+            sdk
+              ? {
+                  messages: body.messages.slice(1),
+                  ...(reading && { long_reading: true }),
+                  effort: effectiveEffort,
+                  stream: !!emit,
+                  practice,
+                  tools: body.tools,
+                }
+              : requestBody,
+          ),
+          signal: signal ? AbortSignal.any([signal, deadline]) : deadline,
+        });
+        if (!res.ok)
+          throw Error(
+            (sdk ? "AgentArts Runtime" : "MaaS") + " HTTP " + res.status,
+          );
+        return res.headers.get("content-type")?.includes("text/event-stream")
+          ? await readCompletion(res, (event) => {
+              if (!practice && event.type === "text") {
+                clearTimeout(timer);
+                visibleText += event.text;
+              }
+              if (!practice || event.type !== "text") emit?.(event);
+            })
+          : await res.json();
+      } finally {
+        clearTimeout(timer);
+      }
+    }
+    let packet;
+    try {
+      try {
+        packet = await request(effort, reading && final ? 125000 : 95000);
+      } catch (error) {
+        signal?.throwIfAborted();
+        if (
+          !reading ||
+          !final ||
+          visibleText ||
+          effort !== "max" ||
+          !["TimeoutError", "AbortError"].includes(error.name)
+        )
+          throw error;
+        emit?.({ type: "retry-synthesis" });
+        usedFallback = true;
+        packet = await request("high", 100000);
+      }
+    } catch (error) {
+      signal?.throwIfAborted();
+      if (!reading || !final || !visibleText.trim()) throw error;
+      return {
+        calls: [],
+        text:
+          visibleText.trim() +
+          "\n\n连接在回答完成前中断，上方已保留，可以继续追问。",
+      };
+    }
+    const choice = packet.choices?.[0],
       msg = choice?.message;
-    if (!msg || choice.finish_reason === "length")
+    if (
+      !msg ||
+      (choice.finish_reason === "length" &&
+        (practice ||
+          !reading ||
+          !msg.content?.trim() ||
+          msg.tool_calls?.length))
+    )
       throw Error("MaaS 回答为空或超过长度限制，请缩小问题范围");
-    const text = typeof msg.content === "string" ? msg.content.trim() : "";
+    let text = typeof msg.content === "string" ? msg.content.trim() : "";
+    if (usedFallback && text && !practice)
+      text += "\n\n最高强度模型等待超时，上面的整理使用高强度完成。";
+    if (choice.finish_reason === "length")
+      text += "\n\n本轮输出已达到长度上限。可以继续追问未讲完的部分。";
     const native = msg.tool_calls ?? [];
     if (!Array.isArray(native)) throw Error("MaaS 工具请求格式错误");
     const ids = new Set();

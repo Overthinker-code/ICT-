@@ -40,6 +40,7 @@ import { Profile } from "./Personal.jsx";
 const Answer = React.lazy(() => import("./Answer.jsx"));
 import "./style.css";
 import "./workspace.css";
+import TurnActivity, { applyTurnEvent } from "./TurnActivity.jsx";
 
 const sections = {
   settings: "设置",
@@ -159,9 +160,9 @@ function App() {
   const focusExercise = useRef(null);
   const followTail = useRef(true);
   useEffect(() => {
-    if (live?.text && followTail.current)
+    if (live && followTail.current)
       tail.current?.scrollIntoView({ block: "nearest" });
-  }, [live?.text]);
+  }, [live]);
   const notify = (m) => {
     setToast(m);
     clearTimeout(timer.current);
@@ -330,6 +331,14 @@ function App() {
       who = identity.current,
       previous = messages;
     const ctrl = new AbortController();
+    const buffered = [];
+    let paint = 0;
+    function flushEvents() {
+      paint = 0;
+      const events = buffered.splice(0);
+      if (epoch.current === seq)
+        setLive((v) => events.reduce(applyTurnEvent, v));
+    }
     controller.current = ctrl;
     setLive({ label: "正在连接", text: "", tools: [] });
     setBusy(true);
@@ -354,33 +363,8 @@ function App() {
         },
         (e) => {
           if (epoch.current !== seq) return;
-          setLive((v) => {
-            if (!v) return v;
-            if (e.type === "text")
-              return { ...v, label: "正在回答", text: v.text + e.text };
-            if (e.type === "tool-start")
-              return {
-                ...v,
-                text: "",
-                label: "正在调用工具",
-                tools: [
-                  ...v.tools,
-                  { name: e.server + " / " + e.name, done: false },
-                ],
-              };
-            if (e.type === "tool-end")
-              return {
-                ...v,
-                label: "正在整理结果",
-                tools: v.tools.map((t, i) =>
-                  i === v.tools.length - 1 ? { ...t, done: true } : t,
-                ),
-              };
-            return {
-              ...v,
-              label: e.type === "reasoning" ? "正在推理" : "正在处理",
-            };
-          });
+          buffered.push(e);
+          if (!paint) paint = requestAnimationFrame(flushEvents);
         },
         ctrl.signal,
       );
@@ -391,7 +375,7 @@ function App() {
         return;
       }
       setState(r.state);
-      await forgetDraft(draftKey);
+      void forgetDraft(draftKey);
       setQuery("");
       setChat(r.id);
       queue.clear();
@@ -411,6 +395,7 @@ function App() {
         );
       }
     } finally {
+      if (paint) cancelAnimationFrame(paint);
       if (epoch.current === seq) {
         setBusy(false);
         setLive(null);
@@ -923,14 +908,7 @@ function App() {
                         )}
                         <Recall refs={m.recall} memories={state.memories} />
                         {m.trace?.length > 0 && (
-                          <details className="tool-trace">
-                            <summary>已调用 {m.trace.length} 次工具</summary>
-                            {m.trace.map((t, i) => (
-                              <small key={i}>
-                                {t.server} / {t.name}
-                              </small>
-                            ))}
-                          </details>
+                          <TurnActivity activity={{ tools: m.trace }} />
                         )}
                         {m.artifacts?.map((a) => (
                           <button
@@ -965,14 +943,7 @@ function App() {
                     ))}
                     {busy && (
                       <div className="live-reply">
-                        <span className="pulse-label" role="status">
-                          {live?.label || "正在读取"}
-                        </span>
-                        {live?.tools.map((t, i) => (
-                          <small className="tool-stage" key={i}>
-                            {t.done ? "✓" : "◌"} {t.name}
-                          </small>
-                        ))}
+                        <TurnActivity activity={live} live />
                         {live?.text && (
                           <React.Suspense
                             fallback={

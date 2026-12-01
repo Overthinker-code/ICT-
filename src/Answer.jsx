@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useState, useMemo } from "react";
 import Markdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import remarkMath from "remark-math";
@@ -30,7 +30,7 @@ export function prepareMarkdown(text) {
               /(?<!\\)\$(\d+(?:[.,]\d+)*)(?=\s*(?:美元|元|[，,。；;!?]|$))/g,
               (_, n) => "\\$" + n,
             )
-            .replace(/【(S\d+)】/g, "[【$1】](#source-$1)"),
+            .replace(/【([SR]\d+)】/g, "[【$1】](#source-$1)"),
     )
     .join("");
 }
@@ -68,10 +68,13 @@ function streamingTail(markdown) {
 function CodeBlock({ raw, language, streaming }) {
   const [wrap, setWrap] = useState(false),
     [copy, setCopy] = useState("");
-  const colored =
-    !streaming && language && hljs.getLanguage(language) && raw.length < 50000
-      ? hljs.highlight(raw, { language, ignoreIllegals: true }).value
-      : null;
+  const colored = useMemo(
+    () =>
+      !streaming && language && hljs.getLanguage(language) && raw.length < 50000
+        ? hljs.highlight(raw, { language, ignoreIllegals: true }).value
+        : null,
+    [streaming, language, raw],
+  );
   return (
     <div className="code-card">
       <div className="code-head">
@@ -144,6 +147,15 @@ export default function Answer({
               .map((n) => n.value || "")
               .join("")
               .replace(/\n$/, "");
+            const lastLine = complete
+              .slice(
+                node.position?.start.offset ?? 0,
+                node.position?.end.offset ?? 0,
+              )
+              .trimEnd()
+              .split("\n")
+              .at(-1);
+            const closed = /^(?: {0,3})(?:`{3,}|~{3,})$/.test(lastLine || "");
             return (
               <CodeBlock
                 raw={raw}
@@ -152,13 +164,25 @@ export default function Answer({
                     ?.find((x) => x.startsWith("language-"))
                     ?.slice(9) || ""
                 }
-                streaming={streaming}
+                streaming={streaming && !closed}
               />
             );
           },
           a: ({ href, children }) => {
             if (href?.startsWith("#source-")) {
               const ref = citations.find((c) => c.key === href.slice(8));
+              if (ref?.url && /^https:\/\/doi\.org\//.test(ref.url))
+                return (
+                  <a
+                    className="cite"
+                    href={ref.url}
+                    title={ref.title}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                  >
+                    {ref.key}
+                  </a>
+                );
               return ref ? (
                 <button
                   className="cite"

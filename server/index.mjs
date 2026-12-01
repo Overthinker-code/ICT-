@@ -39,6 +39,14 @@ import {
 } from "./materials.mjs";
 import { workspaceRoutes } from "./workspace.mjs";
 import { prefs } from "./store.mjs";
+import { runTurn } from "./turn.mjs";
+import {
+  literatureTool,
+  searchPapers,
+  wantsRelatedPapers,
+  linkPaperMarkers,
+  titleQuery,
+} from "./literature.mjs";
 const app = express();
 app.disable("x-powered-by");
 app.use(express.json({ limit: "1mb" }));
@@ -518,6 +526,11 @@ async function answer(req, res) {
     (req.body.saving ?? prefs(user.id).saving) === "ask"
   )
     throw bad(400, "请选择附件归入方式");
+  const abort = new AbortController();
+  res.once("close", () => {
+    if (!res.writableEnded) abort.abort();
+  });
+  if (res.destroyed) return;
   const evidence = await selectEvidence({
     user: user.id,
     project: project?.id ?? null,
@@ -526,6 +539,7 @@ async function answer(req, res) {
     exclude: req.body.exclude ?? [],
     query: q,
   });
+  abort.signal.throwIfAborted();
   if (evidence.images.length && !supportsEffort)
     throw bad(400, "当前模型未启用题图识别，请选择支持图片的模型");
   const scope =
@@ -545,7 +559,6 @@ async function answer(req, res) {
     (s) => scope === null || scope.includes(s.id),
   );
   const live = req.get("accept") === "application/x-ndjson";
-  const abort = new AbortController();
   const emit = live
     ? (event) => {
         if (!res.destroyed) res.write(JSON.stringify(event) + "\n");
@@ -555,29 +568,55 @@ async function answer(req, res) {
     res.type("application/x-ndjson");
     res.set("X-Accel-Buffering", "no");
     res.flushHeaders();
-    res.once("close", () => {
-      if (!res.writableEnded) abort.abort();
-    });
     emit({ type: "start" });
   }
-  const trace = [];
-  const results = [],
-    exercises = [];
+  let trace = [],
+    results = [];
+  const exercises = [],
+    papers = [];
+  const lookup = !evidence.restricted && wantsRelatedPapers(q);
+  let searches = 0;
   let text = "",
     warnings = [],
     reportedTopic = null,
     usage = null;
   if (provider !== "offline") {
-    const clients = await connectTools(enabled);
+    const clients = await connectTools(enabled, abort.signal);
     warnings = clients.errors;
     try {
-      const observations = [];
-      let count = 0;
+      if (evidence.overview) emit?.({ type: "coverage", ...evidence.overview });
+      const subject = lookup ? titleQuery(evidence.headline) : null;
+      if (subject) {
+        const action = {
+          id: "catalog:initial",
+          server: literatureTool.server,
+          name: literatureTool.name,
+          label: "按论文题名查公开书目",
+        };
+        emit?.({ ...action, type: "tool-start" });
+        const result = await searchPapers(
+          { keywords: subject },
+          papers,
+          abort.signal,
+          fetch,
+          evidence.headline,
+        );
+        searches++;
+        const entry = {
+          ...action,
+          status: result.error ? "failed" : "done",
+          view: false,
+        };
+        trace.push(entry);
+        emit?.({ ...entry, type: "tool-end" });
+      }
       const next = createTurn({
         sessionId: id,
         image,
         images: evidence.images,
         sources: evidence.scoped ? evidence.refs : null,
+        reading: evidence.overview,
+        verifiedPapers: papers.slice(),
         sourceMenu: evidence.selected.map(({ id, name, pages }) => ({
           id,
           name,
@@ -606,7 +645,7 @@ async function answer(req, res) {
           ? []
           : history.map((h) => ({
               ...h,
-              body: h.body.replace(/【S\d+】/g, ""),
+              body: h.body.replace(/【[SR]\d+】/g, ""),
               image: evidence.scoped ? null : h.image,
             })),
         memory,
@@ -614,70 +653,96 @@ async function answer(req, res) {
         tools: [
           ...clients.menu,
           ...(evidence.selected.length ? libraryTools : []),
+          ...(lookup ? [literatureTool] : []),
         ],
       });
-      for (let i = 0; i < 3; i++) {
-        abort.signal.throwIfAborted();
-        const response = await next(observations);
-        if (response.usage) {
-          const { prompt_tokens, completion_tokens } = response.usage;
-          if (
-            Number.isSafeInteger(prompt_tokens) &&
-            Number.isSafeInteger(completion_tokens)
-          ) {
-            usage ??= { input: 0, output: 0, requests: 0 };
-            usage.input += prompt_tokens;
-            usage.output += completion_tokens;
-            usage.requests++;
+      const turn = await runTurn({
+        next,
+        emit,
+        signal: abort.signal,
+        reading: !!evidence.overview,
+        describe(call) {
+          if (call.server === literatureTool.server) return "检索公开论文";
+          if (call.server !== "whatif.library")
+            return (
+              clients.menu
+                .find((t) => t.server === call.server && t.name === call.name)
+                ?.description?.slice(0, 48) || call.name
+            );
+          if (call.name === "search_passages") return "检索附件段落";
+          const doc = evidence.selected.find(
+            (m) => m.id === call.arguments?.id,
+          );
+          const pages = Array.isArray(call.arguments?.pages)
+            ? call.arguments.pages.slice(0, 6).filter(Number.isInteger)
+            : [call.arguments?.page].filter(Number.isInteger);
+          return (
+            "读取" +
+            (doc ? " " + doc.name : "资料") +
+            (pages.length ? " · 第 " + pages.join("、") + " 页" : "")
+          );
+        },
+        execute(call) {
+          if (call.server === "whatif.library")
+            return libraryCall(call, evidence);
+          if (lookup && call.server === literatureTool.server) {
+            if (searches++ >= 3)
+              return {
+                summary: "书目检索配额已用完。请用当前结果，跳过不相关条目。",
+                error: true,
+              };
+            return searchPapers(
+              call.arguments,
+              papers,
+              abort.signal,
+              fetch,
+              evidence.headline,
+            );
           }
-        }
-        if (!response.calls.length) {
-          text = response.text;
-          reportedTopic = response.topic;
-          const ex = validExercise(response.exercise);
-          if (ex)
-            exercises.push({
-              ...ex,
-              topic:
-                studyTopic(q, reportedTopic) ||
-                studyTopic(ex.prompt, reportedTopic) ||
-                project?.name ||
-                "随堂练习",
-            });
-          break;
-        }
-        if (i === 2 || count + response.calls.length > 4)
-          throw Error("本轮工具调用超出上限，请缩小问题范围");
-        for (const call of response.calls) {
-          if (
-            call.server !== "whatif.library" &&
-            !available(user.id).some((s) => s.id === call.server)
-          )
-            throw Error("工具尚未安装");
-          const action = { server: call.server, name: call.name };
-          emit?.({ type: "tool-start", ...action });
-          const result =
-            call.server === "whatif.library"
-              ? libraryCall(call, evidence)
-              : await clients.call(call);
-          trace.push(action);
-          emit?.({ type: "tool-end", ...action, view: !!result.html });
-          count++;
-          observations.push({
-            callId: call.id,
-            server: result.server,
-            tool: result.tool,
-            summary: result.summary,
-            has_view: !!result.html,
-          });
-          results.push(result);
-          if (result.exercise)
-            exercises.push({
-              ...result.exercise,
-              topic: result.topic || result.title,
-            });
-        }
+          if (!available(user.id).some((s) => s.id === call.server))
+            throw Error("工具尚未启用");
+          return clients.call(call, abort.signal);
+        },
+      });
+      ({ text, results, usage } = turn);
+      trace.push(...turn.trace);
+      text = linkPaperMarkers(text, papers);
+      if (
+        papers.length &&
+        !papers.some((p) => text.includes("【" + p.key + "】"))
+      ) {
+        text +=
+          "\n\n**公开目录检索候选**\n\n" +
+          papers
+            .slice(0, 3)
+            .map(
+              (p) =>
+                "- " +
+                p.title +
+                (p.year ? "（" + p.year + "）" : "") +
+                "【" +
+                p.key +
+                "】",
+            )
+            .join("\n");
       }
+      reportedTopic = turn.topic;
+      for (const result of results)
+        if (result.exercise)
+          exercises.push({
+            ...result.exercise,
+            topic: result.topic || result.title,
+          });
+      const ex = validExercise(turn.exercise);
+      if (ex)
+        exercises.push({
+          ...ex,
+          topic:
+            studyTopic(q, reportedTopic) ||
+            studyTopic(ex.prompt, reportedTopic) ||
+            project?.name ||
+            "随堂练习",
+        });
     } catch (e) {
       throw bad(502, e.message);
     } finally {
@@ -787,7 +852,10 @@ async function answer(req, res) {
     );
     run(
       "UPDATE messages SET citations=? WHERE id=?",
-      JSON.stringify(cited),
+      JSON.stringify([
+        ...cited,
+        ...papers.filter((p) => text.includes("【" + p.key + "】")),
+      ]),
       msg,
     );
     bindFiles(

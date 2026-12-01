@@ -565,3 +565,98 @@ select {
   color: #51655b;
   overflow-wrap: anywhere;
 }
+
+/* Readable progress driven by tool and model events. */
+.turn-activity {
+  margin: 0 0 14px;
+  font-size: 12px;
+  color: #557064;
+}
+.turn-progress,
+.coverage-line,
+.activity-details summary {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 26px;
+}
+.turn-progress {
+  font-weight: 600;
+  gap: 9px;
+  color: #335c48;
+}
+.turn-progress > i,
+.activity-row small i {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #508e70;
+  display: inline-block;
+  animation: activity-glow 1.5s ease-out infinite;
+}
+@keyframes activity-glow {
+  0%,
+  100% {
+    box-shadow: 0 0 0 0 #69ac8966;
+  }
+  65% {
+    box-shadow: 0 0 0 5px #69ac8900;
+  }
+}
+.coverage-line {
+  color: #4f655b;
+  margin: 1px 0 6px;
+}
+.activity-details {
+  border-left: 1px solid #d3e1d5;
+  padding-left: 11px;
+  margin: 5px 0;
+}
+.activity-details summary {
+  cursor: pointer;
+  list-style: none;
+}
+.activity-details summary:hover {
+  color: #235941;
+}
+.activity-details ul {
+  list-style: none;
+  margin: 3px 0 6px;
+  padding: 0;
+}
+.activity-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  padding: 4px 1px;
+}
+.activity-row span {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.activity-row small {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+  font-size: 11px;
+}
+.activity-row[data-status="failed"] {
+  color: #8b5a40;
+}
+.activity-row[data-status="running"] {
+  font-weight: 600;
+}
+.activity-note {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  padding: 6px 0;
+}
+@media (prefers-reduced-motion: reduce) {
+  .turn-progress > i,
+  .activity-row small i {
+    animation: none;
+  }
+}

@@ -443,6 +443,55 @@ export async function selectEvidence({
           : only.includes(base) || base.includes(only)))
     );
   });
+  const overview = [];
+  let headline = "";
+  const reading =
+    /深度阅读|通读|全文|整篇|这篇.{0,8}(文章|论文)|讲解.{0,8}(论文|文章)|summari[sz]e|review this paper/i.test(
+      query,
+    );
+  const focus = reading
+    ? (selected.find(
+        (m) =>
+          m.mime === "application/pdf" &&
+          m.pages > 2 &&
+          files.some((f) => f.id === m.id),
+      ) ?? selected.find((m) => m.mime === "application/pdf" && m.pages > 2))
+    : null;
+  if (focus) {
+    const ordered = rows(
+      "SELECT page,body,ocr FROM material_pages WHERE material=? AND length(trim(body))>0 ORDER BY page",
+      focus.id,
+    );
+    if (ordered[0])
+      headline = ordered[0].body
+        .trim()
+        .split(/\n\s*\n/u)[0]
+        .replace(/\s+/g, " ")
+        .slice(0, 180);
+    const representative =
+      ordered.length <= 34
+        ? ordered
+        : ordered.filter(
+            (p, i) =>
+              i === 0 ||
+              i === ordered.length - 1 ||
+              i % Math.ceil(ordered.length / 30) === 0,
+          );
+    for (const page of representative) {
+      const lines = page.body
+        .split("\n")
+        .map((line) => line.trim())
+        .filter((line) => line.length > 1);
+      const excerpt = lines.join("\n").slice(0, 760);
+      overview.push({
+        id: focus.id,
+        name: focus.name,
+        page: page.page,
+        excerpt,
+        ocr: !!page.ocr,
+      });
+    }
+  }
   const candidates = [],
     images = [];
   for (const m of selected) {
@@ -504,7 +553,14 @@ export async function selectEvidence({
     }
     refs.push({ ...c, key: "S" + (refs.length + 1) });
   }
+  for (const page of overview) {
+    refs.push({ ...page, overview: true, key: "S" + (refs.length + 1) });
+  }
   return {
+    headline,
+    overview: focus
+      ? { name: focus.name, total: focus.pages, covered: overview.length }
+      : null,
     selected,
     refs,
     images,
@@ -554,15 +610,17 @@ export const libraryTools = [
   {
     server: "whatif.library",
     name: "open_page",
-    description: "按来源 ID 和页码阅读指定原页，必要时用 offset 继续阅读。",
+    description:
+      "按来源 ID 打开原页。优先用 pages 一次读最多六个关键页，或用 page/offset 精读单页。",
     inputSchema: {
       type: "object",
       properties: {
         id: { type: "string" },
         page: { type: "integer" },
+        pages: { type: "array", items: { type: "integer" }, maxItems: 6 },
         offset: { type: "integer" },
       },
-      required: ["id", "page"],
+      required: ["id"],
     },
   },
 ];
@@ -584,39 +642,41 @@ export function libraryCall(call, evidence) {
     hits.sort((a, b) => b.weight - a.weight);
   } else if (call.name === "open_page") {
     const m = evidence.selected.find((m) => m.id === args.id);
-    if (
-      m &&
-      Number.isInteger(args.page) &&
-      args.page > 0 &&
-      args.page <= m.pages
-    ) {
+    const pages = Array.isArray(args.pages)
+      ? [...new Set(args.pages.slice(0, 6))]
+      : [args.page];
+    for (const page of pages) {
+      if (!m || !Number.isInteger(page) || page < 1 || page > m.pages) continue;
       const p = row(
         "SELECT body,ocr FROM material_pages WHERE material=? AND page=?",
         m.id,
-        args.page,
+        page,
       );
       const offset =
-        Number.isSafeInteger(args.offset) && args.offset >= 0 ? args.offset : 0;
-      if (p.body.slice(offset).trim())
-        hits.push({
-          id: m.id,
-          name: m.name,
-          page: args.page,
-          excerpt: p.body.slice(offset, offset + 1800),
-          ocr: !!p.ocr,
-        });
+        pages.length === 1 &&
+        Number.isSafeInteger(args.offset) &&
+        args.offset > 0
+          ? args.offset
+          : 0;
+      const excerpt = p.body
+        .slice(offset, offset + (pages.length === 1 ? 3600 : 2200))
+        .trim();
+      if (excerpt)
+        hits.push({ id: m.id, name: m.name, page, excerpt, ocr: !!p.ocr });
     }
   }
-  const passages = hits.slice(0, 5).map(({ weight, ...hit }) => {
-    const existing = evidence.refs.find(
-      (r) =>
-        r.id === hit.id && r.page === hit.page && r.excerpt === hit.excerpt,
-    );
-    if (existing) return existing;
-    const ref = { ...hit, key: "S" + (evidence.refs.length + 1) };
-    evidence.refs.push(ref);
-    return ref;
-  });
+  const passages = hits
+    .slice(0, call.name === "open_page" ? 6 : 5)
+    .map(({ weight, ...hit }) => {
+      const existing = evidence.refs.find(
+        (r) =>
+          r.id === hit.id && r.page === hit.page && r.excerpt === hit.excerpt,
+      );
+      if (existing) return existing;
+      const ref = { ...hit, key: "S" + (evidence.refs.length + 1) };
+      evidence.refs.push(ref);
+      return ref;
+    });
   return {
     server: "whatif.library",
     tool: call.name,

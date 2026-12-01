@@ -38,6 +38,8 @@ async def tutor(payload: dict, context: RequestContext):
         "thinking": {"type": "disabled" if effort == "none" else "enabled"},
         "max_tokens": 2048 if effort == "none" else 8192,
     }
+    if payload.get("long_reading") is True:
+        body["max_tokens"] = 4096 if effort == "none" else 12288
     if payload.get("practice") is True:
         body["response_format"] = {"type": "json_object"}
     if effort != "none":

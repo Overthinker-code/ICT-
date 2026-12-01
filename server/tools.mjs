@@ -25,7 +25,7 @@ export function registry() {
     return { ...s, title: String(s.title || s.id).slice(0, 60) };
   });
 }
-export async function connectTools(servers) {
+export async function connectTools(servers, signal) {
   const connections = new Map(),
     errors = [];
   await Promise.all(
@@ -40,12 +40,15 @@ export async function connectTools(servers) {
               headers: key ? { Authorization: "Bearer " + key } : {},
             },
           }),
-          opts,
+          { ...opts, signal },
         );
         let cursor;
         const tools = [];
         do {
-          const page = await c.listTools(cursor ? { cursor } : undefined, opts);
+          const page = await c.listTools(cursor ? { cursor } : undefined, {
+            ...opts,
+            signal,
+          });
           tools.push(...page.tools);
           cursor = page.nextCursor;
         } while (cursor && tools.length < 64);
@@ -66,7 +69,7 @@ export async function connectTools(servers) {
         inputSchema: t.inputSchema,
       })),
     ),
-    async call(request) {
+    async call(request, signal) {
       const entry = connections.get(request.server),
         tool = entry?.tools.find((t) => t.name === request.name);
       if (!tool) throw Error("工作流请求了未启用的工具");
@@ -76,7 +79,7 @@ export async function connectTools(servers) {
       const result = await entry.client.callTool(
         { name: tool.name, arguments: args },
         undefined,
-        opts,
+        { ...opts, signal },
       );
       if (result.isError) throw Error("工具执行失败：" + tool.name);
       const data = result.structuredContent || {};
@@ -88,7 +91,10 @@ export async function connectTools(servers) {
       let html = data.html || resource?.text;
       const uri = data.resourceUri || tool._meta?.ui?.resourceUri;
       if (!html && typeof uri === "string" && uri.startsWith("ui://")) {
-        const read = await entry.client.readResource({ uri }, opts);
+        const read = await entry.client.readResource(
+          { uri },
+          { ...opts, signal },
+        );
         html = read.contents.find((b) =>
           b.mimeType?.startsWith("text/html"),
         )?.text;
