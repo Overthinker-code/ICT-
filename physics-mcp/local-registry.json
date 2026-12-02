@@ -1,0 +1,132 @@
+[
+  {
+    "id": "physics",
+    "title": "物理实验",
+    "description": "调节物理量，核对关键事件和实验读数。",
+    "subject": "物理",
+    "purposes": [
+      "物理计算",
+      "互动实验"
+    ],
+    "url": "http://127.0.0.1:4423/mcp",
+    "sample": {
+      "label": "弹簧释能与离台平抛",
+      "prompt": "画出弹簧释能与离台平抛实验",
+      "tool": "physics_build",
+      "arguments": {
+        "type": "spring_launch",
+        "output": "canvas",
+        "parameters": {
+          "mass": 1,
+          "stiffness": 100,
+          "compression": 0.2,
+          "height": 4.9
+        }
+      }
+    },
+    "samples": [
+      {
+        "label": "弹簧释能与离台平抛",
+        "prompt": "画出弹簧释能与离台平抛实验",
+        "tool": "physics_build",
+        "arguments": {
+          "type": "spring_launch",
+          "output": "canvas",
+          "parameters": {
+            "mass": 1,
+            "stiffness": 100,
+            "compression": 0.2,
+            "height": 4.9
+          }
+        }
+      },
+      {
+        "label": "双缝干涉",
+        "prompt": "画出双缝干涉实验",
+        "tool": "physics_build",
+        "arguments": {
+          "type": "double_slit",
+          "output": "canvas",
+          "parameters": {
+            "wavelength": 650,
+            "separation": 0.5,
+            "distance": 1
+          }
+        }
+      },
+      {
+        "label": "偏振片",
+        "prompt": "画出偏振片实验",
+        "tool": "physics_build",
+        "arguments": {
+          "type": "polarization",
+          "output": "canvas",
+          "parameters": {
+            "angle": 90,
+            "intensity": 10
+          }
+        }
+      },
+      {
+        "label": "双棒碰撞与电磁制动",
+        "prompt": "画出双棒碰撞与电磁制动实验",
+        "tool": "physics_build",
+        "arguments": {
+          "type": "induction",
+          "output": "canvas",
+          "source": {
+            "reference": "https://24871071.s21i.faiusr.com/61/ABUIABA9GAAgrqKQsgYo__23wwE.pdf#page=12",
+            "question": "2023 全国甲卷理科综合第 25 题",
+            "figure": "U 形金属导轨、金属棒 P、绝缘棒 Q",
+            "originalText": "题意摘记：P 静止，Q 的质量是 P 的 3 倍，Q 从左侧以 v₀ 追上 P。两棒弹性碰撞，P 在向上的匀强磁场中制动，两棒先后离轨并落在同一地点。"
+          },
+          "parameters": {
+            "mass": 1,
+            "qMass": 3,
+            "vp": 0,
+            "vq": 1,
+            "field": 1,
+            "width": 1,
+            "resistance": 1,
+            "length": 1,
+            "height": 1
+          }
+        }
+      },
+      {
+        "label": "分支电路与仪表",
+        "prompt": "画出分支电路与仪表实验",
+        "tool": "physics_build",
+        "arguments": {
+          "type": "circuit",
+          "output": "canvas",
+          "parameters": {
+            "voltage": 12,
+            "sourceResistance": 1,
+            "r1": 5,
+            "r2": 6,
+            "ammeter": 1,
+            "voltmeter": 60,
+            "closed": 1
+          }
+        }
+      },
+      {
+        "label": "绝热活塞与回复力",
+        "prompt": "画出绝热活塞的回复力",
+        "tool": "physics_build",
+        "arguments": {
+          "type": "piston",
+          "output": "canvas",
+          "parameters": {
+            "pressure": 100000,
+            "volume": 2,
+            "area": 50,
+            "gamma": 1.4,
+            "displacement": 2
+          }
+        }
+      }
+    ]
+  }
+]

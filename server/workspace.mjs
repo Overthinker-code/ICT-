@@ -114,10 +114,13 @@ export function workspaceRoutes(app) {
   app.post("/api/tools/:id/sample", async (req, res) => {
     const s = registry().find((s) => s.id === req.params.id);
     if (!s) throw fail(404, "工具不存在");
+    const index = req.body?.example;
+    if (index !== undefined && (!Number.isInteger(index) || !s.samples?.[index]))
+      throw fail(400, "示例不存在");
     const clients = await connectTools([s]);
     try {
       const sample =
-        s.sample ||
+        (index === undefined ? s.sample : s.samples[index]) ||
         (clients.menu.some((t) => t.name === "make_view")
           ? {
               tool: "make_view",

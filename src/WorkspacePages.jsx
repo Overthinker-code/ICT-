@@ -302,14 +302,17 @@ export function ToolCenter({ tools, mutate, sample, usePrompt, notify }) {
             </button>
             {tool.sample && (
               <>
-                <button
-                  disabled={loading || !status?.connected}
-                  onClick={async () => {
+                {(tool.samples?.length ? tool.samples : ["试玩示例"]).map((label, index) => (
+                  <button
+                    key={label}
+                    disabled={loading || !status?.connected}
+                    onClick={async () => {
                     setLoading(true);
                     try {
                       const result = await api(
                         "tools/" + tool.id + "/sample",
                         "POST",
+                        tool.samples?.length ? { example: index } : undefined,
                       );
                       setId(null);
                       sample(result);
@@ -320,8 +323,9 @@ export function ToolCenter({ tools, mutate, sample, usePrompt, notify }) {
                     }
                   }}
                 >
-                  {loading ? "正在调用…" : "试玩示例"}
-                </button>
+                    {loading ? "正在调用…" : label}
+                  </button>
+                ))}
                 <button
                   onClick={async () => {
                     if (

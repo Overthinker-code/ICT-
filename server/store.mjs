@@ -257,6 +257,7 @@ export function dashboard(id) {
         (["preview", "canvas-preview"].includes(s.id)
           ? "请调用文字画布，展示我的学习目标。"
           : null),
+      samples: s.samples?.map(({ label }) => label),
       installed: installed.has(s.id),
     })),
     projects: rows(
