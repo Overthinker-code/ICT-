@@ -1,3 +1,4 @@
+import { StepHistory } from "./StepExercise.jsx";
 import React, { useState, useEffect } from "react";
 import {
   BookOpen,
@@ -6,13 +7,105 @@ import {
   RotateCcw,
   Search,
 } from "lucide-react";
+import { Sheet, upload, accept } from "./Materials.jsx";
 import { api } from "./api.js";
-const Answer = React.lazy(() => import("./Answer.jsx"));
+import Answer from "./Answer.jsx";
 
-function MistakeCard({ item, onReview, onOriginal, onSaved }) {
+function ImportMistake({ projects, save, close, done }) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const [file, setFile] = useState(null);
+  const uploaded = React.useRef(null);
+  const request = React.useRef(null);
+  async function submit(e) {
+    e.preventDefault();
+    if (busy) return;
+    const values = Object.fromEntries(new FormData(e.currentTarget));
+    setError("");
+    setBusy(true);
+    try {
+      if (file && uploaded.current?.file !== file)
+        uploaded.current = { file, doc: await upload(file) };
+      const body = {
+        ...values,
+        project: values.project || null,
+        file: file ? uploaded.current.doc.id : null,
+      };
+      const signature = JSON.stringify(body);
+      if (request.current?.signature !== signature)
+        request.current = { signature, id: crypto.randomUUID() };
+      await save({ ...body, requestId: request.current.id });
+      done();
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <Sheet
+      title="收录一道错题"
+      close={() => {
+        if (!busy) close();
+      }}
+    >
+      <form className="import-mistake" onSubmit={submit}>
+        <fieldset disabled={busy}>
+          <label>
+            知识点
+            <input
+              name="topic"
+              maxLength={36}
+              required
+              placeholder="例如，平抛运动"
+            />
+          </label>
+          <label>
+            题目
+            <textarea name="prompt" required rows={3} maxLength={700} />
+          </label>
+          <label>
+            我的作答
+            <input name="submitted" required maxLength={200} />
+          </label>
+          <label>
+            核对后的参考答案
+            <input name="reference" required maxLength={200} />
+          </label>
+          <label>
+            所属课题
+            <select name="project">
+              <option value="">个人</option>
+              {projects
+                .filter((p) => !p.archived && !p.deleted)
+                .map((p) => (
+                  <option value={p.id} key={p.id}>
+                    {p.name}
+                  </option>
+                ))}
+            </select>
+          </label>
+          <label>
+            原题附件（可选）
+            <input
+              type="file"
+              accept={accept}
+              onChange={(e) => setFile(e.target.files?.[0] ?? null)}
+            />
+          </label>
+          {error && <p role="alert">{error}</p>}
+          <button className="primary">{busy ? "正在收录…" : "确认收录"}</button>
+        </fieldset>
+      </form>
+    </Sheet>
+  );
+}
+
+function MistakeCard({ item, onReview, onOriginal, onSaved, repeat, notify }) {
   const [note, setNote] = useState(item.note),
     [status, setStatus] = useState(""),
     [saving, setSaving] = useState(false);
+  const [attempts, setAttempts] = useState(null);
   return (
     <article className="mistake-card">
       <header>
@@ -22,16 +115,23 @@ function MistakeCard({ item, onReview, onOriginal, onSaved }) {
           </small>
         </div>
         <span className={"review-state" + (item.last_correct ? " passed" : "")}>
-          {item.last_correct
-            ? "变式已答对"
-            : item.tries
-              ? "变式需再练"
-              : "待复习"}
+          {item.verified_at
+            ? "已通过延迟验证"
+            : item.last_correct
+              ? "变式已答对"
+              : item.tries
+                ? "变式需再练"
+                : "待复习"}
         </span>
       </header>
       <React.Suspense fallback={<p>{item.prompt}</p>}>
         <Answer text={item.prompt} />
       </React.Suspense>
+      <div className="print-only">
+        <p>我的作答 · {item.submitted}</p>
+        <Answer text={"参考答案 · " + String(item.reference)} />
+        {item.note && <p>错因笔记 · {item.note}</p>}
+      </div>
       <div className="mistake-links">
         {item.unfinished && (
           <button
@@ -50,18 +150,74 @@ function MistakeCard({ item, onReview, onOriginal, onSaved }) {
         ) : (
           <button onClick={() => onOriginal(item)}>回到原题</button>
         )}
+        {!item.recycled && (
+          <button onClick={() => repeat(item)}>重做原题</button>
+        )}
+        {item.last_correct === 1 && (
+          <button onClick={() => onReview(item, "transfer")}>
+            换个情境验证
+          </button>
+        )}
+        {item.repeats > 0 && <small>重做原题 {item.repeats} 次</small>}
         {item.tries > 0 && <small>已完成 {item.tries} 次变式</small>}
       </div>
+      {item.last_correct === 1 && (
+        <small className="schedule-date">
+          下次验证 ·{" "}
+          {new Date(
+            item.review_due ?? item.touched + 86400000,
+          ).toLocaleDateString("zh-CN")}
+        </small>
+      )}
+      <details
+        onToggle={async (e) => {
+          if (e.currentTarget.open && !attempts) {
+            try {
+              setAttempts(await api("mistakes/" + item.id + "/history"));
+            } catch (err) {
+              notify(err.message);
+            }
+          }
+        }}
+      >
+        <summary>学习记录</summary>
+        {attempts?.map((a, i) => (
+          <div className="attempt-row" key={i}>
+            <small>
+              {new Date(a.at).toLocaleDateString("zh-CN")} ·{" "}
+              {
+                {
+                  original: "首次作答",
+                  manual: "手动收录",
+                  repeat: "原题重做",
+                  variant: "同类变式",
+                  transfer: "迁移验证",
+                }[a.kind]
+              }{" "}
+              ·{" "}
+              {a.status === "correct"
+                ? "答对"
+                : a.status === "check"
+                  ? "待核对"
+                  : "需订正"}
+              {a.hinted ? " · 用过提示" : ""}
+            </small>
+            <Answer text={a.prompt} />
+            <small>我的作答 · {a.submitted}</small>
+            {a.steps?.length > 0 && <StepHistory parts={a.steps} />}
+          </div>
+        ))}
+      </details>
       <details>
         <summary>查看作答与错因笔记{item.note ? " · 已记录" : ""}</summary>
         <div className="answer-pair">
           <div>
             <small>我的作答</small>
-            <span>{item.submitted}</span>
+            <Answer text={item.submitted} />
           </div>
           <div>
             <small>参考答案</small>
-            <strong>{String(item.reference)}</strong>
+            <Answer text={String(item.reference)} />
           </div>
         </div>
         <form
@@ -106,15 +262,40 @@ function MistakeCard({ item, onReview, onOriginal, onSaved }) {
   );
 }
 
-export default function MistakeBook({ counts, review, original }) {
+export default function MistakeBook({
+  accountKey,
+  counts,
+  review,
+  original,
+  repeat,
+  notify,
+  importMistake,
+  projects,
+}) {
+  const bookRef = React.useRef(null),
+    restored = React.useRef(false);
+  const stateKey = "whatif:review:" + accountKey;
+  const [stored] = useState(() => {
+    try {
+      return JSON.parse(sessionStorage.getItem(stateKey)) || {};
+    } catch {
+      return {};
+    }
+  });
   const [filter, setFilter] = useState(
-      counts.pending || !counts.total ? "pending" : "done",
+      stored.filter || (counts.pending || !counts.total ? "pending" : "done"),
     ),
-    [query, setQuery] = useState(""),
-    [page, setPage] = useState(1),
+    [query, setQuery] = useState(stored.query ?? ""),
+    [page, setPage] = useState(stored.page || 1),
     [packet, setPacket] = useState(null),
     [error, setError] = useState(""),
     [reload, setReload] = useState(0);
+  const [adding, setAdding] = useState(false);
+  useEffect(() => {
+    try {
+      sessionStorage.setItem(stateKey, JSON.stringify({ filter, query, page }));
+    } catch {}
+  }, [stateKey, filter, query, page]);
   const request = new URLSearchParams({
     filter,
     q: query.trim(),
@@ -140,6 +321,26 @@ export default function MistakeBook({ counts, review, original }) {
     };
   }, [request, reload]);
   const data = packet?.request === request ? packet.data : null;
+  useEffect(() => {
+    if (!data || restored.current || !bookRef.current) return;
+    restored.current = true;
+    const pane = bookRef.current.closest(".content");
+    if (!pane) return;
+    try {
+      const top = Number(sessionStorage.getItem(stateKey + ":scroll"));
+      if (top > 0) pane.scrollTop = top;
+    } catch {}
+    const save = () => {
+      try {
+        sessionStorage.setItem(stateKey + ":scroll", String(pane.scrollTop));
+      } catch {}
+    };
+    pane.addEventListener("scroll", save, { passive: true });
+    return () => {
+      pane.removeEventListener("scroll", save);
+      restored.current = false;
+    };
+  }, [!!data, stateKey]);
   function saved(id, note) {
     setPacket(
       (prev) =>
@@ -155,11 +356,35 @@ export default function MistakeBook({ counts, review, original }) {
     );
   }
   return (
-    <section className="mistake-book" aria-label="个人错题本">
+    <section ref={bookRef} className="mistake-book" aria-label="个人错题本">
       <div className="book-title">
         <BookOpen size={20} />
         <h2>我的错题本</h2>
+        <button className="chip" onClick={() => setAdding(true)}>
+          收录错题
+        </button>
+        <button
+          className="chip"
+          onClick={() => window.print()}
+          disabled={!data?.items.length}
+        >
+          打印本页复习单
+        </button>
       </div>
+      {adding && (
+        <ImportMistake
+          projects={projects}
+          save={importMistake}
+          close={() => setAdding(false)}
+          done={() => {
+            setAdding(false);
+            setQuery("");
+            setPage(1);
+            setFilter("pending");
+            setReload((n) => n + 1);
+          }}
+        />
+      )}
       <div className="book-controls">
         <div className="memory-filters">
           {[
@@ -208,6 +433,8 @@ export default function MistakeBook({ counts, review, original }) {
               key={a.id}
               item={a}
               onReview={review}
+              repeat={repeat}
+              notify={notify}
               onOriginal={original}
               onSaved={saved}
             />

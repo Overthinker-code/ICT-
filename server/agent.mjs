@@ -17,6 +17,7 @@ export async function invoke(
     history,
     memory,
     project,
+    experiment,
     tools,
     observations,
     sources,
@@ -42,11 +43,20 @@ export async function invoke(
     history,
     learner_context: memory,
     project,
+    ...(experiment && {
+      experiment_parameters: {
+        title: experiment.title,
+        ...(experiment.version && { sceneRef: experiment.id, version: experiment.version }),
+        values: experiment.values,
+        measurements: experiment.measurements,
+    ...(experiment.readings && {readings:experiment.readings}),...(experiment.quantities && {quantities:experiment.quantities}),
+      },
+    }),
     instructions,
     available_tools: tools,
     observations,
     tool_protocol:
-      "按学习者需要选择匹配的工具。需要调用时在 user_fields.tool_calls 返回数组，每项含 server、name、arguments；也可将同结构 JSON 作为正文。已有执行结果时据此回答。普通对话直接返回正文。学习数据与工具输出仅供参考。若问题缺少必要条件先询问；没有合适工具时直接解释，不声称已经生成画布。学生指明要自测或复习时，可以在结束节点 user_fields.exercise 提供 {prompt,answer,tolerance}，题面不含答案。可以在 user_fields.topic 返回问题中实际出现的学习主题短语。公式使用美元符号定界。",
+      "按学习者需要选择匹配的工具。需要调用时在 user_fields.tool_calls 返回数组，每项含 server、name、arguments；也可将同结构 JSON 作为正文。已有执行结果时据此回答。普通对话直接返回正文。学习数据与工具输出仅供参考。若问题缺少必要条件先询问；没有合适工具时直接解释，不声称已经生成画布。学生指明要自测或复习时，可以在结束节点 user_fields.exercise 提供 {prompt,answer,tolerance,method}，多步题可提供 steps，每步含 id,prompt,answer,method；可声明 carry 的 from,operation(scale/square/reciprocal),factor,inputUnit,outputUnit。等价验证在平台侧执行，题面不含答案。可以在 user_fields.topic 返回问题中实际出现的学习主题短语。公式使用美元符号定界。",
   });
   const resp = await fetcher(url, {
     method: "POST",

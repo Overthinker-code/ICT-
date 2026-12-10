@@ -1,6 +1,8 @@
+import { checkCalculusArithmetic } from "./calculus-arithmetic.mjs";
 import { validExercise } from "./tools.mjs";
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
+import { setTimeout as pause } from "node:timers/promises";
 import { readCompletion } from "./stream.mjs";
 import { invoke } from "./agent.mjs";
 
@@ -40,6 +42,12 @@ export const runtimeLabel = {
   "agentarts-sdk": localSdk ? "AgentArts · 本地" : "AgentArts · 云端",
   offline: "本地工作台",
 }[provider];
+const calculusTutor = [
+  "你是 绘语的数学老师，画布已由求解器生成。直接用中文讲透学生关心的问题。先用独立一小段回答核心问题，再分段解释原因、公式如何得到、怎样拖动验证，最后覆盖用户要求的其他问题。",
+  "画布中的数值是已验证的初始读数，只在这些参数下成立。用它们举例，允许推导一般式。有数值现成就不在思考阶段重复验算。把几何面积和有向积分、割线和单侧极限分清。只讲本轮相关概念，保留必要的成立条件、边界情况和符号。",
+  "若已展示逐段有向面积和初态结果，数值演算就使用已展示的部分。正文给出闭合的符号推导，例如计算原函数并写出 F(b)-F(a)，将实际数值留给已展示的核验段。不要再把上下限代入、重算若干区间或将分数改写成小数。要讲调参后变大或变小，先给成立的符号条件，未核验的变式无需猜测读数。对于同一条带，起止点互换时增量 ΔA 与间隔 Δx 同时变号，比值不变。",
+  "按语义使用已提供的看图标记及实际可操作的控件。公式用 $ 或 $$，正文用 Markdown，避免整篇代码围栏。推理只检查关键数学关系，尽快开始讲解。",
+].join("\n");
 const guide = readFileSync(
   new URL("../runtime/tutor.txt", import.meta.url),
   "utf8",
@@ -72,6 +80,11 @@ export function createTurn(context) {
   return maasTurn(context);
 }
 
+function timeoutConfig(name, fallback) {
+  const value = Number(process.env[name]);
+  return Number.isSafeInteger(value) && value >= 1 ? value : fallback;
+}
+
 export function maasTurn(
   {
     sessionId,
@@ -79,8 +92,12 @@ export function maasTurn(
     history,
     memory,
     project,
+    experiment,
     tools,
     instructions = "",
+    learnerInstructions = "",
+    resuming = false,
+    lesson = false,
     effort = "none",
     image = null,
     images = [],
@@ -105,7 +122,7 @@ export function maasTurn(
   )
     throw Error("MaaS 地址需要 HTTPS");
   const endpoint = base.href.replace(/\/$/, "") + "/chat/completions";
-  const practice = /可评分|自测题|出[一两]?道|出.{0,8}变式|等我作答/.test(
+  const practice = !lesson && /可评分|自测题|出[一两]?道|出.{0,8}变式|等我作答/.test(
     query,
   );
   const functions = makeFunctions(tools);
@@ -131,12 +148,27 @@ export function maasTurn(
         : body,
     })),
   ];
+  const experimentParameters = experiment && {
+    title: experiment.title,
+    ...(experiment.version && { sceneRef: experiment.id, version: experiment.version }),
+    values: experiment.values,
+    measurements: experiment.measurements,
+    ...(experiment.readings && {readings:experiment.readings}),...(experiment.quantities && {quantities:experiment.quantities}),
+  };
   const prompt =
-    memory.length || project || instructions || sources || verifiedPapers.length
+    memory.length ||
+    project ||
+    instructions ||
+    sources ||
+    verifiedPapers.length ||
+    experiment
       ? JSON.stringify({
           question: query,
           project,
           learner_context: memory,
+          ...(experimentParameters && {
+            experiment_parameters: experimentParameters,
+          }),
           ...(sources && {
             source_passages: sources,
             source_catalog: sourceMenu,
@@ -160,52 +192,149 @@ export function maasTurn(
   });
   const initial = messages.slice();
   let observed = 0;
-  return async (observations, { final, note } = {}) => {
-    for (const result of observations.slice(observed)) {
+  return async (observations, { final, note, planCanvas, synthesize, canvasAnswer, calculusAnswer, opening, completed } = {}) => {
+    for (const result of resuming ? [] : observations.slice(observed)) {
       messages.push({
         role: "tool",
         tool_call_id: result.callId,
         content: JSON.stringify({
           summary: result.summary,
           has_view: result.has_view,
+          ...(result.verified && { verified: result.verified }),
+          ...(result.status && { status: result.status }),
+          ...(result.sceneRef && { sceneRef: result.sceneRef, version: result.version }),
         }),
       });
     }
     observed = observations.length;
+    if (!final && note) messages.push({ role: "user", content: note });
     // The final read uses the cited evidence directly. Replaying every planning
     // message would resend both the long tool transcript and hidden reasoning.
     const finalMessages = () => {
-      if (!reading) return [...messages, { role: "user", content: note }];
-      const unique = [
-        ...new Map(
-          observations.filter((o) => !o.error).map((o) => [o.summary, o]),
-        ).values(),
-      ];
-      const evidence = unique.flatMap((o) => {
-        try {
-          const items = JSON.parse(o.summary);
-          if (Array.isArray(items))
-            return items.map((item) => ({
-              ...item,
-              ...(item.excerpt && { excerpt: item.excerpt.slice(0, 1050) }),
-            }));
-        } catch {}
+      if (calculusAnswer) {
         return [
-          { tool: o.tool, summary: String(o.summary || "").slice(0, 1000) },
+          { role: "system", content: calculusTutor },
+          ...initial.slice(1, -1),
+          { role: "user", content: JSON.stringify({
+            question: query,
+            ...(learnerInstructions && { learner_instructions: learnerInstructions }),
+            ...(memory.length && { learner_context: memory }),
+            ...(experimentParameters && { experiment_parameters: experimentParameters }),
+            instructions: note,
+            verified_canvas: calculusAnswer,
+            ...(opening && { visible_opening: opening, next: "第一段已展示，直接进入该问题的推导和看图操作，避免重复开头。" }),
+            ...(completed && { completed, next: "紧接已完成的正文继续写，补齐剩余推导和小问，避免重写前文。" }),
+          }) },
         ];
+      }
+      if (synthesize || canvasAnswer)
+        return [
+          ...initial,
+          {
+            role: "user",
+            content: JSON.stringify({
+              instructions: note,
+              evidence: observations.filter(item => !item.error).slice(-6).map(({ tool, summary, verified, has_view }) => ({
+                tool, summary: summary?.slice(0, 2700), verified, has_view,
+              })),
+            }),
+          },
+        ];
+      if (!reading)
+        return [
+          ...messages,
+          {
+            role: "user",
+            content: resuming
+              ? JSON.stringify({
+                  instructions: note,
+                  evidence: observations
+                    .filter((item) => !item.error)
+                    .map(({ tool, summary }) => ({
+                      tool,
+                      summary: summary?.slice(0, 950),
+                    })),
+                })
+              : note,
+          },
+        ];
+      const detailed = observations
+        .filter((o) => !o.error)
+        .flatMap((o) => {
+          try {
+            const items = JSON.parse(o.summary);
+            return Array.isArray(items)
+              ? items.filter((item) => item?.id && item?.key)
+              : [];
+          } catch {
+            return [];
+          }
+        });
+      const pageRefs = new Map();
+      for (const ref of [...detailed, ...(sources || [])]) {
+        const key = ref.id + ":" + ref.page;
+        if (!pageRefs.has(key)) pageRefs.set(key, ref);
+      }
+      const evidence = [];
+      let remaining = 12000;
+      for (const {
+        key,
+        name,
+        page,
+        ocr,
+        visual,
+        overview,
+        imageIndex,
+        excerpt,
+      } of pageRefs.values()) {
+        if (remaining < 220) break;
+        const text = excerpt?.slice(
+          0,
+          Math.min(remaining, overview ? 365 : 950),
+        );
+        remaining -= (text?.length || 0) + 64;
+        evidence.push({
+          key,
+          name,
+          page,
+          ...(ocr && { ocr }),
+          ...(visual && { visual }),
+          ...(overview && { overview }),
+          ...(imageIndex && { imageIndex }),
+          excerpt: text,
+        });
+      }
+      const records = new Map(
+        verifiedPapers.map((paper) => [paper.key, paper]),
+      );
+      for (const o of observations) {
+        if (o.error || o.server !== "whatif.literature") continue;
+        try {
+          for (const paper of JSON.parse(o.summary))
+            records.set(paper.key, paper);
+        } catch {}
+      }
+      const content = JSON.stringify({
+        question: query,
+        instructions: instructions ? [instructions, note] : note,
+        task: "直接回答学习者的要求。长文精读优先讲清问题、方法、证据和局限，并附页码标记及已核实的文献标记。",
+        ...(experimentParameters && {
+          experiment_parameters: experimentParameters,
+        }),
+        source_passages: evidence,
+        document_coverage: reading,
+        ...(records.size && {
+          verified_papers: [...records.values()].slice(0, 15),
+        }),
       });
+      const original = initial.at(-1).content;
       return [
-        ...initial,
+        ...initial.slice(0, -1),
         {
           role: "user",
-          content: JSON.stringify({
-            instructions:
-              note +
-              " 请直接给一份结构清楚的中文精读，控制在约 1500–2200 字，优先保留方法、关键实验与 3–5 篇最相关工作。",
-            evidence: [...new Set(evidence.map((o) => JSON.stringify(o)))]
-              .slice(0, 45)
-              .map((entry) => JSON.parse(entry)),
-          }),
+          content: Array.isArray(original)
+            ? [{ type: "text", text: content }, ...original.slice(1)]
+            : content,
         },
       ];
     };
@@ -213,7 +342,7 @@ export function maasTurn(
       model: modelId,
       messages: final ? finalMessages() : messages,
       stream: false,
-      ...(practice && { response_format: { type: "json_object" } }),
+      ...((practice || lesson) && { response_format: { type: "json_object" } }),
       thinking: { type: "disabled" },
       max_tokens: 2048,
     };
@@ -223,11 +352,19 @@ export function maasTurn(
       (!practice || /画布|可视化|交互/.test(query))
     )
       body.tools = definitions;
-    if (effort !== "none") {
+    if (effort !== "none" && !planCanvas && (!synthesize || canvasAnswer)) {
       body.thinking.type = "enabled";
       body.reasoning_effort = effort;
       body.max_tokens = 8192;
     }
+    if (planCanvas) {
+      body.max_tokens = 5000;
+      if (provider === "maas" && supportsEffort && body.tools && tools.some(tool => /^(?:math|physics)_(?:build|revise)$/.test(tool.name)))
+        body.tool_choice = "required";
+    }
+    if (synthesize && !canvasAnswer) body.max_tokens = 4096;
+    const boundedThinking = !!calculusAnswer && effort === "max" && body.thinking.type === "enabled";
+    if (boundedThinking) body.max_tokens = 4096;
     if (reading) {
       body.max_tokens = effort === "none" ? 4096 : 12288;
     }
@@ -236,112 +373,177 @@ export function maasTurn(
       body.stream_options = { include_usage: true };
     }
     const sdk = provider === "agentarts-sdk";
-    let visibleText = "",
-      usedFallback = false;
-    async function request(effectiveEffort, timeoutMs) {
-      const startup = new AbortController();
-      const timer =
-        reading && final && effectiveEffort === "max" && emit
-          ? setTimeout(
-              () =>
-                startup.abort(
-                  new DOMException("等待首段正文超时", "TimeoutError"),
-                ),
-              45000,
-            )
-          : null;
-      timer?.unref();
-      const deadline = AbortSignal.any([
-        AbortSignal.timeout(timeoutMs),
-        startup.signal,
-      ]);
-      try {
-        const requestBody = { ...body };
-        if (effectiveEffort !== "none")
-          requestBody.reasoning_effort = effectiveEffort;
-        const res = await fetcher(sdk ? sdkURL : endpoint, {
-          method: "POST",
-          redirect: "error",
-          headers: {
-            "Content-Type": "application/json",
-            Authorization: "Bearer " + (sdk ? runtimeKey : maasKey),
-            ...(sdk && { "x-hw-agentarts-session-id": sessionId }),
-          },
-          body: JSON.stringify(
-            sdk
-              ? {
-                  messages: body.messages.slice(1),
-                  ...(reading && { long_reading: true }),
-                  effort: effectiveEffort,
-                  stream: !!emit,
-                  practice,
-                  tools: body.tools,
-                }
-              : requestBody,
-          ),
-          signal: signal ? AbortSignal.any([signal, deadline]) : deadline,
-        });
-        if (!res.ok)
-          throw Error(
-            (sdk ? "AgentArts Runtime" : "MaaS") + " HTTP " + res.status,
-          );
-        return res.headers.get("content-type")?.includes("text/event-stream")
-          ? await readCompletion(res, (event) => {
-              if (!practice && event.type === "text") {
-                clearTimeout(timer);
-                visibleText += event.text;
-              }
-              if (!practice || event.type !== "text") emit?.(event);
-            })
-          : await res.json();
-      } finally {
-        clearTimeout(timer);
+    const firstMs = timeoutConfig("MAAS_FIRST_FRAME_MS", 90000);
+    const idleMs = timeoutConfig("MAAS_IDLE_TIMEOUT_MS", 60000);
+    const stepMs = timeoutConfig(
+      "MAAS_MAX_STEP_MS",
+      effort === "max" ? 240000 : effort === "high" ? 180000 : 125000,
+    );
+    const request = new AbortController();
+    const active = signal
+      ? AbortSignal.any([signal, request.signal])
+      : request.signal;
+    const started = Date.now();
+    let idle,
+      lastNotice = 0,
+      closed = false;
+    const verifyArithmetic = calculusAnswer?.signedRegions?.length > 0;
+    let unchecked = "", emittedProse = false;
+    function checkedText(text, end = false) {
+      unchecked += text;
+      const boundary = end ? unchecked.length : unchecked.lastIndexOf("\n\n");
+      if (boundary < 0) return;
+      const filtered = checkCalculusArithmetic(unchecked.slice(0, boundary)).trim();
+      unchecked = unchecked.slice(boundary);
+      if (!filtered) return;
+      emit?.({ type: "text", text: (emittedProse ? "\n\n" : "") + filtered });
+      emittedProse = true;
+    }
+    let firstReasoningMs, firstTextMs, firstTextDeadline;
+    const reasoningWait = boundedThinking ? timeoutConfig("MAAS_CALCULUS_FIRST_TEXT_MS", 35000) : 0;
+    const reasoningDeadline = new Error("verified-canvas reasoning deadline");
+    function timing() {
+      return {
+        effort: body.thinking.type === "enabled" ? effort : "none",
+        ...(firstReasoningMs !== undefined && { firstReasoningMs }),
+        ...(firstTextMs !== undefined && { firstTextMs }),
+      };
+    }
+    const expire = (message) =>
+      request.abort(
+        Object.assign(new Error(message), {
+          name: "TimeoutError",
+        }),
+      );
+    function progress() {
+      if (closed || active.aborted) return;
+      clearTimeout(idle);
+      idle = setTimeout(() => expire("模型暂时没有返回新数据"), idleMs);
+      const now = Date.now();
+      if (!lastNotice || now - lastNotice >= 6000) {
+        lastNotice = now;
+        if (!practice)
+          emit?.({ type: "model-progress", elapsed: now - started });
       }
     }
+    idle = setTimeout(() => expire("等待模型响应超时"), firstMs);
+    const deadline = setTimeout(() => expire("本次整理已达到运行时限"), stepMs);
+    let onAbort;
+    const interrupted = new Promise((_, reject) => {
+      onAbort = () => reject(active.reason);
+      active.addEventListener("abort", onAbort, { once: true });
+      if (active.aborted) onAbort();
+    });
+    const receive = async () => {
+      const post = () => fetcher(sdk ? sdkURL : endpoint, {
+        method: "POST",
+        redirect: "error",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: "Bearer " + (sdk ? runtimeKey : maasKey),
+          ...(sdk && { "x-hw-agentarts-session-id": sessionId }),
+        },
+        body: JSON.stringify(
+          sdk
+            ? {
+                messages: body.messages.slice(1),
+                ...(reading && { long_reading: true }),
+                effort: planCanvas || (synthesize && !canvasAnswer) ? "none" : effort,
+                maxTokens: body.max_tokens,
+                stream: !!emit,
+                practice,
+                tools: body.tools,
+              }
+            : body,
+        ),
+        signal: active,
+      });
+      let res = await post();
+      if (res.status === 429) {
+        const header = res.headers.get("retry-after");
+        const seconds = Number(header);
+        const delay = !header ? 700 : Number.isFinite(seconds)
+          ? Math.max(200, seconds * 1000) : Math.max(200, Date.parse(header) - Date.now());
+        if (delay <= 2500) {
+          await res.body?.cancel().catch(() => {});
+          await pause(delay, undefined, { signal: active });
+          res = await post();
+        }
+      }
+      if (!res.ok) {
+        if (res.status === 429)
+          throw Object.assign(Error("模型服务当前请求较多，请稍后重试"), {
+            status: 429,
+          });
+        if (res.status === 504)
+          throw Object.assign(Error("模型连接在返回前超时"), {
+            name: "TimeoutError",
+          });
+        throw Error(
+          (sdk ? "AgentArts Runtime" : "MaaS") + " HTTP " + res.status,
+        );
+      }
+      return res.headers.get("content-type")?.includes("text/event-stream")
+        ? readCompletion(
+            res,
+            (event) => {
+              if (
+                !closed &&
+                !active.aborted &&
+                (!practice || event.type !== "text")
+              ) {
+                if (event.type === "reasoning" && firstReasoningMs === undefined) {
+                  firstReasoningMs = Date.now() - started;
+                  if (reasoningWait && firstTextMs === undefined)
+                    firstTextDeadline = setTimeout(() => request.abort(reasoningDeadline), reasoningWait);
+                }
+                if (event.type === "text" && event.text.trim() && firstTextMs === undefined) {
+                  firstTextMs = Date.now() - started;
+                  clearTimeout(firstTextDeadline);
+                }
+                if (verifyArithmetic && event.type === "text") checkedText(event.text);
+                else emit?.(event);
+              }
+            },
+            { progress, signal: active },
+          )
+        : res.json();
+    };
     let packet;
     try {
-      try {
-        packet = await request(effort, reading && final ? 125000 : 95000);
-      } catch (error) {
-        signal?.throwIfAborted();
-        if (
-          !reading ||
-          !final ||
-          visibleText ||
-          effort !== "max" ||
-          !["TimeoutError", "AbortError"].includes(error.name)
-        )
-          throw error;
-        emit?.({ type: "retry-synthesis" });
-        usedFallback = true;
-        packet = await request("high", 100000);
-      }
+      packet = await Promise.race([receive(), interrupted]);
+      if (verifyArithmetic) checkedText("", true);
     } catch (error) {
-      signal?.throwIfAborted();
-      if (!reading || !final || !visibleText.trim()) throw error;
-      return {
-        calls: [],
-        text:
-          visibleText.trim() +
-          "\n\n连接在回答完成前中断，上方已保留，可以继续追问。",
-      };
+      if (error === reasoningDeadline && !signal?.aborted)
+        return { calls: [], text: "", finish: "reasoning-deadline", timing: timing() };
+      throw error;
+    } finally {
+      closed = true;
+      clearTimeout(idle);
+      clearTimeout(deadline);
+      clearTimeout(firstTextDeadline);
+      active.removeEventListener("abort", onAbort);
     }
     const choice = packet.choices?.[0],
       msg = choice?.message;
+    if (!msg) throw Error("模型暂未返回可用的回答");
+    const content = typeof msg.content === "string" ? msg.content : "";
+    const text = (verifyArithmetic ? checkCalculusArithmetic(content) : content).trim();
+    if (choice.finish_reason === "length") {
+      return {
+        calls: [],
+        text: practice || msg.tool_calls?.length ? "" : text,
+        finish: "length",
+        timing: { ...timing(), outputTokens: packet.usage?.completion_tokens },
+        usage: packet.usage,
+      };
+    }
     if (
-      !msg ||
-      (choice.finish_reason === "length" &&
-        (practice ||
-          !reading ||
-          !msg.content?.trim() ||
-          msg.tool_calls?.length))
-    )
-      throw Error("MaaS 回答为空或超过长度限制，请缩小问题范围");
-    let text = typeof msg.content === "string" ? msg.content.trim() : "";
-    if (usedFallback && text && !practice)
-      text += "\n\n最高强度模型等待超时，上面的整理使用高强度完成。";
-    if (choice.finish_reason === "length")
-      text += "\n\n本轮输出已达到长度上限。可以继续追问未讲完的部分。";
+      choice.finish_reason &&
+      !["stop", "tool_calls", "function_call"].includes(choice.finish_reason)
+    ) {
+      throw Error("模型未能完成这次回答");
+    }
     const native = msg.tool_calls ?? [];
     if (!Array.isArray(native)) throw Error("MaaS 工具请求格式错误");
     const ids = new Set();
@@ -380,7 +582,7 @@ export function maasTurn(
           reasoning_content: msg.reasoning_content,
         }),
       });
-      return { calls, text: "", usage: packet.usage };
+      return { calls, text: "", timing: timing(), usage: packet.usage };
     }
     if (!text) throw Error("MaaS 返回空回答");
     const fenced = text.match(/```(?:json)?\s*(\{[\s\S]*?\})\s*```/i);
@@ -406,6 +608,6 @@ export function maasTurn(
       }
       if (practice) throw Error("模型未生成可评分的练习，请重试");
     }
-    return { calls, text, usage: packet.usage };
+    return { calls, text, finish: choice.finish_reason ?? "stop", timing: { ...timing(), outputTokens: packet.usage?.completion_tokens }, usage: packet.usage };
   };
 }

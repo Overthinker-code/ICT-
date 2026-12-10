@@ -5,10 +5,26 @@ import { Script } from "node:vm";
 import test from "node:test";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
+import { createScenePlayback } from "../shared/scene-playback.mjs";
 import { evaluate, physicsApp } from "./service.mjs";
 
 const replay = JSON.parse(readFileSync(new URL("./replays.json", import.meta.url)));
 const near = (actual, expected) => assert.ok(Math.abs(actual - expected) < 1e-9, `${actual} ≈ ${expected}`);
+
+test("圆弧入口使用原题的根式速度，重放和调参使用已保存的数值", () => {
+  const captured = evaluate({
+    type: "spring_capture_track",
+    parameters: { massIncoming: .12, massTarget: .36, massMate: .24, radius: .4, launchSpeed: Math.sqrt(42), stiffness: 100, g: 10 },
+    source: { originalText: "滑块以初速度 v₀＝2√21 m/s 从上端进入。" },
+  });
+  assert.equal(captured.status, "ok");
+  near(captured.scene.parameters.launchSpeed, 2 * Math.sqrt(21));
+  near(captured.measurements.entrySpeed, 10);
+  near(captured.measurements.entrySupport, 31.2);
+  const revised = evaluate({ scene: captured.scene, changes: { launchSpeed: 4 } });
+  near(revised.measurements.entrySpeed, Math.sqrt(32));
+  near(evaluate({ scene: revised.scene, reset: true }).measurements.entrySpeed, 10);
+});
 
 test("弹簧释能、离台速度、射程、机械能和零压缩边界", () => {
   const result = evaluate(replay.springLaunch);
@@ -157,4 +173,42 @@ test("示例画布的播放、暂停和单步实际更新画面", () => {
     canvas.get("step").onclick();
     if (args.type !== "circuit") assert.notEqual(clock.textContent, prior, args.type);
   }
+});
+
+test("演示时钟保存关键读数，支持变速继续并限制后台跳帧", () => {
+  let now = 0, pending, value = 0, finishes = 0;
+  const create = new Script("(" + createScenePlayback + ")").runInNewContext({
+    performance: { now: () => now },
+    requestAnimationFrame(callback) { pending = callback; return 1; },
+    cancelAnimationFrame() { pending = undefined; },
+  });
+  const playback = create(next => { value = next; }, () => { finishes++; });
+  const timeline = [
+    { from: 0, to: 1, duration: 100, hold: 80 },
+    { from: 1, to: 2, duration: 100 },
+  ];
+  function advance(ms) {
+    now += ms;
+    pending(now);
+  }
+  playback.start(0, timeline, () => 1);
+  advance(5000);
+  near(value, .64);
+  advance(36);
+  near(value, 1);
+  advance(50);
+  near(value, 1);
+  advance(30);
+  near(value, 1);
+  advance(20);
+  near(value, 1.2);
+  playback.stop();
+  assert.equal(pending, undefined);
+  playback.start(value, timeline, () => .5);
+  for (let i = 0; i < 7; i++) advance(20);
+  near(value, 1.9);
+  advance(20);
+  near(value, 2);
+  assert.equal(playback.active, false);
+  assert.equal(finishes, 1);
 });

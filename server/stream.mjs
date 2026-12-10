@@ -6,7 +6,11 @@ function canDisplay(text) {
   if (!start.includes("\n")) return false;
   return !/^```(?:json)?\s*\{/i.test(start) && !/^```json(?:\s|$)/i.test(start);
 }
-export async function readCompletion(response, emit) {
+export async function readCompletion(
+  response,
+  emit,
+  { progress, signal } = {},
+) {
   const decoder = new TextDecoder(),
     calls = new Map();
   let buffer = "",
@@ -31,6 +35,12 @@ export async function readCompletion(response, emit) {
     if (!choice) return;
     finish = choice.finish_reason || finish;
     const delta = choice.delta || {};
+    if (
+      delta.reasoning_content?.trim() ||
+      delta.content?.trim() ||
+      delta.tool_calls?.length
+    )
+      progress?.();
     if (delta.reasoning_content) {
       if (!reasoning) emit({ type: "reasoning" });
       reasoning += delta.reasoning_content;
@@ -56,13 +66,28 @@ export async function readCompletion(response, emit) {
       calls.set(t.index, current);
     }
   }
-  for await (const bytes of response.body) {
-    total += bytes.length;
-    if (total > 8e6) throw Error("推理流超过大小限制");
-    buffer += decoder.decode(bytes, { stream: true });
-    const frames = buffer.split(/\r?\n\r?\n/);
-    buffer = frames.pop();
-    for (const raw of frames) frame(raw);
+  const reader = response.body.getReader();
+  const cancel = () => {
+    void reader.cancel().catch(() => {});
+  };
+  signal?.addEventListener("abort", cancel, { once: true });
+  try {
+    while (true) {
+      signal?.throwIfAborted();
+      const { value: bytes, done } = await reader.read();
+      if (done) break;
+      total += bytes.length;
+      if (total > 8e6) throw Error("推理流超过大小限制");
+      buffer += decoder.decode(bytes, { stream: true });
+      const frames = buffer.split(/\r?\n\r?\n/);
+      buffer = frames.pop();
+      for (const raw of frames) frame(raw);
+    }
+    signal?.throwIfAborted();
+  } finally {
+    signal?.removeEventListener("abort", cancel);
+    cancel();
+    reader.releaseLock();
   }
   frame(buffer + decoder.decode());
   if (!finish) throw Error("推理流提前结束");

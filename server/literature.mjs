@@ -95,6 +95,7 @@ export async function searchPapers(
       summary:
         "公开论文目录暂未返回结果。可以根据原文参考文献给出线索，并说明当前的核对状态。",
       error: true,
+      failure: "network",
     };
   }
 }

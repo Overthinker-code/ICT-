@@ -3,10 +3,17 @@
     "type": "induction",
     "output": "canvas",
     "source": {
-      "reference": "https://24871071.s21i.faiusr.com/61/ABUIABA9GAAgrqKQsgYo__23wwE.pdf#page=12",
-      "question": "2023 全国甲卷理科综合第 25 题",
+      "reference": "https://29129398.s21i.faiusr.com/61/ABUIABA9GAAgx6_1pAYojtyg5gU.pdf#page=5",
+      "question": "2023 全国甲卷理综第 25 题（物理分科卷第 12 题，带演示数值）",
       "figure": "U 形金属导轨、金属棒 P、绝缘棒 Q",
-      "originalText": "题意摘记：P 静止，Q 的质量是 P 的 3 倍，Q 从左侧以 v₀ 追上 P。两棒弹性碰撞，P 在向上的匀强磁场中制动，两棒先后离轨并落在同一地点。"
+      "originalText": "题意摘记：P 静止，Q 的质量是 P 的 3 倍，Q 从左侧以 v₀ 追上 P。两棒弹性碰撞，P 在向上的匀强磁场中制动，两棒先后离轨并落在同一地点。",
+      "page": 5,
+      "known": [
+        "P 是金属棒，Q 是绝缘棒",
+        "Q 从左向右追上静止的 P",
+        "mQ = 3mP，碰撞弹性、同高同落点",
+        "长度、质量等数值取演示单位，原卷以字母给定"
+      ]
     },
     "parameters": {
       "mass": 1,
@@ -69,6 +76,258 @@
       "area": 50,
       "gamma": 1.4,
       "displacement": 2
+    }
+  },
+  "examRailRatio": {
+    "type": "induction_same_landing",
+    "output": "canvas",
+    "parameters": {
+      "massRatio": 3,
+      "fieldSign": 1
+    },
+    "source": {
+      "reference": "https://29129398.s21i.faiusr.com/61/ABUIABA9GAAgx6_1pAYojtyg5gU.pdf#page=5",
+      "page": 5,
+      "question": "2023 全国甲卷理综第25题（物理分科卷第12题）",
+      "figure": "U 形导轨、金属棒 P 和绝缘棒 Q。",
+      "known": [
+        "P 初静止，Q 从左侧追上",
+        "质量比 3，弹性碰撞，磁场垂直导轨向上",
+        "碰后同高同一落点"
+      ],
+      "targets": [
+        "P 的离轨速度",
+        "P 在导轨上的焦耳热",
+        "Q 碰后到离轨的时间"
+      ],
+      "freeVariables": [
+        "磁场方向、质量比可在变式中修改"
+      ]
+    }
+  },
+  "examBounceRatio": {
+    "type": "spring_rebound_scaled",
+    "output": "canvas",
+    "parameters": {
+      "restitution": 0.8
+    },
+    "source": {
+      "reference": "https://29129398.s21i.faiusr.com/61/ABUIABA9GAAgx6_1pAYojtyg5gU.pdf#page=4",
+      "page": 4,
+      "question": "2023 全国甲卷理综第24题（物理分科卷第11题）",
+      "known": [
+        "光滑桌面、初始弹性势能 Eₚ",
+        "反弹后竖直分速度大小比为 4/5，切向速度保持",
+        "反弹最高点的离地高度为 h"
+      ],
+      "targets": [
+        "离台速率",
+        "首次落地点的水平距离"
+      ]
+    }
+  },
+  "bounceLab": {
+    "type": "spring_rebound",
+    "output": "canvas",
+    "parameters": {
+      "mass": 1,
+      "energy": 2,
+      "restitution": 0.8,
+      "reboundHeight": 0.512,
+      "g": 9.8
+    },
+    "source": {
+      "question": "平抛反弹的独立数值实验",
+      "originalText": "用 1 kg、2 J 和 0.512 m 的反弹高度检验单位换算。取恢复系数 0.8。"
+    }
+  },
+  "cylinderLab": {
+    "type": "magnetic_cylinder",
+    "output": "canvas",
+    "parameters": {
+      "radius": 1,
+      "mass": 1,
+      "charge": 1,
+      "field": 1,
+      "speed": 1.7320508075688772
+    },
+    "source": {
+      "reference": "https://29129398.s21i.faiusr.com/61/ABUIABA9GAAgx6_1pAYojtyg5gU.pdf#page=2",
+      "page": 2,
+      "question": "2023 全国甲卷理综第20题（分科卷第7题）的可验证示例",
+      "known": [
+        "从 P 沿 PO 入射，碰壁切向速度保持、法向反向",
+        "原卷未给具体回旋半径；此处选择回旋半径 / 筒半径 = √3 检验两次反射后出孔"
+      ]
+    }
+  },
+  "lampMeasurement": {
+    "type": "lamp_meter",
+    "output": "canvas",
+    "parameters": {
+      "ammeter": 1.5,
+      "voltmeter": 6000,
+      "lampVoltage": 6,
+      "sourceWiring": 1
+    },
+    "points": [
+      [
+        0,
+        0
+      ],
+      [
+        1,
+        0.2
+      ],
+      [
+        2,
+        0.31
+      ],
+      [
+        3,
+        0.388
+      ],
+      [
+        4,
+        0.44
+      ],
+      [
+        5,
+        0.478
+      ],
+      [
+        6,
+        0.5
+      ]
+    ],
+    "source": {
+      "reference": "https://29129398.s21i.faiusr.com/61/ABUIABA9GAAgx6_1pAYojtyg5gU.pdf#page=3",
+      "page": 3,
+      "question": "2023 全国甲卷理综第22题（分科卷第9题）",
+      "figure": "图 (a) A 外接，图 (b) A 内接。图 (c) 伏安曲线纵轴为 mA。",
+      "known": [
+        "额定 6 V、3 W，电流表内阻约 1.5 Ω、电压表内阻约 6 kΩ",
+        "输入若干图上近似读数，已由 mA 转为 A；中间区间线性插值。"
+      ]
+    }
+  },
+  "twoBlocks": {
+    "type": "collision_1d",
+    "output": "canvas",
+    "parameters": {
+      "m1": 1,
+      "m2": 2,
+      "u1": 3,
+      "u2": 0,
+      "gap": 1.5,
+      "restitution": 1,
+      "duration": 2
+    }
+  },
+  "seriesParallelLab": {
+    "type": "circuit_network",
+    "output": "canvas",
+    "parameters": {
+      "voltage": 12,
+      "internalResistance": 1,
+      "ratio": 1,
+      "closed": 1
+    },
+    "network": {
+      "nodes": [
+        {
+          "id": "P",
+          "x": 0.03,
+          "y": 0.13
+        },
+        {
+          "id": "A",
+          "x": 0.54,
+          "y": 0.13
+        },
+        {
+          "id": "B",
+          "x": 0.54,
+          "y": 0.86
+        },
+        {
+          "id": "N",
+          "x": 0.03,
+          "y": 0.86
+        },
+        {
+          "id": "C",
+          "x": 0.95,
+          "y": 0.13
+        },
+        {
+          "id": "D",
+          "x": 0.95,
+          "y": 0.86
+        }
+      ],
+      "positive": "P",
+      "negative": "N",
+      "variable": "R滑",
+      "switchId": "S",
+      "probe": "R滑",
+      "branches": [
+        {
+          "id": "S",
+          "kind": "switch",
+          "from": "P",
+          "to": "A",
+          "closed": true
+        },
+        {
+          "id": "R滑",
+          "kind": "rheostat",
+          "from": "A",
+          "to": "B",
+          "resistance": 6
+        },
+        {
+          "id": "W1",
+          "kind": "wire",
+          "from": "B",
+          "to": "N"
+        },
+        {
+          "id": "W2",
+          "kind": "wire",
+          "from": "A",
+          "to": "C"
+        },
+        {
+          "id": "R₂",
+          "kind": "resistor",
+          "from": "C",
+          "to": "D",
+          "resistance": 12
+        },
+        {
+          "id": "W3",
+          "kind": "wire",
+          "from": "D",
+          "to": "B"
+        }
+      ]
+    }
+  },
+  "piecewiseFields": {
+    "type": "field_stages",
+    "output": "canvas",
+    "parameters": {
+      "mass": 1,
+      "charge": 1,
+      "vx": 2,
+      "ex": 0,
+      "ey": 1,
+      "eWidth": 1,
+      "gap": 0.6,
+      "field": 2,
+      "bWidth": 0.9,
+      "duration": 3
     }
   }
 }

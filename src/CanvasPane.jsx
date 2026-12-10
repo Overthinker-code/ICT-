@@ -1,30 +1,285 @@
-import React, { useEffect, useRef, useState } from "react";
+import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
   PanelRightClose,
   RotateCcw,
   Maximize2,
   Minimize2,
   Box,
+  CornerDownLeft,
 } from "lucide-react";
+import { ReadingComparison, readingText } from "./Observation.jsx";
 import { api } from "./api.js";
+import { readLab, saveLab, readLabProgress, saveLabProgress } from "./lab-session.js";
+import CanvasLesson from "./CanvasLesson.jsx";
+import { validParameter } from "../shared/lab-parameters.mjs";
 
 const policy =
   "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; media-src blob: data:; connect-src 'none'; form-action 'none'; base-uri 'none'";
-export default function CanvasPane({ id, sample, auto, close }) {
+const widthKey = "whatif:canvas-width";
+const themeKey = "whatif:canvas-theme";
+function savedPreference(key) {
+  try { return localStorage.getItem(key); } catch { return null; }
+}
+function savePreference(key, value) {
+  try { localStorage.setItem(key, value); } catch {}
+}
+function CanvasDivider({ wide, onResize }) {
+  const handle = useRef(null);
+  const drag = useRef(null);
+  const [width, setWidth] = useState(() => {
+    const value = Number(savedPreference(widthKey));
+    return value >= .25 && value <= .72 ? value : .46;
+  });
+  function preview(value) {
+    handle.current?.parentElement.style.setProperty("--canvas-width", value * 100 + "%");
+  }
+  useLayoutEffect(() => {
+    const workspace = handle.current.parentElement;
+    preview(wide ? .67 : width);
+    return () => workspace.style.removeProperty("--canvas-width");
+  }, [wide, width]);
+  useEffect(() => () => cancelAnimationFrame(drag.current?.frame), []);
+  const clamp = value => Math.max(.25, Math.min(.72, value));
+  function commit(value) {
+    const next = clamp(value);
+    preview(next);
+    onResize();
+    setWidth(next);
+    savePreference(widthKey, String(next));
+  }
+  function begin(event) {
+    if (event.button !== 0) return;
+    const bounds = handle.current.parentElement.getBoundingClientRect();
+    handle.current.setPointerCapture(event.pointerId);
+    drag.current = { id:event.pointerId, right:bounds.right, width:bounds.width, value:wide ? .67 : width, frame:0 };
+  }
+  function move(event) {
+    const operation = drag.current;
+    if (!operation || operation.id !== event.pointerId) return;
+    operation.value = clamp((operation.right-event.clientX)/operation.width);
+    if (!operation.frame) operation.frame = requestAnimationFrame(() => {
+      operation.frame = 0;
+      preview(operation.value);
+    });
+  }
+  function end(event) {
+    const operation = drag.current;
+    if (!operation || operation.id !== event.pointerId) return;
+    cancelAnimationFrame(operation.frame);
+    drag.current = null;
+    commit(operation.value);
+  }
+  function keydown(event) {
+    const value = wide ? .67 : width;
+    if (event.key === "ArrowLeft") commit(value+.035);
+    else if (event.key === "ArrowRight") commit(value-.035);
+    else if (event.key === "Home") commit(.25);
+    else if (event.key === "End") commit(.72);
+    else return;
+    event.preventDefault();
+  }
+  return <div className="canvas-divider" ref={handle} role="separator" tabIndex={0}
+    aria-label="调整讲解与画布宽度" aria-orientation="vertical" aria-valuemin={25} aria-valuemax={72}
+    aria-valuenow={Math.round((wide ? .67 : width)*100)} onPointerDown={begin} onPointerMove={move}
+    onPointerUp={end} onPointerCancel={end} onLostPointerCapture={end} onKeyDown={keydown}
+    onDoubleClick={() => commit(.46)} />;
+}
+function canMeasure(data, values, measurements) {
+  return (data.parameterKeys ?? data.preferenceKeys ?? []).some((key) => Object.hasOwn(values, key))
+    || Object.values(measurements).some(Number.isFinite);
+}
+export default function CanvasPane({
+  id,
+  sample,
+  auto,
+  sessionKey,
+  close,
+  onUse,
+  selected,
+  openPrevious,
+  lessonSteps,
+  preparingLesson,
+  onEngage,
+  openNewer,
+  requestedStep,
+  following,
+  onFollow,
+  onFocusStep,
+}) {
   const [data, setData] = useState(null),
     [error, setError] = useState(""),
     [wide, setWide] = useState(false),
     [version, setVersion] = useState(0),
-    [notice, setNotice] = useState("");
+    [notice, setNotice] = useState(""),
+    [edited, setEdited] = useState(false);
+  const [frameFailed, setFrameFailed] = useState(false);
+  const [compareSource, setCompareSource] = useState(false);
+  const [region, setRegion] = useState(0);
+  const [cue, setCue] = useState(null);
+  const [playback, setPlayback] = useState("manual");
+  const [loaded, setLoaded] = useState(0);
+  const [trajectory, setTrajectory] = useState(null);
+  const [trackFocus, setTrackFocus] = useState(null);
+  const trackView = useRef(null);
+  const nextTicket = useRef(0);
+  const clock = useRef(null);
+  const remaining = useRef(null);
+  const steps = lessonSteps ?? data?.lesson;
+  const unavailableSteps = new Set(trajectory ? (steps ?? []).flatMap((step, index) =>
+    (step.actions ?? []).some(action => action.kind === "event" &&
+      trajectory.events.filter(label => label === action.label).length <= action.occurrence) ? [index] : []) : []);
+  const focusedIndex = trackFocus && steps?.findIndex(step => (step.actions ?? []).some(action => action.kind === "event" &&
+    action.label === trackFocus.label && action.occurrence === trackFocus.occurrence));
+  const activeIndex = cue?.index ?? focusedIndex ?? -1;
+  const activeStep = steps?.[activeIndex];
+  const nextIndex = steps?.findIndex((_, index) => index > activeIndex && !unavailableSteps.has(index)) ?? -1;
+  const unavailable = unavailableSteps.has(activeIndex) || cue?.applied === false;
+  const actions = JSON.stringify(activeStep?.actions ?? []);
+  const stepLength = activeStep?.text.length;
+  const checkpoint = activeStep?.checkpoint;
+  const stepCount = steps?.length ?? 0;
+  const focusStatus = unavailable ? "unavailable" : cue && cue.applied !== true ? "pending" : "current";
+  const focusReason = unavailable ? trajectory?.reason || "当前参数下无法定位此步骤。可以恢复题设后重试。" : "";
+  useEffect(() => {
+    onFocusStep?.({
+      id, index: activeIndex, status: focusStatus, reason: focusReason,
+      ticket: cue?.ticket, locate: !!cue && !cue.automatic,
+    });
+  }, [id, activeIndex, focusStatus, focusReason, cue?.ticket, cue?.automatic, onFocusStep]);
+  function clearClock() {
+    clearTimeout(clock.current?.id);
+    clock.current = null;
+  }
+  function jump(index, play = false, automatic = false) {
+    clearClock();
+    remaining.current = null;
+    const missing = unavailableSteps.has(index);
+    setPlayback(play && !missing ? "playing" : "manual");
+    setCue({ index, automatic, play, ticket: ++nextTicket.current, applied: missing ? false : null });
+  }
+  function pause() {
+    if (clock.current) remaining.current = Math.max(0, clock.current.until - performance.now());
+    clearClock();
+    frame.current?.contentWindow?.postMessage({ type:"learning:pause-demo" }, "*");
+    setPlayback(mode => mode === "playing" ? "paused" : mode);
+  }
+  function manualControl() {
+    onEngage?.();
+    onFollow?.(false);
+    setCue(current => current?.automatic ? null : current);
+  }
+  function manualJump(index) {
+    manualControl();
+    jump(index);
+  }
+  function play() {
+    // Convert any active automatic cue into a manual playback starting point.
+    onEngage?.();
+    onFollow?.(false);
+    if (cue?.automatic && activeStep && !unavailable) {
+      jump(activeIndex, true);
+      return;
+    }
+    if (!activeStep || playback === "complete" || unavailable) {
+      const first = steps.findIndex((_, index) => !unavailableSteps.has(index));
+      if (first !== -1) jump(first, true);
+    } else if (playback === "checkpoint") {
+      if (nextIndex !== -1) jump(nextIndex, true);
+      else setPlayback("complete");
+    } else if (!cue) jump(activeIndex, true);
+    else setPlayback("playing");
+  }
+  useEffect(() => {
+    if (!requestedStep || (requestedStep.automatic && !following)) return;
+    jump(requestedStep.index, false, requestedStep.automatic);
+  }, [requestedStep]);
+  useEffect(() => {
+    if (loaded) frame.current?.contentWindow?.postMessage({ type: "learning:follow", enabled: following }, "*");
+  }, [loaded, following]);
+  useEffect(() => {
+    if (!loaded || !cue || (cue.automatic && !following) || !stepCount || !frame.current || unavailableSteps.has(activeIndex)) return;
+    const content = frame.current.contentWindow;
+    const { ticket } = cue;
+    const applyResult = applied => {
+      setCue(current => current?.ticket === ticket ? { ...current, applied } : current);
+      if (!applied) pause();
+    };
+    const timeout = setTimeout(() => applyResult(false), 1600);
+    const listener = event => {
+      if (event.source !== content || event.data?.type !== "learning:cue-result" || event.data.ticket !== ticket) return;
+      clearTimeout(timeout);
+      applyResult(event.data.applied === true);
+    };
+    window.addEventListener("message", listener);
+    content.postMessage({ type: "learning:cue", ticket, automatic: cue.automatic, playing: cue.play, actions: JSON.parse(actions) }, "*");
+    return () => {
+      clearTimeout(timeout);
+      window.removeEventListener("message", listener);
+    };
+  }, [cue?.ticket, loaded, actions, stepCount, unavailableSteps.has(activeIndex), following]);
+  useEffect(() => {
+    if (playback !== "playing" || !stepLength || cue?.applied !== true || frameFailed || unavailable) return;
+    const duration = remaining.current ?? Math.min(14000, Math.max(4200, stepLength * 125));
+    const id = setTimeout(() => {
+      clock.current = null;
+      remaining.current = null;
+      if (checkpoint) setPlayback("checkpoint");
+      else if (nextIndex !== -1) jump(nextIndex, true);
+      else setPlayback("complete");
+    }, duration);
+    clock.current = { id, until: performance.now() + duration };
+    return clearClock;
+  }, [playback, cue, stepLength, checkpoint, frameFailed, nextIndex, unavailable]);
+  useEffect(() => {
+    function hidden() { if (document.hidden) pause(); }
+    document.addEventListener("visibilitychange", hidden);
+    return () => document.removeEventListener("visibilitychange", hidden);
+  }, []);
+  const frameDoc = useMemo(() => !data?.html ? "" :
+    '<!doctype html><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="' +
+    policy + '"><meta name="viewport" content="width=device-width,initial-scale=1">' +
+    "<script>const reportFrameFailure=()=>parent.postMessage({type:'learning:render-error'},'*');" +
+    "addEventListener('error',reportFrameFailure);addEventListener('unhandledrejection',reportFrameFailure);" +
+    "let followNarration=false;addEventListener('message',event=>{if(event.source!==parent)return;const d=event.data;if(d?.type==='learning:follow')followNarration=d.enabled===true;if(d?.type==='learning:cue'&&d.automatic&&!followNarration){event.stopImmediatePropagation();parent.postMessage({type:'learning:cue-result',ticket:d.ticket,applied:false},'*')}},{capture:true});" +
+    "let lastInteraction=-Infinity;for(const kind of ['pointerdown','keydown','wheel','input'])addEventListener(kind,event=>{if(!event.isTrusted)return;followNarration=false;if(Date.now()-lastInteraction<120)return;lastInteraction=Date.now();parent.postMessage({type:'learning:user-control'},'*')},{capture:true,passive:true});" +
+    "addEventListener('load',()=>setTimeout(()=>{if(!document.body?.innerText.trim()&&!document.body?.querySelector('canvas,svg,img,video,button,input,table'))reportFrameFailure()},5000));</script>" +
+    data.html, [data?.html]);
+  const [saved, setSaved] = useState([]),
+    [picked, setPicked] = useState([]),
+    [recording, setRecording] = useState(false),
+    [available, setAvailable] = useState(false);
+  const retry = useRef(null);
   const frame = useRef(null),
     values = useRef({}),
+    measurements = useRef({}),
+    valid = useRef(true),
     pending = useRef(null);
   useEffect(() => {
     let active = true;
     (sample ? Promise.resolve(sample) : api("artifacts/" + id))
       .then((a) => {
         if (active) {
-          values.current = a.defaults;
+          setError("");
+          setCompareSource(false);
+          setRegion(0);
+          setFrameFailed(false);
+          setEdited(false);
+          setNotice("");
+          const selection = readLab(sessionKey && sessionKey + ":readings");
+          setPicked(Array.isArray(selection) ? [...new Set(selection)].filter(key =>
+            a.readings?.some(reading => reading.id === key)).slice(0, 2) : []);
+          const savedSession = readLabProgress(sessionKey, a.version ?? null);
+          const adjusted = Object.fromEntries(Object.entries(savedSession?.values ?? {}).filter(([key, value]) =>
+            (a.parameterKeys ?? a.preferenceKeys ?? []).includes(key) && validParameter(a.defaults, a.optionalParameters ?? {}, key, value)));
+          trackView.current = savedSession?.view ?? null;
+          if (savedSession?.view?.time > 0 || Object.keys(adjusted).some(key => adjusted[key] !== a.defaults[key]))
+            setNotice("已恢复上次实验");
+          values.current = { ...a.defaults, ...adjusted };
+          measurements.current = Object.keys(adjusted).some(key => adjusted[key] !== a.defaults[key])
+            ? {} : (a.initialMeasurements ?? a.measurements ?? {});
+          valid.current = true;
+          setAvailable(!trackView.current && canMeasure(a, values.current, measurements.current));
+          setSaved(a.readings ?? []);
           setData(a);
         }
       })
@@ -34,7 +289,7 @@ export default function CanvasPane({ id, sample, auto, close }) {
     };
   }, [id, sample]);
   useEffect(() => {
-    if (sample || !auto || !data) return;
+    if (!data) return;
     let timer,
       active = true;
     function save() {
@@ -50,23 +305,90 @@ export default function CanvasPane({ id, sample, auto, close }) {
         });
     }
     function receive(e) {
+      if (e.source === frame.current?.contentWindow && e.data?.type === "learning:appearance") {
+        if (["paper", "ink"].includes(e.data.theme)) savePreference(themeKey, e.data.theme);
+        return;
+      }
+      if (frame.current && e.source === frame.current.contentWindow && e.data?.type === "learning:user-control") {
+        pause();
+        manualControl();
+        return;
+      }
+      if (
+        frame.current &&
+        e.source === frame.current.contentWindow &&
+        e.data?.type === "learning:render-error"
+      ) {
+        pause();
+        setFrameFailed(true);
+        setAvailable(false);
+        measurements.current = {};
+        return;
+      }
       if (
         !frame.current ||
         e.source !== frame.current.contentWindow ||
-        e.data?.type !== "learning:config" ||
-        !e.data.values ||
-        typeof e.data.values !== "object"
+        e.data?.type !== "learning:config"
       )
         return;
-      const entries = Object.entries(e.data.values).filter(
-        ([k, v]) =>
-          data.preferenceKeys.includes(k) &&
-          typeof data.defaults[k] === typeof v &&
-          (typeof v !== "string" || v.length < 100),
-      );
-      if (!entries.length) return;
-      values.current = { ...values.current, ...Object.fromEntries(entries) };
-      pending.current = { ...values.current };
+      if (e.data.valid === false) {
+        valid.current = false;
+        measurements.current = {};
+        setAvailable(false);
+        setEdited(true);
+        return;
+      }
+      const incoming = e.data.values ?? {};
+      const missing = Object.keys(data.optionalParameters ?? {}).filter((key) =>
+        Object.hasOwn(values.current, key) && (incoming[key] === null ||
+          (e.data.replaceValues === true && !Object.hasOwn(incoming, key))));
+      const entries = [
+        ...new Set([
+          ...(data.parameterKeys ?? data.preferenceKeys),
+          ...data.preferenceKeys,
+        ]),
+      ]
+        .map((key) => [key, incoming[key]])
+        .filter(
+          ([k, v]) =>
+            validParameter(data.defaults, data.optionalParameters || {}, k, v),
+        );
+      const reported = e.data.measurements ?? {};
+      const readings = (data.measurementKeys ?? Object.keys(data.measurements || {}))
+        .map((key) => [key, reported[key]])
+        .filter(([, value]) => Number.isFinite(value));
+      const changed = entries.filter(([k, v]) => values.current[k] !== v);
+      if (!valid.current && !e.data.valid && !e.data.measurements) return;
+      valid.current = true;
+      if (e.data.measurements || missing.length || changed.some(([k]) => data.parameterKeys?.includes(k)))
+        measurements.current = Object.fromEntries(readings);
+      values.current = { ...values.current, ...Object.fromEntries(changed) };
+      for (const key of missing) delete values.current[key];
+      if (changed.length || missing.length || readings.length) setEdited(true);
+      setAvailable(canMeasure(data, values.current, measurements.current));
+      const view = e.data.trackState;
+      if (view && Number.isFinite(view.time) && view.time >= 0) {
+        trackView.current = view;
+        saveLabProgress(sessionKey, data.version, { values: Object.fromEntries(entries), view });
+        const report = e.data.trajectory;
+        if (Array.isArray(report?.events)) {
+          const events = report.events.filter(label => typeof label === "string").slice(0, 40);
+          const reason = typeof report.reason === "string" ? report.reason.slice(0, 350) : "";
+          setTrajectory(old => old?.reason === reason && JSON.stringify(old.events) === JSON.stringify(events)
+            ? old : { events, reason });
+          setTrackFocus(view.focus?.kind === "event" ? view.focus : null);
+          setCue(current => {
+            if (!current || current.index < 0 || current.applied !== true) return current;
+            const target = steps?.[current.index]?.actions?.find(action => action.kind === "event");
+            if (!target || (view.focus?.label === target.label && view.focus?.occurrence === target.occurrence)) return current;
+            if (reason && events.filter(label => label === target.label).length <= target.occurrence) return current;
+            return null;
+          });
+        }
+      }
+      const preferences = changed.filter(([k]) => data.preferenceKeys.includes(k));
+      if (!preferences.length || sample || !auto || !data.canRemember) return;
+      pending.current = { ...pending.current, ...Object.fromEntries(preferences) };
       setNotice("正在记住设置…");
       clearTimeout(timer);
       timer = setTimeout(save, 450);
@@ -78,9 +400,62 @@ export default function CanvasPane({ id, sample, auto, close }) {
       window.removeEventListener("message", receive);
       save();
     };
-  }, [id, auto, data]);
+  }, [id, sample, auto, data, onEngage, sessionKey, steps]);
+  useEffect(() => {
+    if (data?.id === id && sessionKey) saveLab(sessionKey + ":readings", picked);
+  }, [data, id, sessionKey, picked]);
+  function snapshot() {
+    const valuesToUse = Object.fromEntries(
+      (data.parameterKeys ?? data.preferenceKeys)
+        .filter((k) => Object.hasOwn(values.current, k))
+        .map((k) => [k, values.current[k]]),
+    );
+    return { values: valuesToUse, measurements: { ...measurements.current } };
+  }
+  async function record() {
+    if (recording) return;
+    const reading = snapshot(),
+      signature = JSON.stringify(reading);
+    const id =
+      retry.current?.signature === signature
+        ? retry.current.id
+        : crypto.randomUUID();
+    retry.current = { id, signature };
+    setRecording(true);
+    try {
+      const r = await api("artifacts/" + data.id + "/readings", "POST", {
+        id,
+        ...reading,
+      });
+      setSaved((old) => (old.some((x) => x.id === r.id) ? old : [...old, r]));
+      setPicked((old) =>
+        old.length < 2 && !old.includes(r.id) ? [...old, r.id] : old,
+      );
+      retry.current = null;
+      setNotice("已保存这次测量");
+    } catch (e) {
+      setNotice(e.message);
+    } finally {
+      setRecording(false);
+    }
+  }
+  const pickedReadings = picked.map(key => saved.find(reading => reading.id === key)).filter(Boolean);
+  function cite() {
+    const readings = pickedReadings;
+    onUse({
+      id,
+      title: data.title,
+      quantities: data.quantities,
+      ...(readings.length
+        ? { values: {}, measurements: {}, readingIds: picked, readings }
+        : snapshot()),
+    });
+    setEdited(false);
+  }
   return (
-    <aside className={"canvas" + (wide ? " wide" : "")} aria-label="互动面板">
+    <>
+    <CanvasDivider wide={wide} onResize={() => setWide(false)} />
+    <aside className={"canvas" + (wide ? " wide" : "")} aria-label="互动面板" onPointerDownCapture={onEngage}>
       <header>
         <Box size={16} />
         <span>互动画布</span>
@@ -101,40 +476,145 @@ export default function CanvasPane({ id, sample, auto, close }) {
           <div className="canvas-title">
             <div>
               <h2>{data.title}</h2>
-              <small>
-                {data.server} / {data.tool}
-              </small>
+              {(data.summary || data.previous) && (
+                <details className="experiment-summary">
+                  <summary>{data.previous ? "题设与本次修改" : "查看题设与读数"}</summary>
+                  {data.source?.question && <p>{data.source.question}{data.source.figure && " · " + data.source.figure}</p>}
+                  {data.sourceDocument?.selection?.conditions && <p>已确认条件　{data.sourceDocument.selection.conditions}</p>}
+                  {data.sourceDocument?.selection?.target && <p>待求　{data.sourceDocument.selection.target}</p>}
+                  {data.summary && <p>{data.summary}</p>}
+                  {data.previous?.changes.map(({key, before, after}) =>
+                    <small key={key}>{data.quantities?.[key]?.label ?? key}　{before} → {after} {data.quantities?.[key]?.unit}</small>)}
+                  {data.previous?.visible &&
+                    <button className="chip" type="button" onClick={() => openPrevious?.(data.previous.id)}>查看上一版实验</button>}
+                </details>
+              )}
+              {openNewer && <button type="button" className="chip canvas-newer" onClick={openNewer}>查看新版本</button>}
             </div>
+            {data.sourceDocument &&
+              <button type="button" className="chip source-compare" aria-pressed={compareSource}
+                onClick={() => setCompareSource(!compareSource)}>原图对照</button>}
             <button
               title="重新载入"
               aria-label="重新载入"
               className="icon"
-              onClick={() => setVersion((v) => v + 1)}
+              onClick={() => {
+                pause();
+                setLoaded(0);
+                setFrameFailed(false);
+                measurements.current = edited
+                  ? {}
+                  : (data.initialMeasurements ?? data.measurements ?? {});
+                valid.current = true;
+                setAvailable(canMeasure(data, values.current, measurements.current));
+                setCue(current => current && { ...current, applied: null });
+                setVersion((v) => v + 1);
+              }}
             >
               <RotateCcw />
             </button>
           </div>
+          <CanvasLesson steps={steps} active={activeIndex} jump={manualJump} following={following} toggleFollow={() => onFollow?.(!following)} unavailable={unavailable}
+            unavailableSteps={unavailableSteps} reason={trajectory?.reason}
+            preparing={preparingLesson} playback={playback} play={play} pause={pause} />
+          {!steps?.length && trajectory?.reason && <p role="status" className="lab-notice">{trajectory.reason}</p>}
+          <div className={"experiment-stage" + (compareSource ? " comparing" : "")}>
+          {compareSource && data.sourceDocument && (
+            <figure>
+              <figcaption>{data.sourceDocument.name} · 第 {data.sourceDocument.selection?.pages?.[region] ?? data.sourceDocument.page} 页
+                {data.sourceDocument.selection?.pages?.length > 1 && (
+                  <select aria-label="切换原图选区" value={region} onChange={(e) => setRegion(Number(e.target.value))}>
+                    {data.sourceDocument.selection.pages.map((page, i) =>
+                      <option key={i} value={i}>选区 {i + 1} · 第 {page} 页</option>)}
+                  </select>
+                )}
+              </figcaption>
+              <img alt={data.source?.figure || "题目原图"} src={"/api/materials/" + encodeURIComponent(data.sourceDocument.id) +
+                (data.sourceDocument.selection?.pages?.length ?
+                  "/questions/" + encodeURIComponent(data.sourceDocument.selection.id) + "/regions/" + region :
+                  "/page/" + data.sourceDocument.page)} />
+            </figure>
+          )}
           <iframe
             key={version}
             ref={frame}
             title={data.title}
             sandbox="allow-scripts"
             referrerPolicy="no-referrer"
-            srcDoc={
-              '<!doctype html><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="' +
-              policy +
-              '"><meta name="viewport" content="width=device-width,initial-scale=1">' +
-              data.html
-            }
-            onLoad={() =>
+            srcDoc={frameDoc}
+            onLoad={() => {
               frame.current?.contentWindow?.postMessage(
-                { type: "learning:init", values: values.current },
-                "*",
-              )
-            }
+                { type: "learning:init", values: values.current, view: trackView.current, theme: savedPreference(themeKey) ?? "paper" }, "*",
+              );
+              setLoaded(count => count + 1);
+            }}
           />
+          </div>
+          {frameFailed && (
+            <p role="alert" className="lab-notice">
+              实验显示遇到问题，可以重新载入。已保存的测量仍可引用。
+            </p>
+          )}
+          {onUse && !sample && (
+            <div className="lab-readings">
+              {saved.length > 0 && (
+                <details open={saved.length <= 2 || undefined}>
+                  <summary>测量记录 · {saved.length}</summary>
+                  <div className="reading-list">
+                    {saved.map((r, i) => (
+                      <label key={r.id}>
+                        <input
+                          type="checkbox"
+                          checked={picked.includes(r.id)}
+                          disabled={
+                            !picked.includes(r.id) && picked.length === 2
+                          }
+                          onChange={(e) =>
+                            setPicked((old) =>
+                              e.target.checked
+                                ? [...old, r.id]
+                                : old.filter((k) => k !== r.id),
+                            )
+                          }
+                        />
+                        <span title={readingText(r, data.quantities)}>
+                          <b>
+                            {picked.includes(r.id)
+                              ? ["A", "B"][picked.indexOf(r.id)]
+                              : i + 1}
+                          </b>{" "}
+                          {readingText(r, data.quantities)}
+                        </span>
+                      </label>
+                    ))}
+                  </div>
+                </details>
+              )}
+              <ReadingComparison readings={pickedReadings} quantities={data.quantities} />
+              <div className="reading-actions">
+                <button
+                  type="button"
+                  className="chip"
+                  disabled={frameFailed || !available || recording}
+                  onClick={record}
+                >
+                  {recording ? "保存中…" : "记录这次测量"}
+                </button>
+                {(picked.length > 0 || (available && !frameFailed)) && (
+                  <button type="button" className="chip" onClick={cite}>
+                    <CornerDownLeft size={14} />
+                    {picked.length
+                      ? "引用 " + (picked.length === 2 ? "A、B" : "A") + " 追问"
+                      : selected && !edited
+                        ? "参数已带入"
+                        : "把参数带入下一问"}
+                  </button>
+                )}
+              </div>
+            </div>
+          )}
           {notice && (
-            <small className="frame-status" role="status">
+            <small className="lab-notice" role="status">
               {notice}
             </small>
           )}
@@ -143,5 +623,6 @@ export default function CanvasPane({ id, sample, auto, close }) {
         <p className="quiet">{error || "正在打开画布…"}</p>
       )}
     </aside>
+    </>
   );
 }

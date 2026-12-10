@@ -1,0 +1,380 @@
+/* Study surfaces share the workspace type, spacing and interaction colors. */
+.study-mode,
+.memory-detail select,
+.import-mistake select {
+  background: transparent;
+  color: var(--muted);
+  border: 1px solid #cbd8ce;
+  border-radius: 7px;
+  padding: 4px 7px;
+  font: inherit;
+  font-size: 0.8rem;
+  max-width: 100%;
+}
+.study-plan {
+  margin: 18px 0;
+  border: 1px solid #d5dfd7;
+  border-radius: 13px;
+  background: var(--paper);
+  text-align: left;
+}
+.study-plan header,
+.study-evidence summary {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: #325b4f;
+  font-weight: 600;
+  font-size: 0.87rem;
+}
+.study-plan header {
+  padding: 14px 17px 0;
+}
+.study-plan article {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 14px 17px;
+}
+.study-plan article + article,
+.attempt-row + .attempt-row {
+  border-top: 1px solid #e0e7df;
+}
+.study-plan h3 {
+  margin: 3px 0;
+  font-size: 1rem;
+}
+.study-plan p,
+.study-plan details,
+.memory-detail,
+.schedule-date {
+  font-size: 0.85rem;
+  line-height: 1.6;
+  color: var(--muted);
+}
+.study-plan p {
+  margin: 4px 0;
+}
+.study-plan summary,
+.study-evidence summary,
+.memory-detail summary,
+.grade-result summary {
+  cursor: pointer;
+}
+.study-actions {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 5px;
+  flex-shrink: 0;
+}
+.study-actions small,
+.study-actions button,
+.study-plan details button,
+.project-resources,
+.selection-action {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+.study-actions button,
+.study-plan details button {
+  font-size: 0.8rem;
+  padding: 4px 9px;
+  border-radius: 6px;
+}
+.study-evidence {
+  margin: 12px 0;
+}
+.study-evidence > div {
+  display: flex;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 3px;
+}
+.memory-detail {
+  margin-top: 5px;
+}
+.memory-detail > div,
+.project-resources {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-top: 6px;
+}
+.memory-detail label {
+  display: flex;
+  gap: 5px;
+  align-items: center;
+}
+.grade-result {
+  display: grid !important;
+  justify-content: start;
+  gap: 5px !important;
+}
+.quiz:has(.grade-result) {
+  display: block;
+}
+.grade-result small,
+.study-hint {
+  color: var(--muted);
+}
+.study-plan .answer,
+.study-evidence,
+.mistake-card,
+.memory-record > div:first-child {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.practice-hint,
+.attempt-row {
+  padding: 8px 0;
+}
+.import-mistake fieldset {
+  display: grid;
+  border: 0;
+  gap: 12px;
+  padding: 0;
+  margin: 0;
+}
+.import-mistake label {
+  display: grid;
+  gap: 4px;
+  color: var(--muted);
+  font-size: 0.86rem;
+}
+.import-mistake input,
+.import-mistake textarea {
+  width: 100%;
+  border: 1px solid #cdd9cf;
+  border-radius: 7px;
+  padding: 7px;
+  background: white;
+  color: var(--ink);
+}
+.source-view > .answer {
+  padding: 12px;
+  overflow: auto;
+}
+.book-title {
+  flex-wrap: wrap;
+}
+.book-title h2 {
+  margin-right: auto;
+}
+.print-only {
+  display: none;
+}
+@media (max-width: 580px) {
+  .study-plan article {
+    gap: 8px;
+    padding: 12px;
+  }
+  .study-evidence > div {
+    display: grid;
+  }
+  .book-title {
+    gap: 6px;
+  }
+  .study-mode {
+    max-width: 64px;
+  }
+  .study-actions {
+    gap: 8px;
+  }
+}
+@media print {
+  body:has(.mistake-book)
+    *:not(:has(.mistake-book)):not(.mistake-book):not(.mistake-book *) {
+    display: none !important;
+  }
+  body:has(.mistake-book),
+  body :has(.mistake-book),
+  .mistake-book {
+    display: block !important;
+    position: static !important;
+    height: auto !important;
+    max-height: none !important;
+    width: auto !important;
+    overflow: visible !important;
+    margin: 0 !important;
+  }
+  .mistake-book .book-controls,
+  .mistake-book button,
+  .mistake-book details,
+  .mistake-book .book-pages,
+  .mistake-book .mistake-links {
+    display: none !important;
+  }
+  .mistake-book .print-only {
+    display: block;
+  }
+  .mistake-book .mistake-card {
+    break-inside: avoid;
+    color: #111;
+    border: 1px solid #ccc;
+    padding: 10pt;
+    margin: 10pt 0;
+  }
+}
+
+.math-loading {
+  display: inline-block;
+  font-size: 0.76rem;
+  color: var(--muted);
+  border-radius: 5px;
+  padding: 2px 6px;
+  background: var(--surface);
+}
+.answer .formula-original { display:inline-block; max-width:100%; padding:.1em .35em; border-radius:4px; color:#66534a; background:#f3eee6; font-family:inherit; white-space:pre-wrap; overflow-wrap:anywhere; }
+.study-suggestion {
+  font-size: 0.87rem;
+  line-height: 1.55;
+  margin: 12px 0;
+  color: var(--muted);
+}
+.study-suggestion summary {
+  cursor: pointer;
+  color: var(--ink);
+}
+.study-suggestion button {
+  margin-right: 7px;
+}
+
+.first-practice {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  padding: 14px 0;
+  border-bottom: 1px solid #dbe3d9;
+}
+.first-practice p {
+  margin: 3px 0;
+  font-size: 0.85rem;
+  color: var(--muted);
+}
+
+.lab-readings {
+  padding: 10px 14px;
+  border-top: 1px solid var(--border);
+  font-size: 0.85rem;
+  background: var(--paper);
+}
+.reading-actions,
+.step-parts form {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  flex-wrap: wrap;
+  margin-top: 6px;
+}
+.reading-list {
+  max-height: 145px;
+  overflow: auto;
+}
+.reading-list label {
+  display: flex;
+  gap: 6px;
+  align-items: baseline;
+  padding: 3px 0;
+}
+.reading-list b,
+.reading-summary b {
+  color: #28634b;
+  margin-right: 5px;
+}
+.lab-notice,
+.step-quiz small {
+  color: var(--muted);
+  font-size: 0.8rem;
+}
+.reading-summary {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.reading-summary summary,
+.lab-readings summary {
+  cursor: pointer;
+}
+.reading-summary p {
+  margin: 4px 0;
+}
+.step-quiz .answer {
+  display: block;
+}
+.step-parts,
+.steps-history {
+  list-style: none;
+  padding: 0;
+}
+.step-parts > li,
+.steps-history > li {
+  padding: 10px 0;
+  border-top: 1px solid #d5dfd7;
+}
+.step-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  color: var(--muted);
+  font-size: 0.83rem;
+}
+.step-parts li[data-status="stale"] .step-heading small {
+  color: #906324;
+}
+.step-parts input {
+  min-width: 80px;
+  flex: 1;
+}
+.quiz select {
+  font: inherit;
+  font-size: 0.8rem;
+  color: var(--muted);
+  border: 1px solid #cdd9cf;
+  border-radius: 6px;
+  background: white;
+  max-width: 120px;
+}
+.quiz > div:has(select) {
+  flex-wrap: wrap;
+}
+.quiz > div:has(select) input {
+  min-width: 75px;
+}
+
+.reading-comparison { max-height:160px; overflow:auto; margin-top:8px; border:1px solid var(--border); border-radius:8px; background:#fff; }
+.reading-comparison table { width:100%; border-collapse:collapse; font-variant-numeric:tabular-nums; }
+.reading-comparison th, .reading-comparison td { padding:4px 7px; border-bottom:1px solid #e7ede5; text-align:right; }
+.reading-comparison th:first-child { text-align:left; font-weight:560; }
+.reading-comparison thead { background:var(--wash); }
+.reading-comparison th small { margin-left:4px; color:var(--muted); white-space:nowrap; }
+.reading-comparison .reading-delta { color:#236049; font-weight:650; }
+.reading-comparison summary { padding:4px 7px; }
+.canvas .lab-readings:has(.reading-comparison) .reading-list { max-height:44px; }
+.canvas .reading-list label > span {
+  min-width:0;
+  overflow:hidden;
+  text-overflow:ellipsis;
+  white-space:nowrap;
+}
+
+@container (max-width: 510px) {
+  .canvas:has(.reading-comparison) .canvas-title { padding:8px 10px; }
+  .canvas:has(.reading-comparison) .canvas-title h2 { font-size:15px; }
+  .lab-readings .reading-comparison thead { position:sticky; top:0; }
+  .lab-readings { flex:none; padding:5px 9px; }
+  .lab-readings .reading-list { max-height:34px; }
+  .lab-readings .reading-comparison { max-height:clamp(60px, 14dvh, 112px); margin-top:4px; }
+  .lab-readings .reading-comparison th,
+  .lab-readings .reading-comparison td { padding:3px 5px; }
+  .lab-readings .reading-actions { margin-top:4px; }
+}
+
+.canvas .reading-list { max-height:82px; }
+.canvas .reading-list label { align-items:center; }
+.canvas .reading-list input { accent-color:var(--pine); }
+.canvas .lab-readings .reading-comparison th { font-size:.78rem; }

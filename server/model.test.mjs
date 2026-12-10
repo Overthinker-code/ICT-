@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { maasTurn } from "./model.mjs";
+import { setTimeout as pause } from "node:timers/promises";
 
 const context = {
   query: "新问题",
@@ -19,6 +20,16 @@ const packet = (message, finish_reason = "stop") =>
     choices: [{ message, finish_reason }],
     usage: { prompt_tokens: 42, completion_tokens: 12 },
   });
+test("响应流建立前允许一次短暂限流重试，保留模型请求参数", async () => {
+  const bodies = [];
+  const turn = maasTurn(context, async (_, request) => {
+    bodies.push(request.body);
+    return bodies.length === 1 ? new Response(null,{status:429,headers:{"Retry-After":"0"}})
+      : packet({content:"已完成"});
+  });
+  assert.equal((await turn([])).text,"已完成");
+  assert.deepEqual(bodies,[bodies[0],bodies[0]]);
+});
 test("原生函数调用区分不同服务上的同名工具，按调用 ID 回传结果", async () => {
   let requests = 0;
   const next = maasTurn(
@@ -84,7 +95,7 @@ test("原生函数调用区分不同服务上的同名工具，按调用 ID 回�
   assert.equal(result.text, "作答后再看结果");
   assert.equal(result.exercise.answer, 2);
 });
-test("普通对话不传工具，拒绝未登记函数、非法参数、截断输出与失败状态", async () => {
+test("普通对话不传工具，保留截断的正文，拒绝非法工具与失败状态", async () => {
   const turn = (handler) =>
     maasTurn(context, async (url, req) => {
       const body = JSON.parse(req.body);
@@ -109,13 +120,12 @@ test("普通对话不传工具，拒绝未登记函数、非法参数、截断�
     )([]),
     /无效的工具/,
   );
-  await assert.rejects(
-    turn(() => packet({ content: "未完" }, "length"))([]),
-    /长度/,
-  );
+  const partial = await turn(() => packet({ content: "未完" }, "length"))([]);
+  assert.equal(partial.finish, "length");
+  assert.equal(partial.text, "未完");
   await assert.rejects(
     turn(() => new Response(null, { status: 429 }))([]),
-    /429/,
+    /请求较多/,
   );
   const malformed = maasTurn(
     { ...context, tools: [{ ...tool, server: "math" }] },
@@ -136,13 +146,22 @@ test("普通对话不传工具，拒绝未登记函数、非法参数、截断�
   await assert.rejects(malformed([]), /有效 JSON/);
 });
 
-test("论文最终整理使用带页码证据，超时后以高强度重试", async () => {
+test("最终整理优先使用去重后的原文页码，最高档超时原样返回", async () => {
   const requests = [],
     events = [];
   const next = maasTurn(
     {
       ...context,
-      sources: [{ key: "S1", excerpt: "摘要", page: 1 }],
+      sources: [
+        { id: "paper", key: "S1", name: "论文", excerpt: "摘要", page: 1 },
+        {
+          id: "paper",
+          key: "S3",
+          name: "论文",
+          excerpt: "第 3 页短摘录",
+          page: 3,
+        },
+      ],
       reading: { name: "论文", total: 27, covered: 27 },
       effort: "max",
       emit: (event) => events.push(event),
@@ -174,28 +193,164 @@ test("论文最终整理使用带页码证据，超时后以高强度重试", as
         body.messages.some((m) => m.reasoning_content || m.role === "tool"),
         false,
       );
-      assert.deepEqual(JSON.parse(body.messages.at(-1).content).evidence, [
-        { key: "S2", excerpt: "方法", page: 3 },
-      ]);
-      if (requests.length === 2)
-        throw new DOMException("simulated timing", "TimeoutError");
-      return packet({ content: "方法见【S2】。" });
+      assert.deepEqual(
+        JSON.parse(body.messages.at(-1).content).source_passages,
+        [
+          { key: "S2", name: "论文", excerpt: "方法", page: 3 },
+          { key: "S1", name: "论文", excerpt: "摘要", page: 1 },
+        ],
+      );
+      throw new DOMException("simulated timing", "TimeoutError");
     },
   );
   const first = await next([]);
-  const answer = await next(
-    [
-      {
-        callId: first.calls[0].id,
-        summary: JSON.stringify([{ key: "S2", excerpt: "方法", page: 3 }]),
-      },
-    ],
-    { final: true, note: "请使用已有证据整理回答" },
+  await assert.rejects(
+    next(
+      [
+        {
+          callId: first.calls[0].id,
+          summary: JSON.stringify([
+            { id: "paper", key: "S2", name: "论文", excerpt: "方法", page: 3 },
+          ]),
+        },
+      ],
+      { final: true, note: "请使用已有证据整理回答" },
+    ),
+    { name: "TimeoutError" },
   );
-  assert.match(answer.text, /方法见/);
   assert.deepEqual(
     requests.map((r) => r.reasoning_effort),
-    ["max", "max", "high"],
+    ["max", "max"],
   );
-  assert.ok(events.some((e) => e.type === "retry-synthesis"));
+  assert.equal(events.length, 0);
+});
+
+function stream(completion) {
+  const encoder = new TextEncoder();
+  return new Response(
+    new ReadableStream({
+      start(controller) {
+        const write = (delta, finish_reason = null) =>
+          controller.enqueue(
+            encoder.encode(
+              "data: " +
+                JSON.stringify({ choices: [{ delta, finish_reason }] }) +
+                "\n\n",
+            ),
+          );
+        void completion(write, controller).catch(() => {});
+      },
+    }),
+    { headers: { "Content-Type": "text/event-stream" } },
+  );
+}
+
+test("最高档在持续收到推理时跨过首条数据时限，推理内容留在服务端", async (t) => {
+  const original = Object.fromEntries(
+    ["MAAS_FIRST_FRAME_MS", "MAAS_IDLE_TIMEOUT_MS"].map((key) => [
+      key,
+      process.env[key],
+    ]),
+  );
+  process.env.MAAS_FIRST_FRAME_MS = "110";
+  process.env.MAAS_IDLE_TIMEOUT_MS = "120";
+  t.after(() => {
+    for (const [key, value] of Object.entries(original)) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  });
+  const events = [];
+  const next = maasTurn(
+    { ...context, effort: "max", emit: (event) => events.push(event) },
+    async (_, req) => {
+      assert.equal(JSON.parse(req.body).reasoning_effort, "max");
+      return stream(async (write, controller) => {
+        for (let i = 0; i < 6; i++) {
+          write({ reasoning_content: "internal" });
+          await pause(37);
+        }
+        write({ content: "最终说明" }, "stop");
+        controller.close();
+      });
+    },
+  );
+  assert.equal((await next([])).text, "最终说明");
+  assert.equal(
+    events.some((event) => event.type === "reasoning"),
+    true,
+  );
+  assert.equal(
+    events.some((event) => event.type === "model-progress"),
+    true,
+  );
+  assert.equal(
+    events.some((event) => JSON.stringify(event).includes("internal")),
+    false,
+  );
+});
+
+test("传输提前断开会明确报错，已经收到的可见正文仍可使用", async () => {
+  const events = [];
+  const next = maasTurn(
+    { ...context, effort: "max", emit: (event) => events.push(event) },
+    async () =>
+      stream(async (write, controller) => {
+        write({ content: "已经收到的正文" });
+        controller.close();
+      }),
+  );
+  await assert.rejects(next([]), /推理流提前结束/);
+  assert.ok(
+    events.some(
+      (event) => event.type === "text" && event.text === "已经收到的正文",
+    ),
+  );
+});
+
+test("核验过的微积分画布沿用最高档，正文只接收相关数据和学习者偏好", async () => {
+  const next = maasTurn({ ...context, effort: "max", instructions: "建模阶段指令", learnerInstructions: "先讲直觉" },
+    async (_, request) => {
+      const body = JSON.parse(request.body);
+      assert.equal(body.thinking.type, "enabled");
+      assert.equal(body.reasoning_effort, "max");
+      assert.equal(body.tools, undefined);
+      const lesson = JSON.parse(body.messages.at(-1).content);
+      assert.equal(lesson.learner_instructions, "先讲直觉");
+      assert.equal(lesson.verified_canvas.inputs.expression, "exp(-x)");
+      assert.ok(!request.body.includes("建模阶段指令"));
+      return packet({ content: "被积函数一直为正，累积量一直增加。" });
+    });
+  const response = await next([], { final: true, canvasAnswer: true, calculusAnswer: { inputs: { expression: "exp(-x)" } } });
+  assert.equal(response.finish, "stop");
+  assert.equal(response.timing.effort, "max");
+});
+
+test("已验证画布的最高档仍未开始正文时，结束当前请求以便继续讲解", async () => {
+  const previous = process.env.MAAS_CALCULUS_FIRST_TEXT_MS;
+  process.env.MAAS_CALCULUS_FIRST_TEXT_MS = "65";
+  try {
+    const next = maasTurn({ ...context, effort: "max", emit() {} }, async () =>
+      new Response(new ReadableStream({
+        start(controller) {
+          controller.enqueue(new TextEncoder().encode('data: {"choices":[{"delta":{"reasoning_content":"计算"}}]}\n\n'));
+        },
+      }), { headers: { "Content-Type": "text/event-stream" } }));
+    const result = await next([], { final: true, canvasAnswer: true, calculusAnswer: {} });
+    assert.equal(result.finish, "reasoning-deadline");
+    assert.equal(result.timing.effort, "max");
+  } finally {
+    if (previous === undefined) delete process.env.MAAS_CALCULUS_FIRST_TEXT_MS;
+    else process.env.MAAS_CALCULUS_FIRST_TEXT_MS = previous;
+  }
+});
+
+test("逐段积分讲解删除与求解结果冲突的纯数值等式，保留符号推导", async () => {
+  const { checkCalculusArithmetic } = await import("./calculus-arithmetic.mjs");
+  const bad = "总和 $4/3+4/3-2/3=4/3$。";
+  const badDisplay = "$$\\int_a^b f(x)\\,dx=\\frac83\\approx1.33333.$$";
+  const good = "由 $F(b)-F(a)$ 得到 $\\frac83-\\frac43=\\frac43$。";
+  const rounded = "$2.66667-1.33333=1.33333$";
+  assert.equal(checkCalculusArithmetic([bad, good, badDisplay, rounded].join("\n\n")),
+    [good, rounded].join("\n\n"));
 });

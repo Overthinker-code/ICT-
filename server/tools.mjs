@@ -1,3 +1,6 @@
+import { subjectCatalog, subjectEndpoint } from "./subject-tools.mjs";
+import { lessonTargets } from "../shared/canvas-lesson.mjs";
+import { exercisePlan } from "./steps.mjs";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { readFileSync } from "node:fs";
@@ -9,7 +12,7 @@ export function registry() {
   const list = JSON.parse(raw);
   if (!Array.isArray(list) || list.length > 24) throw Error("工具目录格式无效");
   const seen = new Set();
-  return list.map((s) => {
+  const configured = list.map((s) => {
     if (!/^[a-z][a-z0-9_-]{0,40}$/.test(s.id) || seen.has(s.id))
       throw Error("工具目录 ID 无效");
     const u = new URL(s.url);
@@ -22,8 +25,9 @@ export function registry() {
     )
       throw Error("工具地址需要 HTTPS");
     seen.add(s.id);
-    return { ...s, title: String(s.title || s.id).slice(0, 60) };
+    return { ...s, builtin: false, title: String(s.title || s.id).slice(0, 60) };
   });
+  return [...subjectCatalog(configured), ...configured];
 }
 export async function connectTools(servers, signal) {
   const connections = new Map(),
@@ -35,7 +39,7 @@ export async function connectTools(servers, signal) {
         const key = s.tokenEnv && process.env[s.tokenEnv];
         if (s.tokenEnv && !key) throw Error("缺少服务凭证");
         await c.connect(
-          new StreamableHTTPClientTransport(new URL(s.url), {
+          new StreamableHTTPClientTransport(new URL(await subjectEndpoint(s)), {
             requestInit: {
               headers: key ? { Authorization: "Bearer " + key } : {},
             },
@@ -66,10 +70,11 @@ export async function connectTools(servers, signal) {
         server,
         name: t.name,
         description: t.description || "",
+        title: String(t.title || t.annotations?.title || "").slice(0, 80),
         inputSchema: t.inputSchema,
       })),
     ),
-    async call(request, signal) {
+    async call(request, signal, progress) {
       const entry = connections.get(request.server),
         tool = entry?.tools.find((t) => t.name === request.name);
       if (!tool) throw Error("工作流请求了未启用的工具");
@@ -79,9 +84,35 @@ export async function connectTools(servers, signal) {
       const result = await entry.client.callTool(
         { name: tool.name, arguments: args },
         undefined,
-        { ...opts, signal },
+        {
+          ...opts,
+          ...(request.server === "physics" && ["physics_build", "physics_revise"].includes(request.name)
+            && args.quality === "studio" && { timeout: 90000 }),
+          signal,
+          ...(progress && {
+            onprogress({ progress: value, total, message }) {
+              if (!Number.isFinite(value) || value < 0) return;
+              progress({
+                value,
+                ...(Number.isFinite(total) && total > 0 && { total }),
+                ...(typeof message === "string" && {
+                  message: message.slice(0, 140),
+                }),
+              });
+            },
+          }),
+        },
       );
-      if (result.isError) throw Error("工具执行失败：" + tool.name);
+      if (result.isError) {
+        const invalid = result.content?.some(
+          (b) =>
+            b.type === "text" &&
+            /invalid (?:arguments|params)|validation error/i.test(b.text),
+        );
+        throw Object.assign(Error("工具执行失败"), {
+          code: invalid ? -32602 : "tool",
+        });
+      }
       const data = result.structuredContent || {};
       const resource = result.content?.find(
         (b) =>
@@ -105,6 +136,16 @@ export async function connectTools(servers, signal) {
       )
         throw Error("互动页面超出大小限制");
       const defaults = scalars(data.defaults);
+      const measurements = Object.fromEntries(
+        Object.entries(scalars(data.measurements)).filter(
+          ([, value]) => typeof value === "number",
+        ),
+      );
+      const measurementKeys = [...new Set([
+        ...Object.keys(measurements),
+        ...(Array.isArray(data.measurementKeys) ? data.measurementKeys.filter(
+          (k) => typeof k === "string" && /^[a-zA-Z0-9_-]{1,50}$/.test(k)) : []),
+      ])].slice(0, 40);
       const preferenceKeys = Array.isArray(data.preferenceKeys)
         ? [
             ...new Set(
@@ -114,7 +155,47 @@ export async function connectTools(servers, signal) {
             ),
           ]
         : [];
-      const { html: omit, exercise, ...rest } = data;
+      const optionalParameters = Object.fromEntries(Object.entries(data.optionalParameters ?? {}).filter(
+        ([name, spec]) => /^[a-zA-Z0-9_-]{1,50}$/.test(name) && spec?.type === "number"
+          && (spec.min === undefined || Number.isFinite(spec.min)) && (spec.max === undefined || Number.isFinite(spec.max))
+          && (spec.min === undefined || spec.max === undefined || spec.min <= spec.max))
+        .slice(0, 28).map(([name, { type, min, max }]) => [name, { type, min, max }]));
+      const parameterKeys = Array.isArray(data.parameterKeys)
+        ? [
+            ...new Set(
+              data.parameterKeys.filter(
+                (k) => typeof k === "string" && (Object.hasOwn(defaults, k) || Object.hasOwn(optionalParameters, k)),
+              ),
+            ),
+          ]
+        : preferenceKeys;
+      const quantities = Object.fromEntries(
+        [...new Set([...parameterKeys, ...measurementKeys])].flatMap(
+          (k) => {
+            const field = data.quantities?.[k];
+            if (!field || typeof field !== "object") return [];
+            return [
+              [
+                k,
+                {
+                  label:
+                    typeof field.label === "string"
+                      ? field.label.slice(0, 48)
+                      : k,
+                  unit:
+                    typeof field.unit === "string"
+                      ? field.unit.slice(0, 24)
+                      : "",
+                },
+              ],
+            ];
+          },
+        ),
+      );
+      const { html: omit, exercise, scene, ...rest } = data;
+      const sceneIsValid = scene && typeof scene === "object" && !Array.isArray(scene)
+        && typeof scene.version === "string" && scene.version.length <= 96
+        && Buffer.byteLength(JSON.stringify(scene)) <= 96 * 1024;
       const summary =
         typeof data.summary === "string"
           ? data.summary.slice(0, 3000)
@@ -131,10 +212,40 @@ export async function connectTools(servers, signal) {
         title: String(data.title || tool.title || tool.name).slice(0, 90),
         topic: String(data.topic || "").slice(0, 60),
         html: html || null,
+        scene: sceneIsValid ? scene : null,
+        ...(html && sceneIsValid && { lessonTargets: lessonTargets(scene, data.events) }),
+        status: data.status === "needs_clarification" ? data.status : undefined,
+        ...((request.server === "physics" && request.name === "physics_build" && ["magnetic_gap","mechanics_track","field_stages","spring_ramp_return","banded_friction_track"].includes(scene?.type) ||
+           request.server === "math" && request.name === "math_build" &&
+             ["spatial_construction","right_pyramid_sphere","ellipse_chord"].includes(scene?.type)) && sceneIsValid &&
+          html && typeof data.explanation === "string" && { explanation: data.explanation.slice(0, 4000) }),
+        ...(sceneIsValid && { verified: {
+          type: String(scene.type || "").slice(0, 80),
+          ...(scene.type === "calculus" && Array.isArray(data.signedRegions) && {
+            signedRegions: data.signedRegions.slice(0, 8).filter(region =>
+              [region?.from, region?.to, region?.area].every(Number.isFinite)),
+          }),
+          values: Object.fromEntries(Object.entries(measurements).slice(0, 20).map(([key, value]) =>
+            [quantities[key]?.label || key, { value, unit: quantities[key]?.unit || "" }])),
+          ...(html && { controls: parameterKeys.slice(0, 20).map(key => ({
+            key, label: quantities[key]?.label || key, unit: quantities[key]?.unit || "",
+          })) }),
+        } }),
         summary,
+        displaySummary:
+          typeof data.summary === "string"
+            ? data.summary.slice(0, 280)
+            : (result.content || [])
+                .find((b) => b.type === "text" && typeof b.text === "string")
+                ?.text?.slice(0, 280),
         exercise: validExercise(exercise),
         defaults,
         preferenceKeys,
+        parameterKeys,
+        optionalParameters,
+        quantities,
+        measurementKeys,
+        measurements,
       };
     },
     async close() {
@@ -173,9 +284,17 @@ export function validExercise(obj) {
       obj.answer.length <= 200)
   ))
     return null;
+  const plan = exercisePlan(obj);
+  if (!plan) return null;
   return {
+    plan,
     prompt: obj.prompt,
     answer: obj.answer,
+    answerPolicy: ["exact-unit", "expression", "text", "open"].includes(
+      obj.answerPolicy,
+    )
+      ? obj.answerPolicy
+      : "auto",
     tolerance: Math.min(1, Math.max(0, Number(obj.tolerance) || 0)),
   };
 }

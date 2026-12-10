@@ -6,64 +6,48 @@ import rehypeKatex from "rehype-katex";
 import hljs from "highlight.js/lib/common";
 import { Copy, WrapText } from "lucide-react";
 import "katex/dist/katex.min.css";
+import { stripCanvasCues } from "../shared/canvas-lesson.mjs";
 
-// Protect code first, then normalize the math delimiters used by different models.
-export function prepareMarkdown(text) {
-  const tokens = text.split(
-    /(^[ \t]{0,3}(?:\x60{3,}|~{3,})[^\n]*\n[\s\S]*?(?:^[ \t]{0,3}(?:\x60{3,}|~{3,})[ \t]*$|(?![\s\S]))|\x60+[^\n]*?\x60+)/gm,
-  );
-  return tokens
-    .map((part, i) =>
-      i % 2
-        ? part
-        : part
-            .replace(/\\\(([\s\S]*?)\\\)/g, (_, math) => "$" + math + "$")
-            .replace(
-              /\\\[([\s\S]*?)\\\]/g,
-              (_, math) => "\n\n$$\n" + math + "\n$$\n\n",
-            )
-            .replace(
-              /(?<!\\)\$(\d+(?:[.,]\d+)*)(\s*[-–—至到]\s*)(?=\$\d)/g,
-              (_, n, sep) => "\\$" + n + sep,
-            )
-            .replace(
-              /(?<!\\)\$(\d+(?:[.,]\d+)*)(?=\s*(?:美元|元|[，,。；;!?]|$))/g,
-              (_, n) => "\\$" + n,
-            )
-            .replace(/【([SR]\d+)】/g, "[【$1】](#source-$1)"),
-    )
-    .join("");
+// Reserve room during fraction layout. The stylesheet keeps the visible rule thin.
+const fractionMacros = {
+  "\\frac": "\\genfrac{}{}{0.115em}{}{#1}{#2}",
+  "\\dfrac": "\\genfrac{}{}{0.115em}{0}{#1}{#2}",
+  "\\tfrac": "\\genfrac{}{}{0.115em}{1}{#1}{#2}",
+};
+
+import { prepareMarkdown, streamingTail } from "./markdown.js";
+function bindCanvasCues() {
+  return function visit(node) {
+    if (!node.children) return;
+    if (["paragraph", "heading"].includes(node.type)) {
+      const keys = [];
+      while (node.children[0]?.type === "link") {
+        const link = node.children[0];
+        const id = /^#canvas-([a-z0-9-]{1,75})$/.exec(link.url)?.[1];
+        if (!id || link.children?.[0]?.value !== "看图") break;
+        keys.push(id);
+        node.children.shift();
+        const next = node.children[0];
+        if (next?.type === "text") {
+          next.value = next.value.trimStart();
+          if (!next.value) node.children.shift();
+        }
+      }
+      if (keys.length)
+        node.data = { ...node.data, hProperties: { ...node.data?.hProperties, "data-narration-key": keys.join(" ") } };
+    }
+    node.children.forEach(visit);
+  };
 }
-function streamingTail(markdown) {
-  // Keep an unfinished expression readable until its matching delimiter arrives.
-  // Ignore delimiters in fenced and inline code, preserving their raw text.
-  const spans = markdown.matchAll(
-    /^ {0,3}(?:`{3,}|~{3,}).*$|`+[^\n]*?`+|(?<!\\)\$\$|(?<!\\)\$/gm,
-  );
-  let fence = "",
-    delimiter = "",
-    start = -1;
-  for (const span of spans) {
-    const token = span[0],
-      lineFence = token.trimStart().match(/^(`{3,}|~{3,})/);
-    if (lineFence) {
-      const f = lineFence[1];
-      if (!fence) fence = f;
-      else if (f[0] === fence[0] && f.length >= fence.length) fence = "";
-      continue;
+function containInvalidMath() {
+  function visit(node) {
+    if (node.properties?.className?.includes("katex-error")) {
+      node.tagName = "span";
+      node.properties = { className: ["formula-original"], title: "这条公式无法排版，已保留原文" };
     }
-    if (fence || token[0] !== "$") continue;
-    if (!delimiter) {
-      start = span.index;
-      delimiter = token;
-    } else if (delimiter === token) {
-      start = -1;
-      delimiter = "";
-    }
+    node.children?.forEach(visit);
   }
-  return start < 0
-    ? [markdown, ""]
-    : [markdown.slice(0, start), markdown.slice(start)];
+  return visit;
 }
 function CodeBlock({ raw, language, streaming }) {
   const [wrap, setWrap] = useState(false),
@@ -117,16 +101,17 @@ export default function Answer({
   streaming = false,
   citations = [],
   openSource,
+  showSource = false,
 }) {
-  const markdown = prepareMarkdown(text);
-  const [complete, pending] = streaming
-    ? streamingTail(markdown)
-    : [markdown, ""];
+  const [complete, pending] = useMemo(() => {
+    const markdown = prepareMarkdown(showSource ? stripCanvasCues(text) : text, streaming, showSource);
+    return streaming ? streamingTail(markdown) : [markdown, ""];
+  }, [text, streaming, showSource]);
   return (
     <div className="answer">
       <Markdown
         skipHtml
-        remarkPlugins={[remarkGfm, remarkMath]}
+        remarkPlugins={[remarkGfm, remarkMath, bindCanvasCues]}
         rehypePlugins={[
           [
             rehypeKatex,
@@ -135,8 +120,11 @@ export default function Answer({
               maxExpand: 500,
               strict: "ignore",
               throwOnError: false,
+              errorColor: "#66534a",
+              macros: fractionMacros,
             },
           ],
+          containInvalidMath,
         ]}
         components={{
           img: ({ alt }) => <span>{alt}</span>,
@@ -169,6 +157,7 @@ export default function Answer({
             );
           },
           a: ({ href, children }) => {
+            if (href?.startsWith("#canvas-") && children === "看图") return null;
             if (href?.startsWith("#source-")) {
               const ref = citations.find((c) => c.key === href.slice(8));
               if (ref?.url && /^https:\/\/doi\.org\//.test(ref.url))
@@ -185,6 +174,7 @@ export default function Answer({
                 );
               return ref ? (
                 <button
+                  type="button"
                   className="cite"
                   title={ref.name + " · 第 " + ref.page + " 页"}
                   onClick={() => openSource?.(ref)}
@@ -205,7 +195,11 @@ export default function Answer({
       >
         {complete}
       </Markdown>
-      {pending && <span className="pending-formula">{pending}</span>}
+      {pending && (
+        <span className="math-loading" aria-label="公式排版中">
+          公式排版中
+        </span>
+      )}
     </div>
   );
 }

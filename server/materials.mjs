@@ -6,6 +6,7 @@ import { mkdtemp, writeFile, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import sharp from "sharp";
+import { addQuestionRoutes, lastQuestions, questionEvidence, questionsForMessage } from "./question-selections.mjs";
 import { db, row, rows, run, prefs, atomic } from "./store.mjs";
 
 const exec = promisify(execFile);
@@ -99,13 +100,18 @@ async function readDocument(name, buffer) {
     .catch(() => null);
   if (
     !meta ||
-    !["jpeg", "png", "webp"].includes(meta.format) ||
+    !["jpeg", "png", "webp", "heif"].includes(meta.format) ||
     !meta.width ||
     !meta.height
   )
     throw fail(422, "支持 JPG、PNG、WebP、PDF、TXT 和 Markdown");
-  await imagePreview(buffer);
-  return { mime: "image/" + meta.format, pages: [""] };
+  try { await imagePreview(buffer); }
+  catch(error) {
+    if (meta.format === "heif") throw fail(422,"当前服务无法解码这张 HEIC/AVIF。可以使用「拍照选题」直接拍摄 JPEG，或上传 JPEG 原图。");
+    throw error;
+  }
+  const subtype=meta.format==="heif" ? (meta.compression==="av1"?"avif":"heic") : meta.format;
+  return {mime:"image/"+subtype,pages:[""]};
 }
 function imagePreview(data) {
   return sharp(Buffer.from(data), { limitInputPixels: 70e6 })
@@ -119,6 +125,23 @@ function imagePreview(data) {
     .flatten({ background: "white" })
     .jpeg({ quality: 78 })
     .toBuffer();
+}
+async function pageImage(m, page) {
+  return m.mime === "application/pdf" ? renderPDF(m.original, page) : imagePreview(m.original);
+}
+async function sourceSize(m, page) {
+  if (m.mime === "application/pdf") return sharp(await renderPDF(m.original, page)).metadata();
+  const meta = await sharp(Buffer.from(m.original)).metadata();
+  if (meta.autoOrient) return meta.autoOrient;
+  return [5,6,7,8].includes(meta.orientation) ? {width:meta.height,height:meta.width} : meta;
+}
+async function recognizeText(image) {
+  const dir=await mkdtemp(path.join(tmpdir(),"huiyu-ocr-"));
+  try {
+    const file=path.join(dir,"region.png");
+    await sharp(image).flatten({background:"white"}).png().toFile(file);
+    return (await command("tesseract",[file,"stdout","-l",process.env.OCR_LANGS || "chi_sim+eng"])).trim();
+  } finally { await rm(dir,{recursive:true,force:true}); }
 }
 // Index Chinese character pairs and complete Latin words, keeping original passages for citation.
 db.exec(`
@@ -215,6 +238,7 @@ export function collectOrphans(user, ids) {
     );
 }
 export function materialRoutes(app) {
+  addQuestionRoutes(app,{getMaterial:material,pageImage,sourceSize,recognizeText});
   app.post(
     "/api/materials",
     express.raw({ type: "application/octet-stream", limit: 20 * MiB }),
@@ -317,43 +341,32 @@ export function materialRoutes(app) {
       return res.type("jpeg").send(await imagePreview(m.original));
     res.type("text/plain").send(Buffer.from(m.original).toString("utf8"));
   });
+  app.get("/api/materials/:id/page/:page/text", (req, res) => {
+    const m = material(req.user.id, req.params.id),
+      page = Number(req.params.page);
+    if (!Number.isSafeInteger(page) || page < 1 || page > m.pages)
+      throw fail(404, "页码不存在");
+    const item = row(
+      "SELECT body FROM material_pages WHERE material=? AND page=?",
+      m.id,
+      page,
+    );
+    res.type("text/plain").send(item?.body ?? "");
+  });
   app.post("/api/materials/:id/ocr", async (req, res) => {
     const m = material(req.user.id, req.params.id, true),
       page = req.body.page;
     if (
-      m.mime !== "application/pdf" ||
-      !Number.isInteger(page) ||
-      page < 1 ||
-      page > m.pages
-    )
-      throw fail(400, "请选择 PDF 中的一页");
-    const img = await renderPDF(m.original, page);
-    const dir = await mkdtemp(path.join(tmpdir(), "huiyu-ocr-"));
-    try {
-      const file = path.join(dir, "page.png");
-      await writeFile(file, img);
-      const body = (
-        await command("tesseract", [
-          file,
-          "stdout",
-          "-l",
-          process.env.OCR_LANGS || "chi_sim+eng",
-        ])
-      ).trim();
-      if (!body) throw fail(422, "这页未识别出文字，请对照原图");
-      atomic(() => {
-        run(
-          "UPDATE material_pages SET body=?,ocr=1 WHERE material=? AND page=?",
-          body,
-          m.id,
-          page,
-        );
-        indexPage(m.id, page, body);
-      });
-      res.json({ page, body });
-    } finally {
-      await rm(dir, { recursive: true, force: true });
-    }
+      (m.mime !== "application/pdf" && !m.mime.startsWith("image/")) ||
+      !Number.isInteger(page) || page < 1 || page > m.pages
+    ) throw fail(400, "请选择一页 PDF 或图片");
+    const body=await recognizeText(await pageImage(m,page));
+    if (!body) throw fail(422, "这页未识别出文字，请对照原图");
+    atomic(() => {
+      run("UPDATE material_pages SET body=?,ocr=1 WHERE material=? AND page=?",body,m.id,page);
+      indexPage(m.id,page,body);
+    });
+    res.json({page,body});
   });
   app.get("/api/projects/:id/materials", (req, res) => {
     ownedProject(req.user.id, req.params.id);
@@ -397,6 +410,35 @@ export function fileList(user, list) {
     throw fail(400, "每轮最多 5 个附件");
   return [...new Set(list)].map((id) => material(user, id));
 }
+function targetedPaperPages(m,query) {
+  if(m.mime!=="application/pdf") return [];
+  const namedPage=Number(query.match(/第\s*(\d+)\s*页/)?.[1]);
+  if(namedPage>=1 && namedPage<=m.pages){
+    const page=row("SELECT page,body FROM material_pages WHERE material=? AND page=?",m.id,namedPage);
+    return page?[page]:[];
+  }
+  const question=Number(query.match(/第\s*(\d{1,3})\s*题/)?.[1]);
+  if (question){
+    const mark=new RegExp("(?:^|\\n)\\s*"+question+"\\s*[.．、](?!\\d)","u");
+    const list=rows("SELECT page,body FROM material_pages WHERE material=? ORDER BY page",m.id);
+    for(const [i,page] of list.entries()){
+      const at=page.body.search(mark); if(at<0) continue;
+      const text=page.body.slice(at).trim();
+      const stop=text.search(/\n\s*\d{1,3}\s*[.．、](?!\d)/u);
+      const answer=[{page:page.page,body:stop>0?text.slice(0,stop):text}];
+      if(stop<0 && list[i+1]){
+        const more=list[i+1], next=more.body.search(/(?:^|\n)\s*\d{1,3}\s*[.．、](?!\d)/u);
+        if(next!==0)answer.push({page:more.page,body:next>0?more.body.slice(0,next):more.body});
+      }
+      return answer;
+    }
+  }
+  if(m.pages===1) {
+    const page=row("SELECT page,body FROM material_pages WHERE material=? AND page=1",m.id);
+    if(page&&!page.body.trim())return [page];
+  }
+  return [];
+}
 export async function selectEvidence({
   user,
   project,
@@ -404,6 +446,8 @@ export async function selectEvidence({
   files,
   exclude,
   query,
+  questionSelections = [],
+  includeQuestionImages = true,
 }) {
   if (!Array.isArray(exclude) || exclude.some((x) => typeof x !== "string"))
     throw fail(400, "无效的来源选择");
@@ -443,6 +487,10 @@ export async function selectEvidence({
           : only.includes(base) || base.includes(only)))
     );
   });
+  const remembered = !files.length && !questionSelections.length &&
+    /这道|这题|原题|同类|变式|刚才|上一题|这张/.test(query)
+    ? lastQuestions(user,chat,Number.MAX_SAFE_INTEGER) : [];
+  const focused = new Map([...remembered,...questionSelections].map(s=>[s.material,s]));
   const overview = [];
   let headline = "";
   const reading =
@@ -495,6 +543,7 @@ export async function selectEvidence({
   const candidates = [],
     images = [];
   for (const m of selected) {
+    if (focused.has(m.id)) continue;
     const attached = files.some((x) => x.id === m.id),
       named = query.includes(path.parse(m.name).name);
     if (m.mime.startsWith("image/")) {
@@ -503,10 +552,17 @@ export async function selectEvidence({
           id: m.id,
           page: 1,
           name: m.name,
-          excerpt: "学习者提供的原图",
+          excerpt: row("SELECT body FROM material_pages WHERE material=? AND page=1 AND ocr>0",m.id)?.body?.slice(0,1400) || "学习者提供的原图",
           visual: true,
           score: attached ? 100 : 3,
         });
+      continue;
+    }
+    const targets=attached ? targetedPaperPages(m,query) : [];
+    if(targets.length){
+      for(const page of targets) candidates.push({id:m.id,page:page.page,name:m.name,
+        excerpt:page.body.trim().slice(0,1800) || "扫描试卷原页，请以图中可见条件为准。",
+        pageImage:true,score:140+(targets.length-page.page/Math.max(1,m.pages))});
       continue;
     }
     const hits = passagesFor(m.id, keys);
@@ -534,6 +590,14 @@ export async function selectEvidence({
   const ranked = [...new Set([...first.values(), ...candidates])].slice(0, 8);
   const refs = [],
     visualPages = new Set();
+  for (const m of selected) {
+    const selection=focused.get(m.id);
+    if(!selection) continue;
+    const result=await questionEvidence(material(user,m.id,true),selection,pageImage,includeQuestionImages ? 5-images.length : 0);
+    const first=images.length;
+    images.push(...result.images);
+    result.refs.forEach((ref,i)=>refs.push({...ref,...(ref.visual && {imageIndex:first+i+1}), key:"S"+(refs.length+1)}));
+  }
   for (const { score, ...c } of ranked) {
     if (c.visual) {
       if (images.length >= 5) continue;
@@ -541,7 +605,7 @@ export async function selectEvidence({
       images.push("data:image/jpeg;base64," + jpeg.toString("base64"));
       c.imageIndex = images.length;
     }
-    if (c.ocr && images.length < 5 && !visualPages.has(c.id + ":" + c.page)) {
+    if ((c.ocr || c.pageImage) && includeQuestionImages && images.length < 5 && !visualPages.has(c.id + ":" + c.page)) {
       visualPages.add(c.id + ":" + c.page);
       const png = await renderPDF(material(user, c.id, true).original, c.page);
       images.push(
@@ -556,8 +620,21 @@ export async function selectEvidence({
   for (const page of overview) {
     refs.push({ ...page, overview: true, key: "S" + (refs.length + 1) });
   }
+  let clarification = questionSelections.find(s=>s.uncertainty && selected.some(m=>m.id===s.material))?.uncertainty || "";
+  const attached=selected.filter(m=>files.some(f=>f.id===m.id));
+  if (!clarification && !focused.size && attached.length===1 && attached[0].mime==="application/pdf" &&
+      /题|附件讲解/.test(query) && !/第\s*[一二三四五六七八九十零〇\d]+\s*[题问页]|整[份套]|全[卷部]|每[道题]|任选|随机|挑一|整篇|全文|论文/.test(query)) {
+    const m=attached[0];
+    const extracts=rows("SELECT substr(body,1,8500) body FROM material_pages WHERE material=? ORDER BY page LIMIT 12",m.id);
+    const numbering=new Set(extracts.flatMap(p=>[...p.body.matchAll(/(?:^|\n)\s*(\d{1,2})\s*[.．、]\s*/gu)].map(x=>x[1])));
+    if (numbering.size>=2 && /试卷|高考|考试|选择题|解答题/.test(m.name+extracts[0]?.body)) {
+      clarification="这份试卷里有多道题。你想看哪一题？可以点附件旁的「选题」，把题干和附图圈在一起。";
+    } else if (m.pages>1 && extracts.every(p=>!p.body.trim())) {
+      clarification="这份扫描件有 "+m.pages+" 页。你想看哪一页的哪道题？打开附件后可以圈选题干和附图。";
+    }
+  }
   return {
-    headline,
+    clarification, headline,
     overview: focus
       ? { name: focus.name, total: focus.pages, covered: overview.length }
       : null,
@@ -578,12 +655,13 @@ export function bindFiles(message, ids, kind) {
     );
 }
 export function storedFiles(message) {
+  const picked=new Map(questionsForMessage(message).map(q=>[q.material,q]));
   return rows(
     "SELECT " +
       metadata +
       " FROM materials JOIN message_materials mm ON mm.material=materials.id WHERE mm.message=? AND mm.kind='attachment' ORDER BY mm.rowid",
     message,
-  );
+  ).map(m=>picked.has(m.id)?{...m,selection:picked.get(m.id)}:m);
 }
 
 function passagesFor(id, keys) {

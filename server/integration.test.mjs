@@ -5,6 +5,7 @@ import { once } from "node:events";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { createServer } from "node:http";
 import express from "express";
 import { previewToolApp } from "../scripts/preview-mcp.mjs";
@@ -31,7 +32,7 @@ test("话题来自学习者原话，召回时考虑课题、问题和开关", ()
       updated: 1,
     },
   ];
-  assert.equal(contextFor(data, "上次学到哪里", true, null).length, 1);
+  assert.equal(contextFor(data, "上次学到哪里", true, null).length, 0);
   assert.equal(contextFor(data, "如何画椭圆", true, null).length, 0);
   assert.equal(contextFor(data, "继续", true, "p").length, 1);
   assert.equal(contextFor(data, q, false, "p").length, 0);
@@ -76,28 +77,72 @@ test("已安装 MCP 的发现、模型选用、画布、账号记忆及课题归
     assert.equal(req.headers.authorization, "Bearer test-workflow-key");
     const q = JSON.parse(req.body.inputs.query);
     inputs.push(q);
-    const result = q.question.includes("可评分变式")
+    const result = q.question.includes("分步样本")
       ? {
+          responseContent: "答案是 0.5 J",
           user_fields: {
-            exercise: { prompt: "新条件：3 加 4 等于几？", answer: 7 },
-          },
-          responseContent: "请填写数值",
-        }
-      : q.question.includes("交互") &&
-          q.available_tools.length &&
-          !q.observations.length
-        ? {
-            user_fields: {
-              tool_calls: [
+            topic: "弹簧",
+            exercise: {
+              prompt: "弹簧分步样本。" + q.question.slice(0, 14),
+              answer: "0.5 J",
+              steps: [
                 {
-                  server: "fixture",
-                  name: "make_view",
-                  arguments: { label: q.question },
+                  id: "dx",
+                  prompt: "静止弹簧求平衡伸长，单位 m。",
+                  method: "balance",
+                  answer: "0.05 m",
+                },
+                {
+                  id: "energy",
+                  prompt: "沿用伸长求弹性势能，单位 J。",
+                  method: "energy",
+                  answer: "0.5 J",
+                  carry: {
+                    from: "dx",
+                    operation: "square",
+                    factor: 200,
+                    inputUnit: "m",
+                    outputUnit: "J",
+                    nonnegative: true,
+                  },
                 },
               ],
             },
+          },
+        }
+      : q.question.includes("证据样例")
+        ? {
+            responseContent: "请作答",
+            user_fields: {
+              topic: "二次函数",
+              exercise: {
+                prompt: "二次函数 " + q.question.slice(0, 18) + "，求常数项。",
+                answer: 2,
+              },
+            },
           }
-        : { responseContent: q.observations[0]?.summary || "普通文字答复" };
+        : /可评分变式|可评分的迁移题/.test(q.question)
+          ? {
+              user_fields: {
+                exercise: { prompt: "新条件：3 加 4 等于几？", answer: 7 },
+              },
+              responseContent: "请填写数值",
+            }
+          : q.question.includes("交互") &&
+              q.available_tools.length &&
+              !q.observations.length
+            ? {
+                user_fields: {
+                  tool_calls: [
+                    {
+                      server: "fixture",
+                      name: "make_view",
+                      arguments: { label: q.question },
+                    },
+                  ],
+                },
+              }
+            : { responseContent: q.observations[0]?.summary || "普通文字答复" };
     const status = q.question === "模拟失败" ? "failed" : "succeeded";
     res.type("text/event-stream").end(
       "data: " +
@@ -284,4 +329,311 @@ test("已安装 MCP 的发现、模型选用、画布、账号记忆及课题归
   assert.equal((await a("boot")).projects.length, 0);
   await a("auth", "POST", { ...account, mode: "login" });
   assert.equal((await a("boot")).projects[0].name, "自由探索");
+  await t.test("手动收录、跨账号隔离、重做、分层提示、稍后和版本", async () => {
+    const c = learner(url),
+      d = learner(url);
+    await c("boot");
+    await d("boot");
+    const proj = await c("projects", "POST", { name: "高一物理" });
+    const form = {
+      requestId: crypto.randomUUID(),
+      topic: "平抛运动",
+      prompt: "平抛水平位移 6 m、用时 2 s，求速度。",
+      submitted: "2 m/s",
+      reference: "3 m/s",
+      project: proj.id,
+    };
+    const first = await c("mistakes", "POST", form);
+    assert.equal((await c("mistakes", "POST", form)).id, first.id);
+    await c("mistakes", "POST", { ...form, prompt: "已更改的题干" }, 409);
+    assert.equal(first.state.reviewCounts.total, 1);
+    assert.equal(first.state.today[0].id, first.id);
+    await d("mistakes/" + first.id + "/history", "GET", undefined, 404);
+    const e = await c("mistakes/" + first.id + "/repeat", "POST", {});
+    assert.deepEqual(
+      await c("mistakes/" + first.id + "/repeat", "POST", {}),
+      e,
+    );
+    const before = await c("chats/" + e.chat);
+    assert.equal(
+      before.flatMap((m) => m.exercises).find((x) => x.id === e.id).reference,
+      null,
+    );
+    const hint = await c("exercises/" + e.id + "/hint", "POST", { level: 1 });
+    const next = await c("exercises/" + e.id + "/hint", "POST", { level: 2 });
+    assert.notEqual(hint.hint, next.hint);
+    assert.equal(
+      (await c("chats/" + e.chat))[0].exercises.find((x) => x.id === e.id).hint,
+      next.hint,
+    );
+    const checks = await Promise.all(
+      ["3 m/s", "3 m/s"].map((answer) =>
+        c("exercises/" + e.id, "POST", { answer }),
+      ),
+    );
+    assert.ok(checks.every((c) => c.correct));
+    assert.equal((await c("mistakes/" + first.id + "/history")).length, 2);
+    assert.equal((await c("mistakes?filter=pending")).items[0].repeats, 1);
+    assert.deepEqual(
+      (await c("mistakes/" + first.id + "/later", "POST", {})).today,
+      [],
+    );
+    const custom = await c("memory", "POST", {
+      text: "先画图",
+      project: proj.id,
+    });
+    const key = custom.memories[0].key;
+    const changed = await c("memory/" + key, "PATCH", { ttlDays: 7 });
+    assert.equal(changed.memories[0].revision, 2);
+    assert.ok(changed.memories[0].expires_at > Date.now());
+    await d("memory/" + key, "PATCH", { ttlDays: 0 }, 404);
+  });
+  await t.test("变式、隔日未提示验证和有提示验证分别记账", async () => {
+    const c = learner(url);
+    await c("boot");
+    const { id } = await c("mistakes", "POST", {
+      requestId: crypto.randomUUID(),
+      topic: "运算",
+      prompt: "1+2",
+      reference: "3",
+      submitted: "4",
+    });
+    async function practice(kind) {
+      const answer = await c("chat", "POST", {
+        query: "给我一道练习",
+        reviewOf: id,
+        reviewKind: kind,
+        studyMode: "practice",
+      });
+      const reply = answer.messages.at(-1);
+      assert.ok(!reply.body.includes("7"));
+      assert.equal(reply.exercises[0].reference, null);
+      return reply.exercises[0].id;
+    }
+    const due = () => c("mistakes?filter=done").then((b) => b.items[0]);
+    const db = new DatabaseSync(join(dir, "store.db"));
+    try {
+      const variant = await practice("variant");
+      await c("exercises/" + variant, "POST", { answer: "7" });
+      assert.ok((await due()).review_due > Date.now());
+      assert.equal((await due()).verified_at, null);
+      const early = await practice("transfer");
+      await c("exercises/" + early, "POST", { answer: "7" });
+      assert.equal((await due()).verified_at, null);
+      const mature = () =>
+        db
+          .prepare("UPDATE exercises SET review_due=? WHERE id=?")
+          .run(Date.now() - 1000, id);
+      mature();
+      assert.equal((await c("study/today"))[0].action, "transfer");
+      const aided = await practice("transfer");
+      await c("exercises/" + aided + "/hint", "POST", { level: 1 });
+      await c("exercises/" + aided, "POST", { answer: "7" });
+      assert.equal((await due()).verified_at, null);
+      mature();
+      const independent = await practice("transfer");
+      await c("exercises/" + independent, "POST", { answer: "7" });
+      assert.ok((await due()).verified_at);
+      assert.ok((await due()).review_due > Date.now() + 6 * 86400000);
+      assert.equal((await c("mistakes/" + id + "/history")).length, 5);
+    } finally {
+      db.close();
+    }
+  });
+  await t.test("教学偏好需要两次独立证据、本人确认、范围匹配", async () => {
+    const c = learner(url),
+      d = learner(url);
+    await c("boot");
+    await d("boot");
+    const project = (await c("projects", "POST", { name: "数学课题" })).id;
+    for (const term of ["甲", "乙"]) {
+      const ans = await c("chat", "POST", {
+        query: "二次函数证据样例" + term,
+        project,
+      });
+      await c("exercises/" + ans.messages.at(-1).exercises[0].id, "POST", {
+        answer: "-2",
+      });
+    }
+    const packet = await c("boot"),
+      suggestion = packet.guidanceSuggestions[0];
+    assert.equal(suggestion.examples.length, 2);
+    assert.ok(
+      !packet.memories.some((m) => m.key.startsWith("guidance:study:")),
+    );
+    await d(
+      "study/guidance/" + suggestion.key,
+      "POST",
+      { action: "accept" },
+      404,
+    );
+    const accepted = await c("study/guidance/" + suggestion.key, "POST", {
+      action: "accept",
+    });
+    assert.deepEqual(accepted.guidanceSuggestions, []);
+    assert.ok(
+      accepted.memories.some(
+        (m) =>
+          m.project === project && m.key === "guidance:study:" + suggestion.key,
+      ),
+    );
+    const recalled = await c("chat", "POST", {
+      query: "二次函数的关键条件是什么？",
+      project,
+    });
+    assert.ok(
+      inputs.at(-1).learner_context.some((m) => m.value === suggestion.value),
+    );
+    await c("chat", "POST", { query: "二次函数的关键条件是什么？" });
+    assert.ok(
+      !inputs.at(-1).learner_context.some((m) => m.value === suggestion.value),
+    );
+    await c("memory/guidance:study:" + suggestion.key, "DELETE");
+    const forgotten = await c("boot");
+    assert.equal(forgotten.guidanceSuggestions.length, 0);
+    assert.ok(
+      (await c("chats/" + recalled.id)).every(
+        (message) =>
+          !message.recall.some(
+            (ref) => ref.key === "guidance:study:" + suggestion.key,
+          ),
+      ),
+    );
+  });
+  await t.test("只读数画布和 A/B 归属，重复发送使用冻结的测量", async () => {
+    const c = learner(url),
+      other = learner(url);
+    await c("boot");
+    await other("boot");
+    const first = await c("chat", "POST", { query: "开启测量记录" }),
+      id = crypto.randomUUID(),
+      db = new DatabaseSync(join(dir, "store.db"));
+    try {
+      db.prepare(
+        "INSERT INTO artifacts(id,message,server,tool,title,topic,html,defaults,summary,measurements,quantities) VALUES(?,?,?,?,?,?,?,?,?,?,?)",
+      ).run(
+        id,
+        first.messages.at(-1).id,
+        "local",
+        "spring",
+        "弹簧",
+        "力学",
+        "<p>实验</p>",
+        "{}",
+        "读数",
+        '{"dx":0}',
+        '{"dx":{"label":"伸长","unit":"m"}}',
+      );
+    } finally {
+      db.close();
+    }
+    const path = "artifacts/" + id + "/readings",
+      key = crypto.randomUUID();
+    const a = await c(path, "POST", { id: key, measurements: { dx: 0 } });
+    assert.deepEqual(
+      await c(path, "POST", { id: key, measurements: { dx: 0 } }),
+      a,
+    );
+    await c(path, "POST", { id: key, measurements: { dx: 99 } }, 409);
+    await other(path, "POST", { id: key, measurements: { dx: 3 } }, 404);
+    const b = await c(path, "POST", {
+      id: crypto.randomUUID(),
+      measurements: { dx: 0.095 },
+    });
+    assert.equal((await c("artifacts/" + id)).readings.length, 2);
+    const prompt = {
+      query: "比较两次测量",
+      chat: first.id,
+      experiment: { id, readingIds: [key, b.id], measurements: { dx: 999 } },
+    };
+    const reply = await c("chat", "POST", prompt);
+    const readings = inputs.at(-1).experiment_parameters.readings;
+    assert.deepEqual(
+      readings.map((e) => e.measurements.dx),
+      [0, 0.095],
+    );
+    assert.deepEqual(reply.messages.at(-2).experiment.readings, readings);
+    await c(
+      "chat",
+      "POST",
+      { ...prompt, experiment: { id, readingIds: [crypto.randomUUID()] } },
+      404,
+    );
+    await c(
+      "chat",
+      "POST",
+      { query: "读数", experiment: { id, readingIds: [key] } },
+      400,
+    );
+    await c("chat", "POST", {
+      query: "旧版只读数",
+      chat: first.id,
+      experiment: { id, measurements: { dx: 0 } },
+    });
+    assert.deepEqual(inputs.at(-1).experiment_parameters.measurements, {
+      dx: 0,
+    });
+  });
+  await t.test(
+    "分步题完整入口、修订冲突、错题本、重做和建议只归因到实际失误",
+    async () => {
+      const c = learner(url),
+        other = learner(url);
+      await c("boot");
+      await other("boot");
+      async function ask(label) {
+        const r = await c("chat", "POST", {
+          query: label + "弹簧分步样本",
+          studyMode: "practice",
+        });
+        const m = r.messages.at(-1),
+          e = m.exercises[0];
+        assert.ok(!JSON.stringify(m).includes("0.5 J"));
+        assert.equal(e.work.parts.length, 2);
+        return { id: e.id, chat: r.id };
+      }
+      for (const label of ["第一次", "第二次"]) {
+        const e = await ask(label),
+          base = "exercises/" + e.id,
+          req = {
+            answer: "10 cm",
+            requestId: crypto.randomUUID(),
+            revision: 0,
+          };
+        await other(base + "/steps/dx", "POST", req, 404);
+        await c(base, "POST", { answer: "0.5 J" }, 409);
+        const first = await c(base + "/steps/dx", "POST", req);
+        assert.equal(first.revision, 1);
+        assert.equal((await c(base + "/steps/dx", "POST", req)).revision, 1);
+        await c(base + "/steps/dx", "POST", { ...req, answer: "11 cm" }, 409);
+        await c(
+          base + "/steps/energy",
+          "POST",
+          { answer: "2 J", revision: 0, requestId: crypto.randomUUID() },
+          409,
+        );
+        const b = await c(base + "/steps/energy", "POST", {
+          answer: "2 J",
+          revision: 1,
+          requestId: crypto.randomUUID(),
+        });
+        assert.equal(b.parts[1].status, "carried");
+        const final = await c(base, "POST", { revision: 2 });
+        assert.equal(final.correct, false);
+        assert.equal(final.work.parts[1].reference, "0.5 J");
+        if (label === "第一次")
+          assert.match(final.state.today[0].reason, /弹簧平衡/);
+        else assert.equal(final.state.today[0].action, "resume");
+        const log = await c("mistakes/" + e.id + "/history");
+        assert.equal(log[0].steps[1].status, "carried");
+        const copy = await c("mistakes/" + e.id + "/repeat", "POST", {});
+        const fresh = await c("exercises/" + copy.id + "/steps");
+        assert.equal(fresh.revision, 0);
+        if (label === "第二次") {
+          assert.equal(final.state.guidanceSuggestions[0].skill, "弹簧平衡");
+          assert.equal(final.state.guidanceSuggestions.length, 1);
+        }
+      }
+    },
+  );
 });

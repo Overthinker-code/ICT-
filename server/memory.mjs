@@ -69,8 +69,9 @@ export function contextFor(memories, query, enabled, project) {
     scored = [];
   const recall = /上次|我最近|接着学|继续复习|复习建议/.test(query);
   for (const memory of memories) {
-    if (memory.paused) continue;
-    if (memory.project && project && memory.project !== project) continue;
+    if (memory.paused || (memory.expires_at && memory.expires_at <= Date.now()))
+      continue;
+    if (memory.project && memory.project !== project) continue;
     if (memory.key.startsWith("config:")) continue;
     let rank =
       memory.key === "note" || memory.key.startsWith("note:")
@@ -95,8 +96,9 @@ export function contextFor(memories, query, enabled, project) {
   return scored
     .sort((a, b) => b.rank - a.rank || b.memory.updated - a.memory.updated)
     .slice(0, 8)
-    .map(({ memory: { key, value, source, updated } }) => ({
+    .map(({ memory: { key, value, source, updated, revision } }) => ({
       key,
+      revision,
       value,
       source,
       updated,

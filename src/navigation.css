@@ -1,0 +1,426 @@
+/* Expanded desktop navigation is a single column. The icon rail takes over when folded. */
+@media (min-width: 741px) {
+  .shell {
+    grid-template-columns: 0 minmax(0, 246px) minmax(0, 1fr);
+    transition: grid-template-columns 0.18s ease;
+  }
+  .shell:not(.narrow) .rail {
+    visibility: hidden;
+    overflow: hidden;
+    padding: 0;
+  }
+  .shell.narrow {
+    grid-template-columns: 54px minmax(0, 0px) minmax(0, 1fr);
+  }
+}
+.sidebar {
+  background: var(--surface);
+  padding: 15px 11px 10px;
+  gap: 0;
+  overflow: hidden;
+}
+.brandrow {
+  padding: 0 5px 0 9px;
+  min-height: 38px;
+  margin-bottom: 17px;
+}
+.brandrow .brand {
+  padding: 0;
+  background: none;
+  font-size: 26px;
+  letter-spacing: 0.08em;
+}
+.brandrow .collapse {
+  width: 29px;
+  height: 29px;
+}
+.sidebar .newchat,
+.side-tool {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  text-align: left;
+  padding: 8px 10px;
+  border: 0;
+  box-shadow: none;
+  background: none;
+  border-radius: 7px;
+  margin: 0;
+  color: #294840;
+  font-size: 13px;
+  font-weight: 550;
+  min-height: 34px;
+}
+.sidebar .newchat:hover,
+.side-tool:hover,
+.side-tool.selected,
+.side-account:hover,
+.side-settings:hover {
+  background: var(--wash);
+}
+.sidebar .newchat svg:last-child:not(:first-child) {
+  margin-left: auto;
+}
+.nav-filter-bar {
+  display: flex;
+  gap: 4px;
+  align-items: center;
+  margin: 17px 2px 6px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border);
+}
+.nav-filter-bar .history-search {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  background: transparent;
+  border-color: transparent;
+  padding: 5px 6px;
+}
+.nav-filter-bar .history-search:focus-within {
+  background: var(--paper);
+  border-color: #9bb2a2;
+}
+.nav-filter {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 6px;
+  color: #566e60;
+}
+.nav-filter:hover,
+.nav-filter.selected,
+.nav-filter:focus-within {
+  background: var(--wash);
+  color: #214c40;
+}
+.nav-filter select {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  opacity: 0;
+  cursor: pointer;
+}
+.sidebar .history {
+  margin: 0 0 6px;
+  scrollbar-width: thin;
+}
+.sidebar .sidelabel {
+  font-size: 11px;
+  font-weight: 630;
+  color: #64766c;
+  letter-spacing: 0.035em;
+  margin: 13px 0 2px;
+  padding: 2px 8px;
+}
+.sidebar .nav-row {
+  border-radius: 6px;
+  min-height: 31px;
+  transition: background-color 0.12s;
+}
+.sidebar .nav-row:hover {
+  background: #e6ece3;
+}
+.sidebar .nav-row.active {
+  background: #dce7de;
+  color: #193f34;
+}
+.sidebar .nav-row .nav-name {
+  font-size: 13px;
+  padding: 7px 6px;
+  gap: 8px;
+}
+.nav-row .nav-more {
+  opacity: 0;
+}
+.nav-row:hover .nav-more,
+.nav-row:focus-within .nav-more,
+.nav-row .nav-more[aria-expanded="true"] {
+  opacity: 1;
+}
+.nav-menu {
+  box-shadow: 0 8px 24px #173f3121;
+  width: 174px;
+  background: var(--paper);
+  animation: nav-menu-in 0.1s ease-out;
+}
+.nav-menu button {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  text-align: left;
+  width: 100%;
+  padding: 7px 9px;
+  border-radius: 5px;
+  font-size: 13px;
+}
+.nav-menu button:hover,
+.nav-menu button:focus-visible {
+  background: #e9efe7;
+}
+.nav-menu button.danger {
+  margin-top: 4px;
+  border-top: 1px solid #e1e7df;
+  border-radius: 0 0 5px 5px;
+}
+@keyframes nav-menu-in {
+  from {
+    transform: translateY(-3px);
+    opacity: 0.4;
+  }
+  to {
+    transform: translateY(0);
+    opacity: 1;
+  }
+}
+.sidebar .sidefoot {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  margin: 0;
+  padding: 9px 0 0;
+  border-top: 1px solid #d4dfd4;
+}
+.sidefoot .side-account {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  flex: 1;
+  min-width: 0;
+  text-align: left;
+  padding: 5px;
+  border-radius: 8px;
+  font-size: 13px;
+}
+.side-account > span:last-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.side-account .avatar {
+  width: 32px;
+  height: 32px;
+  flex: none;
+  background: #dfe9df;
+  border-radius: 50%;
+  color: #355f4d;
+}
+.sidefoot .side-account small {
+  margin-top: 1px;
+  font-size: 10px;
+}
+.sidefoot .side-settings {
+  flex: none;
+  width: 30px;
+  height: 30px;
+  color: #63776a;
+}
+.rail-config {
+  margin-top: auto;
+  display: grid;
+  place-items: center;
+  width: 33px;
+  height: 33px;
+  border-radius: 6px;
+}
+.rail .railuser {
+  margin-top: 8px;
+}
+.settings-page {
+  max-width: 1050px;
+  width: 100%;
+  padding: 32px clamp(20px, 4vw, 56px);
+  margin: auto;
+}
+.settings-title {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  margin-bottom: 23px;
+}
+.settings-title h1 {
+  font-size: 28px;
+  margin: 0;
+}
+.settings-title small {
+  margin-left: auto;
+  min-width: 40px;
+  color: #566e60;
+}
+.settings-layout {
+  display: grid;
+  grid-template-columns: minmax(145px, 185px) minmax(0, 1fr);
+  gap: clamp(18px, 3vw, 36px);
+  align-items: start;
+}
+.settings-nav {
+  position: sticky;
+  top: 8px;
+}
+.config-search {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 7px 8px;
+  border: 1px solid #d2ded1;
+  border-radius: 7px;
+  color: #637769;
+}
+.config-search input {
+  font: inherit;
+  font-size: 13px;
+  min-width: 0;
+  width: 100%;
+  border: 0;
+  background: none;
+  outline: 0;
+}
+.config-search:focus-within {
+  border-color: #799c87;
+}
+.settings-nav > div {
+  display: grid;
+  gap: 2px;
+  margin-top: 10px;
+}
+.settings-nav button {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  text-align: left;
+  padding: 8px 10px;
+  border-radius: 6px;
+  font-size: 13px;
+}
+.settings-nav button:hover {
+  background: #edf1e9;
+}
+.settings-nav [aria-current="page"] {
+  background: #e0eae0;
+  color: #234e40;
+  font-weight: 650;
+}
+.settings-body {
+  min-width: 0;
+}
+.settings-body > .pref-section {
+  margin: 0 0 20px;
+  padding: 0 0 10px;
+  background: transparent;
+  border: 0;
+  border-radius: 0;
+}
+.settings-body h2 {
+  font-size: 18px;
+  margin: 4px 0 12px;
+}
+.settings-body .pref-line {
+  min-height: 46px;
+  border-bottom: 1px solid #e0e7df;
+  padding: 8px 0;
+  gap: 10px;
+}
+.settings-body input[role="switch"] {
+  appearance: none;
+  vertical-align: middle;
+  width: 33px;
+  height: 20px;
+  flex: none;
+  padding: 2px;
+  border: none;
+  border-radius: 18px;
+  background: #a6b5a9;
+  cursor: pointer;
+}
+.settings-body input[role="switch"]::before {
+  content: "";
+  display: block;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: white;
+  transition: transform 0.14s;
+}
+.settings-body input[role="switch"]:checked {
+  background: #386d56;
+}
+.settings-body input[role="switch"]:checked::before {
+  transform: translateX(13px);
+}
+html[data-reading-size="large"]
+  :is(.thread, .quiz, .mistake-card, .source-view)
+  .answer {
+  font-size: 1.13rem;
+}
+.model-picker .picker-model {
+  margin: 0 0 8px;
+  padding: 5px 3px 10px;
+  border-bottom: 1px solid var(--border);
+}
+@media (hover: none) {
+  .nav-row .nav-more {
+    opacity: 1;
+  }
+}
+@media (max-width: 740px) {
+  .shell.mobile-open .rail {
+    visibility: hidden;
+  }
+  .shell.mobile-open .sidebar {
+    left: 0;
+    width: min(285px, 85vw);
+    animation: nav-menu-in 0.14s ease-out;
+  }
+  .settings-page {
+    padding: 18px 14px;
+  }
+  .settings-layout {
+    display: block;
+  }
+  .settings-nav {
+    position: static;
+  }
+  .settings-nav > div {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 2px;
+    margin: 7px 0 18px;
+  }
+  .settings-nav button {
+    padding: 6px 7px;
+    font-size: 12px;
+  }
+  .settings-nav button svg {
+    display: none;
+  }
+  .settings-title {
+    margin-bottom: 14px;
+  }
+  .settings-body .pref-line select {
+    max-width: 55%;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .shell,
+  .nav-menu,
+  .nav-row,
+  .sidebar,
+  .settings-body input[role="switch"]::before {
+    animation: none !important;
+    transition: none !important;
+  }
+}
+html[data-reduce-motion="true"]
+  :is(
+    .shell,
+    .nav-menu,
+    .nav-row,
+    .sidebar,
+    .settings-body input[role="switch"]::before
+  ) {
+  animation: none !important;
+  transition: none !important;
+}

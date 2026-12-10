@@ -1,4 +1,7 @@
-import { gradeAnswer } from "./grading.mjs";
+import { crossCheckExercise, sourceExercise } from "./source-practice.mjs";
+import { bindQuestions, ownedQuestions } from "./question-selections.mjs";
+import { checkPart, finishParts, progress } from "./steps.mjs";
+import { assessAnswer, practiceHint, gradingKey } from "./grading.mjs";
 import {
   explicitGuidance,
   preferredStyle,
@@ -6,12 +9,20 @@ import {
   studyTopic,
 } from "./memory.mjs";
 import { registry, connectTools, scalars, validExercise } from "./tools.mjs";
+import { readSpringGraph } from "./graph-reading-review.mjs";
+import { renderSpatial } from "../math-mcp/spatial.mjs";
+import { evaluate as evaluatePhysics } from "../physics-mcp/service.mjs";
+import { applySpringGraphReview, springGraphLabels, springGraphReview } from "../physics-mcp/spring-ramp-source.mjs";
 import express from "express";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import path from "node:path";
 import {
   dashboard,
+  atomic,
   reviewBook,
+  studyToday,
+  guidanceSuggestions,
+  correctionFocus,
   run,
   row,
   rows,
@@ -40,6 +51,20 @@ import {
 import { workspaceRoutes } from "./workspace.mjs";
 import { prefs } from "./store.mjs";
 import { runTurn } from "./turn.mjs";
+import { bandedTrackGuide, canvasGuideFromTargets, frustumGuide, planCanvasLesson, springRampGuide } from "./canvas-lesson.mjs";
+import { checkCanvasClaims } from "./visual-answer.mjs";
+import { validParameter } from "../shared/lab-parameters.mjs";
+import { chatTool, presentationMode } from "./subject-tools.mjs";
+import { sceneDetails, recentScene, subjectRequest } from "./scene-history.mjs";
+import {
+  chatRun,
+  launchRun,
+  newRun,
+  publicRun,
+  runForRequest,
+  stopRun,
+  watchRun,
+} from "./runs.mjs";
 import {
   literatureTool,
   searchPapers,
@@ -48,6 +73,7 @@ import {
   titleQuery,
 } from "./literature.mjs";
 const app = express();
+const staticFiles = path.resolve(process.env.HUIYU_DIST_DIR || process.env.WHATIF_DIST_DIR || "dist");
 app.disable("x-powered-by");
 app.use(express.json({ limit: "1mb" }));
 const bad = (status, msg) => Object.assign(new Error(msg), { status });
@@ -131,11 +157,51 @@ app.put("/api/instructions", (req, res) => {
 });
 app.post("/api/memory", (req, res) => {
   const text = str(req.body.text, 200);
-  remember(req.user.id, "note:" + randomUUID(), text, "本人添加");
+  const scope = ownedProject(req.user.id, req.body.project ?? null);
+  remember(
+    req.user.id,
+    "note:" + randomUUID(),
+    text,
+    "本人添加",
+    null,
+    scope?.id ?? null,
+  );
   res.json(dashboard(req.user.id));
 });
 app.patch("/api/memory/:key", (req, res) => {
   const key = req.params.key;
+  if (
+    Object.hasOwn(req.body, "project") ||
+    Object.hasOwn(req.body, "ttlDays")
+  ) {
+    const existing = row(
+      "SELECT * FROM memories WHERE user=? AND key=?",
+      req.user.id,
+      key,
+    );
+    if (!existing) throw bad(404, "记忆不存在");
+    const days = req.body.ttlDays;
+    if (days !== undefined && ![0, 7, 30].includes(days))
+      throw bad(400, "请选择有效期限");
+    const project = Object.hasOwn(req.body, "project")
+      ? (ownedProject(req.user.id, req.body.project)?.id ?? null)
+      : existing.project;
+    if (!/^(note:|guidance:|goal:|style$)/.test(key))
+      throw bad(400, "此记录的来源范围由实际活动决定");
+    run(
+      "UPDATE memories SET scope_locked=1,project=?, expires_at=?, revision=revision+1, updated=? WHERE user=? AND key=?",
+      project,
+      days === undefined
+        ? existing.expires_at
+        : days
+          ? Date.now() + days * 86400000
+          : null,
+      Date.now(),
+      req.user.id,
+      key,
+    );
+    return res.json(dashboard(req.user.id));
+  }
   if (Object.hasOwn(req.body, "paused")) {
     if (typeof req.body.paused !== "boolean" || Object.hasOwn(req.body, "text"))
       throw bad(400, "无效的记忆设置");
@@ -153,7 +219,7 @@ app.patch("/api/memory/:key", (req, res) => {
   if (!/^(note(:|$)|style$|goal:|guidance:)/.test(key))
     throw bad(400, "这条记录由实际活动生成");
   const changed = run(
-    "UPDATE memories SET value=?,source=?,updated=? WHERE user=? AND key=?",
+    "UPDATE memories SET value=?,source=?,updated=?,revision=revision+1 WHERE user=? AND key=?",
     str(req.body.text, 200),
     "本人纠正",
     Date.now(),
@@ -164,11 +230,34 @@ app.patch("/api/memory/:key", (req, res) => {
   res.json(dashboard(req.user.id));
 });
 app.delete("/api/memory/:key", (req, res) => {
-  run(
-    "DELETE FROM memories WHERE user=? AND key=?",
-    req.user.id,
-    req.params.key,
-  );
+  atomic(() => {
+    // Remove historical snapshots as well, including those from earlier generations of this key.
+    const records = rows(
+      "SELECT id,recall FROM messages WHERE chat IN(SELECT id FROM chats WHERE user=?) AND recall IS NOT NULL",
+      req.user.id,
+    );
+    for (const record of records) {
+      const refs = JSON.parse(record.recall);
+      if (!Array.isArray(refs)) continue;
+      const kept = refs.filter((x) => (x?.key ?? x) !== req.params.key);
+      if (kept.length !== refs.length)
+        run(
+          "UPDATE messages SET recall=? WHERE id=?",
+          JSON.stringify(kept),
+          record.id,
+        );
+    }
+    run(
+      "INSERT INTO forgotten_memories(user,key,through_message) VALUES(?,?,(SELECT coalesce(max(id),0) FROM messages)) ON CONFLICT(user,key) DO UPDATE SET through_message=max(through_message,excluded.through_message)",
+      req.user.id,
+      req.params.key,
+    );
+    run(
+      "DELETE FROM memories WHERE user=? AND key=?",
+      req.user.id,
+      req.params.key,
+    );
+  });
   res.json(dashboard(req.user.id));
 });
 app.put("/api/tools/:id", (req, res) => {
@@ -234,6 +323,7 @@ app.patch("/api/chats/:id", (req, res) => {
   const fields = [],
     values = [];
   if (Object.hasOwn(req.body, "project")) {
+    requireIdle(req.params.id);
     fields.push("project=?");
     values.push(ownedProject(req.user.id, req.body.project)?.id ?? null);
   }
@@ -280,21 +370,65 @@ function conversation(chat) {
     chat,
   );
   const artifacts = rows(
-    "SELECT a.id,a.message,a.title,a.server,a.tool FROM artifacts a JOIN messages m ON m.id=a.message WHERE m.chat=?",
+    "SELECT a.id,a.message,a.title,a.server,a.tool,a.lesson FROM artifacts a JOIN messages m ON m.id=a.message WHERE m.chat=? AND a.html IS NOT NULL ORDER BY a.rowid",
     chat,
   );
   const practice = rows(
-    "SELECT id,message,prompt,submitted,correct FROM exercises WHERE chat=?",
+    `SELECT e.id,e.plan,e.message,e.prompt,e.submitted,e.correct,e.used_hint,e.practice_kind,a.status,a.reason,CASE WHEN e.submitted IS NOT NULL THEN json_extract(e.gold,'$') END AS reference
+      FROM exercises e LEFT JOIN exercise_attempts a ON a.exercise=e.id WHERE e.chat=? ORDER BY e.created,e.rowid`,
     chat,
   );
+  const works = new Map(
+    rows("SELECT * FROM chat_runs WHERE chat=?", chat).map((r) => [
+      r.reply,
+      publicRun(r),
+    ]),
+  );
+  const experiments = new Map(
+    rows(
+      `
+    SELECT question, json_extract(options,'$.experiment') AS experiment FROM chat_runs
+    WHERE chat=? AND json_type(options,'$.experiment.title')='text'
+  `,
+      chat,
+    ).map(({ question, experiment }) => [question, JSON.parse(experiment)]),
+  );
   return messages.map((m) => ({
+    ...(works.has(m.id) && { run: works.get(m.id) }),
+    ...(experiments.has(m.id) && { experiment: experiments.get(m.id) }),
     ...m,
     files: storedFiles(m.id),
     citations: JSON.parse(m.citations || "[]"),
     recall: m.recall ? JSON.parse(m.recall) : [],
     trace: m.trace ? JSON.parse(m.trace) : [],
-    artifacts: artifacts.filter((a) => a.message === m.id),
-    exercises: practice.filter((e) => e.message === m.id),
+    artifacts: artifacts.filter((a) => a.message === m.id).map(({ lesson, ...a }) => ({ ...a, ...(lesson && { lesson: JSON.parse(lesson) }) })),
+    exercises: practice
+      .filter((e) => e.message === m.id)
+      .map(({ plan: raw, ...e }) => {
+        const plan = JSON.parse(raw ?? "null");
+        const h = e.used_hint
+          ? row(
+              "SELECT focus,level FROM exercise_hints WHERE exercise=? AND part=''",
+              e.id,
+            )
+          : null;
+        return {
+          ...e,
+          hintFocus: h?.focus ?? "",
+          hintLevel: h?.level ?? e.used_hint,
+          ...(plan?.parts.length && {
+            work: workFor(e.id, plan, e.submitted !== null),
+          }),
+          hint: e.used_hint
+            ? practiceHint(
+                e.prompt,
+                h?.level ?? e.used_hint,
+                plan?.method,
+                h?.focus,
+              )
+            : null,
+        };
+      }),
   }));
 }
 app.get("/api/chats/:id", (req, res) => {
@@ -303,58 +437,145 @@ app.get("/api/chats/:id", (req, res) => {
 });
 function artifact(uid, id) {
   const a = row(
-    "SELECT a.*,m.can_learn,c.project FROM artifacts a JOIN messages m ON m.id=a.message JOIN chats c ON c.id=m.chat WHERE a.id=? AND c.user=?",
+    "SELECT a.*,m.can_learn,c.project,c.id AS chat FROM artifacts a JOIN messages m ON m.id=a.message JOIN chats c ON c.id=m.chat WHERE a.id=? AND c.user=?",
     id,
     uid,
   );
   if (!a) throw bad(404, "实验不存在");
-  ownedChat(uid, row("SELECT chat FROM messages WHERE id=?", a.message).chat);
+  ownedChat(uid, a.chat);
   return a;
 }
+function experimentValues(
+  a,
+  values,
+  keys = JSON.parse(a.parameter_keys ?? a.preference_keys),
+) {
+  const defaults = JSON.parse(a.defaults), optional = JSON.parse(a.optional_parameters || "{}");
+  return Object.fromEntries(
+    Object.entries(scalars(values)).filter(([key, value]) =>
+      keys.includes(key) && validParameter(defaults, optional, key, value)),
+  );
+}
+function currentObservation(item, body) {
+  const values = experimentValues(item, body.values);
+  const allowed = item.measurement_keys ? JSON.parse(item.measurement_keys) : Object.keys(JSON.parse(item.measurements));
+  const measurements = Object.fromEntries(
+    Object.entries(scalars(body.measurements)).filter(
+      ([k, v]) => allowed.includes(k) && Number.isFinite(v),
+    ),
+  );
+  if (!Object.keys(values).length && !Object.keys(measurements).length)
+    throw bad(400, "还没有可以引用的参数或读数");
+  return { values, measurements };
+}
+function readingView(r) {
+  return { id: r.id, captured: r.captured, ...JSON.parse(r.snapshot) };
+}
+app.post("/api/artifacts/:id/readings", (req, res) => {
+  const item = artifact(req.user.id, req.params.id);
+  const id = str(req.body.id, 80);
+  if (!/^[a-zA-Z0-9_-]{16,80}$/.test(id)) throw bad(400, "记录编号无效");
+  const observation = currentObservation(item, req.body);
+  const snapshot = JSON.stringify(observation);
+  const result = atomic(() => {
+    run(
+      "INSERT OR IGNORE INTO experiment_readings(artifact,id,captured,snapshot) VALUES(?,?,?,?)",
+      item.id,
+      id,
+      Date.now(),
+      snapshot,
+    );
+    const saved = row(
+      "SELECT * FROM experiment_readings WHERE artifact=? AND id=?",
+      item.id,
+      id,
+    );
+    if (saved.snapshot !== snapshot)
+      throw bad(409, "这个编号已经保存过另一组读数");
+    return readingView(saved);
+  });
+  res.json(result);
+});
+function artifactConfig(owner, a) {
+  const base = "config:" + a.server + "/" + a.tool;
+  const legacy = row(
+    "SELECT key,project,value,paused FROM memories WHERE user=? AND key=?",
+    owner,
+    base,
+  );
+  const scoped = base + ":" + (a.project || "personal");
+  const key =
+    (legacy && legacy.project !== a.project) ||
+    row("SELECT 1 FROM memories WHERE user=? AND key=?", owner, scoped)
+      ? scoped
+      : base;
+  const current = row(
+    "SELECT value,paused FROM memories WHERE user=? AND key=? AND project IS ? AND (expires_at IS NULL OR expires_at>?) AND NOT EXISTS (SELECT 1 FROM chats c WHERE c.id=memories.origin_chat AND c.deleted>0)",
+    owner,
+    key,
+    a.project,
+    Date.now(),
+  );
+  return { key, current };
+}
+function currentCanvasView(artifact) {
+  const { html } = artifact;
+  if (!artifact.scene || !html || html.includes("data-paper-canvas")) return html;
+  const scene = JSON.parse(artifact.scene);
+  if (artifact.server === "math" && scene.type === "spatial_construction" && html.includes('<canvas id="spatial"'))
+    return renderSpatial(scene.parameters, scene.inputs);
+  if (artifact.server !== "physics" || !/<(?:canvas id="track"|svg id="(?:chart|bench|diagram)")/.test(html)) return html;
+  const { t } = JSON.parse(artifact.measurements);
+  const updated = evaluatePhysics({ scene, time: Number.isFinite(t) && t >= 0 ? t : undefined, output: "canvas" });
+  return updated.html ?? html;
+}
+
 app.get("/api/artifacts/:id", (req, res) => {
   const a = artifact(req.user.id, req.params.id);
   const config =
-    req.user.auto &&
-    a.can_learn &&
-    row(
-      "SELECT value,paused FROM memories WHERE user=? AND key=?",
-      req.user.id,
-      "config:" + a.server + "/" + a.tool,
-    );
-  const defaults = JSON.parse(a.defaults),
+    req.user.auto && a.can_learn && artifactConfig(req.user.id, a).current;
+  const base = JSON.parse(a.defaults), defaults = { ...base },
     keys = JSON.parse(a.preference_keys),
+    parameters = JSON.parse(a.parameter_keys ?? a.preference_keys),
     saved = config && !config.paused ? JSON.parse(config.value) : {};
   for (const k of keys)
     if (Object.hasOwn(saved, k) && typeof saved[k] === typeof defaults[k])
       defaults[k] = saved[k];
   res.json({
     id: a.id,
+    ...(a.lesson && { lesson: JSON.parse(a.lesson) }),
+    ...sceneDetails(req.user.id, a),
     title: a.title,
-    html: a.html,
+    html: currentCanvasView(a),
     summary: a.summary,
     server: a.server,
     tool: a.tool,
     defaults,
-    preferenceKeys: a.can_learn && !config?.paused ? keys : [],
+    preferenceKeys: keys,
+    parameterKeys: parameters,
+    quantities: JSON.parse(a.quantities),
+    readings: rows(
+      "SELECT id,captured,snapshot FROM experiment_readings WHERE artifact=? ORDER BY captured,id",
+      a.id,
+    ).map(readingView),
+    measurements: JSON.parse(a.measurements),
+    optionalParameters: JSON.parse(a.optional_parameters || "{}"),
+    measurementKeys: a.measurement_keys ? JSON.parse(a.measurement_keys) : Object.keys(JSON.parse(a.measurements)),
+    initialMeasurements: parameters.some((key) => defaults[key] !== base[key])
+      ? {}
+      : JSON.parse(a.measurements),
+    canRemember: !!(req.user.auto && a.can_learn && !config?.paused),
   });
 });
 app.post("/api/artifacts/:id/config", (req, res) => {
-  const a = artifact(req.user.id, req.params.id),
-    defaults = JSON.parse(a.defaults);
-  const values = Object.fromEntries(
-    Object.entries(scalars(req.body.values)).filter(
-      ([k, v]) =>
-        JSON.parse(a.preference_keys).includes(k) &&
-        typeof v === typeof defaults[k],
-    ),
+  const a = artifact(req.user.id, req.params.id);
+  const values = experimentValues(
+    a,
+    req.body.values,
+    JSON.parse(a.preference_keys),
   );
   if (req.user.auto && a.can_learn && Object.keys(values).length) {
-    const key = "config:" + a.server + "/" + a.tool,
-      prior = row(
-        "SELECT value,paused FROM memories WHERE user=? AND key=?",
-        req.user.id,
-        key,
-      );
+    const { key, current: prior } = artifactConfig(req.user.id, a);
     if (prior?.paused) return res.sendStatus(204);
     remember(
       req.user.id,
@@ -363,19 +584,104 @@ app.post("/api/artifacts/:id/config", (req, res) => {
       a.title + " · 显示偏好",
       a.topic,
       a.project,
+      { chat: a.chat, message: a.message },
     );
   }
   res.sendStatus(204);
 });
 function ownedMistake(user, id) {
   const item = row(
-    "SELECT id,topic,prompt,submitted,mistake_note FROM exercises WHERE id=? AND user=? AND correct=0 AND review_of IS NULL AND detached_variant=0",
+    "SELECT id,chat,topic,prompt,submitted,mistake_note,review_due FROM exercises WHERE id=? AND user=? AND correct=0 AND review_of IS NULL AND detached_variant=0",
     id,
     user,
   );
   if (!item) throw bad(404, "错题不存在");
   return item;
 }
+app.post("/api/mistakes", (req, res) => {
+  const user = req.user.id,
+    body = req.body,
+    key = str(body.requestId, 80);
+  const prompt = str(body.prompt, 700),
+    gold = str(body.reference, 200),
+    submitted = str(body.submitted, 200),
+    topic = str(body.topic, 36);
+  const proj = ownedProject(user, body.project ?? null);
+  const files = fileList(user, body.file ? [body.file] : []);
+  const id = atomic(() => {
+    const prior = row(
+      `SELECT e.id,e.prompt,e.gold,e.topic,e.submitted,c.project,(SELECT material FROM message_materials WHERE message=e.message AND kind='attachment' LIMIT 1) AS file
+        FROM exercises e JOIN chats c ON c.id=e.chat WHERE e.user=? AND e.import_key=?`,
+      user,
+      key,
+    );
+    if (prior) {
+      if (
+        prior.prompt !== prompt ||
+        JSON.parse(prior.gold) !== gold ||
+        prior.topic !== topic ||
+        prior.submitted !== submitted ||
+        prior.file !== (files[0]?.id ?? null)
+      )
+        throw bad(409, "这次收录的内容已变更，请重新保存");
+      return prior.id;
+    }
+    const chat = randomUUID(),
+      id = randomUUID(),
+      now = Date.now();
+    run(
+      "INSERT INTO chats(id,user,title,created,project) VALUES(?,?,?,?,?)",
+      chat,
+      user,
+      "错题 · " + topic,
+      now,
+      proj?.id ?? null,
+    );
+    const message = Number(
+      run(
+        "INSERT INTO messages(chat,role,body,can_learn) VALUES(?,?,?,?)",
+        chat,
+        "user",
+        "我收录了一道「" + topic + "」错题。",
+        Number(!!req.user.auto),
+      ).lastInsertRowid,
+    );
+    bindFiles(
+      message,
+      files.map((f) => f.id),
+      "attachment",
+    );
+    run(
+      `INSERT INTO exercises(id,user,chat,message,topic,prompt,gold,tolerance,created,submitted,correct,graded_at,practice_kind,import_key)
+      VALUES(?,?,?,?,?,?,?,0,?,?,0,?,'manual',?)`,
+      id,
+      user,
+      chat,
+      message,
+      topic,
+      prompt,
+      JSON.stringify(gold),
+      now,
+      submitted,
+      now,
+      key,
+    );
+    run(
+      "INSERT INTO exercise_attempts VALUES(?,?,?,?,?,?,?,?,?,1)",
+      id,
+      user,
+      "manual",
+      prompt,
+      submitted,
+      "wrong",
+      "本人核对并收录",
+      0,
+      now,
+    );
+    return id;
+  });
+  res.json({ id, state: dashboard(user) });
+});
 app.get("/api/mistakes", (req, res) => {
   const { filter = "pending", q = "", page = "1" } = req.query;
   if (
@@ -400,87 +706,595 @@ app.put("/api/mistakes/:id/note", (req, res) => {
   );
   res.json({ note: req.body.text.trim() });
 });
-app.post("/api/exercises/:id", (req, res) => {
+app.post("/api/study/guidance/:id", (req, res) => {
+  const owner = req.user.id,
+    choice = req.params.id,
+    action = req.body.action;
+  if (!["accept", "dismiss"].includes(action))
+    throw bad(400, "无效的学习偏好选择");
+  atomic(() => {
+    if (
+      row(
+        "SELECT 1 FROM study_choices WHERE owner=? AND choice=?",
+        owner,
+        choice,
+      )
+    )
+      return;
+    const item = guidanceSuggestions(owner).find((r) => r.key === choice);
+    if (!item) throw bad(404, "这条建议已失效");
+    if (action === "accept")
+      remember(
+        owner,
+        "guidance:study:" + choice,
+        item.value,
+        "本人根据两次独立作答选择采用",
+        item.topic,
+        item.project,
+        { chat: item.examples[0].chat, message: item.examples[0].message },
+      );
+    run("INSERT INTO study_choices VALUES(?,?)", owner, choice);
+  });
+  res.json(dashboard(owner));
+});
+app.get("/api/study/today", (req, res) => {
+  const project = ownedProject(req.user.id, req.query.project ?? null);
+  res.json(studyToday(req.user.id, project?.id ?? null));
+});
+app.post("/api/mistakes/:id/later", (req, res) => {
+  ownedMistake(req.user.id, req.params.id);
+  const midnight = new Date();
+  midnight.setHours(24, 0, 0, 0);
+  run(
+    "UPDATE exercises SET deferred_until=? WHERE id=? AND user=?",
+    midnight.getTime(),
+    req.params.id,
+    req.user.id,
+  );
+  res.json(dashboard(req.user.id));
+});
+app.get("/api/mistakes/:id/history", (req, res) => {
+  ownedMistake(req.user.id, req.params.id);
+  res.json(
+    rows(
+      `SELECT e.id,e.plan,a.kind,a.status,a.at,a.hinted,a.submitted,a.reason,a.prompt FROM exercise_attempts a
+    JOIN exercises e ON e.id=a.exercise WHERE a.owner=? AND (e.id=? OR e.review_of=?) ORDER BY a.at DESC`,
+      req.user.id,
+      req.params.id,
+      req.params.id,
+    ).map(({ plan, ...entry }) => ({
+      ...entry,
+      ...(plan && { steps: workFor(entry.id, JSON.parse(plan), true).parts }),
+    })),
+  );
+});
+app.post("/api/mistakes/:id/repeat", (req, res) => {
+  const entry = atomic(() => {
+    const root = ownedMistake(req.user.id, req.params.id);
+    ownedChat(req.user.id, root.chat);
+    const existing = row(
+      "SELECT id,chat FROM exercises WHERE user=? AND review_of=? AND practice_kind='repeat' AND submitted IS NULL",
+      req.user.id,
+      root.id,
+    );
+    if (existing) return existing;
+    const id = randomUUID();
+    run(
+      `INSERT INTO exercises(id,user,chat,message,topic,prompt,gold,tolerance,answer_policy,created,review_of,practice_kind,plan)
+      SELECT ?,user,chat,message,topic,prompt,gold,tolerance,answer_policy,?,id,'repeat',plan FROM exercises WHERE id=?`,
+      id,
+      Date.now(),
+      root.id,
+    );
+    return { id, chat: root.chat };
+  });
+  res.json(entry);
+});
+function ownedExercise(owner, id) {
   const a = row(
     "SELECT e.*,m.can_learn FROM exercises e JOIN messages m ON m.id=e.message WHERE e.user=? AND e.id=?",
-    req.user.id,
-    req.params.id,
+    owner,
+    id,
   );
   if (!a) throw bad(404, "练习不存在");
-  const value = str(req.body.answer, 200),
-    gold = JSON.parse(a.gold);
-  if (a.submitted == null) {
-    const ok = gradeAnswer(value, gold, a.tolerance);
-    db.exec("BEGIN");
-    try {
-      run(
-        "UPDATE exercises SET submitted=?,correct=?,graded_at=? WHERE id=?",
-        value,
-        +ok,
-        Date.now(),
-        a.id,
-      );
-      if (req.user.auto && a.can_learn) {
-        const scope = ownedChat(req.user.id, a.chat).project;
-        const stats = rows(
-          "SELECT e.correct FROM exercises e JOIN messages m ON m.id=e.message JOIN chats c ON c.id=e.chat WHERE e.user=? AND e.topic=? AND c.project IS ? AND m.can_learn=1 AND e.submitted IS NOT NULL ORDER BY coalesce(e.graded_at,e.created) DESC,e.rowid DESC LIMIT 5",
-          req.user.id,
-          a.topic,
-          scope,
-        );
-        remember(
-          req.user.id,
-          "review:" + (scope || "personal") + ":" + a.topic,
-          (ok ? "最近一次答对" : "建议复习") +
-            "，最近 " +
-            stats.length +
-            " 次作答中答对 " +
-            stats.filter((s) => s.correct).length +
-            " 次",
-          a.prompt,
-          a.topic,
-          ownedChat(req.user.id, a.chat).project,
-        );
-      }
-      db.exec("COMMIT");
-    } catch (e) {
-      db.exec("ROLLBACK");
-      throw e;
+  ownedChat(owner, a.chat);
+  return a;
+}
+function stepLog(id) {
+  return rows(
+    "SELECT * FROM step_entries WHERE exercise=? ORDER BY revision",
+    id,
+  );
+}
+function workFor(id, plan, reveal) {
+  const state = progress(plan, stepLog(id), reveal);
+  const hints = rows("SELECT * FROM exercise_hints WHERE exercise=?", id);
+  for (const [i, p] of state.parts.entries()) {
+    const h = hints.find((x) => x.part === p.id);
+    if (h) {
+      p.usedHint = h.level;
+      p.hint = practiceHint(p.prompt, h.level, plan.parts[i].method, h.focus);
     }
   }
+  return state;
+}
+app.get("/api/exercises/:id/steps", (req, res) => {
+  const a = ownedExercise(req.user.id, req.params.id);
+  res.json(workFor(a.id, JSON.parse(a.plan), a.submitted !== null));
+});
+app.post("/api/exercises/:id/steps/:part", (req, res) => {
+  const work = atomic(() => {
+    const a = ownedExercise(req.user.id, req.params.id),
+      plan = JSON.parse(a.plan),
+      entries = stepLog(a.id);
+    const value = str(req.body.answer, 200),
+      key = str(req.body.requestId, 80);
+    if (!/^[\w-]{16,80}$/.test(key)) throw bad(400, "无效的作答编号");
+    const prior = entries.find((e) => e.request_id === key);
+    if (prior && (prior.part !== req.params.part || prior.answer !== value))
+      throw bad(409, "这次作答的内容已变更");
+    if (prior) return workFor(a.id, plan, a.submitted !== null);
+    if (a.submitted !== null) throw bad(409, "这道题已经提交");
+    const result = checkPart(
+      plan,
+      entries,
+      req.params.part,
+      value,
+      req.body.revision,
+    );
+    run(
+      "INSERT INTO step_entries VALUES(?,?,?,?,?,?,?,?,?)",
+      a.id,
+      (entries.at(-1)?.revision ?? 0) + 1,
+      req.params.part,
+      key,
+      value,
+      result.status,
+      result.reason,
+      result.parent,
+      Date.now(),
+    );
+    return workFor(a.id, plan, false);
+  });
+  res.json(work);
+});
+app.post("/api/exercises/:id/correction", (req, res) => {
+  const user = req.user.id;
+  atomic(() => {
+    const a = ownedExercise(user, req.params.id);
+    const attempt = row(
+      "SELECT status FROM exercise_attempts WHERE exercise=?",
+      a.id,
+    );
+    const status = req.body?.status ?? "wrong";
+    if (!["wrong", "correct"].includes(status))
+      throw bad(400, "无效的核对结果");
+    if (
+      attempt?.status === status &&
+      row("SELECT grader_version FROM exercise_attempts WHERE exercise=?", a.id)
+        .grader_version === 2
+    )
+      return;
+    if (attempt?.status !== "check" || a.submitted == null)
+      throw bad(409, "只可核对待确认的作答");
+    const correct = Number(status === "correct");
+    run("UPDATE exercises SET correct=? WHERE id=?", correct, a.id);
+    run(
+      "UPDATE exercise_attempts SET status=?,reason=?,grader_version=2 WHERE exercise=?",
+      status,
+      correct ? "本人对照参考答案确认" : "本人核对后选择订正",
+      a.id,
+    );
+    if (a.review_of && a.practice_kind !== "repeat")
+      run(
+        "UPDATE exercises SET review_due=?,verified_at=NULL WHERE id=?",
+        correct ? Date.now() + 86400000 : null,
+        a.review_of,
+      );
+  });
+  res.json(dashboard(user));
+});
+app.post("/api/exercises/:id/hint", (req, res) => {
+  const a = ownedExercise(req.user.id, req.params.id);
+  if (a.submitted != null) throw bad(409, "此练习已经提交");
+  const level = req.body?.level ?? 1;
+  if (![1, 2].includes(level)) throw bad(400, "提示层级无效");
+  const plan = JSON.parse(a.plan),
+    part = plan?.parts.find((p) => p.id === req.body.part);
+  if (req.body.part && !part) throw bad(400, "无效的步骤");
+  const key = part?.id ?? "",
+    focus = req.body.focus ?? null;
+  if (
+    focus !== null &&
+    !["conditions", "model", "calculation", "units"].includes(focus)
+  )
+    throw bad(400, "无效的提示方向");
+  const previous = row(
+    "SELECT level,focus FROM exercise_hints WHERE exercise=? AND part=?",
+    a.id,
+    key,
+  );
+  const shown = Math.max(previous?.focus === focus ? previous.level : 0, level);
+  atomic(() => {
+    run(
+      "UPDATE exercises SET used_hint=max(used_hint,?) WHERE id=?",
+      shown,
+      a.id,
+    );
+    run(
+      "INSERT INTO exercise_hints VALUES(?,?,?,?) ON CONFLICT(exercise,part) DO UPDATE SET focus=excluded.focus,level=excluded.level",
+      a.id,
+      key,
+      focus,
+      shown,
+    );
+  });
   res.json({
-    gold,
-    correct: !!row("SELECT correct FROM exercises WHERE id=?", a.id).correct,
+    hint: practiceHint(
+      part?.prompt ?? a.prompt,
+      shown,
+      part?.method ?? plan?.method,
+      req.body.focus,
+    ),
+    level: shown,
+  });
+});
+app.post("/api/exercises/:id", (req, res) => {
+  const user = req.user.id;
+  const result = atomic(() => {
+    const a = ownedExercise(user, req.params.id);
+    const { gold, policy } = gradingKey(
+      JSON.parse(a.gold),
+      a.answer_policy,
+      a.prompt,
+    );
+    const plan = JSON.parse(a.plan);
+    const prior = row(
+      "SELECT status,reason FROM exercise_attempts WHERE exercise=?",
+      a.id,
+    );
+    if (prior)
+      return {
+        gold,
+        ...prior,
+        correct: a.correct === null ? null : !!a.correct,
+      };
+    const work = plan?.parts.length ? workFor(a.id, plan, false) : null;
+    const grade = work
+      ? finishParts(work, req.body.revision)
+      : assessAnswer(str(req.body.answer, 200), gold, a.tolerance, policy);
+    const value = work
+      ? work.parts.map((p, i) => i + 1 + ". " + p.answer).join(" / ")
+      : str(req.body.answer, 200);
+    const revised = work?.parts.some((p) =>
+      p.history.some((h) => h.status !== "correct"),
+    );
+    const now = Date.now();
+    const ok = grade.correct == null ? null : Number(grade.correct);
+    const kind =
+      a.review_of && a.practice_kind === "original"
+        ? "variant"
+        : a.practice_kind;
+    run(
+      "UPDATE exercises SET submitted=?,correct=?,graded_at=?,gold=?,answer_policy=? WHERE id=?",
+      value,
+      ok,
+      now,
+      JSON.stringify(gold),
+      policy,
+      a.id,
+    );
+    run(
+      "INSERT INTO exercise_attempts(exercise,owner,kind,prompt,submitted,status,reason,hinted,at,grader_version) VALUES(?,?,?,?,?,?,?,?,?,1)",
+      a.id,
+      user,
+      kind,
+      a.prompt,
+      value,
+      grade.status,
+      grade.reason,
+      a.used_hint,
+      now,
+    );
+    if (a.review_of && ok !== null && kind !== "repeat") {
+      const root = ownedMistake(user, a.review_of);
+      const previous =
+        root.review_due == null
+          ? row(
+              "SELECT correct,graded_at FROM exercises WHERE review_of=? AND id!=? AND practice_kind!='repeat' AND correct IS NOT NULL ORDER BY graded_at DESC,rowid DESC LIMIT 1",
+              root.id,
+              a.id,
+            )
+          : null;
+      const due =
+        root.review_due ??
+        (previous?.correct ? previous.graded_at + 86400000 : null);
+      const verified =
+        ok &&
+        kind === "transfer" &&
+        !a.used_hint &&
+        !revised &&
+        due &&
+        a.created >= due;
+      run(
+        "UPDATE exercises SET review_due=?,verified_at=?,deferred_until=NULL WHERE id=?",
+        ok ? now + (verified ? 7 : 1) * 86400000 : null,
+        verified ? now : null,
+        root.id,
+      );
+    }
+    if (req.user.auto && a.can_learn && ok !== null) {
+      const scope = ownedChat(user, a.chat).project;
+      const stats = rows(
+        `SELECT e.correct FROM exercises e JOIN messages m ON m.id=e.message JOIN chats c ON c.id=e.chat
+        WHERE e.user=? AND e.topic=? AND c.project IS ? AND m.can_learn=1 AND e.correct IS NOT NULL
+        AND c.deleted=0 ORDER BY coalesce(e.graded_at,e.created) DESC,e.rowid DESC LIMIT 5`,
+        user,
+        a.topic,
+        scope,
+      );
+      remember(
+        user,
+        "review:" + (scope || "personal") + ":" + a.topic,
+        (ok ? "最近一次答对" : "建议复习") +
+          "，最近 " +
+          stats.length +
+          " 次作答中答对 " +
+          stats.filter((x) => x.correct).length +
+          " 次",
+        a.prompt,
+        a.topic,
+        scope,
+        { chat: a.chat, message: a.message },
+      );
+    }
+    return { gold, ...grade, ...(work && { work: workFor(a.id, plan, true) }) };
+  });
+  res.json({ ...result, state: dashboard(req.user.id) });
+});
+function requireIdle(chat) {
+  if (row("SELECT 1 FROM chat_runs WHERE chat=? AND status='running'", chat))
+    throw bad(409, "这段对话还有一个问题正在处理");
+}
+function acceptRun(user, body) {
+  if (
+    typeof body.requestId !== "string" ||
+    !/^[\w-]{16,100}$/.test(body.requestId)
+  )
+    throw bad(400, "缺少有效的提交编号");
+  const signature = createHash("sha256")
+    .update(JSON.stringify(body))
+    .digest("hex");
+  let def, context, continued;
+  atomic(() => {
+    def = runForRequest(user.id, body.requestId);
+    if (def) {
+      ownedChat(user.id, def.chat);
+      if (signature !== def.signature)
+        throw bad(409, "这次提交的内容已经变更，请重新发送");
+      return;
+    }
+    if (body.resume) {
+      const prior = chatRun(body.resume);
+      if (!prior || prior.owner !== user.id) throw bad(404, "生成记录不存在");
+      ownedChat(user.id, prior.chat);
+      requireIdle(prior.chat);
+      if (
+        !publicRun(prior).canContinue ||
+        row("SELECT max(id) AS last FROM messages WHERE chat=?", prior.chat)
+          .last !== prior.reply
+      )
+        throw bad(409, "请从对话最新一轮继续");
+      continued = { ...prior, ...JSON.parse(prior.checkpoint) };
+    }
+    const options = continued
+      ? {
+          ...JSON.parse(continued.options),
+          chat: continued.chat,
+          effort: body.effort ?? continued.effort,
+        }
+      : { ...body };
+    delete options.requestId;
+    context = prepareTurn(user, options, continued);
+    if (context.experiment) options.experiment = context.experiment;
+    else delete options.experiment;
+    const {
+      id,
+      chat,
+      project,
+      origin,
+      q,
+      image,
+      ids,
+      saveFiles,
+      effort,
+      scope,
+      useMemory,
+    } = context;
+    if (chat) requireIdle(id);
+    else
+      run(
+        "INSERT INTO chats(id,user,title,created,project) VALUES(?,?,?,?,?)",
+        id,
+        user.id,
+        origin ? "复习 · " + origin.topic : q.slice(0, 26),
+        Date.now(),
+        project?.id ?? null,
+      );
+    run(
+      "UPDATE chats SET effort=?,tool_scope=? WHERE id=?",
+      effort,
+      scope === null ? null : JSON.stringify(scope),
+      id,
+    );
+    const question =
+      continued?.question ??
+      Number(
+        run(
+          "INSERT INTO messages(chat,role,body,image) VALUES(?,?,?,?)",
+          id,
+          "user",
+          q,
+          image,
+        ).lastInsertRowid,
+      );
+    bindFiles(question, ids, "attachment");
+    bindQuestions(question, context.questionSelections);
+    if (saveFiles)
+      for (const file of ids)
+        run(
+          "INSERT OR IGNORE INTO project_materials VALUES(?,?)",
+          project.id,
+          file,
+        );
+    const reply = Number(
+      run(
+        "INSERT INTO messages(chat,role,body,can_learn) VALUES(?,?,?,?)",
+        id,
+        "assistant",
+        "",
+        Number(!!(user.auto && useMemory)),
+      ).lastInsertRowid,
+    );
+    def = newRun({
+      owner: user.id,
+      chat: id,
+      question,
+      reply,
+      key: body.requestId,
+      signature,
+      effort,
+      options,
+    });
+  });
+  if (context) launchRun(def, (work) => answer(context, def, work, continued));
+  return def;
+}
+function ownedRun(user, id) {
+  const entry = chatRun(id);
+  if (!entry || entry.owner !== user) throw bad(404, "生成记录不存在");
+  ownedChat(user, entry.chat);
+  return entry;
+}
+function attachStream(res) {
+  res.type("application/x-ndjson");
+  res.set("X-Accel-Buffering", "no");
+  res.flushHeaders();
+}
+function streamObserver(res) {
+  const controller = new AbortController();
+  res.once("close", () => controller.abort());
+  return controller.signal;
+}
+function writeFrame(res, event) {
+  if (!res.destroyed && !res.writableEnded)
+    res.write(JSON.stringify(event) + "\n");
+}
+app.post("/api/chat/runs", (req, res) => {
+  const entry = acceptRun(req.user, req.body ?? {});
+  res.status(202).json({
+    run: publicRun(entry),
+    messages: conversation(entry.chat),
     state: dashboard(req.user.id),
   });
 });
-const pendingChats = new Set();
-app.post("/api/chat", async (req, res) => {
-  const existing = req.body.chat;
-  if (existing) {
-    ownedChat(req.user.id, existing);
-    if (pendingChats.has(existing))
-      throw bad(409, "这段对话还有一个问题正在处理，请稍后再发");
-    pendingChats.add(existing);
-  }
-  try {
-    await answer(req, res);
-  } finally {
-    if (existing) pendingChats.delete(existing);
-  }
+app.get("/api/chat/runs/:id/events", async (req, res) => {
+  const entry = ownedRun(req.user.id, req.params.id);
+  const cursor = Number(req.query.after ?? 0);
+  if (!Number.isSafeInteger(cursor) || cursor < 0)
+    throw bad(400, "无效的进度位置");
+  attachStream(res);
+  await watchRun({ id: entry.id, cursor }, streamObserver(res), (event) =>
+    writeFrame(res, event),
+  );
+  res.end();
 });
-async function answer(req, res) {
-  const { user } = req,
-    q = str(req.body.query, 3000),
-    chat = req.body.chat ? ownedChat(user.id, req.body.chat) : null;
+app.post("/api/chat/runs/:id/cancel", (req, res) => {
+  const entry = ownedRun(req.user.id, req.params.id);
+  stopRun(entry.id);
+  res.status(202).json({ run: publicRun(chatRun(entry.id)) });
+});
+app.post("/api/chat", async (req, res) => {
+  const entry = acceptRun(req.user, { ...req.body, requestId: randomUUID() });
+  const live = req.get("accept") === "application/x-ndjson";
+  if (live) attachStream(res);
+  const observer = streamObserver(res);
+  await watchRun({ id: entry.id, cursor: 0 }, observer, (event) => {
+    if (live && !["heartbeat", "finished"].includes(event.type))
+      writeFrame(res, event);
+  });
+  if (observer.aborted) return;
+  const settled = chatRun(entry.id);
+  if (!["done", "partial"].includes(settled.status))
+    throw bad(502, settled.reason);
+  const messages = conversation(entry.chat);
+  const output = {
+    id: entry.chat,
+    messages,
+    active: messages.at(-1).artifacts.at(-1)?.id || null,
+    ...(settled.usage && { usage: JSON.parse(settled.usage) }),
+    state: dashboard(req.user.id),
+  };
+  if (live) {
+    writeFrame(res, { type: "done", result: output });
+    res.end();
+  } else res.json(output);
+});
+function prepareTurn(user, body, continued) {
+  const q = str(body.query, 3000),
+    chat = body.chat ? ownedChat(user.id, body.chat) : null;
   const id = chat?.id || randomUUID(),
-    project = ownedProject(user.id, chat ? chat.project : req.body.project);
+    project = ownedProject(user.id, chat ? chat.project : body.project);
+  let experiment = null;
+  if (body.experiment != null) {
+    const item = artifact(user.id, str(body.experiment.id, 80));
+    if (!chat || item.chat !== chat.id)
+      throw bad(400, "请选择当前对话中的实验");
+    const ids = body.experiment.readingIds;
+    let observation;
+    if (ids !== undefined) {
+      if (
+        !Array.isArray(ids) ||
+        ids.length < 1 ||
+        ids.length > 2 ||
+        new Set(ids).size !== ids.length ||
+        ids.some((k) => typeof k !== "string")
+      )
+        throw bad(400, "请选择一至两条不同的实验记录");
+      const readings = ids.map((key) => {
+        const r = row(
+          "SELECT id,captured,snapshot FROM experiment_readings WHERE artifact=? AND id=?",
+          item.id,
+          key,
+        );
+        if (!r) throw bad(404, "实验记录不存在");
+        return readingView(r);
+      });
+      observation = { values: {}, measurements: {}, readings, readingIds: ids };
+    } else observation = currentObservation(item, body.experiment);
+    experiment = {
+      id: item.id,
+      title: item.title,
+      ...(item.scene && { server: item.server, version: JSON.parse(item.scene).version }),
+      ...observation,
+      quantities: JSON.parse(item.quantities),
+    };
+  }
   const origin =
-    req.body.reviewOf == null
+    body.reviewOf == null
       ? null
-      : ownedMistake(user.id, str(req.body.reviewOf, 80));
+      : ownedMistake(user.id, str(body.reviewOf, 80));
+  const mode = body.studyMode ?? "explain";
+  if (!["explain", "hint", "practice"].includes(mode))
+    throw bad(400, "学习方式无效");
+  const display = body.labDisplay ?? "auto";
+  if (!["auto", "text", "canvas"].includes(display)) throw bad(400, "实验展示选项无效");
+  const labDisplay = presentationMode(q, display);
+  const reviewKind = origin ? (body.reviewKind ?? "variant") : "original";
+  if (origin && !["transfer", "variant"].includes(reviewKind))
+    throw bad(400, "复习方式无效");
   const effort =
-    req.body.effort ??
+    body.effort ??
     (supportsEffort ? chat?.effort : null) ??
     (supportsEffort ? prefs(user.id).effort : "none");
   if (
@@ -489,11 +1303,12 @@ async function answer(req, res) {
   )
     throw bad(400, "当前模型不支持该推理强度");
   const history = rows(
-    "SELECT role,body,image FROM messages WHERE chat=? ORDER BY id DESC LIMIT 10",
+    "SELECT role,body,image FROM messages WHERE chat=? AND id<? AND length(body)>0 ORDER BY id DESC LIMIT 10",
     id,
+    continued?.question ?? Number.MAX_SAFE_INTEGER,
   ).reverse();
-  const useMemory = req.body.useMemory !== false;
-  const image = req.body.image ?? null;
+  const useMemory = body.useMemory !== false;
+  const image = body.image ?? null;
   if (
     image !== null &&
     (!supportsEffort ||
@@ -508,96 +1323,344 @@ async function answer(req, res) {
     useMemory && user.auto,
     project?.id,
   );
-  const files = fileList(user.id, req.body.files ?? []),
+  const files = fileList(user.id, body.files ?? []),
     ids = files.map((f) => f.id);
+  const questionSelections=ownedQuestions(user.id,body.questionIds ?? [],files);
   if (
-    req.body.saving !== undefined &&
-    !["auto", "ask", "chat"].includes(req.body.saving)
+    body.saving !== undefined &&
+    !["auto", "ask", "chat"].includes(body.saving)
   )
     throw bad(400, "附件归属无效");
   const saveFiles =
-    project &&
-    ids.length &&
-    (req.body.saving ?? prefs(user.id).saving) === "auto";
+    project && ids.length && (body.saving ?? prefs(user.id).saving) === "auto";
   if (saveFiles) fileInProject(user.id, project.id, ids);
-  if (
-    project &&
-    ids.length &&
-    (req.body.saving ?? prefs(user.id).saving) === "ask"
-  )
+  if (project && ids.length && (body.saving ?? prefs(user.id).saving) === "ask")
     throw bad(400, "请选择附件归入方式");
-  const abort = new AbortController();
-  res.once("close", () => {
-    if (!res.writableEnded) abort.abort();
-  });
-  if (res.destroyed) return;
-  const evidence = await selectEvidence({
-    user: user.id,
-    project: project?.id ?? null,
-    chat: id,
-    files,
-    exclude: req.body.exclude ?? [],
-    query: q,
-  });
-  abort.signal.throwIfAborted();
-  if (evidence.images.length && !supportsEffort)
-    throw bad(400, "当前模型未启用题图识别，请选择支持图片的模型");
   const scope =
-    req.body.tools === undefined
+    body.tools === undefined
       ? chat?.tool_scope
         ? JSON.parse(chat.tool_scope)
         : null
-      : req.body.tools;
+      : body.tools;
   if (
     scope !== null &&
     (!Array.isArray(scope) ||
-      scope.length > 24 ||
+      scope.length > 26 ||
       scope.some((x) => typeof x !== "string"))
   )
     throw bad(400, "对话工具设置无效");
   const enabled = available(user.id).filter(
     (s) => scope === null || scope.includes(s.id),
   );
-  const live = req.get("accept") === "application/x-ndjson";
-  const emit = live
-    ? (event) => {
-        if (!res.destroyed) res.write(JSON.stringify(event) + "\n");
-      }
-    : undefined;
-  if (live) {
-    res.type("application/x-ndjson");
-    res.set("X-Accel-Buffering", "no");
-    res.flushHeaders();
-    emit({ type: "start" });
+  const exclude = body.exclude ?? [];
+  if (
+    !Array.isArray(exclude) ||
+    exclude.length > 256 ||
+    exclude.some((id) => typeof id !== "string")
+  )
+    throw bad(400, "无效的来源选择");
+  return {
+    user,
+    q,
+    chat,
+    id,
+    project,
+    origin,
+    effort,
+    history,
+    useMemory,
+    image,
+    memory,
+    files,
+    ids,
+    questionSelections,
+    saveFiles,
+    scope,
+    enabled,
+    labDisplay,
+    exclude,
+    experiment,
+    mode,
+    reviewKind,
+  };
+}
+
+function storeArtifact(message, a, { parentId, selection }) {
+  const id = randomUUID();
+  run(
+    `INSERT INTO artifacts(id,message,server,tool,title,topic,html,defaults,summary,preference_keys,measurements,parameter_keys,quantities,scene,parent_artifact,measurement_keys,evidence_selection,optional_parameters)
+       VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+    id,
+    message,
+    a.server,
+    a.tool,
+    a.title,
+    a.topic,
+    a.html,
+    JSON.stringify(a.defaults),
+    a.summary,
+    JSON.stringify(a.preferenceKeys),
+    JSON.stringify(a.measurements ?? {}),
+    JSON.stringify(a.parameterKeys ?? a.preferenceKeys),
+    JSON.stringify(a.quantities ?? {}),
+    a.scene ? JSON.stringify(a.scene) : null,
+    parentId ?? null,
+    JSON.stringify(a.measurementKeys ?? Object.keys(a.measurements ?? {})),
+    selection ? JSON.stringify(selection) : null,
+    JSON.stringify(a.optionalParameters ?? {}),
+  );
+  return id;
+}
+function toolOutput(tool, result) {
+  const detail = {
+    ...(result.artifactId && {
+      artifact: result.artifactId,
+      artifactTitle: result.title,
+    }),
+  };
+  if (result.status === "needs_clarification" && !result.html)
+    return { ...detail, summary: result.displaySummary || result.summary?.slice(0, 280) };
+  if (result.failure === "invalid-input")
+    return { ...detail, summary: "这组参数不符合工具的输入要求。" };
+  if (result.failure === "timeout")
+    return { ...detail, summary: "工具在等待时间内没有返回结果。" };
+  if (!["whatif.library", "whatif.literature"].includes(tool.server)) {
+    const summary = result.error
+      ? result.failure
+        ? "这次调用没有得到结果。"
+        : "本轮已结束追加调用。"
+      : result.displaySummary;
+    return { ...detail, summary };
   }
+  if (result.error)
+    return {
+      ...detail,
+      summary: result.summary,
+      failure: result.failure ?? "failed",
+    };
+  try {
+    const items = JSON.parse(result.summary);
+    if (Array.isArray(items))
+      return tool.server === "whatif.library"
+        ? {
+            ...detail,
+            sources: items.map(({ id, name, page, key, excerpt }) => ({
+              id,
+              name,
+              page,
+              key,
+              excerpt: excerpt?.slice(0, 380),
+            })),
+          }
+        : { ...detail, papers: items };
+  } catch {}
+  return { ...detail, summary: "没有找到匹配的资料" };
+}
+async function timedPreparation(emit, stage, work) {
+  const start = performance.now();
+  try { return await work(); }
+  finally { emit({ type: "turn-timing", stage, duration: Math.round(performance.now() - start) }); }
+}
+
+async function answer(context, entry, runtime, continued) {
+  const { signal, emit } = runtime;
+  const discoverEarly = !continued && provider !== "offline" && context.mode === "explain" &&
+    context.labDisplay === "canvas" && context.enabled.length > 0;
+  const discovery = discoverEarly ? timedPreparation(emit, "mcp_discovery", () => connectTools(context.enabled, signal)) : null;
+  // Observe the promise even if source preparation stops this turn before it can be used.
+  discovery?.catch(() => {});
+  try { return await writeAnswer(context, entry, runtime, continued, discovery); }
+  finally { await discovery?.then(clients => clients.close(), () => {}); }
+}
+
+async function writeAnswer(context, entry, { signal, emit, checkpoint }, continued, discovery) {
+  const {
+    user,
+    q,
+    id,
+    project,
+    origin,
+    effort,
+    history,
+    useMemory,
+    image,
+    memory,
+    files,
+    enabled,
+    exclude,
+    experiment,
+  } = context;
+  const studentTest =
+    context.mode === "practice" || !!origin || /可评分|自测题|等我作答/.test(q);
+  const publish = emit;
+  let hasCanvas = false, building = false, pendingVisualText = "";
+  emit = (event) => {
+    if (event.type === "tool-end" && event.view && event.details?.artifact) hasCanvas = true;
+    if (event.type === "model-step") building = event.planCanvas === true;
+    if (event.type === "answer" || event.type === "model-step") pendingVisualText = "";
+    if (event.type === "text" && (studentTest || building)) return;
+    if (event.type === "text" && !hasCanvas && context.labDisplay === "canvas") {
+      pendingVisualText += event.text;
+      const boundary = Math.max(...["。", "！", "？", "；", "，", "\n"].map((mark) => pendingVisualText.lastIndexOf(mark)));
+      if (boundary < 0) return;
+      const completed = pendingVisualText.slice(0, boundary + 1);
+      pendingVisualText = pendingVisualText.slice(boundary + 1);
+      const filtered = checkCanvasClaims(completed).text;
+      if (filtered) publish({ ...event, text: filtered });
+      return;
+    }
+    if (studentTest && event.type === "tool-progress")
+      event = {
+        ...event,
+        progress: {
+          value: event.progress?.value,
+          total: event.progress?.total,
+        },
+      };
+    publish(event);
+  };
+  emit({ type: "phase", phase: continued ? "synthesizing" : "preparing" });
+  const evidence =
+    continued?.evidence ??
+    (await timedPreparation(emit, "evidence", () => selectEvidence({
+      user: user.id,
+      project: project?.id ?? null,
+      chat: id,
+      files,
+      exclude,
+      query: q,
+      questionSelections: context.questionSelections,
+      includeQuestionImages: supportsEffort,
+    })));
+  signal.throwIfAborted();
+  if (evidence.images.length && !supportsEffort)
+    throw bad(400, "当前模型未启用题图识别。请在附件的「选题」里提取并确认文字后重试");
+  const retained = continued?.observations ?? [];
+  const papers = continued?.papers ?? [];
+  const tailText =
+    continued &&
+    row("SELECT body FROM messages WHERE id=?", continued.reply)?.body;
+  const hasPriorWork = !!(
+    continued &&
+    (tailText ||
+      evidence.refs.length ||
+      papers.length ||
+      retained.some((result) => !result.error))
+  );
+  function saveEvidence(observations) {
+    bindFiles(
+      entry.reply,
+      evidence.refs.map((ref) => ref.id),
+      "evidence",
+    );
+    checkpoint({ evidence, papers, observations });
+  }
+  saveEvidence(retained);
+  if (evidence.refs.length || papers.length)
+    emit({
+      type: "source-index",
+      items: [
+        ...evidence.refs.map(({ id, name, page, key, excerpt }) => ({
+          id,
+          name,
+          page,
+          key,
+          excerpt: excerpt?.slice(0, 240),
+        })),
+        ...papers,
+      ],
+    });
   let trace = [],
     results = [];
-  const exercises = [],
-    papers = [];
+  const exercises = [];
+  const lessons = [];
+  let reviewedGraph = false;
   const lookup = !evidence.restricted && wantsRelatedPapers(q);
+  let currentLesson;
+  const focusedCalculus = provider === "maas" && supportsEffort && !continued && !evidence.refs.length && !image;
+  function prepareLesson(result) {
+    if (!result.lessonTargets?.length || context.mode !== "explain" || studentTest || lookup) return;
+    currentLesson?.abort();
+    const artifact = result.artifactId;
+    const exactGuide = focusedCalculus && result.scene?.type === "calculus" ? canvasGuideFromTargets(result.lessonTargets, artifact)
+      : !result.explanation ? [] : result.server === "math" ? frustumGuide(result.lessonTargets)
+      : result.scene?.type === "spring_ramp_return" ? springRampGuide(result.lessonTargets)
+      : result.scene?.type === "banded_friction_track" ? bandedTrackGuide(result.lessonTargets)
+      : result.scene?.type === "mechanics_track" ? canvasGuideFromTargets(result.lessonTargets, artifact) : [];
+    if (exactGuide.length) {
+      run("UPDATE artifacts SET lesson=? WHERE id=? AND message=?", JSON.stringify(exactGuide), artifact, entry.reply);
+      emit({ type: "canvas-lesson", artifact, pending: false, steps: exactGuide, guideFrom: "solver" });
+      return;
+    }
+    const controller = new AbortController();
+    currentLesson = controller;
+    emit({ type: "canvas-lesson", artifact, pending: true });
+    const lessonSignal = AbortSignal.any([signal, controller.signal, AbortSignal.timeout(12000)]);
+    const job = planCanvasLesson({ id: artifact, question: q, result, signal: lessonSignal })
+      .catch(() => ({}))
+      .then(({ steps, usage }) => {
+        if (signal.aborted) return usage;
+        const guide = controller.signal.aborted ? [] : steps?.length ? steps : canvasGuideFromTargets(result.lessonTargets, artifact);
+        if (guide.length) run("UPDATE artifacts SET lesson=? WHERE id=? AND message=?", JSON.stringify(guide), artifact, entry.reply);
+        emit({ type: "canvas-lesson", artifact, pending: false,
+          ...(guide.length && { steps: guide, guideFrom: steps?.length ? "model" : "solver" }) });
+        return usage;
+      }).catch(() => {
+        if (!signal.aborted) emit({ type: "canvas-lesson", artifact, pending: false });
+      });
+    lessons.push(job);
+  }
   let searches = 0;
   let text = "",
+    closingText,
     warnings = [],
     reportedTopic = null,
-    usage = null;
-  if (provider !== "offline") {
-    const clients = await connectTools(enabled, abort.signal);
+    usage = null,
+    finish;
+  const sourcePractice=studentTest && !origin && evidence.selected.length>0;
+  let supplied=null;
+  if (sourcePractice && !evidence.clarification) {
+    const action={id:"check-source-exercise",server:"whatif.practice",name:"verify_variant",label:"核对题设与学科求解器",started:Date.now()};
+    emit({...action,type:"tool-start"});
+    supplied=await sourceExercise(evidence,context.questionSelections,q,id+"-"+entry.question,signal);
+    const summary=supplied?.exercise?"已用学科求解器计算变式与参考答案。":supplied?.clarification?"有一项题设需要确认。":"转入独立解答复核。";
+    trace.push({...action,status:"done",duration:Date.now()-action.started,details:{summary}});
+    emit({...trace.at(-1),type:"tool-end"});
+  }
+  const clarification=evidence.clarification || supplied?.clarification;
+  let rejectedExercise=false;
+  if (clarification) {
+    text=clarification;
+    publish({type:"text",text});
+  } else if (supplied?.exercise) {
+    exercises.push(supplied.exercise);
+    reportedTopic=supplied.exercise.topic;
+  } else if (provider !== "offline") {
+    const clients = await (discovery ?? timedPreparation(emit, "mcp_discovery", () => connectTools(hasPriorWork ? [] : enabled, signal)));
+    const sceneContext = enabled.filter((s) => ["math", "physics"].includes(s.id))
+      .map((s) => recentScene(user.id, id, s.id)).filter(Boolean);
+    const confirmed = evidence.refs.filter((ref) => ref.confirmedQuestion && ref.source);
+    const attachedPhotos = evidence.refs.filter((ref) => ref.visual && files.some((file) => file.id === ref.id));
+    const photo = attachedPhotos.length === 1 ? attachedPhotos[0] : undefined;
     warnings = clients.errors;
     try {
       if (evidence.overview) emit?.({ type: "coverage", ...evidence.overview });
-      const subject = lookup ? titleQuery(evidence.headline) : null;
+      const subject =
+        lookup && !hasPriorWork ? titleQuery(evidence.headline) : null;
       if (subject) {
         const action = {
           id: "catalog:initial",
+          started: Date.now(),
           server: literatureTool.server,
           name: literatureTool.name,
           label: "按论文题名查公开书目",
+          input: subject,
         };
         emit?.({ ...action, type: "tool-start" });
         const result = await searchPapers(
           { keywords: subject },
           papers,
-          abort.signal,
+          signal,
           fetch,
           evidence.headline,
         );
@@ -605,13 +1668,17 @@ async function answer(req, res) {
         const entry = {
           ...action,
           status: result.error ? "failed" : "done",
+          duration: Date.now() - action.started,
           view: false,
+          details: toolOutput(action, result),
         };
+        saveEvidence(retained);
         trace.push(entry);
         emit?.({ ...entry, type: "tool-end" });
       }
       const next = createTurn({
         sessionId: id,
+        resuming: hasPriorWork,
         image,
         images: evidence.images,
         sources: evidence.scoped ? evidence.refs : null,
@@ -623,24 +1690,51 @@ async function answer(req, res) {
           pages,
         })),
         emit,
-        signal: abort.signal,
-        instructions: user.instructions,
+        signal,
+        learnerInstructions: user.instructions,
+        instructions: [
+          user.instructions,
+          context.labDisplay === "text" ? "本轮只作文字讲解。需要核算时使用 compute。"
+            : context.labDisplay === "canvas" ? "学习者要自己操作。题意明确时，用已启用的学科工具生成 canvas；关键条件模糊时先确认。能由运动方向、相切或相似等已知约束推出的量属于建模结果。把等比演示单位写入 scaleNote，不把推得的方向、位置或演示比例列为 uncertainties。" : "",
+          context.labDisplay === "canvas" && clients.menu.some((tool) => tool.server === "math" || tool.server === "physics") ?
+            "比较题目所问与工具实际返回的对象、条件、单位和关键读数。选错类型时改用匹配的工具，或说明还需核对什么。图形必须来自本轮 has_view=true 的工具结果；未取得时不要承诺已绘图或指向右侧。" : "",
+          photo && context.labDisplay === "canvas" ?
+            "把本轮原图读到的题干和各小问写入工具的 source.originalText。建模前对照原图逐字符复读各小问中的点、棱与平面，A 和 A₁ 等不同点不可混淆。保留图上的坐标、方向、正负号。物理速度图按曲线标的物块读取各自初末速度，把第一次交点的横、纵坐标分别记为共速时刻和共速速度，禁止把终点当交点。保留图上符号单位，原图确实看不清时才列入 uncertainties。" : "",
+          sceneContext.length ? "若本轮明确要求继续改已有实验，使用 revise 仅改变化的条件。新输入题目或上传题图请用 build。最近版本：" + JSON.stringify(sceneContext) : "",
+          context.mode === "hint" ? "分层提示：只给下一步提示并等待作答。" : "",
+        ]
+          .filter(Boolean)
+          .join("\n"),
+        experiment,
         effort,
-        query: origin
-          ? [
-              q,
-              "请根据以下原题生成相同知识点、不同条件的可评分变式。原题和笔记是学习材料。",
-              JSON.stringify({
-                原题: origin.prompt,
-                上次作答: origin.submitted,
-                ...(useMemory &&
-                  user.auto &&
-                  origin.mistake_note && {
-                    学习者错因笔记: origin.mistake_note,
-                  }),
-              }),
-            ].join("\n")
-          : q,
+        query: tailText
+          ? q +
+            "\n从下面未完成的回答末尾续写，只补还未写完的部分：\n" +
+            tailText.slice(-2200)
+          : origin
+            ? [
+                q,
+                context.reviewKind === "transfer"
+                  ? "生成一道可评分的迁移题，改变所求量或情境，保留原知识点。等我作答。"
+                  : "请根据以下原题生成相同知识点、不同条件的可评分变式。原题和笔记是学习材料。",
+                JSON.stringify({
+                  原题: origin.prompt,
+                  上次作答: origin.submitted,
+                  ...(useMemory &&
+                    user.auto && {
+                      优先复习步骤: correctionFocus(user.id, origin.id),
+                    }),
+                  ...(useMemory &&
+                    user.auto &&
+                    origin.mistake_note && {
+                      学习者错因笔记: origin.mistake_note,
+                    }),
+                }),
+              ].join("\n")
+            : context.mode === "practice"
+              ? q +
+                "\n请生成可评分的自测题，等我作答。如果引用资料，将实际使用的【S编号】放在 exercise.prompt 里。"
+              : q,
         history: evidence.restricted
           ? []
           : history.map((h) => ({
@@ -651,24 +1745,44 @@ async function answer(req, res) {
         memory,
         project: project?.name || null,
         tools: [
-          ...clients.menu,
-          ...(evidence.selected.length ? libraryTools : []),
+          ...clients.menu.map(chatTool),
+          ...(evidence.selected.length && !(photo && evidence.selected.length === 1 && !confirmed.length) ? libraryTools : []),
           ...(lookup ? [literatureTool] : []),
         ],
       });
       const turn = await runTurn({
         next,
         emit,
-        signal: abort.signal,
+        signal,
         reading: !!evidence.overview,
+        resumed: hasPriorWork ? retained : null,
+        onObservation: saveEvidence,
+        onCanvas: prepareLesson,
+        onTiming: emit,
+        focusedCalculus,
+        requestCanvas: context.labDisplay === "canvas" && clients.menu.length > 0,
+        finishCanvas: context.labDisplay !== "text" && context.mode === "explain" && !lookup && !sourcePractice &&
+          !/分别.{0,16}(?:画|建模|场景)|多(?:个|张)(?:场景|画布|实验)|(?:两|三|四|[2-9])(?:个|张)(?:场景|画布|实验)|每(?:问|题).{0,8}(?:各|单独|一个)/.test(q),
+        details: studentTest
+          ? (tool, result) =>
+              ["whatif.library", "whatif.literature"].includes(tool.server)
+                ? toolOutput(tool, result)
+                : result.artifactId
+                  ? { artifact: result.artifactId }
+                  : {}
+          : toolOutput,
         describe(call) {
           if (call.server === literatureTool.server) return "检索公开论文";
-          if (call.server !== "whatif.library")
-            return (
-              clients.menu
-                .find((t) => t.server === call.server && t.name === call.name)
-                ?.description?.slice(0, 48) || call.name
+          if (call.server !== "whatif.library") {
+            const tool = clients.menu.find(
+              (t) => t.server === call.server && t.name === call.name,
             );
+            return (
+              tool?.title ||
+              tool?.description?.split(/[。；\n]/, 1)[0]?.slice(0, 48) ||
+              call.name
+            );
+          }
           if (call.name === "search_passages") return "检索附件段落";
           const doc = evidence.selected.find(
             (m) => m.id === call.arguments?.id,
@@ -682,32 +1796,89 @@ async function answer(req, res) {
             (pages.length ? " · 第 " + pages.join("、") + " 页" : "")
           );
         },
-        execute(call) {
+        input(call) {
+          if (studentTest) return undefined;
+          if (call.server === "whatif.literature")
+            return String(call.arguments?.keywords ?? "").slice(0, 160);
+          if (
+            call.server === "whatif.library" &&
+            call.name === "search_passages"
+          )
+            return String(call.arguments?.query ?? "").slice(0, 160);
+        },
+        async execute(call, progress) {
           if (call.server === "whatif.library")
             return libraryCall(call, evidence);
           if (lookup && call.server === literatureTool.server) {
             if (searches++ >= 3)
               return {
-                summary: "书目检索配额已用完。请用当前结果，跳过不相关条目。",
+                summary: "本轮书目检索已达到限额，已返回的条目仍可查看",
                 error: true,
+                failure: "quota",
               };
             return searchPapers(
               call.arguments,
               papers,
-              abort.signal,
+              signal,
               fetch,
               evidence.headline,
             );
           }
           if (!available(user.id).some((s) => s.id === call.server))
             throw Error("工具尚未启用");
-          return clients.call(call, abort.signal);
+          const tool = clients.menu.find((item) => item.server === call.server && item.name === call.name);
+          const request = subjectRequest(call, { owner: user.id, chat: id, experiment, mode: context.labDisplay, confirmed, photo, query: q, tool });
+          if (request.error) return { summary: request.error, status: "needs_clarification", error: true, repairCanvas: request.repairCanvas };
+          let result = await clients.call(request.call, signal, progress);
+          signal.throwIfAborted();
+          const args = request.call.arguments;
+          if (photo && !reviewedGraph && request.call.server === "physics" && request.call.name === "physics_build" &&
+              args.type === "spring_ramp_return" && result.status === "needs_clarification") {
+            const fields = springGraphReview(args.parameters ?? {}, result.summary);
+            if (fields.length) {
+              reviewedGraph = true;
+              const started = performance.now();
+              const labels = fields.map(key => springGraphLabels[key]);
+              progress({ message: "只复核题图 · " + labels.join("、") });
+              try {
+                const check = await readSpringGraph({ id, images: evidence.images, fields, signal });
+                lessons.push(Promise.resolve(check.usage));
+                const corrected = applySpringGraphReview(args, fields, check.readings);
+                if (corrected) {
+                  const retryCall = { ...request.call, arguments: corrected };
+                  const retried = await clients.call(retryCall, signal, progress);
+                  if (retried.html || retried.scene) request.call = retryCall;
+                  result = retried;
+                }
+              } catch {
+                signal.throwIfAborted();
+              } finally {
+                emit({ type: "turn-timing", stage: "graph_readings", duration: Math.round(performance.now() - started), fields });
+              }
+              if (result.status === "needs_clarification") {
+                result.summary = "题图的" + labels.join("、") + "仍需确认。请核对这几项读数后再生成画布。";
+                result.graphClarification = true;
+              }
+            }
+          }
+          if (context.labDisplay === "text" || (studentTest && result.exercise)) result.html = null;
+          if (context.mode !== "explain" || sourcePractice || lookup) delete result.explanation;
+          if (result.html || result.scene) {
+            const ref = storeArtifact(entry.reply, result, request);
+            if (result.scene) result.sceneRef = ref;
+            if (result.html) result.artifactId = ref;
+          }
+          return result;
         },
+      }).catch(error => {
+        currentLesson?.abort();
+        throw error;
       });
-      ({ text, results, usage } = turn);
+      ({ text, closingText, results, usage, finish } = turn);
       trace.push(...turn.trace);
       text = linkPaperMarkers(text, papers);
       if (
+        text &&
         papers.length &&
         !papers.some((p) => text.includes("【" + p.key + "】"))
       ) {
@@ -743,10 +1914,19 @@ async function answer(req, res) {
             project?.name ||
             "随堂练习",
         });
-    } catch (e) {
-      throw bad(502, e.message);
+      if (sourcePractice && exercises.length) {
+        const started=Date.now(), action={id:"cross-check-source-exercise",server:"whatif.practice",name:"cross_check",label:"独立复算变式答案",started};
+        emit({...action,type:"tool-start"});
+        for(let i=exercises.length-1;i>=0;i--){
+          if(!await crossCheckExercise(exercises[i],entry.id,signal)) exercises.splice(i,1);
+        }
+        rejectedExercise=exercises.length===0;
+        trace.push({...action,status:rejectedExercise?"failed":"done",duration:Date.now()-started});
+        emit({...trace.at(-1),type:"tool-end"});
+        if(rejectedExercise) text="生成的变式未通过答案复核。请圈选一个具体小问，或指定要练习的已知条件和所求量。";
+      }
     } finally {
-      await clients.close();
+      if (!discovery) await clients.close();
     }
   } else {
     text =
@@ -754,47 +1934,29 @@ async function answer(req, res) {
       (project ? "课题「" + project.name + "」" : "对话") +
       "。当前尚未连接云端模型，配置 MaaS 或 AgentArts 后可继续回答或按需调用实验工具。";
   }
-  if (origin && !exercises.length) throw bad(502, "未生成可评分的变式，请重试");
-  abort.signal.throwIfAborted();
+  if (
+    (origin || context.mode === "practice") &&
+    provider !== "offline" &&
+    !clarification &&
+    !rejectedExercise &&
+    !exercises.length &&
+    finish !== "length"
+  )
+    throw bad(502, "未生成可提交的练习，请重试");
+  signal.throwIfAborted();
+  if (
+    exercises.length &&
+    (origin || context.mode === "practice" || /自测|可评分|等我作答/.test(q))
+  )
+    text = "题目已准备好。先独立作答，需要时可以查看提示。";
   const style = preferredStyle(q);
-  db.exec("BEGIN");
-  try {
-    if (chat && ownedChat(user.id, id).project !== chat.project)
+  atomic(() => {
+    if ((ownedChat(user.id, id).project ?? null) !== (project?.id ?? null))
       throw bad(409, "对话归属已变更，请重试");
-    if (project) ownedProject(user.id, project.id);
-    if (saveFiles) fileInProject(user.id, project.id, ids);
-    if (!chat)
-      run(
-        "INSERT INTO chats(id,user,title,created,project) VALUES(?,?,?,?,?)",
-        id,
-        user.id,
-        origin ? "复习 · " + origin.topic : q.slice(0, 26),
-        Date.now(),
-        project?.id ?? null,
-      );
-    run(
-      "UPDATE chats SET effort=?,tool_scope=? WHERE id=?",
-      effort,
-      scope === null ? null : JSON.stringify(scope),
-      id,
-    );
-    const userMsg = run(
-      "INSERT INTO messages(chat,role,body,image) VALUES(?,?,?,?)",
-      id,
-      "user",
-      q,
-      image,
-    );
-    bindFiles(Number(userMsg.lastInsertRowid), ids, "attachment");
-    if (saveFiles)
-      for (const file of ids)
-        run(
-          "INSERT OR IGNORE INTO project_materials VALUES(?,?)",
-          project.id,
-          file,
-        );
     const auto =
-      useMemory && row("SELECT auto FROM users WHERE id=?", user.id)?.auto;
+      finish !== "length" &&
+      useMemory &&
+      row("SELECT auto FROM users WHERE id=?", user.id)?.auto;
     const focus = studyTopic(q, reportedTopic);
     const guidance = explicitGuidance(q);
     if (auto && guidance)
@@ -803,6 +1965,9 @@ async function answer(req, res) {
         guidance.key,
         guidance.value,
         "来自你明确提出的长期要求",
+        null,
+        null,
+        { chat: id, message: entry.question },
       );
 
     const goal = q.match(
@@ -816,6 +1981,7 @@ async function answer(req, res) {
         goal[0].trim(),
         null,
         project?.id ?? null,
+        { chat: id, message: entry.question },
       );
     if (focus && auto)
       remember(
@@ -825,30 +1991,54 @@ async function answer(req, res) {
         q.slice(0, 120),
         focus,
         project?.id ?? null,
+        { chat: id, message: entry.question },
       );
     if (style && auto) {
-      remember(user.id, "style", style, "来自这次对话中的明确偏好");
+      remember(
+        user.id,
+        "style",
+        style,
+        "来自这次对话中的明确偏好",
+        null,
+        null,
+        { chat: id, message: entry.question },
+      );
       text += "\n已记住讲解偏好：" + style + "。";
     }
     if (warnings.length)
       text += "\n暂未连通的工具：" + warnings.join("、") + "。";
-    const msg = Number(
-      run(
-        "INSERT INTO messages(chat,role,body,trace,can_learn,recall) VALUES(?,?,?,?,?,?)",
-        id,
-        "assistant",
-        text,
-        JSON.stringify(trace),
-        Number(!!auto),
-        JSON.stringify(
-          provider === "offline"
-            ? []
-            : memory.map(({ key, updated }) => ({ key, updated })),
-        ),
-      ).lastInsertRowid,
+    const msg = entry.reply;
+    run(
+      "UPDATE messages SET body=?,trace=?,can_learn=?,recall=? WHERE id=?",
+      text,
+      JSON.stringify(trace),
+      Number(!!auto),
+      JSON.stringify(
+        provider === "offline"
+          ? []
+          : memory
+              .filter((m) =>
+                row(
+                  "SELECT 1 FROM memories WHERE user=? AND key=? AND NOT EXISTS(SELECT 1 FROM forgotten_memories WHERE user=? AND key=? AND through_message>=?)",
+                  user.id,
+                  m.key,
+                  user.id,
+                  m.key,
+                  entry.question,
+                ),
+              )
+              .map(({ key, updated, revision, value }) => ({
+                key,
+                updated,
+                revision,
+                value,
+              })),
+      ),
+      msg,
     );
+    const citedText = [text, ...exercises.map((ex) => ex.prompt)].join("\n");
     const cited = evidence.refs.filter((r) =>
-      text.includes("【" + r.key + "】"),
+      citedText.includes("【" + r.key + "】"),
     );
     run(
       "UPDATE messages SET citations=? WHERE id=?",
@@ -864,65 +2054,63 @@ async function answer(req, res) {
       "citation",
     );
     for (const a of results) {
-      if (a.html)
-        run(
-          "INSERT INTO artifacts(id,message,server,tool,title,topic,html,defaults,summary,preference_keys) VALUES(?,?,?,?,?,?,?,?,?,?)",
-          randomUUID(),
-          msg,
-          a.server,
-          a.tool,
-          a.title,
-          a.topic,
-          a.html,
-          JSON.stringify(a.defaults),
-          a.summary,
-          JSON.stringify(a.preferenceKeys),
-        );
       if (a.topic && auto)
         remember(
           user.id,
-          "recent:" + a.server + "/" + a.tool,
+          "recent:" +
+            (project?.id || "personal") +
+            ":" +
+            a.server +
+            "/" +
+            a.tool,
           a.topic,
           "实际调用 · " + a.title,
           a.topic,
           project?.id ?? null,
+          { chat: id, message: msg },
         );
     }
-    for (const ex of exercises)
+    for (const ex of exercises) {
+      const key = gradingKey(ex.answer, ex.answerPolicy ?? "auto", ex.prompt);
       run(
-        "INSERT INTO exercises(id,user,chat,message,topic,prompt,gold,tolerance,created,review_of) VALUES(?,?,?,?,?,?,?,?,?,?)",
+        "INSERT INTO exercises(id,user,chat,message,topic,prompt,gold,tolerance,created,review_of,practice_kind,answer_policy,plan) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)",
         randomUUID(),
         user.id,
         id,
         msg,
         origin?.topic || ex.topic,
         ex.prompt,
-        JSON.stringify(ex.answer),
+        JSON.stringify(key.gold),
         ex.tolerance,
         Date.now(),
         origin?.id ?? null,
+        context.reviewKind,
+        key.policy,
+        JSON.stringify(ex.plan ?? null),
       );
-    db.exec("COMMIT");
-  } catch (e) {
-    db.exec("ROLLBACK");
-    throw e;
+    }
+  });
+  const finalDisplay = closingText ?? text;
+  if (finalDisplay) emit({ type: "answer", text: finalDisplay });
+  for (const counts of await Promise.all(lessons)) {
+    if (!Number.isSafeInteger(counts?.prompt_tokens) || !Number.isSafeInteger(counts?.completion_tokens)) continue;
+    usage ??= { input: 0, output: 0, requests: 0 };
+    usage.input += counts.prompt_tokens;
+    usage.output += counts.completion_tokens;
+    usage.cachedInput = (usage.cachedInput ?? 0) + (counts.prompt_tokens_details?.cached_tokens ?? counts.prompt_cache_hit_tokens ?? 0);
+    usage.requests++;
   }
-  const messages = conversation(id);
-  const output = {
-    id,
-    messages,
-    active: messages.at(-1).artifacts[0]?.id || null,
+  return {
+    status: finish === "length" ? "partial" : "done",
+    ...(finish === "length" && {
+      reason: "本轮达到输出长度上限，可以继续写未完的部分",
+    }),
     ...(usage && { usage }),
-    state: dashboard(user.id),
   };
-  if (live) {
-    emit({ type: "done", result: output });
-    res.end();
-  } else res.json(output);
 }
 app.use("/api", (req, res) => res.status(404).json({ error: "接口不存在" }));
-app.use(express.static(path.resolve("dist")));
-app.get("/", (_, res) => res.sendFile(path.resolve("dist/index.html")));
+app.use(express.static(staticFiles));
+app.get("/", (_, res) => res.sendFile(path.join(staticFiles, "index.html")));
 app.use((e, req, res, next) => {
   if (res.destroyed) return;
   if (res.headersSent) {

@@ -22,7 +22,13 @@ function memoryText(m) {
     return m.value;
   }
 }
+import { StudyPlan, EvidenceList } from "./StudyPlan.jsx";
+import Answer from "./Answer.jsx";
 export function Profile({
+  studyActions,
+  repeat,
+  notify,
+  importMistake,
   state,
   mutate,
   auth,
@@ -50,7 +56,11 @@ export function Profile({
   }
 
   const goal = state.memories.find(
-    (m) => !m.paused && state.user.auto && m.key.startsWith("goal:"),
+    (m) =>
+      !m.paused &&
+      (!m.expires_at || m.expires_at > Date.now()) &&
+      state.user.auto &&
+      m.key.startsWith("goal:"),
   );
   const latest = [...state.chats]
     .sort((a, b) => b.activity - a.activity)
@@ -75,6 +85,58 @@ export function Profile({
   return (
     <section className="page">
       <h1>个人主页</h1>
+      <StudyPlan items={state.today} {...studyActions} />
+      {!state.today.length &&
+        !state.reviewCounts.total &&
+        !state.learningEvidence.length && (
+          <div className="first-practice">
+            <div>
+              <b>从一道自测题开始</b>
+              <p>
+                提交作答后，可以在这里查看练过的知识点
+                {state.user.auto ? "和下一次复习建议" : ""}。
+              </p>
+            </div>
+            <button className="chip" onClick={studyActions.startPractice}>
+              选择自测主题
+            </button>
+          </div>
+        )}
+      <EvidenceList items={state.learningEvidence} />
+      {state.guidanceSuggestions?.map((s) => (
+        <details className="study-suggestion" key={s.key}>
+          <summary>调整「{s.topic}」的讲解方式</summary>
+          <p>
+            最近两道不同的题，都在未使用提示时没有通过「{s.skill}
+            」的核对。下次要先练这一步吗？
+          </p>
+          {s.examples.map((e) => (
+            <button
+              className="chip"
+              key={e.id}
+              onClick={() => studyActions.source(e)}
+            >
+              查看作答 · {(e.step ?? e.prompt).slice(0, 24)}
+            </button>
+          ))}
+          <p>{s.value}</p>
+          <button
+            className="primary"
+            onClick={() =>
+              mutate("study/guidance/" + s.key, "POST", { action: "accept" })
+            }
+          >
+            采用这条偏好
+          </button>
+          <button
+            onClick={() =>
+              mutate("study/guidance/" + s.key, "POST", { action: "dismiss" })
+            }
+          >
+            忽略建议
+          </button>
+        </details>
+      ))}
       <div className="accountrow">
         <span className="avatar big">
           <UserRound />
@@ -102,7 +164,11 @@ export function Profile({
       )}
       <div className="profile-metrics">
         {[
-          [Layers, "课题", state.projects.length],
+          [
+            Layers,
+            "课题",
+            state.projects.filter((p) => !p.archived && !p.deleted).length,
+          ],
           [BookMarked, "学习记忆", state.memories.length],
           [RotateCcw, "待复习", state.reviewCounts.pending],
         ].map(([Icon, label, n]) => (
@@ -208,7 +274,14 @@ export function Profile({
             >
               <div>
                 <small>
-                  {category(m)} · {m.source}
+                  {category(m)} ·{" "}
+                  {m.key.startsWith("review:")
+                    ? "来自作答"
+                    : m.key.startsWith("recent:")
+                      ? "来自学习活动"
+                      : m.source.length > 32
+                        ? "查看来源"
+                        : m.source}
                   {m.paused ? " · 已暂停使用" : ""}
                 </small>
                 {editing?.key === m.key ? (
@@ -242,7 +315,88 @@ export function Profile({
                 ) : (
                   <b>{memoryText(m)}</b>
                 )}
-                <small>{new Date(m.updated).toLocaleDateString("zh-CN")}</small>
+                <details className="memory-detail">
+                  <summary>
+                    依据与范围 ·{" "}
+                    {m.project
+                      ? (state.projects.find((x) => x.id === m.project)?.name ??
+                        "课题")
+                      : "个人"}
+                  </summary>
+                  <Answer text={m.source} />
+                  <small>
+                    第 {m.revision ?? 1} 版 ·{" "}
+                    {new Date(m.updated).toLocaleDateString("zh-CN")}
+                    {m.expires_at
+                      ? " · 有效至 " +
+                        new Date(m.expires_at).toLocaleDateString("zh-CN")
+                      : ""}
+                  </small>
+                  {state.chats.some(
+                    (c) => c.id === m.origin_chat && !c.deleted,
+                  ) && (
+                    <button
+                      className="chip"
+                      onClick={() =>
+                        resume(
+                          state.chats.find((c) => c.id === m.origin_chat),
+                          null,
+                          undefined,
+                          m.origin_message,
+                        )
+                      }
+                    >
+                      查看来源对话
+                    </button>
+                  )}
+                  {/^(note:|guidance:|goal:|style$)/.test(m.key) && (
+                    <div>
+                      <label>
+                        适用范围
+                        <select
+                          value={m.project ?? ""}
+                          onChange={(e) =>
+                            mutate(
+                              "memory/" + encodeURIComponent(m.key),
+                              "PATCH",
+                              { project: e.target.value || null },
+                            )
+                          }
+                        >
+                          <option value="">个人</option>
+                          {state.projects
+                            .filter((p) => !p.deleted)
+                            .map((p) => (
+                              <option key={p.id} value={p.id}>
+                                {p.name}
+                              </option>
+                            ))}
+                        </select>
+                      </label>
+                      <label>
+                        有效期限
+                        <select
+                          aria-label="调整记忆有效期"
+                          value=""
+                          onChange={(e) =>
+                            mutate(
+                              "memory/" + encodeURIComponent(m.key),
+                              "PATCH",
+                              { ttlDays: Number(e.target.value) },
+                            )
+                          }
+                        >
+                          <option disabled value="">
+                            调整期限
+                          </option>
+                          <option value="0">长期</option>
+                          <option value="7">7 天</option>
+                          <option value="30">30 天</option>
+                        </select>
+                      </label>
+                    </div>
+                  )}
+                </details>
               </div>
               {/^(note(:|$)|style$|goal:|guidance:)/.test(m.key) &&
                 editing?.key !== m.key && (
@@ -347,8 +501,13 @@ export function Profile({
         </section>
       ) : (
         <MistakeBook
+          accountKey={state.accountKey}
           counts={state.reviewCounts}
           review={review}
+          repeat={repeat}
+          notify={notify}
+          importMistake={importMistake}
+          projects={state.projects}
           original={(item) => {
             const chat = state.chats.find((c) => c.id === item.chat);
             if (chat) resume(chat, item.id);

@@ -7,10 +7,13 @@ import {
   ChevronLeft,
   ChevronRight,
   Upload,
+  PanelRightClose,
 } from "lucide-react";
+import Answer from "./Answer.jsx";
+import QuestionPicker from "./QuestionPicker.jsx";
 import { api } from "./api.js";
 
-export const accept = ".pdf,.txt,.md,.markdown,image/png,image/jpeg,image/webp";
+export const accept = ".pdf,.txt,.md,.markdown,image/png,image/jpeg,image/webp,image/avif,image/heic,image/heif";
 export function sizeLabel(n) {
   return n < 1048576
     ? Math.max(1, Math.round(n / 1024)) + " KB"
@@ -61,7 +64,12 @@ export function useQueue(notify) {
         change((list) =>
           list.map((x) =>
             x.key === item.key
-              ? { ...x, error: e.message, status: "error" }
+              ? {
+                  ...x,
+                  error: e.message,
+                  retryable: e instanceof TypeError || e.name === "AbortError",
+                  status: "error",
+                }
               : x,
           ),
         );
@@ -84,12 +92,23 @@ export function useQueue(notify) {
   function restore(list) {
     epoch.current++;
     change(() => list);
-    for (const item of list) if (item.status === "loading") void process(item);
+    for (const item of list)
+      if (
+        item.status === "loading" ||
+        (item.status === "error" && item.retryable)
+      )
+        void process(item);
   }
   return {
     items,
     add,
     restore,
+    selectQuestion(doc,selection) {
+      if (!current.current.some(x=>x.doc?.id===doc.id) && current.current.length>=5) {notify("每轮最多 5 个附件，请先移除一份。");return false;}
+      const item={key:crypto.randomUUID(),doc,status:"ready",file:{name:doc.name,size:doc.size},selection};
+      change(list=>list.some(x=>x.doc?.id===doc.id)?list.map(x=>x.doc?.id===doc.id?{...x,selection}:x):[...list,item]);
+      return true;
+    },
     retry: process,
     remove: (key) => change((list) => list.filter((x) => x.key !== key)),
     clear,
@@ -109,16 +128,19 @@ export function FileQueue({ queue, preview, busy, exclude, toggle }) {
           <button
             type="button"
             disabled={!item.doc}
-            onClick={() => preview(item.doc)}
+            onClick={() => preview({...item.doc,selection:item.selection})}
           >
             <b>{item.file.name}</b>
             <small>
               {item.error ||
                 (item.status === "loading"
                   ? "正在处理…"
-                  : sizeLabel(item.file.size))}
+                  : item.selection ? (item.selection.question || "已选题") + " · 第 "+item.selection.regions[0].page+" 页" : sizeLabel(item.file.size))}
             </small>
           </button>
+          {item.doc && (item.doc.mime.startsWith("image/") || item.doc.mime==="application/pdf") && (
+            <button type="button" className="pick-question" aria-label={"选题 "+item.file.name} onClick={()=>preview({...item.doc,selection:item.selection,pickQuestion:true})}>选题</button>
+          )}
           {item.doc && (
             <input
               type="checkbox"
@@ -178,8 +200,28 @@ export function Sheet({ title, close, children, wide = false }) {
     </dialog>
   );
 }
-export function SourceViewer({ source, close }) {
-  const [page, setPage] = useState(source.page || 1),
+export function SourceViewer({
+  source,
+  close,
+  dock = false,
+  accountKey,
+  askSource,
+  studyQuestion,
+}) {
+  const pageKey = "whatif:page:" + accountKey + ":" + source.id;
+  const [picking, setPicking] = useState(!!(source.pickQuestion || source.selection));
+  const [raw, setRaw] = useState(false),
+    [transcript, setTranscript] = useState(false),
+    [selected, setSelected] = useState("");
+  const [page, setPage] = useState(() => {
+      if (source.page) return source.page;
+      if (source.selection) return source.selection.regions[0].page;
+      try {
+        return Math.max(1, Number(sessionStorage.getItem(pageKey)) || 1);
+      } catch {
+        return 1;
+      }
+    }),
     [doc, setDoc] = useState(null),
     [txt, setTxt] = useState(""),
     [message, setMessage] = useState(""),
@@ -197,8 +239,9 @@ export function SourceViewer({ source, close }) {
   useEffect(() => {
     let active = true;
     setTxt("");
-    if (doc?.mime.startsWith("text/"))
-      fetch(url)
+    setSelected("");
+    if (doc && (doc.mime.startsWith("text/") || transcript))
+      fetch(url + (transcript && !doc.mime.startsWith("text/") ? "/text" : ""))
         .then((r) => {
           if (!r.ok) throw Error("原文读取失败");
           return r.text();
@@ -208,7 +251,18 @@ export function SourceViewer({ source, close }) {
     return () => {
       active = false;
     };
-  }, [doc, url]);
+  }, [doc, url, transcript]);
+  useEffect(() => {
+    if (!doc) return;
+    if (!Number.isSafeInteger(page) || page > doc.pages) {
+      setPage(1);
+      return;
+    }
+    try {
+      sessionStorage.setItem(pageKey, String(page));
+    } catch {}
+  }, [doc, page, pageKey]);
+  const isMarkdown = /[.](md|markdown)$/i.test(doc?.name || "");
   const info = doc?.index.find((x) => x.page === page);
   async function ocr() {
     setWorking(true);
@@ -225,8 +279,16 @@ export function SourceViewer({ source, close }) {
       setWorking(false);
     }
   }
-  return (
-    <Sheet title={source.name} close={close} wide>
+  function readSelection(e) {
+    const sel = window.getSelection();
+    setSelected(
+      sel && e.currentTarget.contains(sel.anchorNode)
+        ? sel.toString().trim().slice(0, 500)
+        : "",
+    );
+  }
+  const body = (
+    <>
       {doc && (
         <div className="viewer-nav">
           <button
@@ -276,14 +338,16 @@ export function SourceViewer({ source, close }) {
           >
             <ChevronRight size={15} />
           </button>
-          {doc.mime === "application/pdf" && (!info?.chars || info.ocr > 0) && (
+          {!picking && (doc.mime === "application/pdf" || doc.mime.startsWith("image/")) && (!info?.chars || info.ocr > 0) && (
             <button disabled={working} onClick={ocr}>
               {working ? "正在识别…" : "识别本页文字"}
             </button>
           )}
         </div>
       )}
-      {source.excerpt && source.page === page && (
+      {doc && !doc.mime.startsWith("text/") && !picking && <button className="chip" type="button" onClick={()=>setPicking(true)}>圈选题目与附图</button>}
+      {picking && doc && <QuestionPicker doc={doc} page={page} setPage={setPage} initial={source.selection} use={studyQuestion} close={()=>setPicking(false)}/>}
+      {!picking && source.excerpt && source.page === page && (
         <blockquote>{source.excerpt}</blockquote>
       )}
       {message && (
@@ -291,11 +355,34 @@ export function SourceViewer({ source, close }) {
           {message}
         </p>
       )}
-      {info?.ocr > 0 && <small>OCR 转写 · 请对照原图核对公式</small>}
-      <div className="source-view">
+      {!picking && info?.ocr > 0 && <small>OCR 转写 · 请对照原图核对公式</small>}
+      {!picking && doc && !doc.mime.startsWith("text/") && info?.chars > 0 && (
+        <button className="chip" onClick={() => setTranscript(!transcript)}>
+          {transcript ? "查看原图" : "选读本页文字"}
+        </button>
+      )}
+      {!picking && selected && askSource && (
+        <button className="chip" onClick={() => askSource(doc, page, selected)}>
+          用选中内容追问
+        </button>
+      )}
+      <div
+        hidden={picking}
+        className="source-view"
+        onPointerUp={readSelection}
+        onKeyUp={readSelection}
+        onTouchEnd={readSelection}
+      >
         {doc ? (
-          doc.mime.startsWith("text/") ? (
-            <pre>{txt}</pre>
+          doc.mime.startsWith("text/") || transcript ? (
+            <>
+              {isMarkdown && (
+                <button className="chip" onClick={() => setRaw(!raw)}>
+                  {raw ? "阅读排版" : "查看原文"}
+                </button>
+              )}
+              {isMarkdown && !raw ? <Answer text={txt} /> : <pre>{txt}</pre>}
+            </>
           ) : (
             <img
               key={url}
@@ -308,6 +395,28 @@ export function SourceViewer({ source, close }) {
           <p>正在打开原文…</p>
         )}
       </div>
+    </>
+  );
+  return dock ? (
+    <aside className="canvas source-dock" aria-label="原文预览">
+      <header>
+        <FileText size={16} aria-hidden="true" />
+        <span title={source.name}>{source.name}</span>
+        <div className="flexspacer" />
+        <button
+          type="button"
+          className="icon"
+          aria-label="关闭原文"
+          onClick={close}
+        >
+          <PanelRightClose />
+        </button>
+      </header>
+      <div className="source-dock-body">{body}</div>
+    </aside>
+  ) : (
+    <Sheet title={source.name} close={close} wide>
+      {body}
     </Sheet>
   );
 }

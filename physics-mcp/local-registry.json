@@ -8,7 +8,7 @@
       "物理计算",
       "互动实验"
     ],
-    "url": "http://127.0.0.1:4423/mcp",
+    "url": "http://127.0.0.1:4421/mcp",
     "sample": {
       "label": "弹簧释能与离台平抛",
       "prompt": "画出弹簧释能与离台平抛实验",
@@ -26,6 +26,16 @@
     },
     "samples": [
       {
+        "label": "江苏卷 16 · 双弹簧耦合与临界再碰",
+        "prompt": "对比临界质量比两侧的运动，观察弹簧复原时是恰好再碰、提前相碰，还是尚未再碰。",
+        "tool": "physics_build",
+        "arguments": {
+          "type": "coupled_spring_collision",
+          "source": {"question": "2026 江苏高考物理第 16 题", "reference": "https://enjoyphysics.cn/ShowPaper/1729"},
+          "output": "canvas"
+        }
+      },
+      {
         "label": "弹簧释能与离台平抛",
         "prompt": "画出弹簧释能与离台平抛实验",
         "tool": "physics_build",
@@ -37,6 +47,43 @@
             "stiffness": 100,
             "compression": 0.2,
             "height": 4.9
+          }
+        }
+      },
+      {
+        "label": "全国甲卷24 · 弹簧平抛和反弹",
+        "prompt": "按甲卷第24题的原始符号量绘制弹簧平抛与触地反弹，恢复系数 4/5。",
+        "tool": "physics_build",
+        "arguments": {
+          "type": "spring_rebound_scaled",
+          "output": "canvas",
+          "parameters": {
+            "restitution": 0.8
+          },
+          "source": {
+            "reference": "https://24871071.s21i.faiusr.com/61/ABUIABA9GAAgrqKQsgYo__23wwE.pdf#page=4",
+            "page": 4,
+            "question": "2023 全国甲卷理综第 24 题",
+            "figure": "弹簧、桌沿、小球与地面"
+          }
+        }
+      },
+      {
+        "label": "全国甲卷25 · 双棒同落点",
+        "prompt": "按甲卷第25题的同落点条件，画出导轨俯视、电流和速度，绝缘棒质量是金属棒的3倍。",
+        "tool": "physics_build",
+        "arguments": {
+          "type": "induction_same_landing",
+          "output": "canvas",
+          "parameters": {
+            "massRatio": 3,
+            "fieldSign": 1
+          },
+          "source": {
+            "reference": "https://24871071.s21i.faiusr.com/61/ABUIABA9GAAgrqKQsgYo__23wwE.pdf#page=5",
+            "page": 5,
+            "question": "2023 全国甲卷理综第 25 题",
+            "figure": "U形导轨、金属棒P、绝缘棒Q"
           }
         }
       },
@@ -68,17 +115,19 @@
         }
       },
       {
-        "label": "双棒碰撞与电磁制动",
+        "label": "双棒碰撞与电磁制动：数值实验",
         "prompt": "画出双棒碰撞与电磁制动实验",
         "tool": "physics_build",
         "arguments": {
           "type": "induction",
           "output": "canvas",
           "source": {
-            "reference": "https://24871071.s21i.faiusr.com/61/ABUIABA9GAAgrqKQsgYo__23wwE.pdf#page=12",
+            "reference": "https://24871071.s21i.faiusr.com/61/ABUIABA9GAAgrqKQsgYo__23wwE.pdf#page=5",
             "question": "2023 全国甲卷理科综合第 25 题",
             "figure": "U 形金属导轨、金属棒 P、绝缘棒 Q",
-            "originalText": "题意摘记：P 静止，Q 的质量是 P 的 3 倍，Q 从左侧以 v₀ 追上 P。两棒弹性碰撞，P 在向上的匀强磁场中制动，两棒先后离轨并落在同一地点。"
+            "originalText": "题意摘记：P 静止，Q 的质量是 P 的 3 倍，Q 从左侧以 v₀ 追上 P。两棒弹性碰撞，P 在向上的匀强磁场中制动，两棒先后离轨并落在同一地点。",
+            "page": 5,
+            "scaleNote": "数字为一个可复算的实验，原卷题设以符号给量。"
           },
           "parameters": {
             "mass": 1,
@@ -124,6 +173,220 @@
             "area": 50,
             "gamma": 1.4,
             "displacement": 2
+          }
+        }
+      },
+      {
+        "label": "甲卷 · 圆筒内的磁场反射",
+        "prompt": "观察甲卷 · 圆筒内的磁场反射",
+        "tool": "physics_build",
+        "arguments": {
+          "type": "magnetic_cylinder",
+          "output": "canvas",
+          "parameters": {
+            "radius": 1,
+            "mass": 1,
+            "charge": 1,
+            "field": 1,
+            "speed": 1.7320508075688772
+          },
+          "source": {
+            "reference": "https://29129398.s21i.faiusr.com/61/ABUIABA9GAAgx6_1pAYojtyg5gU.pdf#page=2",
+            "page": 2,
+            "question": "2023 全国甲卷理综第20题（分科卷第7题）的可验证示例",
+            "known": [
+              "从 P 沿 PO 入射，碰壁切向速度保持、法向反向",
+              "原卷未给具体回旋半径；此处选择回旋半径 / 筒半径 = √3 检验两次反射后出孔"
+            ]
+          }
+        }
+      },
+      {
+        "label": "甲卷 · 灯泡与电表接法",
+        "prompt": "观察甲卷 · 灯泡与电表接法",
+        "tool": "physics_build",
+        "arguments": {
+          "type": "lamp_meter",
+          "output": "canvas",
+          "parameters": {
+            "ammeter": 1.5,
+            "voltmeter": 6000,
+            "lampVoltage": 6,
+            "sourceWiring": 1
+          },
+          "points": [
+            [
+              0,
+              0
+            ],
+            [
+              1,
+              0.2
+            ],
+            [
+              2,
+              0.31
+            ],
+            [
+              3,
+              0.388
+            ],
+            [
+              4,
+              0.44
+            ],
+            [
+              5,
+              0.478
+            ],
+            [
+              6,
+              0.5
+            ]
+          ],
+          "source": {
+            "reference": "https://29129398.s21i.faiusr.com/61/ABUIABA9GAAgx6_1pAYojtyg5gU.pdf#page=3",
+            "page": 3,
+            "question": "2023 全国甲卷理综第22题（分科卷第9题）",
+            "figure": "图 (a) A 外接，图 (b) A 内接。图 (c) 伏安曲线纵轴为 mA。",
+            "known": [
+              "额定 6 V、3 W，电流表内阻约 1.5 Ω、电压表内阻约 6 kΩ",
+              "输入若干图上近似读数，已由 mA 转为 A；中间区间线性插值。"
+            ]
+          }
+        }
+      },
+      {
+        "label": "滑动变阻器与支路",
+        "prompt": "观察滑动变阻器与支路",
+        "tool": "physics_build",
+        "arguments": {
+          "type": "circuit_network",
+          "output": "canvas",
+          "parameters": {
+            "voltage": 12,
+            "internalResistance": 1,
+            "ratio": 1,
+            "closed": 1
+          },
+          "network": {
+            "nodes": [
+              {
+                "id": "P",
+                "x": 0.03,
+                "y": 0.13
+              },
+              {
+                "id": "A",
+                "x": 0.54,
+                "y": 0.13
+              },
+              {
+                "id": "B",
+                "x": 0.54,
+                "y": 0.86
+              },
+              {
+                "id": "N",
+                "x": 0.03,
+                "y": 0.86
+              },
+              {
+                "id": "C",
+                "x": 0.95,
+                "y": 0.13
+              },
+              {
+                "id": "D",
+                "x": 0.95,
+                "y": 0.86
+              }
+            ],
+            "positive": "P",
+            "negative": "N",
+            "variable": "R滑",
+            "switchId": "S",
+            "probe": "R滑",
+            "branches": [
+              {
+                "id": "S",
+                "kind": "switch",
+                "from": "P",
+                "to": "A",
+                "closed": true
+              },
+              {
+                "id": "R滑",
+                "kind": "rheostat",
+                "from": "A",
+                "to": "B",
+                "resistance": 6
+              },
+              {
+                "id": "W1",
+                "kind": "wire",
+                "from": "B",
+                "to": "N"
+              },
+              {
+                "id": "W2",
+                "kind": "wire",
+                "from": "A",
+                "to": "C"
+              },
+              {
+                "id": "R₂",
+                "kind": "resistor",
+                "from": "C",
+                "to": "D",
+                "resistance": 12
+              },
+              {
+                "id": "W3",
+                "kind": "wire",
+                "from": "D",
+                "to": "B"
+              }
+            ]
+          }
+        }
+      },
+      {
+        "label": "双滑块一维碰撞",
+        "prompt": "观察双滑块一维碰撞",
+        "tool": "physics_build",
+        "arguments": {
+          "type": "collision_1d",
+          "output": "canvas",
+          "parameters": {
+            "m1": 1,
+            "m2": 2,
+            "u1": 3,
+            "u2": 0,
+            "gap": 1.5,
+            "restitution": 1,
+            "duration": 2
+          }
+        }
+      },
+      {
+        "label": "分区电场与磁场",
+        "prompt": "观察分区电场与磁场",
+        "tool": "physics_build",
+        "arguments": {
+          "type": "field_stages",
+          "output": "canvas",
+          "parameters": {
+            "mass": 1,
+            "charge": 1,
+            "vx": 2,
+            "ex": 0,
+            "ey": 1,
+            "eWidth": 1,
+            "gap": 0.6,
+            "field": 2,
+            "bWidth": 0.9,
+            "duration": 3
           }
         }
       }

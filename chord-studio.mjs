@@ -17,7 +17,7 @@ function mountChord(initial,hit){
   const digits=n=>Number.isFinite(n)?String(Number(n.toFixed(3))):"—";
   const base=Math.max(initial.a,initial.b,Math.abs(initial.p),Math.abs(initial.q),.1);
   const labels={a:"水平半轴 a",b:"竖直半轴 b",p:"横坐标 x",q:"纵坐标 y",angle:"方向角 θ",ox:"中心横坐标",oy:"中心纵坐标",speed:"演示速度（度/秒）"};
-  let w=1,h=1,scale=1,cx=0,cy=0,zoom=1,drag=null,frame=0,previous=0;
+  let w=1,h=1,scale=1,cx=0,cy=0,zoom=1,drag=null,frame=0,previous=0,ready=false,lastStamp="";
   const limit=4*base,minAxis=Math.min(.05,initial.a/5,initial.b/5);
   function stop(){cancelAnimationFrame(frame);frame=0;previous=0;get("play").textContent="▶  演示";get("play").setAttribute("aria-pressed","false")}
   function set(key,v){
@@ -77,7 +77,32 @@ function mountChord(initial,hit){
     const mat=[[-1,0,0],[0,1/(a*a),0],[0,0,1/(b*b)]];
     const ends=[0,1].map(k=>hit(mat,p,q,dx,dy,k).map((n,i)=>n+(i?oy:ox)));
     const [[ax,ay],[bx,by]]=ends,length=Math.hypot(ax-bx,ay-by),mx=(ax+bx)/2,my=(ay+by)/2;
-    if(Number.isFinite(length)){stroke(pixel(ax,ay),pixel(bx,by),coral,3.4);mark(ax,ay,"A",coral,"angle");if(length>1e-8)mark(bx,by,"B",coral,"angle");mark(mx,my,"M",violet,null,false,[-17,19])}
+    const anchor=Number.isFinite(state.anchorX)&&Number.isFinite(state.anchorY);
+    let area;
+    if(Number.isFinite(length)){
+      if(anchor){
+        area=Math.abs((ax-state.anchorX)*(by-state.anchorY)-(bx-state.anchorX)*(ay-state.anchorY))/2;
+        ctx.beginPath();ctx.moveTo(...pixel(state.anchorX,state.anchorY));ctx.lineTo(...pixel(ax,ay));ctx.lineTo(...pixel(bx,by));ctx.closePath();ctx.fillStyle="#d99a422b";ctx.fill();
+      }
+      const isP=(x,y)=>Math.hypot(x-state.p,y-state.q)<1e-7*Math.max(a,b);
+      const uName=anchor?(isP(ax,ay)?"":isP(bx,by)?"B":"U"):"A";
+      const vName=anchor?(isP(bx,by)?"":isP(ax,ay)?"B":"V"):"B";
+      stroke(pixel(ax,ay),pixel(bx,by),coral,3.4);
+      mark(ax,ay,uName,coral,"angle");if(length>1e-8)mark(bx,by,vName,coral,"angle");
+      mark(mx,my,"M",violet,null,false,[-17,19]);
+    }
+    if(anchor)mark(state.anchorX,state.anchorY,"A","#a06923",null,false,[-18,-9]);
+    get("area-field").hidden=!anchor;get("area").textContent=digits(area);
+    const measurements={intersectionCount:!Number.isFinite(length)?0:length<1e-8*Math.max(a,b)?1:2,
+      eccentricity:Math.sqrt(Math.max(0,1-(Math.min(a,b)/Math.max(a,b))**2)),
+      ...(Number.isFinite(length)?{chordLength:length,midX:mx,midY:my}:{}),
+      ...(Number.isFinite(area)?{triangleArea:area}:{})};
+    const values=Object.fromEntries([...controls.keys()].map(k=>[k,state[k]]));
+    if(anchor)Object.assign(values,{anchorX:state.anchorX,anchorY:state.anchorY});
+    values.grid=get("grid").checked;values.focus=get("focus").checked;values.locus=get("locus").checked;
+    const stamp=JSON.stringify([values,measurements]);
+    if(ready&&stamp!==lastStamp){parent.postMessage({type:"learning:config",values,measurements},"*");}
+    lastStamp=stamp;
     if(get("focus").checked){const f=Math.sqrt(Math.abs(a*a-b*b));for(const sign of [-1,1])mark(ox+(a>=b?sign*f:0),oy+(b>a?sign*f:0),sign<0?"F₁":"F₂","#617a78",null)}
     mark(ox,oy,"C",teal,"center",true);mark(ox-a,oy,"a",teal,"a",true,[-16,-9]);mark(ox,oy-b,"b",teal,"b",true,[8,16]);mark(state.p,state.q,"P",ink,"p");
     get("len").textContent=digits(length);get("mid").textContent=Number.isFinite(mx)?"("+digits(mx)+", "+digits(my)+")":"—";
@@ -107,7 +132,13 @@ function mountChord(initial,hit){
     frame=requestAnimationFrame(tick);
   };
   for(const id of ["grid","focus","locus"])get(id).onchange=draw;
-  new ResizeObserver(draw).observe(canvas);draw();
+  addEventListener("message",e=>{
+    if(e.source!==parent||e.data?.type!=="learning:init")return;
+    for(const [key] of controls)if(Number.isFinite(e.data.values?.[key]))set(key,e.data.values[key]);
+    for(const key of ["grid","focus","locus"])if(typeof e.data.values?.[key]==="boolean")get(key).checked=e.data.values[key];
+    ready=false;draw();ready=true;
+  });
+  new ResizeObserver(draw).observe(canvas);draw();ready=true;
 }
 const style=`
 :root{font:14px/1.5 "Segoe UI","Microsoft YaHei",sans-serif;color:#1b3734;background:#eef1ea;--teal:#11786d;--edge:#d7dfd4}
@@ -127,14 +158,14 @@ aside{padding:18px 20px;border-left:1px solid var(--edge);background:#f7f9f3}.si
 `;
 export function chordView(initial){
   const title="椭圆动弦与中点轨迹";
-  const html=`<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${title}</title><style>${style}header{background:linear-gradient(110deg,#103c37,#215a52 70%,#2e6250)}.stats>div{border-top:3px solid #379486}.stats>div:nth-child(2){border-color:#8e70b4}.stats>div:nth-child(3){border-color:#d39865}aside .group{background:white;border:1px solid #d9e3d9;border-radius:11px;padding:5px 12px 10px;margin:7px 0}.control input[type=range]{accent-color:#187c70}.stats strong{font-variant-numeric:tabular-nums}</style><main>
+  const html=`<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${title}</title><style>${style}header{background:linear-gradient(110deg,#103c37,#215a52 70%,#2e6250)}.stats>div{border-top:3px solid #379486}.stats>div:nth-child(2){border-color:#8e70b4}.stats>div:nth-child(3){border-color:#d39865}aside .group{background:white;border:1px solid #d9e3d9;border-radius:11px;padding:5px 12px 10px;margin:7px 0}.control input[type=range]{accent-color:#187c70}.stats strong{font-variant-numeric:tabular-nums}.stats{grid-template-columns:repeat(auto-fit,minmax(77px,1fr))}.stats>[hidden]{display:none}@media(max-width:800px){header .brand small{display:none}header{padding:9px 14px;border-radius:0}.fighead{padding:7px 12px}main{padding:0}canvas{height:clamp(245px,45vh,405px)}}</style><main>
 <header><div class="brand"><span class="symbol" aria-hidden="true"></span><div><small>数学画板 / 解析几何</small><h1>${title}</h1></div></div><button id="reset">恢复题设</button></header>
 <div class="layout"><section class="drawing"><div class="fighead"><strong id="eq"></strong><div class="legend"><span style="--line:#11786d">椭圆</span><span style="--line:#c55635">弦 AB</span><span style="--line:#7358ae">中点轨迹</span></div></div>
 <div class="stage"><canvas id="plot" aria-label="椭圆动弦，可拖动点 P、交点和半轴手柄"></canvas><div class="zoom"><button id="minus" aria-label="缩小">−</button><output id="zoom"></output><button id="plus" aria-label="放大">＋</button></div></div>
 <div class="under"><span>拖 C 平移椭圆 · 拖 P 改定点 · 拖 A/B 转弦</span><div class="toggles"><label><input id="locus" type="checkbox" checked>轨迹</label><label><input id="focus" type="checkbox">焦点</label><label><input id="grid" type="checkbox" checked>网格</label></div></div>
-<div class="stats"><div><small>弦长 |AB|</small><strong id="len"></strong></div><div><small>中点 M</small><strong id="mid"></strong></div><div><small>直线与椭圆</small><strong id="case"></strong></div></div></section>
+<div class="stats"><div><small>弦长 |AB|</small><strong id="len"></strong></div><div><small>中点 M</small><strong id="mid"></strong></div><div id="area-field" hidden><small>三角形面积</small><strong id="area"></strong></div><div><small>直线与椭圆</small><strong id="case"></strong></div></div></section>
 <aside><div class="sidehead"><h2>参数调节</h2><button id="play" aria-pressed="false">▶  演示</button></div><div class="groups"><fieldset class="group" id="direction"><legend>动弦</legend></fieldset><fieldset class="group" id="axes"><legend>椭圆</legend></fieldset><fieldset class="group" id="center"><legend>中心 C</legend></fieldset><fieldset class="group" id="point"><legend>过点 P</legend></fieldset></div></aside></div></main>
-<script>(${mountChord})(${JSON.stringify(initial)},${conicHit})</script></html>`;
+<script>(${mountChord})(${JSON.stringify(initial).replaceAll("<","\\u003c")},${conicHit})</script></html>`;
   return {title,topic:"解析几何",summary:"椭圆水平半轴 "+initial.a+"，竖直半轴 "+initial.b+"，直线过 P("+initial.p+","+initial.q+")，初始方向角 "+initial.angle+"°。",html,defaults:{},preferenceKeys:[]};
 }
 export function registerChord(mcp){

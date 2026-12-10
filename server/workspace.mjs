@@ -17,6 +17,11 @@ function purgeChat(id) {
     "DELETE FROM artifacts WHERE message IN(SELECT id FROM messages WHERE chat=?)",
     id,
   );
+  run("DELETE FROM memories WHERE origin_chat=? AND source!='本人纠正'", id);
+  run(
+    "UPDATE memories SET origin_chat=NULL,origin_message=NULL WHERE origin_chat=?",
+    id,
+  );
   run("DELETE FROM messages WHERE chat=?", id);
   run("DELETE FROM chats WHERE id=?", id);
   return files;
@@ -28,7 +33,7 @@ export function workspaceRoutes(app) {
     const options = {
       saving: ["auto", "ask", "chat"],
       effort: supportsEffort ? ["none", "low", "high", "max"] : ["none"],
-      shortcut: ["enter", "mod-enter"],
+      shortcut: ["enter", "mod-enter"],readingSize:["standard","large"],studyMode:["explain","hint","practice"],
     };
     for (const [k, x] of Object.entries(v)) {
       const valid =
@@ -70,6 +75,19 @@ export function workspaceRoutes(app) {
       );
       if (!x) throw fail(404, "项目不存在");
       atomic(() => {
+        if (["trash", "purge"].includes(action)) {
+          const active =
+            table === "chats"
+              ? row(
+                  "SELECT 1 FROM chat_runs WHERE status='running' AND chat=?",
+                  id,
+                )
+              : row(
+                  "SELECT 1 FROM chat_runs r JOIN chats c ON c.id=r.chat WHERE r.status='running' AND c.project=?",
+                  id,
+                );
+          if (active) throw fail(409, "请先停止正在生成的对话");
+        }
         if (action === "trash" && !x.deleted) {
           if (table === "projects") {
             if (!["keep", "group"].includes(mode))

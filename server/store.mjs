@@ -1,3 +1,5 @@
+import { chooseMethod, methodLabel } from "./methods.mjs";
+import { progress } from "./steps.mjs";
 import { DatabaseSync } from "node:sqlite";
 import {
   randomBytes,
@@ -15,7 +17,7 @@ const scrypt = promisify(hash);
 const filename = process.env.DB_PATH || ".data/workspace.sqlite";
 mkdirSync(path.dirname(filename), { recursive: true, mode: 0o700 });
 export const db = new DatabaseSync(filename);
-db.exec(`PRAGMA foreign_keys=ON; PRAGMA journal_mode=WAL;
+db.exec(`PRAGMA busy_timeout=5000; PRAGMA foreign_keys=ON; PRAGMA journal_mode=WAL;
 CREATE TABLE IF NOT EXISTS users(id TEXT PRIMARY KEY,name TEXT UNIQUE COLLATE NOCASE,pass TEXT,auto INTEGER DEFAULT 1);
 CREATE TABLE IF NOT EXISTS sessions(token TEXT PRIMARY KEY,user TEXT REFERENCES users(id),expires INTEGER);
 CREATE TABLE IF NOT EXISTS projects(id TEXT PRIMARY KEY,user TEXT NOT NULL REFERENCES users(id),name TEXT NOT NULL,created INTEGER);
@@ -27,20 +29,37 @@ CREATE TABLE IF NOT EXISTS artifacts(id TEXT PRIMARY KEY,message INTEGER REFEREN
 CREATE TABLE IF NOT EXISTS exercises(id TEXT PRIMARY KEY,user TEXT REFERENCES users(id),chat TEXT REFERENCES chats(id),message INTEGER REFERENCES messages(id),topic TEXT,prompt TEXT,gold TEXT,tolerance REAL,submitted TEXT,correct INTEGER,created INTEGER);
 CREATE INDEX IF NOT EXISTS by_user_chat ON chats(user,created);
 CREATE INDEX IF NOT EXISTS by_chat_message ON messages(chat,id);`);
-if (
-  !db
-    .prepare("PRAGMA table_info(artifacts)")
-    .all()
-    .some((c) => c.name === "preference_keys")
-) {
-  db.exec(
-    "ALTER TABLE artifacts ADD COLUMN preference_keys TEXT NOT NULL DEFAULT '[]'",
-  );
-}
 for (const [table, columns] of Object.entries({
+  artifacts: {
+    lesson: "TEXT",
+    scene: "TEXT",
+    parent_artifact: "TEXT",
+    evidence_selection: "TEXT",
+    measurement_keys: "TEXT",
+    optional_parameters: "TEXT",
+    parameter_keys: "TEXT",
+    quantities: "TEXT NOT NULL DEFAULT '{}'",
+    preference_keys: "TEXT NOT NULL DEFAULT '[]'",
+    measurements: "TEXT NOT NULL DEFAULT '{}'",
+  },
   projects: { archived: "INTEGER DEFAULT 0", deleted: "INTEGER DEFAULT 0" },
-  memories: { paused: "INTEGER NOT NULL DEFAULT 0" },
+  memories: {
+    paused: "INTEGER NOT NULL DEFAULT 0",
+    scope_locked: "INTEGER NOT NULL DEFAULT 0",
+    origin_chat: "TEXT",
+    origin_message: "INTEGER",
+    revision: "INTEGER NOT NULL DEFAULT 1",
+    expires_at: "INTEGER",
+  },
   exercises: {
+    plan: "TEXT",
+    import_key: "TEXT",
+    answer_policy: "TEXT NOT NULL DEFAULT 'auto'",
+    practice_kind: "TEXT NOT NULL DEFAULT 'original'",
+    used_hint: "INTEGER NOT NULL DEFAULT 0",
+    review_due: "INTEGER",
+    deferred_until: "INTEGER",
+    verified_at: "INTEGER",
     review_of: "TEXT REFERENCES exercises(id)",
     detached_variant: "INTEGER NOT NULL DEFAULT 0",
     graded_at: "INTEGER",
@@ -85,16 +104,45 @@ CREATE INDEX IF NOT EXISTS material_message ON message_materials(material);
 export const defaults = {
   saving: "auto",
   quota: 1024,
-  effort: "none",
+  effort: supportsEffort ? "max" : "none",
   shortcut: "enter",
   reduceMotion: false,
+  readingSize: "standard",
+  studyMode: "explain",
 };
+db.exec(`
+  CREATE TABLE IF NOT EXISTS experiment_readings(
+    artifact TEXT NOT NULL REFERENCES artifacts(id) ON DELETE CASCADE,
+    id TEXT NOT NULL, captured INTEGER NOT NULL, snapshot TEXT NOT NULL, PRIMARY KEY(artifact,id));
+  CREATE TABLE IF NOT EXISTS exercise_hints(
+    exercise TEXT NOT NULL REFERENCES exercises(id) ON DELETE CASCADE,part TEXT NOT NULL,focus TEXT,level INTEGER NOT NULL,PRIMARY KEY(exercise,part));
+  CREATE TABLE IF NOT EXISTS step_entries(
+    exercise TEXT NOT NULL REFERENCES exercises(id) ON DELETE CASCADE, revision INTEGER NOT NULL,
+    part TEXT NOT NULL, request_id TEXT NOT NULL, answer TEXT NOT NULL, status TEXT NOT NULL,
+    reason TEXT NOT NULL, parent_revision INTEGER, at INTEGER NOT NULL,
+    PRIMARY KEY(exercise,revision),UNIQUE(exercise,request_id));
+  CREATE UNIQUE INDEX IF NOT EXISTS manual_exercise_key ON exercises(user,import_key) WHERE import_key IS NOT NULL;
+  CREATE TABLE IF NOT EXISTS study_choices(owner TEXT NOT NULL,choice TEXT NOT NULL,PRIMARY KEY(owner,choice));
+  CREATE TABLE IF NOT EXISTS forgotten_memories(user TEXT NOT NULL,key TEXT NOT NULL,through_message INTEGER NOT NULL,PRIMARY KEY(user,key));
+  CREATE TABLE IF NOT EXISTS exercise_attempts(
+    exercise TEXT PRIMARY KEY REFERENCES exercises(id) ON DELETE CASCADE, owner TEXT NOT NULL,
+    kind TEXT NOT NULL, prompt TEXT NOT NULL, submitted TEXT NOT NULL, status TEXT NOT NULL,
+    reason TEXT NOT NULL, hinted INTEGER, at INTEGER NOT NULL, grader_version INTEGER NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS attempts_by_owner ON exercise_attempts(owner,at);
+  INSERT OR IGNORE INTO exercise_attempts SELECT id,user,
+    CASE WHEN review_of IS NULL THEN 'original' ELSE 'variant' END,prompt,submitted,
+    CASE correct WHEN 1 THEN 'correct' WHEN 0 THEN 'wrong' ELSE 'check' END,
+    '历史作答',NULL,COALESCE(graded_at,created,0),0
+    FROM exercises WHERE submitted IS NOT NULL AND user IS NOT NULL;
+`);
 export function prefs(user) {
   return {
     ...defaults,
     ...JSON.parse(
       row("SELECT preferences FROM users WHERE id=?", user).preferences,
     ),
+    ...(!supportsEffort && { effort: "none" }),
   };
 }
 export function atomic(action) {
@@ -157,7 +205,11 @@ export function session(req) {
 }
 export function guest(res) {
   const id = randomUUID();
-  run("INSERT INTO users(id) VALUES(?)", id);
+  atomic(() => {
+    run("INSERT INTO users(id) VALUES(?)", id);
+    for (const entry of registry().filter((entry) => entry.builtin))
+      run("INSERT INTO installed(user,server) VALUES(?,?)", id, entry.id);
+  });
   loginCookie(res, id);
   return id;
 }
@@ -168,9 +220,36 @@ export function remember(
   source,
   topic = null,
   project = null,
+  origin = {},
 ) {
+  if (
+    origin.message &&
+    row(
+      "SELECT 1 FROM forgotten_memories WHERE user=? AND key=? AND through_message>=?",
+      user,
+      key,
+      origin.message,
+    )
+  )
+    return;
+  const locked = row(
+    "SELECT project FROM memories WHERE user=? AND key=? AND scope_locked=1",
+    user,
+    key,
+  );
+  if (locked) {
+    const originProject = origin.chat
+      ? row(
+          "SELECT project FROM chats WHERE id=? AND user=?",
+          origin.chat,
+          user,
+        )?.project
+      : project;
+    if (locked.project && originProject !== locked.project) return;
+    project = locked.project;
+  }
   run(
-    "INSERT INTO memories(user,key,value,source,updated,topic,project) VALUES(?,?,?,?,?,?,?) ON CONFLICT(user,key) DO UPDATE SET value=excluded.value,source=excluded.source,updated=excluded.updated,topic=excluded.topic,project=excluded.project",
+    "INSERT INTO memories(user,key,value,source,updated,topic,project,origin_chat,origin_message) VALUES(?,?,?,?,?,?,?,?,?) ON CONFLICT(user,key) DO UPDATE SET revision=memories.revision+1,origin_chat=excluded.origin_chat,origin_message=excluded.origin_message, value=excluded.value,source=excluded.source,updated=excluded.updated,topic=excluded.topic,project=excluded.project",
     user,
     key,
     value,
@@ -178,11 +257,13 @@ export function remember(
     Date.now(),
     topic,
     project,
+    origin.chat ?? null,
+    origin.message ?? null,
   );
 }
 export function memories(id) {
   return rows(
-    "SELECT key,value,source,updated,topic,project,paused FROM memories WHERE user=? AND NOT EXISTS (SELECT 1 FROM projects p WHERE p.id=memories.project AND p.deleted>0) ORDER BY updated DESC",
+    "SELECT key,value,source,updated,topic,project,paused,origin_chat,origin_message,revision,expires_at FROM memories WHERE user=? AND NOT EXISTS (SELECT 1 FROM chats c WHERE c.id=memories.origin_chat AND c.deleted>0) AND NOT EXISTS (SELECT 1 FROM projects p WHERE p.id=memories.project AND p.deleted>0) ORDER BY updated DESC",
     id,
   );
 }
@@ -194,13 +275,14 @@ export function available(id) {
 }
 // The newest graded variant determines the review state. Unanswered drafts do not count.
 const reviewEntries = `WITH variants AS (
-  SELECT review_of, correct, graded_at,
+  SELECT id AS variant_id,review_of, correct, graded_at,
     count(*) OVER (PARTITION BY review_of) AS tries,
     row_number() OVER (PARTITION BY review_of ORDER BY graded_at DESC,rowid DESC) AS position
-  FROM exercises WHERE user=? AND review_of IS NOT NULL AND submitted IS NOT NULL
+  FROM exercises WHERE user=? AND review_of IS NOT NULL AND practice_kind!='repeat' AND submitted IS NOT NULL AND correct IS NOT NULL
 ), entries AS (
-  SELECT e.id,e.user AS owner,e.chat,e.topic,e.prompt,e.submitted,e.gold,e.mistake_note AS note,e.created,
-    (c.deleted>0 OR COALESCE(p.deleted,0)>0) AS recycled,c.project,p.name AS project_name,COALESCE(v.tries,0) AS tries,v.correct AS last_correct,
+  SELECT e.id,e.user AS owner,e.chat,e.topic,e.prompt,e.submitted,e.gold,e.mistake_note AS note,e.created,e.review_due,e.verified_at,e.deferred_until,
+    (SELECT count(*) FROM exercises rep WHERE rep.review_of=e.id AND rep.practice_kind='repeat' AND rep.submitted IS NOT NULL) AS repeats,
+    (c.deleted>0 OR COALESCE(p.deleted,0)>0) AS recycled,c.project,p.name AS project_name,COALESCE(v.tries,0) AS tries,v.correct AS last_correct,v.variant_id,
     COALESCE(v.graded_at,e.graded_at,e.created) AS touched
   FROM exercises e JOIN chats c ON c.id=e.chat LEFT JOIN projects p ON p.id=c.project
   LEFT JOIN variants v ON v.review_of=e.id AND v.position=1
@@ -236,6 +318,9 @@ export function dashboard(id) {
     installed = new Set(available(id).map((s) => s.id));
   return {
     accountKey: id,
+    today: studyToday(id),
+    guidanceSuggestions: guidanceSuggestions(id),
+    learningEvidence: skillEvidence(id),
     user: { name: u.name, auto: !!u.auto, instructions: u.instructions },
     preferences: prefs(id),
     storage: row(
@@ -280,4 +365,200 @@ export function dashboard(id) {
       id,
     ),
   };
+}
+
+export function correctionFocus(owner, id) {
+  const e = row(
+    "SELECT plan FROM exercises WHERE user=? AND id=? AND submitted IS NOT NULL",
+    owner,
+    id,
+  );
+  const plan = e && JSON.parse(e.plan);
+  if (!plan?.parts?.length) return [];
+  return progress(
+    plan,
+    rows("SELECT * FROM step_entries WHERE exercise=? ORDER BY revision", id),
+  )
+    .parts.filter((p) => p.status === "wrong")
+    .map((p) => ({
+      skill: /单位|量纲/.test(p.reason) ? "单位换算" : p.skill,
+      step: p.prompt,
+      reason: p.reason,
+    }));
+}
+export function studyToday(owner, project = null, now = Date.now()) {
+  const candidates = rows(
+    reviewEntries +
+      `
+    SELECT entries.*,
+      (SELECT json_object('id',x.id,'chat',x.chat) FROM exercises x JOIN chats xc ON xc.id=x.chat
+       LEFT JOIN projects xp ON xp.id=xc.project
+       WHERE x.user=entries.owner AND x.review_of=entries.id AND x.submitted IS NULL
+         AND xc.deleted=0 AND xc.archived=0 AND coalesce(xp.deleted+xp.archived,0)=0
+       ORDER BY x.created DESC LIMIT 1) AS unfinished
+    FROM entries JOIN users u ON u.id=entries.owner
+    JOIN chats active ON active.id=entries.chat LEFT JOIN projects ap ON ap.id=entries.project
+    JOIN exercises origin ON origin.id=entries.id JOIN messages m ON m.id=origin.message
+    WHERE u.auto=1 AND m.can_learn=1 AND entries.recycled=0 AND active.archived=0 AND coalesce(ap.archived,0)=0
+      AND (? IS NULL OR entries.project=?) AND coalesce(entries.deferred_until,0)<=?
+      AND (unfinished IS NOT NULL OR coalesce(entries.last_correct,0)=0 OR coalesce(entries.review_due,entries.touched+86400000)<=?)
+    ORDER BY (unfinished IS NOT NULL) DESC, (entries.review_due IS NOT NULL) DESC, entries.touched DESC,entries.id LIMIT 24`,
+    owner,
+    owner,
+    project,
+    project,
+    now,
+    now,
+  );
+  const seen = new Set(),
+    items = [];
+  for (const r of candidates) {
+    const group = JSON.stringify([r.project, r.topic]);
+    if (seen.has(group)) continue;
+    seen.add(group);
+    const action = r.unfinished
+      ? "resume"
+      : r.last_correct
+        ? "transfer"
+        : "variant";
+    const focus =
+      action === "variant" ? correctionFocus(owner, r.variant_id ?? r.id) : [];
+    items.push({
+      id: r.id,
+      chat: r.chat,
+      project: r.project,
+      topic: r.topic,
+      note: r.note,
+      action,
+      title:
+        action === "resume"
+          ? "接着完成练习"
+          : action === "transfer"
+            ? "换个情境再验证"
+            : "订正这道错题",
+      reason:
+        action === "resume"
+          ? "上次生成的练习还没有提交。"
+          : action === "transfer"
+            ? "上次已答对，到了独立验证的时间。"
+            : focus.length
+              ? "上次「" + focus[0].skill + "」这一步需要订正。"
+              : "最近一次相关作答有误。",
+      minutes: action === "transfer" ? 3 : 2,
+      evidence: r.prompt,
+      unfinished: r.unfinished ? JSON.parse(r.unfinished) : null,
+    });
+    if (items.length === 3) break;
+  }
+  return items;
+}
+
+function skillEvidence(owner) {
+  return rows(
+    `SELECT e.topic, count(*) AS tried, sum(a.status='correct') AS passed,
+    sum(a.status='correct' AND a.hinted=0 AND a.grader_version=1 AND NOT EXISTS(SELECT 1 FROM step_entries se WHERE se.exercise=e.id AND se.status!='correct')) AS independent,max(a.at) AS updated
+    FROM exercise_attempts a JOIN exercises e ON e.id=a.exercise JOIN chats c ON c.id=e.chat
+    JOIN messages m ON m.id=e.message JOIN users u ON u.id=e.user LEFT JOIN projects p ON p.id=c.project
+    WHERE e.user=? AND a.status!='check' AND m.can_learn=1 AND u.auto=1 AND c.deleted=0 AND coalesce(p.deleted,0)=0
+    GROUP BY e.topic ORDER BY updated DESC LIMIT 8`,
+    owner,
+  );
+}
+
+// Offer a change in teaching style only after two separate, unassisted attempts.
+export function guidanceSuggestions(owner) {
+  const attempts = rows(
+    `SELECT e.id,e.plan,e.topic,c.project,e.chat,e.message,e.prompt,a.status,a.reason FROM exercise_attempts a
+    JOIN exercises e ON e.id=a.exercise JOIN chats c ON c.id=e.chat JOIN messages m ON m.id=e.message
+    JOIN users u ON u.id=e.user LEFT JOIN projects p ON p.id=c.project
+    WHERE a.owner=? AND u.auto=1 AND m.can_learn=1 AND c.deleted=0 AND c.archived=0 AND coalesce(p.archived+p.deleted,0)=0
+      AND a.kind NOT IN ('manual','repeat') AND a.hinted=0 AND a.grader_version=1 AND a.status IN ('wrong','correct')
+    ORDER BY a.at DESC,e.rowid DESC LIMIT 80`,
+    owner,
+  );
+  const logs = new Map();
+  for (const record of rows(
+    "SELECT * FROM step_entries WHERE exercise IN (SELECT value FROM json_each(?)) ORDER BY exercise,revision",
+    JSON.stringify(attempts.filter((a) => a.plan).map((a) => a.id)),
+  )) {
+    if (!logs.has(record.exercise)) logs.set(record.exercise, []);
+    logs.get(record.exercise).push(record);
+  }
+  const observations = [];
+  for (const a of attempts) {
+    const plan = JSON.parse(a.plan);
+    const parts = plan?.parts?.length
+      ? progress(plan, logs.get(a.id) ?? []).parts
+      : [];
+    const items = parts.length
+      ? parts.map((p, i) => ({
+          status: p.status,
+          reason: p.reason,
+          method: plan.parts[i].method,
+          step: p.prompt,
+        }))
+      : [
+          {
+            status: a.status,
+            reason: a.reason,
+            method: chooseMethod(a.prompt, plan?.method),
+            step: a.prompt,
+          },
+        ];
+    const seen = new Set();
+    for (const item of items) {
+      if (!["wrong", "correct"].includes(item.status)) continue;
+      const method =
+        item.status === "wrong" && /单位|量纲/.test(item.reason)
+          ? "units"
+          : item.method;
+      if (method === "conditions" || seen.has(method)) continue;
+      seen.add(method);
+      observations.push({ ...a, ...item, method });
+    }
+  }
+  const decided = new Set(
+    rows("SELECT choice FROM study_choices WHERE owner=?", owner).map(
+      (r) => r.choice,
+    ),
+  );
+  const groups = new Map(),
+    suggestions = [];
+  for (const a of observations) {
+    const key = createHash("sha256")
+      .update(JSON.stringify([a.project, a.topic, a.method]))
+      .digest("hex")
+      .slice(0, 24);
+    if (decided.has(key)) continue;
+    if (!groups.has(key)) groups.set(key, []);
+    const group = groups.get(key);
+    if (group.length < 2) group.push(a);
+    if (group.length === 2) {
+      decided.add(key);
+      if (
+        group.every((r) => r.status === "wrong") &&
+        group[0].prompt !== group[1].prompt
+      )
+        suggestions.push({
+          key,
+          topic: a.topic,
+          project: a.project,
+          skill: methodLabel(a.method),
+          value:
+            "学习「" +
+            a.topic +
+            "」时，请先让我自己完成「" +
+            methodLabel(a.method) +
+            "」这一步，再给提示。",
+          examples: group.map(({ id, chat, message, prompt, step }) => ({
+            id,
+            chat,
+            message,
+            prompt,
+            step,
+          })),
+        });
+    }
+  }
+  return suggestions.slice(0, 3);
 }

@@ -1,6 +1,12 @@
-import React, { useEffect, useRef, useState } from "react";
+import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import {
   Archive,
+  SlidersHorizontal,
+  Pencil,
+  FolderInput,
+  PlusCircle,
+  Undo2,
   ChevronDown,
   ChevronRight,
   Folder,
@@ -9,7 +15,6 @@ import {
   Pin,
   Plus,
   Search,
-  Settings,
   Trash2,
 } from "lucide-react";
 import { Sheet } from "./Materials.jsx";
@@ -29,7 +34,9 @@ function NavRow({
   const [value, setValue] = useState(""),
     [menu, setMenu] = useState(null),
     anchor = useRef(null),
-    popup = useRef(null);
+    popup = useRef(null),
+    singleClick = useRef(null);
+  useEffect(() => () => clearTimeout(singleClick.current), []);
   const name = item.name || item.title,
     project = kind === "projects";
   function startEdit() {
@@ -38,11 +45,18 @@ function NavRow({
     setEditing(item.id);
   }
   function show(x, y) {
-    setMenu({
-      left: Math.max(8, Math.min(x, window.innerWidth - 190)),
-      top: Math.max(8, Math.min(y, window.innerHeight - 270)),
-    });
+    clearTimeout(singleClick.current);
+    setMenu({ left: x, top: y });
   }
+  useLayoutEffect(() => {
+    if (!menu || !popup.current) return;
+    const el = popup.current,
+      r = el.getBoundingClientRect();
+    el.style.left =
+      Math.max(6, Math.min(menu.left, innerWidth - r.width - 6)) + "px";
+    el.style.top =
+      Math.max(6, Math.min(menu.top, innerHeight - r.height - 6)) + "px";
+  }, [menu]);
   useEffect(() => {
     if (!menu) return;
     popup.current?.querySelector("button")?.focus();
@@ -59,9 +73,12 @@ function NavRow({
         anchor.current?.focus();
       }
     }
+    const dismiss = () => setMenu(null);
+    window.addEventListener("resize", dismiss);
     document.addEventListener("pointerdown", outside);
     document.addEventListener("keydown", key);
     return () => {
+      window.removeEventListener("resize", dismiss);
       document.removeEventListener("pointerdown", outside);
       document.removeEventListener("keydown", key);
     };
@@ -126,8 +143,32 @@ function NavRow({
         <button
           className="nav-name"
           title={name}
-          onClick={select}
-          onDoubleClick={() => !item.deleted && startEdit()}
+          onClick={(e) => {
+            if (e.detail === 0 || e.nativeEvent.pointerType === "touch") {
+              select();
+              return;
+            }
+            if (e.detail !== 1) return;
+            clearTimeout(singleClick.current);
+            singleClick.current = setTimeout(select, 220);
+          }}
+          onDoubleClick={(e) => {
+            const r = e.currentTarget.getBoundingClientRect();
+            show(e.clientX || r.left, e.clientY || r.bottom);
+          }}
+          onKeyDown={(e) => {
+            if (e.key === "F2" && !item.deleted) {
+              e.preventDefault();
+              startEdit();
+            } else if (
+              e.key === "ContextMenu" ||
+              (e.shiftKey && e.key === "F10")
+            ) {
+              e.preventDefault();
+              const r = e.currentTarget.getBoundingClientRect();
+              show(r.left, r.bottom);
+            }
+          }}
         >
           {project ? (
             <Folder size={15} />
@@ -152,40 +193,56 @@ function NavRow({
       >
         <MoreHorizontal size={15} />
       </button>
-      {menu && (
-        <div
-          className="nav-menu"
-          role="menu"
-          ref={popup}
-          style={menu}
-          onKeyDown={(e) => {
-            if (!["ArrowDown", "ArrowUp"].includes(e.key)) return;
-            e.preventDefault();
-            const b = [...popup.current.querySelectorAll("button")];
-            b[
-              (b.indexOf(document.activeElement) +
-                b.length +
-                (e.key === "ArrowDown" ? 1 : -1)) %
-                b.length
-            ]?.focus();
-          }}
-        >
-          {actions.map(([key, label]) => (
-            <button
-              role="menuitem"
-              key={key}
-              className={["trash", "purge"].includes(key) ? "danger" : ""}
-              onClick={() => {
-                setMenu(null);
-                if (key === "rename") startEdit();
-                else onAction(key, item, kind);
-              }}
-            >
-              {label}
-            </button>
-          ))}
-        </div>
-      )}
+      {menu &&
+        createPortal(
+          <div
+            className="nav-menu"
+            role="menu"
+            aria-label={name + " 的操作菜单"}
+            ref={popup}
+            style={menu}
+            onKeyDown={(e) => {
+              if (!["ArrowDown", "ArrowUp"].includes(e.key)) return;
+              e.preventDefault();
+              const b = [...popup.current.querySelectorAll("button")];
+              b[
+                (b.indexOf(document.activeElement) +
+                  b.length +
+                  (e.key === "ArrowDown" ? 1 : -1)) %
+                  b.length
+              ]?.focus();
+            }}
+          >
+            {actions.map(([key, label]) => {
+              const Icon = {
+                move: FolderInput,
+                pin: Pin,
+                rename: Pencil,
+                archive: Archive,
+                trash: Trash2,
+                purge: Trash2,
+                restore: Undo2,
+                new: PlusCircle,
+              }[key];
+              return (
+                <button
+                  role="menuitem"
+                  key={key}
+                  className={["trash", "purge"].includes(key) ? "danger" : ""}
+                  onClick={() => {
+                    setMenu(null);
+                    if (key === "rename") startEdit();
+                    else onAction(key, item, kind);
+                  }}
+                >
+                  <Icon size={14} />
+                  {label}
+                </button>
+              );
+            })}
+          </div>,
+          document.body,
+        )}
     </div>
   );
 }
@@ -197,7 +254,6 @@ export default function WorkspaceNav({
   history,
   dialog,
   mutate,
-  settings,
   notify,
   update,
   view,
@@ -213,7 +269,7 @@ export default function WorkspaceNav({
   useEffect(() => {
     if (trashVisit) {
       setSearch("");
-      setBucket("trash");
+      setBucket(trashVisit.bucket ?? "trash");
     }
   }, [trashVisit]);
   const projects = new Map(state.projects.map((p) => [p.id, p]));
@@ -306,15 +362,35 @@ export default function WorkspaceNav({
   });
   return (
     <>
-      <label className="history-search">
-        <Search size={14} />
-        <input
-          placeholder="搜索课题和对话"
-          aria-label="搜索课题和对话"
-          value={search}
-          onChange={(e) => setSearch(e.target.value)}
-        />
-      </label>
+      <div className="nav-filter-bar">
+        <label className="history-search">
+          <Search size={14} />
+          <input
+            placeholder="搜索课题和对话"
+            aria-label="搜索课题和对话"
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+          />
+        </label>
+        <label
+          title="筛选课题和对话"
+          className={"nav-filter" + (bucket !== "active" ? " selected" : "")}
+        >
+          <SlidersHorizontal size={15} />
+          <select
+            aria-label="筛选课题和对话"
+            value={bucket}
+            onChange={(e) => {
+              setSearch("");
+              setBucket(e.target.value);
+            }}
+          >
+            <option value="active">活跃列表</option>
+            <option value="archive">已归档</option>
+            <option value="trash">回收站</option>
+          </select>
+        </label>
+      </div>
       <div className="history">
         {bucket !== "active" && (
           <div className="sidelabel">
@@ -372,28 +448,6 @@ export default function WorkspaceNav({
             {bucket === "active" ? "还没有匹配的对话" : "这里暂无对话"}
           </small>
         )}
-      </div>
-      <div className="side-actions">
-        {[
-          ["archive", "已归档", Archive],
-          ["trash", "回收站", Trash2],
-        ].map(([k, n, I]) => (
-          <button
-            key={k}
-            aria-pressed={bucket === k}
-            onClick={() => {
-              setSearch("");
-              setBucket(bucket === k ? "active" : k);
-            }}
-          >
-            <I size={14} />
-            {n}
-          </button>
-        ))}
-        <button onClick={settings}>
-          <Settings size={14} />
-          设置
-        </button>
       </div>
       {confirm && (
         <Sheet

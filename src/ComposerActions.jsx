@@ -1,37 +1,50 @@
+import { createPortal } from "react-dom";
+import CameraCapture from "./CameraCapture.jsx";
 import { accept } from "./Materials.jsx";
 import { EffortPicker, effortLevels } from "./EffortPicker.jsx";
 import React, { useRef, useState, useEffect, useLayoutEffect } from "react";
 import {
   Plus,
   ImagePlus,
+  Camera,
   SlidersHorizontal,
   NotebookPen,
   ChevronDown,
   Check,
   EyeOff,
+  GraduationCap,
+  ChevronRight,
 } from "lucide-react";
 
+const studyModes = [
+  { value:"explain", title:"讲解", hint:"理解概念和解题思路" },
+  { value:"hint", title:"分步提示", hint:"每次给一个提示，留时间自己想" },
+  { value:"practice", title:"自测", hint:"先作答，再看反馈" },
+];
 export default function ComposerActions({
   supports,
   model,
-  runtime,
   effort,
   onEffort,
   tools,
-  mutate,
   onFiles,
   toolScope,
   onTools,
+  labDisplay,
+  onLabDisplay,
+  studyMode,
+  onStudyMode,
   onPractice,
   useMemory,
   onMemory,
   busy,
-  notify,
 }) {
   const [menu, setMenu] = useState(null);
+  const [takingPhoto,setTakingPhoto]=useState(false);
   const [placement, setPlacement] = useState({ below: false, height: 280 });
   const holder = useRef(null),
     file = useRef(null),
+    camera = useRef(null),
     trigger = useRef(null);
   useEffect(() => {
     if (!menu) return;
@@ -86,6 +99,8 @@ export default function ComposerActions({
     trigger.current = e.currentTarget;
     setMenu(menu === k ? null : k);
   }
+  const installed = tools.filter(tool => tool.installed);
+  const enabled = installed.filter(tool => toolScope === null || toolScope.includes(tool.id)).length;
   return (
     <div className="composer-actions" ref={holder}>
       <input
@@ -99,10 +114,16 @@ export default function ComposerActions({
           e.target.value = "";
         }}
       />
+      {takingPhoto && createPortal(<CameraCapture close={()=>setTakingPhoto(false)} onImage={image=>onFiles([image])}
+        systemPicker={()=>{setTakingPhoto(false);camera.current?.click();}}/>,document.body)}
+      <input ref={camera} type="file" accept="image/*" capture="environment" hidden aria-label="拍摄题图" onChange={e=>{
+        if(e.target.files.length) onFiles([...e.target.files]);
+        e.target.value="";
+      }}/>
       <button
         type="button"
         aria-label="添加学习内容"
-        aria-expanded={menu === "add" || menu === "tools"}
+        aria-expanded={menu !== null && menu !== "effort"}
         className="action-plus"
         disabled={busy}
         onClick={(e) => toggle("add", e)}
@@ -137,24 +158,38 @@ export default function ComposerActions({
           aria-label={menu === "effort" ? "选择推理强度" : "学习选项"}
         >
           {menu === "effort" ? (
-            <EffortPicker
-              value={effort}
-              onChange={onEffort}
-              model={model}
-              runtime={runtime}
-            />
+            <EffortPicker value={effort} onChange={onEffort} model={model} />
+          ) : menu === "study" ? (
+            <>
+              <button type="button" onClick={() => setMenu("add")}>‹ 返回学习选项</button>
+              <div className="composer-menu-options" role="group" aria-label="学习方式">
+                {studyModes.map(mode => (
+                  <button type="button" key={mode.value} aria-pressed={studyMode === mode.value}
+                    onClick={() => { onStudyMode(mode.value); setMenu(null); trigger.current?.focus(); }}>
+                    <span>{mode.title}<small>{mode.hint}</small></span>
+                    {studyMode === mode.value && <Check size={15} />}
+                  </button>
+                ))}
+              </div>
+            </>
           ) : menu === "tools" ? (
             <>
               <button type="button" onClick={() => setMenu("add")}>
                 ‹ 返回学习选项
               </button>
-              {tools.some((t) => t.installed) ? (
-                tools
-                  .filter((t) => t.installed)
+              <label className="tool-presentation">
+                实验画布
+                <select value={labDisplay} onChange={(e) => onLabDisplay(e.target.value)}>
+                  <option value="auto">模型决定</option><option value="text">只讲解</option><option value="canvas">画给我看</option>
+                </select>
+              </label>
+              {installed.length ? (
+                installed
                   .map((t) => (
                     <button
                       type="button"
                       key={t.id}
+                      aria-pressed={toolScope === null || toolScope.includes(t.id)}
                       onClick={() => onTools(t.id)}
                     >
                       <span>{t.title}</span>
@@ -183,11 +218,19 @@ export default function ComposerActions({
                   添加题图或文件
                 </button>
               }
-              <button type="button" onClick={() => setMenu("tools")}>
-                <SlidersHorizontal size={16} />
-                对话可用工具
-                <ChevronDown size={13} />
+              <button type="button" onClick={()=>{setMenu(null);if(navigator.mediaDevices?.getUserMedia)setTakingPhoto(true);else camera.current.click();}}>
+                <Camera size={16}/> 拍照选题
               </button>
+              <div className="composer-menu-options">
+                <button type="button" onClick={() => setMenu("study")}>
+                  <GraduationCap size={16} />
+                  <span>学习方式</span><small>{studyModes.find(mode => mode.value === studyMode)?.title}</small><ChevronRight size={13} />
+                </button>
+                <button type="button" onClick={() => setMenu("tools")}>
+                  <SlidersHorizontal size={16} />
+                  <span>对话可用工具</span><small>{enabled} 个</small><ChevronRight size={13} />
+                </button>
+              </div>
               <button
                 type="button"
                 onClick={() => {

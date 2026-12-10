@@ -1,0 +1,1006 @@
+const byId = (id) => document.getElementById(id);
+const { scene, def } = boot;
+const p = { ...scene.parameters };
+const canvas = byId("solid"),
+  ctx = canvas.getContext("2d");
+const parallel = scene.type === "pyramid_parallel",
+  cut = scene.type === "solid_section",
+  heightModel = scene.type === "rectangular_pyramid",
+  projectionModel = scene.type === "solid_projection";
+const sphereModel = scene.type === "right_pyramid_sphere";
+const movableApex = sphereModel || (scene.type === "pyramid_dihedral" &&
+  (p.AD === undefined || (scene.inputs?.sinSquared === undefined && p.sinTarget === undefined)));
+const stages = sphereModel
+  ? ["两平面垂直", "构造外接球", "量异面角"]
+  : cut
+  ? ["看原几何体", "交点与顺序", "测量截面"]
+  : parallel
+    ? ["正投影 AB", "比较 AD 与 BC", "选择平面 PBC"]
+    : heightModel
+      ? ["核对侧棱", "画出垂足", "计算高"]
+      : projectionModel ? ["选择底面", "画出垂线", "计算体积"] : ["看原几何体", "选择共棱", "量二面角"];
+let active = sphereModel || parallel ? 1 : 2;
+let yaw = 0.48,
+  pitch = 0.47,
+  scale = 1,
+  sol,
+  frame = 0,
+  drag = null,
+  hitEdge = null,
+  apexHandle = null;
+let width = 1,
+  height = 1,
+  heightView = null;
+let net, netBounds, showingNet = false, progress = 0;
+const mint = "#a9e3ca",
+  amber = "#ffca80",
+  paper = "#e0ede0",
+  dim = "#729184",
+  cyan = "#78b8d0";
+function solve() {
+  if (sphereModel) return rightPyramidSphere(p);
+  if (cut) return boxSection(p);
+  if (heightModel) return rectangularPyramid(p, scene.inputs);
+  if (projectionModel) return solidProjection(scene.inputs);
+  if (scene.type === "solid_dihedral") return solidDihedral(scene.inputs);
+  return pyramid(scene.type, p, scene.inputs);
+}
+function updateModel(report = false) {
+  try {
+    sol = solve();
+    net = solidNet(sol.points, sol.faces);
+    netBounds = undefined;
+    byId("issue").textContent = "";
+    const available = Object.entries(sol.measurements);
+    const keys = sphereModel
+      ? ["sphereHeight", "sphereRadius", "lineCosine", "lineAngle"]
+      : cut
+      ? ["vertices", "sectionArea"]
+      : parallel
+        ? ["AD", "linePlaneAngle", "parallel"]
+        : heightModel ? ["footX", "footY", "height"]
+        : projectionModel ? ["distance", "baseArea", "volume"]
+        : sol.measurements.AD === undefined
+          ? ["dihedral", "sine", "cosine"]
+          : ["AD", "dihedral", "sine"];
+    const deck = byId("readings");
+    deck.replaceChildren();
+    for (const key of keys) {
+      if (!(key in sol.measurements)) continue;
+      const span = document.createElement("div"),
+        name = document.createElement("small"),
+        value = document.createElement("b");
+      name.textContent = def.quantities[key][0];
+      const unit = def.quantities[key][1];
+      value.textContent =
+        (key === "parallel"
+          ? sol.measurements[key]
+            ? "是"
+            : "否"
+          : key === "AD" && sol.exact
+            ? sol.exact.AD
+            : short(sol.measurements[key])) + (unit === "°" ? "°" : "");
+      value.dataset.measure = key;
+      value.dataset.value = String(sol.measurements[key]);
+      span.append(name, value);
+      deck.append(span);
+    }
+    byId("scope").textContent = sol.assumption;
+    if (report)
+      parent.postMessage(
+        {
+          type: "learning:config",
+          values: { ...p, hiddenEdges: byId("hidden-edges").checked },
+          measurements: Object.fromEntries(available),
+        },
+        "*",
+      );
+  } catch (e) {
+    sol = null;
+    net = null;
+    byId("issue").textContent = e.message;
+    byId("readings").replaceChildren();
+    if (report)
+      parent.postMessage(
+        {
+          type: "learning:config",
+          values: { ...p },
+          measurements: {},
+          valid: false,
+        },
+        "*",
+      );
+  }
+  byId("net-view").hidden = !net;
+  if (!net && showingNet) setView(false);
+  if (!showingNet) byId("explain").textContent = sol?.steps[active] || "";
+  schedule();
+}
+function schedule() {
+  if (!frame)
+    frame = requestAnimationFrame(() => {
+      frame = 0;
+      paint();
+    });
+}
+function path(points, color, lw = 1, dash = [], fill) {
+  if (!points.length) return;
+  ctx.beginPath();
+  ctx.moveTo(...points[0]);
+  for (const pt of points.slice(1)) ctx.lineTo(...pt);
+  if (fill) {
+    ctx.closePath();
+    ctx.fillStyle = fill;
+    ctx.fill();
+  }
+  if (color) {
+    ctx.strokeStyle = color;
+    ctx.lineWidth = lw;
+    ctx.setLineDash(dash);
+    ctx.stroke();
+    ctx.setLineDash([]);
+  }
+}
+function label(
+  pos,
+  text,
+  color = paper,
+  offset = [7, -8],
+  font = "italic 16px Georgia,serif",
+) {
+  ctx.font = font;
+  ctx.lineJoin = "round";
+  ctx.strokeStyle = "#14271ee5";
+  ctx.lineWidth = 3.3;
+  ctx.strokeText(text, pos[0] + offset[0], pos[1] + offset[1]);
+  ctx.fillStyle = color;
+  ctx.fillText(text, pos[0] + offset[0], pos[1] + offset[1]);
+}
+function dot(pt, r, color) {
+  ctx.beginPath();
+  ctx.arc(...pt, r, 0, 2 * Math.PI);
+  ctx.fillStyle = color;
+  ctx.fill();
+}
+function drawApexHandle(apex, base, center, pixelsPerUnit, project) {
+  const fixed = [apex[0], Math.min(height - 15, base[1] + 12)];
+  path([[apex[0], 16], fixed], mint + "66", 1, [2, 4]);
+  path([base, apex], mint + "cf", 1.8);
+  dot(apex, 10, "#b2f2d22f");
+  dot(apex, 5.3, "#163c38");
+  ctx.beginPath();
+  ctx.arc(...apex, 5.3, 0, 2 * Math.PI);
+  ctx.strokeStyle = "#c2f3d4";
+  ctx.lineWidth = 1.5;
+  ctx.stroke();
+  const side = apex[0] < center[0] ? -1 : 1;
+  label(apex, "拖动 P", mint, [side < 0 ? -46 : 13, 4], "11px sans-serif");
+  label([(apex[0] + base[0]) / 2, (apex[1] + base[1]) / 2],
+    "PA " + short(p.PA), mint, [9, 0], "11px sans-serif");
+  apexHandle = { at: apex, pixelsPerUnit, project };
+}
+function sphereSurface(project, units, camera) {
+  const {center, radius, baseRadius}=sol.sphere;
+  const xy=project(center), r=radius*units;
+  const sheen=ctx.createRadialGradient(xy[0]-r*.28,xy[1]-r*.35,r*.04,xy[0],xy[1],r);
+  sheen.addColorStop(0,"#9bc9e94d");
+  sheen.addColorStop(.8,"#477cc82a");
+  sheen.addColorStop(1,"#5b91cf3c");
+  dot(xy,r,sheen);
+  const loop=(point, color, dash=[]) => {
+    const curve=Array.from({length:65},(_,i)=>project(point(i*Math.PI/32)));
+    path(curve,color,1,dash);
+  };
+  for(const z of [-.7,-.35,0,.35,.7]){
+    const slice=radius*Math.sqrt(1-z*z);
+    loop(t=>vec.add(center,[slice*Math.cos(t),slice*Math.sin(t),radius*z]),"#b1c7eb36");
+  }
+  for(const lon of [0,.25,.5,.75].map(n=>Math.PI*n)){
+    loop(t=>vec.add(center,[radius*Math.cos(lon)*Math.sin(t),
+      radius*Math.sin(lon)*Math.sin(t),radius*Math.cos(t)]),"#b1c7eb2e");
+  }
+  loop(t=>[center[0]+baseRadius*Math.cos(t),center[1]+baseRadius*Math.sin(t),0],
+    "#baf2cf9f",[4,3]);
+  ctx.beginPath();
+  ctx.arc(...xy,r,0,2*Math.PI);
+  ctx.strokeStyle=vec.dot(camera,[0,0,1])>0?"#acc7f0a8":"#a4bfe68f";
+  ctx.lineWidth=1.2;
+  ctx.stroke();
+}
+function sphereConstruction(project) {
+  const {points,sphere}=sol;
+  if (active===0) {
+    path(["P","A","B"].map(k=>project(points[k])),mint+"8c",1.6,[],"#95dcb540");
+    path(["P","A","D"].map(k=>project(points[k])),amber+"a8",1.6,[],"#ebb46e3e");
+    const side=[Math.min(p.AB,p.AD)*.17,Math.min(p.AB,p.AD)*.17,0];
+    path([[side[0],0,0],side,[0,side[1],0]].map(project),amber,2);
+    return;
+  }
+  const o=project(sphere.center);
+  const foot=project([sphere.center[0],sphere.center[1],0]);
+  if (Math.abs(sphere.center[2])>1e-6) path([o,foot],amber,1.5,[4,3]);
+  if (active===1) for(const k of sphere.through){
+    path([o,project(points[k])],"#a9c7f08c",1.2,[3,4]);
+    dot(project(points[k]),3.6,cyan);
+  }
+  if (active===2) {
+    const op=vec.sub(points.P,sphere.center);
+    const ac=vec.unit(points.C);
+    const same=vec.dot(op,ac)>=0?1:-1;
+    const copy=vec.add(sphere.center,vec.mul(ac,sphere.radius*.88*same));
+    path([project(points.A),project(points.C)],mint,2.2);
+    path([o,project(points.P)],amber,2.5);
+    path([o,project(copy)],mint,2.25);
+    label(project(copy),"∥ AC",mint);
+  }
+  dot(o,7,"#80a6ec44");dot(o,3.3,"#d2e3ff");label(o,"O","#d4e4ff",[9,13]);
+}
+function paint() {
+  if (width !== canvas.clientWidth || height !== canvas.clientHeight) heightView = null;
+  width = canvas.clientWidth;
+  height = canvas.clientHeight;
+  if (!width || !height) return;
+  const dpr = Math.min(2, devicePixelRatio || 1);
+  if (
+    canvas.width !== Math.round(width * dpr) ||
+    canvas.height !== Math.round(height * dpr)
+  ) {
+    canvas.width = Math.round(width * dpr);
+    canvas.height = Math.round(height * dpr);
+  }
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.clearRect(0, 0, width, height);
+  const light = ctx.createRadialGradient(
+    width * 0.46,
+    height * 0.35,
+    4,
+    width * 0.52,
+    height * 0.43,
+    Math.max(width, height) * 0.8,
+  );
+  light.addColorStop(0, "#243a3b");
+  light.addColorStop(1, "#111c20");
+  ctx.fillStyle = light;
+  ctx.fillRect(0, 0, width, height);
+  apexHandle = null;
+  if (!sol) return;
+  if (showingNet && net) return paintNet();
+  const points = sol.points;
+  const xs = Object.values(points);
+  const center = vec.mul(
+    xs.reduce((s, v) => vec.add(s, v), [0, 0, 0]),
+    1 / xs.length,
+  );
+  const size = Math.max(...xs.map((v) => vec.norm(vec.sub(v, center))), 0.01);
+  const east = [Math.cos(yaw), Math.sin(yaw), 0],
+    camera = [
+      Math.sin(yaw) * Math.cos(pitch),
+      -Math.cos(yaw) * Math.cos(pitch),
+      Math.sin(pitch),
+    ];
+  const up = vec.cross(camera, east);
+  const projection = (xyz) => {
+    const d = vec.sub(xyz, center);
+    return [vec.dot(d, east), -vec.dot(d, up)];
+  };
+  const showInset = active > 0 && !heightModel && !projectionModel;
+  const right = showInset ? width * (width < 440 ? 0.69 : 0.63) : width;
+  const xy = [...xs, ...(sol.projection && active > 0 ? [sol.projection] : [])].map(projection);
+  if (sphereModel && active>0) {
+    const [x,y]=projection(sol.sphere.center), r=sol.sphere.radius;
+    xy.push([x-r,y-r],[x+r,y+r]);
+  }
+  const xmin = Math.min(...xy.map((v) => v[0])),
+    xmax = Math.max(...xy.map((v) => v[0]));
+  const ymin = Math.min(...xy.map((v) => v[1])),
+    ymax = Math.max(...xy.map((v) => v[1]));
+  const units =
+    Math.min(
+      (right * 0.79) / Math.max(xmax - xmin, 0.01),
+      (height * 0.73) / Math.max(ymax - ymin, 0.01),
+    ) * scale;
+  const fitPoint = (xyz) => {
+    const [x, y] = projection(xyz);
+    return [
+      right * 0.49 + (x - (xmin + xmax) / 2) * units,
+      height * 0.5 + (y - (ymin + ymax) / 2) * units,
+    ];
+  };
+  const screen = heightView?.project ?? fitPoint;
+  const round = (r) => r.toFixed(1);
+  const faces = sol.faces
+    .map((face) => {
+      const verts = face.map((n) => points[n]);
+      const c = vec.mul(
+        verts.reduce((s, v) => vec.add(s, v), [0, 0, 0]),
+        1 / verts.length,
+      );
+      let normal = vec.unit(
+        vec.cross(vec.sub(verts[1], verts[0]), vec.sub(verts[2], verts[0])),
+      );
+      if (vec.dot(normal, vec.sub(c, center)) < 0) normal = vec.mul(normal, -1);
+      return {
+        face,
+        normal,
+        depth: vec.dot(vec.sub(c, center), camera),
+        visible: vec.dot(normal, camera) > 0.0001,
+      };
+    })
+    .sort((a, b) => a.depth - b.depth);
+  const span = size * 1.05,
+    z0 = Math.min(...xs.map((v) => v[2]));
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(0, 0, right, height);
+  ctx.clip();
+  if (sphereModel && active>0) sphereSurface(screen,heightView ? heightView.pixelsPerUnit/up[2] : units,camera);
+  for (let i = -4; i <= 4; i++) {
+    const t = (i * span) / 4;
+    path(
+      [
+        screen([center[0] - span, center[1] + t, z0]),
+        screen([center[0] + span, center[1] + t, z0]),
+      ],
+      "#c9e8ce13",
+      0.7,
+    );
+    path(
+      [
+        screen([center[0] + t, center[1] - span, z0]),
+        screen([center[0] + t, center[1] + span, z0]),
+      ],
+      "#c9e8ce13",
+      0.7,
+    );
+  }
+  const floor = Array.from({ length: 45 }, (_, index) => {
+    const a = 2 * Math.PI * index / 44;
+    return screen([center[0] + size * 0.82 * Math.cos(a),
+      center[1] + size * 0.63 * Math.sin(a), z0]);
+  });
+  path(floor, null, 0, [], "#0a1a2038");
+  for (const f of faces.filter((f) => f.visible)) {
+    const opacity = 0.08 + 0.13 * Math.abs(vec.dot(f.normal, camera));
+    const sheen = ctx.createLinearGradient(right * 0.15, 0, right * 0.8, height);
+    sheen.addColorStop(0, "rgba(164,235,213," + (opacity + 0.05) + ")");
+    sheen.addColorStop(1, "rgba(82,160,195," + (opacity * 0.65) + ")");
+    path(
+      f.face.map((n) => screen(points[n])),
+      null,
+      0,
+      [],
+      sheen,
+    );
+  }
+  const shown = byId("hidden-edges").checked;
+  for (const [s, e] of sol.edges) {
+    const visible = faces.some(
+      (f) => f.visible && f.face.includes(s) && f.face.includes(e),
+    );
+    if (visible || shown)
+      path(
+        [screen(points[s]), screen(points[e])],
+        visible ? "#c5dace" : "#7894859c",
+        visible ? 1.65 : 1,
+        visible ? [] : [4, 4],
+      );
+  }
+  hitEdge = null;
+  if (!cut && sol.common) {
+    const [s, e] = sol.common;
+    const u = screen(points[s]),
+      v = screen(points[e]);
+    hitEdge = { u, v };
+    if (active >= 1) {
+      if (parallel) {
+        path(
+          ["P", "B", "C"].map((n) => screen(points[n])),
+          "#95d6b777",
+          1,
+          [],
+          active === 2 ? "#7acc9a40" : "#70aa8f11",
+        );
+        path([screen(points.B), screen(points.C)], mint, 3);
+        path([u, v], amber, 3);
+      } else {
+        for (const [i, n] of sol.witness.entries()) {
+          const side = i ? amber : mint;
+          path(
+            [u, v, screen(points[n])],
+            side + "a8",
+            1.2,
+            [],
+            i ? "#e4af5b44" : "#81ca9c3d",
+          );
+        }
+        path([u, v], paper, 3.1);
+        if (active === 2 && sol.rays) {
+          const mid = vec.mul(vec.add(points[s], points[e]), 0.5);
+          const lens = size * 0.37,
+            [r1, r2] = sol.rays;
+          const theta = sol.measurements.dihedral / degree;
+          const n = vec.sub(r2, vec.mul(r1, vec.dot(r1, r2)));
+          const perp =
+            vec.norm(n) > 1e-8
+              ? vec.unit(n)
+              : vec.unit(
+                  vec.cross(vec.unit(vec.sub(points[e], points[s])), r1),
+                );
+          const radial = (f, len) =>
+            vec.add(
+              mid,
+              vec.mul(
+                vec.add(
+                  vec.mul(r1, Math.cos(theta * f)),
+                  vec.mul(perp, Math.sin(theta * f)),
+                ),
+                len,
+              ),
+            );
+          const arc = Array.from({ length: 33 }, (_, i) =>
+            screen(radial(i / 32, lens * 0.58)),
+          );
+          path([screen(mid), ...arc], "#eac184a0", 0.8, [], "#ddb37c40");
+          path(arc, amber, 2.6);
+          path([screen(radial(0, lens)), screen(mid)], mint, 2.4);
+          path([screen(mid), screen(radial(1, lens))], amber, 2.4);
+          dot(screen(mid), 2.5, paper);
+          label(
+            screen(radial(0.53, lens * 0.83)),
+            round(sol.measurements.dihedral) + "°",
+            amber,
+            [4, -2],
+            "bold 13px Georgia,serif",
+          );
+        }
+      }
+    }
+    if (parallel && active === 0)
+      path(
+        [screen(points.P), screen(points.B), screen(points.A)],
+        amber,
+        2,
+        [5, 3],
+      );
+  }
+  if (cut && active >= 1 && sol.section.length) {
+    const poly = sol.section.map(screen);
+    path(
+      poly.length >= 3 ? [...poly, poly[0]] : poly,
+      amber,
+      2.6,
+      [],
+      poly.length >= 3 ? "#e9b66a56" : undefined,
+    );
+    for (const [i, v] of poly.entries()) {
+      dot(v, 3, amber);
+      if (active === 1)
+        label(v, String(i + 1), amber, [4, -4], "12px system-ui");
+    }
+  }
+  if (heightModel) {
+    if (active === 0) {
+      for (const [i, name] of ["A", "B", "C", "D"].entries()) {
+        const mid = vec.mul(vec.add(points[name], points.P), 0.5);
+        label(screen(mid), short(sol.lateralEdges[i]), mint, [6, -4], "12px system-ui");
+      }
+    } else {
+      const h = screen(sol.projection), a = screen(points.A), apex = screen(points.P);
+      if (active === 2) path([apex, h, a], "#ffca8099", 1.2, [], "#e1b36934");
+      path([a, h], cyan, 2, [4, 4]);
+      path([apex, h], amber, 2.6);
+      dot(h, 3, amber);
+      label(h, "H", amber);
+      if (active === 2) label(screen(vec.mul(vec.add(sol.projection, points.P), 0.5)), "PH", amber);
+    }
+  }
+  if (projectionModel) {
+    const poly = sol.plane.map((name) => screen(points[name]));
+    const apex = screen(points[sol.heightPoint]);
+    if (active === 2) for (const xy of poly) path([apex, xy], "#ffca808f", 1.45, [4, 3]);
+    path(poly, mint, 1.8, [], "#85d7bf48");
+    if (active > 0) {
+      const foot = screen(sol.projection);
+      path([apex, foot], amber, 2.5);
+      dot(foot, 3, amber);
+      label(foot, "H", amber);
+    }
+  }
+  if (sphereModel) sphereConstruction(screen);
+  const centerScreen = screen(center);
+  const labels = [];
+  for (const [name, v] of Object.entries(points)) {
+    const xy = screen(v);
+    dot(xy, 2.4, paper);
+    const off = [
+      xy[0] >= centerScreen[0] ? 7 : -15,
+      xy[1] >= centerScreen[1] ? 13 : -7,
+    ];
+    let ly = xy[1] + off[1],
+      lx = xy[0] + off[0];
+    if (
+      labels.some(
+        (pt) => Math.abs(pt[0] - lx) < 14 && Math.abs(pt[1] - ly) < 13,
+      )
+    )
+      ly += 13;
+    labels.push([lx, ly]);
+    label(xy, name, paper, [off[0], ly - xy[1]]);
+  }
+  if (movableApex && controls.has("PA")) {
+    const dy = heightView?.pixelsPerUnit ?? units * up[2];
+    drawApexHandle(screen(points.P), screen(points.A), centerScreen, dy, screen);
+  }
+  ctx.restore();
+  if (showInset) drawInset(right);
+}
+function projectedNet(amount) {
+  const position = netPose(net, sol.points, sol.faces, amount);
+  const tilt = (1 - amount) * 0.77;
+  const along = vec.cross(net.normal, net.east);
+  const up = vec.add(vec.mul(along, Math.cos(tilt)), vec.mul(net.normal, Math.sin(tilt)));
+  const camera = vec.cross(net.east, up);
+  return position.map((face) => ({
+    ...face,
+    xy: face.vertices.map((v) => [vec.dot(v, net.east), -vec.dot(v, up)]),
+    depth: vec.dot(netCenter(face.vertices), camera),
+  }));
+}
+function paintNet() {
+  const polys = projectedNet(progress);
+  if (!netBounds) {
+    const pts = Array.from({length:13}, (_,i) => projectedNet(i/12))
+      .flatMap(faces => faces.flatMap(face => face.xy));
+    netBounds = {
+      xMin: Math.min(...pts.map(v => v[0])), xMax: Math.max(...pts.map(v => v[0])),
+      yMin: Math.min(...pts.map(v => v[1])), yMax: Math.max(...pts.map(v => v[1])),
+    };
+  }
+  const { xMin, xMax, yMin, yMax } = netBounds;
+  const zoom = Math.min(width * 0.76 / (xMax - xMin || 1), height * 0.75 / (yMax - yMin || 1));
+  const screen = ([x, y]) => [width / 2 + (x - (xMin + xMax) / 2) * zoom,
+    height / 2 + (y - (yMin + yMax) / 2) * zoom];
+  for (let x = width % 24 / 2; x < width; x += 24) path([[x, 0], [x, height]], "#add8dd12");
+  for (let y = height % 24 / 2; y < height; y += 24) path([[0, y], [width, y]], "#add8dd12");
+  const colors = ["#86c8e5", "#9adbbc", "#e8d59b", "#9bbce8", "#a3dbd9"];
+  const handles = [];
+  const inset = (points) => points.map(screen);
+  for (const face of polys.sort((a, b) => a.depth - b.depth || a.index - b.index)) {
+    const xy = inset(face.xy), color = face.index === net.base ? mint : colors[face.index % colors.length];
+    path(xy, color, 1.6, [], color + (face.index === net.base ? "56" : "32"));
+    if (face.edge) {
+      const [a, b] = face.edge.map((name) => xy[face.names.indexOf(name)]);
+      path([a, b], amber, 2, [4, 3]);
+    }
+    if (progress > 0.58) {
+      ctx.save();
+      ctx.globalAlpha = Math.min(1, (progress - .58) / .34);
+      const center = xy.reduce(([x, y], v) => [x + v[0] / xy.length, y + v[1] / xy.length], [0, 0]);
+      label(center, face.names.join(""), color, [-face.names.length * 4, 4], "12px system-ui");
+      for (const [i, point] of xy.entries()) {
+        if (handles.some((v) => Math.hypot(v[0] - point[0], v[1] - point[1]) < 3)) continue;
+        handles.push(point);
+        dot(point, 2.5, paper);
+        const dx = point[0] >= center[0] ? 5 : -12;
+        label(point, face.names[i], paper, [dx, point[1] >= center[1] ? 13 : -6], "italic 13px Georgia");
+      }
+      ctx.restore();
+    }
+  }
+  label([15, height - 15], "橙色虚线 · 折痕", amber, [0, 0], "11px system-ui");
+}
+function showProgress(value) {
+  progress = value;
+  const percent = Math.round(value * 100);
+  byId("net-progress").value = percent;
+  byId("net-value").value = percent + "%";
+  schedule();
+}
+const netPlayback = createScenePlayback(showProgress, () => {
+  byId("play-net").textContent = "播放展开";
+});
+function stopNet() {
+  netPlayback.stop();
+  byId("play-net").textContent = "播放展开";
+}
+function playNet() {
+  if (netPlayback.active) return stopNet();
+  if (matchMedia("(prefers-reduced-motion: reduce)").matches) return showProgress(progress === 1 ? 0 : 1);
+  if (progress === 1) showProgress(0);
+  byId("play-net").textContent = "暂停";
+  netPlayback.start(progress, [
+    { from: 0, to: .5, duration: 2200, hold: 680, ease: true },
+    { from: .5, to: 1, duration: 1900, ease: true },
+  ], () => Number(byId("net-speed").value));
+}
+function setView(next) {
+  heightView = null;
+  showingNet = next;
+  stopNet();
+  byId("solid-view").setAttribute("aria-pressed", String(!next));
+  byId("net-view").setAttribute("aria-pressed", String(next));
+  byId("space-controls").hidden = next;
+  byId("net-controls").hidden = !next;
+  canvas.setAttribute("aria-label", next ? "多面体沿公共棱展开" : "可旋转空间图形，拖动或使用方向键旋转，Home 恢复视角");
+  canvas.dataset.gesture = next ? "fold" : "rotate";
+  byId("explain").textContent = next ? "在图上左右拖动可收合或展开。各面绕橙色公共棱转动，棱长保持不变。" : sol?.steps[active] || "";
+  if (next && progress === 0 && !matchMedia("(prefers-reduced-motion: reduce)").matches) playNet();
+  schedule();
+}
+byId("solid-view").onclick = () => setView(false);
+byId("net-view").onclick = () => setView(true);
+byId("play-net").onclick = playNet;
+byId("net-progress").oninput = (e) => {stopNet(); showProgress(e.target.valueAsNumber / 100);};
+function drawInset(left) {
+  const w = width - left,
+    cx = left + w / 2,
+    cy = height * 0.51,
+    r = Math.min(w * 0.31, height * 0.24);
+  path(
+    [
+      [left, 16],
+      [left, height - 16],
+    ],
+    "#bddac22e",
+  );
+  const caption = (txt, y, color = dim, font = "11px system-ui") => {
+    ctx.textAlign = "center";
+    ctx.font = font;
+    ctx.fillStyle = color;
+    ctx.fillText(txt, cx, y);
+    ctx.textAlign = "left";
+  };
+  if (sphereModel) {
+    if (active===1) {
+      const { center, radius }=sol.sphere;
+      const h=center[2]/radius*r;
+      const y=cy-h;
+      caption("球心与底面",cy-r-28,"#cbdcf4");
+      dot([cx,y],r,"#8eb6ed2b");
+      path([[cx-r*.95,cy],[cx+r*.95,cy]],mint,1.6,[4,3]);
+      if(Math.abs(h)>1) path([[cx,y],[cx,cy]],amber,1.5,[3,3]);
+      dot([cx,y],3.8,"#d2e3ff");label([cx,y],"O","#d2e3ff");
+      caption("O_z = "+short(center[2]),cy+r+28,amber,"16px Georgia");
+      return;
+    }
+    const theta=sol.measurements.lineAngle/degree;
+    const ray=a=>[cx+r*Math.cos(a),cy-r*Math.sin(a)];
+    const arc=Array.from({length:33},(_,i)=>ray(theta*i/32));
+    path([[cx,cy],...arc],null,0,[],"#e7b16538");
+    path(arc,amber,1.8);
+    path([[cx,cy],ray(theta)],amber,2.2);
+    path([[cx,cy],ray(0)],mint,2.2);
+    label(ray(theta),"OP",amber);
+    label(ray(0),"∥ AC",mint,[0,15]);
+    caption("移到同一点看方向",cy-r-23,"#cbdcf4");
+    caption(short(sol.measurements.lineAngle)+"°",cy+r+23,amber,"16px Georgia");
+  } else if (!cut && !parallel) {
+    const theta = sol.measurements.dihedral / degree;
+    const polar = (t) => [cx + r * Math.cos(t), cy - r * Math.sin(t)];
+    const start = -0.13,
+      end = start + theta;
+    const full = Array.from({ length: 55 }, (_, i) => [
+      cx + (r + 5) * Math.cos((i * Math.PI * 2) / 54),
+      cy + (r + 5) * Math.sin((i * Math.PI * 2) / 54),
+    ]);
+    path(full, "#a6cbb341", 1, [2, 4]);
+    const arc = Array.from({ length: 40 }, (_, i) =>
+      polar(start + (theta * i) / 39),
+    );
+    path([[cx, cy], ...arc, [cx, cy]], null, 0, [], "#e7b16539");
+    path(arc, amber, 2);
+    for (const [i, ang] of [start, end].entries()) {
+      const ink = i ? amber : mint,
+        pt = polar(ang);
+      path([[cx, cy], pt], ink, 2.6);
+      dot(pt, 3.1, ink);
+      const sign = Math.cos(ang) > 0 ? 4 : -10;
+      label(pt, sol.witness[i], ink, [sign, -4], "italic 14px Georgia");
+    }
+    dot([cx, cy], 3.4, paper);
+    caption("垂直 " + sol.common.join("") + " 的截面", cy - r - 19, "#bed5c5");
+    caption(
+      sol.measurements.dihedral.toFixed(2) + "°",
+      cy + r + 20,
+      amber,
+      "18px Georgia",
+    );
+  } else if (cut) {
+    caption("沿平面法线观察", cy - r - 17, "#bed5c5");
+    const pts = sol.section,
+      n = [p.nx, p.ny, p.nz],
+      un = vec.unit(n);
+    const a = vec.unit(
+        vec.cross(un, Math.abs(un[2]) > 0.8 ? [0, 1, 0] : [0, 0, 1]),
+      ),
+      b = vec.cross(un, a);
+    if (pts.length) {
+      const center = vec.mul(
+        pts.reduce((sum, x) => vec.add(sum, x), [0, 0, 0]),
+        1 / pts.length,
+      );
+      const extent = Math.max(
+        0.001,
+        ...pts.map((x) => vec.norm(vec.sub(x, center))),
+      );
+      const flat = pts.map((x) => {
+        const d = vec.sub(x, center);
+        return [
+          cx + (r * vec.dot(d, a)) / extent,
+          cy - (r * vec.dot(d, b)) / extent,
+        ];
+      });
+      path(
+        flat.length > 1 ? [...flat, flat[0]] : flat,
+        amber,
+        2.2,
+        [],
+        flat.length > 2 ? "#e4ac5c55" : undefined,
+      );
+      flat.forEach((pt) => dot(pt, 2.8, amber));
+    }
+    caption(pts.length + " 个顶点", cy + r + 24, amber);
+  } else {
+    caption("底面正投影", cy - r - 19, "#bed5c5");
+    const pts = Object.entries(sol.points).filter(([k]) => k !== "P");
+    const px = pts.map(([, v]) => v[0]),
+      py = pts.map(([, v]) => v[1]);
+    const lo = [Math.min(...px), Math.min(...py)],
+      hi = [Math.max(...px), Math.max(...py)];
+    const sc = (1.65 * r) / Math.max(0.001, hi[0] - lo[0], hi[1] - lo[1]);
+    const xy = Object.fromEntries(
+      pts.map(([name, u]) => [
+        name,
+        [
+          cx + (u[0] - (lo[0] + hi[0]) / 2) * sc,
+          cy - (u[1] - (lo[1] + hi[1]) / 2) * sc,
+        ],
+      ]),
+    );
+    path(
+      ["A", "B", "C", "D", "A"].map((n) => xy[n]),
+      "#8cac98",
+      1.2,
+      [],
+      "#89c9a31d",
+    );
+    path([xy.A, xy.D], amber, 2.4);
+    path([xy.B, xy.C], mint, 2.4);
+    for (const [name, pos] of Object.entries(xy))
+      label(pos, name, paper, [2, -3], "italic 12px Georgia");
+    caption(
+      sol.measurements.parallel ? "AD ∥ BC" : "观察 AD 与 BC",
+      cy + r + 22,
+      amber,
+    );
+  }
+}
+function setStage(i) {
+  if (showingNet) setView(false);
+  heightView = null;
+  active = i;
+  [...byId("stages").children].forEach((b, n) =>
+    b.setAttribute("aria-pressed", String(n === i)),
+  );
+  byId("explain").textContent = sol?.steps[active] || "";
+  schedule();
+}
+for (const [i, s] of stages.entries()) {
+  const b = document.createElement("button");
+  b.textContent =
+    s === "选择共棱"
+      ? s + " " + (scene.inputs?.common || ["C", "P"]).join("")
+      : s;
+  b.onclick = () => setStage(i);
+  byId("stages").append(b);
+}
+byId("kind").textContent = def.title;
+const controls = new Map();
+for (const [key, field] of Object.entries(def.fields)) {
+  if (!(key in p)) continue;
+  const label = document.createElement("label");
+  label.className = "control";
+  const title = document.createElement("span");
+  title.textContent = field.label;
+  const slider = document.createElement("input"),
+    input = document.createElement("input");
+  slider.type = "range";
+  input.type = "number";
+  slider.setAttribute("aria-label", field.label);
+  input.setAttribute("aria-label", field.label + " 数值");
+  const base = Math.max(Math.abs(p[key]), 1);
+  const low =
+    key === "sinTarget"
+      ? 0.01
+      : Math.max(
+          field.min,
+          field.min < 0 ? -4 * base : Math.max(field.min, base / 8),
+        );
+  const high = key === "sinTarget" ? 0.99 : Math.min(field.max, 4 * base);
+  Object.assign(slider, {
+    min: Math.min(low, p[key]),
+    max: Math.max(high, p[key]),
+    step: "any",
+    value: p[key],
+  });
+  Object.assign(input, {
+    min: field.min,
+    max: field.max,
+    step: "any",
+    value: short(p[key]),
+  });
+  function set(v) {
+    if (!Number.isFinite(v) || v < field.min || v > field.max) return false;
+    p[key] = v;
+    slider.min = Math.min(Number(slider.min), v);
+    slider.max = Math.max(Number(slider.max), v);
+    slider.value = v;
+    input.value = short(v);
+    return true;
+  }
+  slider.oninput = () => {
+    heightView = null;
+    if (set(slider.valueAsNumber)) updateModel(true);
+  };
+  input.onchange = () => {
+    heightView = null;
+    if (!set(input.valueAsNumber)) input.value = short(p[key]);
+    updateModel(true);
+  };
+  label.append(title, slider, input);
+  byId("parameters").append(label);
+  controls.set(key, set);
+}
+const reset = document.createElement("button");
+reset.textContent = "恢复题设";
+reset.className = "reset";
+reset.onclick = () => {
+  heightView = null;
+  for (const [k, set] of controls) set(scene.parameters[k]);
+  updateModel(true);
+};
+byId("parameters").append(reset);
+if (movableApex) byId("drag-tip").textContent = sphereModel ?
+  "拖 P 改高，观察球心离开或回到底面" : "拖 P 改高 · 拖空白旋转 · 点共棱看截面";
+function home() {
+  heightView = null;
+  yaw = 0.48;
+  pitch = 0.47;
+  scale = 1;
+  schedule();
+}
+function rotate(dx, dy) {
+  heightView = null;
+  yaw += dx;
+  pitch = Math.max(-1.32, Math.min(1.32, pitch + dy));
+  schedule();
+}
+byId("home").onclick = home;
+function overApex(e) {
+  if (!apexHandle) return false;
+  const box = canvas.getBoundingClientRect();
+  return Math.hypot(e.clientX - box.left - apexHandle.at[0],
+    e.clientY - box.top - apexHandle.at[1]) <= 20;
+}
+canvas.onpointerdown = (e) => {
+  if (e.button !== 0 || drag) return;
+  const kind = showingNet ? "fold" : overApex(e) ? "height" : "rotate";
+  if (kind === "fold") stopNet();
+  if (kind === "height") heightView = apexHandle;
+  drag = {
+    id: e.pointerId,
+    x: e.clientX,
+    y: e.clientY,
+    ox: e.clientX,
+    oy: e.clientY,
+    kind,
+    ...(kind === "height" && { handle: apexHandle, value: p.PA }),
+    ...(kind === "fold" && { value: progress }),
+  };
+  canvas.dataset.gesture = kind;
+  canvas.setPointerCapture(e.pointerId);
+};
+canvas.onpointermove = (e) => {
+  if (!drag) {
+    canvas.dataset.gesture = showingNet ? "fold" : overApex(e) ? "height" : "rotate";
+    return;
+  }
+  if (drag.id !== e.pointerId) return;
+  if (drag.kind === "fold") {
+    showProgress(Math.max(0, Math.min(1, drag.value + (e.clientX - drag.ox) / (width * 0.7))));
+    return;
+  }
+  if (drag.kind === "height") {
+    const { min, max } = def.fields.PA;
+    const top = Math.max(12, drag.handle.at[1] - 12);
+    const dy = Math.max(-top, e.clientY - drag.oy);
+    const value = drag.value - dy / drag.handle.pixelsPerUnit;
+    const limited = Math.max(min, drag.value * 0.18, Math.min(max, value));
+    if (controls.get("PA")(limited)) updateModel();
+    return;
+  }
+  rotate(-(e.clientX - drag.x) * 0.012, (e.clientY - drag.y) * 0.012);
+  drag.x = e.clientX;
+  drag.y = e.clientY;
+};
+canvas.onpointerup = (e) => {
+  if (!drag || drag.id !== e.pointerId) return;
+  const { kind } = drag;
+  if (
+    kind === "rotate" &&
+    hitEdge &&
+    !parallel &&
+    Math.hypot(e.clientX - drag.ox, e.clientY - drag.oy) < 5
+  ) {
+    const r = canvas.getBoundingClientRect(),
+      px = e.clientX - r.left,
+      py = e.clientY - r.top,
+      { u, v } = hitEdge;
+    const dx = v[0] - u[0],
+      dy = v[1] - u[1],
+      d = dx * dx + dy * dy;
+    const t = Math.max(
+      0,
+      Math.min(1, d ? ((px - u[0]) * dx + (py - u[1]) * dy) / d : 0),
+    );
+    if (Math.hypot(px - u[0] - t * dx, py - u[1] - t * dy) < 14) setStage(2);
+  }
+  drag = null;
+  if (kind === "height") updateModel(true);
+};
+canvas.onlostpointercapture = () => {
+  if (drag?.kind === "height") {
+    drag = null;
+    updateModel(true);
+  }
+  drag = null;
+};
+canvas.onkeydown = (e) => {
+  if (showingNet) {
+    if (["ArrowLeft", "ArrowRight", "Home", "End"].includes(e.key)) {
+      e.preventDefault();
+      stopNet();
+      const next = e.key === "Home" ? 0 : e.key === "End" ? 1 :
+        progress + (e.key === "ArrowRight" ? 0.05 : -0.05);
+      showProgress(Math.max(0, Math.min(1, next)));
+    }
+    return;
+  }
+  const cmds = {
+    ArrowLeft: [-0.08, 0],
+    ArrowRight: [0.08, 0],
+    ArrowUp: [0, 0.08],
+    ArrowDown: [0, -0.08],
+  };
+  if (e.key === "Home") {
+    e.preventDefault();
+    home();
+  } else if (cmds[e.key]) {
+    e.preventDefault();
+    rotate(...cmds[e.key]);
+  }
+};
+byId("hidden-edges").onchange = () => updateModel(true);
+const source = scene.source;
+byId("source").textContent = source
+  ? [
+      source.reference,
+      source.page ? "第 " + source.page + " 页" : "",
+      source.question,
+      source.figure,
+      source.originalText,
+    ]
+      .filter(Boolean)
+      .join(" · ")
+  : "按当前对话给定的几何条件构造。";
+addEventListener("message", (e) => {
+  if (e.source !== parent || e.data?.type !== "learning:init") return;
+  for (const [k, set] of controls)
+    if (Number.isFinite(e.data.values?.[k])) set(e.data.values[k]);
+  if (typeof e.data.values?.hiddenEdges === "boolean")
+    byId("hidden-edges").checked = e.data.values.hiddenEdges;
+  updateModel();
+});
+new ResizeObserver(schedule).observe(canvas);
+updateModel();
+setStage(active);

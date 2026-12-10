@@ -8,21 +8,22 @@ export async function api(path, method = "GET", data) {
   const result = await response
     .json()
     .catch(() => ({ error: "工作台连接中断" }));
-  if (!response.ok || result.error) throw new Error(result.error || "请求失败");
+  if (!response.ok || result.error)
+    throw Object.assign(new Error(result.error || "请求失败"), {
+      status: response.status,
+    });
   return result;
 }
 
-export async function streamChat(request, onEvent, signal) {
-  const response = await fetch("/api/chat", {
-    method: "POST",
-    signal,
-    headers: {
-      "Content-Type": "application/json",
-      Accept: "application/x-ndjson",
-    },
-    body: JSON.stringify(request),
-  });
-  if (!response.ok) throw Error((await response.json()).error || "请求失败");
+export async function runEvents(id, cursor, signal, onEvent) {
+  const response = await fetch(
+    "/api/chat/runs/" + id + "/events?after=" + cursor,
+    { signal },
+  );
+  if (!response.ok)
+    throw Object.assign(new Error("暂时无法读取生成进度"), {
+      status: response.status,
+    });
   const reader = response.body.getReader(),
     decoder = new TextDecoder();
   let buffer = "";
@@ -34,14 +35,17 @@ export async function streamChat(request, onEvent, signal) {
       buffer = lines.pop();
       for (const line of lines) {
         if (!line) continue;
-        const frame = JSON.parse(line);
-        if (frame.type === "error") throw Error(frame.message);
-        if (frame.type === "done") return frame.result;
-        onEvent(frame);
+        const event = JSON.parse(line);
+        if (!Number.isSafeInteger(event.seq) || event.seq <= cursor) continue;
+        if (event.seq !== cursor + 1) throw Error("生成进度需要重新连接");
+        onEvent(event);
+        cursor = event.seq;
+        if (event.type === "finished") return event;
       }
-      if (chunk.done) throw Error("连接提前结束，请重试");
+      if (chunk.done) throw Error("生成进度连接已断开");
     }
   } finally {
+    void reader.cancel().catch(() => {});
     reader.releaseLock();
   }
 }

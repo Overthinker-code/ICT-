@@ -1,0 +1,97 @@
+import { randomUUID } from "node:crypto";
+import { pathToFileURL } from "node:url";
+import express from "express";
+import { createTurn, provider, supportsEffort } from "../server/model.mjs";
+import { connectTools } from "../server/tools.mjs";
+import { runTurn } from "../server/turn.mjs";
+
+const efforts = new Set(["none", "low", "high", "max"]);
+const instructions = [
+  "你是绘语的高中学习助手。为本题重建几何或物理实验，请选择一个匹配的学科工具，使用 output=canvas。",
+  "严格保留题目参数、约束与单位。uncertainties 只记录原题无法确定的关键信息。已明确的方向按工具约定换算后直接传参。",
+  "若给出原图，读取题干和图上标注，将已辨认条件放在 source.originalText。保留质点假设，物体的绘制尺寸由画布决定。",
+  "用工具返回的方程和读数讲解。写出完整的数学式，每一步核对量纲与取值。不确定的中间推导不写入答案。",
+  "成功生成画布后请完成讲解。没有画布时，请说明缺少的条件。",
+].join("\n");
+
+export function hostedAgent({ endpoint, makeTurn = createTurn } = {}) {
+  const url = new URL(endpoint);
+  const local = url.protocol === "http:" && ["127.0.0.1", "localhost", "[::1]"].includes(url.hostname);
+  if ((!local && url.protocol !== "https:") || url.username || url.password || url.hash) {
+    throw Error("学科 MCP 地址必须使用 HTTPS");
+  }
+  if (!local && !process.env.AGENTARTS_MCP_TOKEN) throw Error("缺少云端学科 MCP 调用凭证");
+  const entry = { id: "labs", title: "绘语学科实验", url: url.href,
+    ...(local ? {} : { tokenEnv: "AGENTARTS_MCP_TOKEN" }),
+  };
+  const app = express();
+  app.disable("x-powered-by");
+  app.get("/ping", (_req, res) => res.json({ status: "healthy" }));
+  app.post("/invocations", express.json({ limit: "1mb" }), async (req, res) => {
+    const message = typeof req.body?.message === "string" ? req.body.message.trim() : "";
+    const effort = req.body?.effort ?? "high";
+    const image = req.body?.image ?? null;
+    if (image !== null && (!supportsEffort || typeof image !== "string" || image.length > 700000 ||
+        !/^data:image\/jpeg;base64,\/9j\/[A-Za-z0-9+/]+=*$/u.test(image))) {
+      return res.status(400).json({ error: "请选择当前模型支持的 JPEG 题图" });
+    }
+    if ((!message && !image) || message.length > 10000 || !efforts.has(effort)) {
+      return res.status(400).json({ error: "请填写有效题目和推理强度" });
+    }
+    const requestId = randomUUID();
+    const session = req.get("x-hw-agentarts-session-id");
+    const sessionId = /^[a-zA-Z0-9_-]{1,64}$/.test(session ?? "") ? session : requestId;
+    const controller = new AbortController();
+    res.once("close", () => controller.abort());
+    const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(120000)]);
+    let tools;
+    try {
+      tools = await connectTools([entry], signal);
+      const menu = tools.menu.filter((tool) => ["math_build", "physics_build"].includes(tool.name));
+      if (menu.length !== 2) {
+        return res.status(503).json({ requestId, error: "学科 MCP 暂时不可用" });
+      }
+      const next = makeTurn({
+        sessionId,
+        query: message || "请识别这道题，讲解并生成可交互的实验画布。",
+        image,
+        history: [],
+        memory: [],
+        tools: menu,
+        effort,
+        instructions,
+        signal,
+      });
+      const result = await runTurn({
+        next,
+        signal,
+        requestCanvas: true,
+        execute: (call, progress) => tools.call(call, signal, progress),
+        describe: (call) => call.name,
+        details: (_call, result) => ({
+          ...(result.status && { resultStatus: result.status }),
+          ...(result.scene?.type && { sceneType: result.scene.type }),
+          ...(result.summary && { summary: result.summary }),
+        }),
+      });
+      const labs = result.results.filter((lab) => lab.html);
+      console.info(JSON.stringify({ requestId, trace: result.trace.map(({ name, status, duration }) =>
+        ({ name, status, duration })), sceneTypes: labs.map((lab) => lab.scene?.type) }));
+      res.set({ "X-Huiyu-Request-Id": requestId, "X-Whatif-Request-Id": requestId });
+      return res.json({ requestId, answer: result.text, labs, trace: result.trace, usage: result.usage });
+    } catch (error) {
+      if (controller.signal.aborted) return;
+      if (signal.aborted) return res.status(504).json({ requestId, error: "智能体处理超时" });
+      console.error(JSON.stringify({ requestId, error: error?.name ?? "Error" }));
+      return res.status(502).json({ requestId, error: "智能体处理失败" });
+    } finally {
+      await tools?.close();
+    }
+  });
+  return app;
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  if (!["maas", "agentarts-sdk"].includes(provider)) throw Error("未配置有效的模型服务");
+  hostedAgent({ endpoint: process.env.AGENTARTS_MCP_URL }).listen(8080, "0.0.0.0");
+}

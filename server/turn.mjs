@@ -1,9 +1,15 @@
+import { calculusOpening, calculusSampling } from "./calculus-answer.mjs";
+import { canvasCue } from "../shared/canvas-lesson.mjs";
+import { canvasRecovery, checkCanvasClaims, withoutCanvas } from "./visual-answer.mjs";
+
 // Settle model requests by ID before advancing to the next step.
 const maxSteps = 6;
 const maxCalls = 18;
 const perBatch = 8;
 const terminalPrompt =
   "工具阶段已结束。基于已取得的原文、工具结果和有效引用直接完成用户要求。证据未覆盖的内容要明确说明，不得声称已读未读到的页面，也不得继续请求工具。";
+const canvasPrompt =
+  "画布已经校验并可以操作。基于原题和这张画布逐问讲解。先给关键结论，再给推导和读数的对应关系。推导里的平方、正弦、角度与单位须分别核对。文字可以说明怎么用已存在的控件检验变式；不改变画布的初始题设。";
 
 function stable(value) {
   if (Array.isArray(value)) return value.map(stable);
@@ -25,16 +31,27 @@ export async function runTurn({
   emit,
   signal,
   reading = false,
+  resumed = null,
+  input,
+  details,
+  onObservation,
+  onCanvas,
+  onTiming,
+  requestCanvas = false,
+  finishCanvas = false,
+  focusedCalculus = false,
 }) {
-  const observations = [],
+  const observations = resumed ? [...resumed] : [],
     trace = [],
     results = [];
   const prior = new Map();
   let usage = null,
     count = 0;
   function metering(value) {
-    const { prompt_tokens, completion_tokens, prompt_cache_hit_tokens } =
-      value || {};
+    const { prompt_tokens, completion_tokens } = value || {};
+    const cached =
+      value?.prompt_tokens_details?.cached_tokens ??
+      value?.prompt_cache_hit_tokens;
     if (
       !Number.isSafeInteger(prompt_tokens) ||
       !Number.isSafeInteger(completion_tokens)
@@ -44,26 +61,119 @@ export async function runTurn({
     usage.input += prompt_tokens;
     usage.output += completion_tokens;
     usage.requests++;
-    if (Number.isSafeInteger(prompt_cache_hit_tokens))
-      usage.cachedInput = (usage.cachedInput || 0) + prompt_cache_hit_tokens;
+    if (Number.isSafeInteger(cached))
+      usage.cachedInput = (usage.cachedInput || 0) + cached;
   }
-  let final = false;
+  function reportModel(step, started, response, continuation = false) {
+    onTiming?.({ type: "turn-timing", stage: "model", step,
+      duration: Math.round(performance.now() - started), calls: response?.calls?.length ?? 0,
+      ...(response?.finish && { finish: response.finish }),
+      ...(response?.timing && { ...response.timing }),
+      ...(continuation && { continuation: true }),
+    });
+  }
+  let final = !!resumed;
+  let canvasAnswer = false;
+  let calculusAnswer, opening = "";
+  let recovery = false, recoveryNext = false, fallbackText = "";
+  let repairNext = false, repaired = false;
   const toolSteps = reading ? 2 : maxSteps;
   for (let step = 1; step <= maxSteps + 1; step++) {
     signal.throwIfAborted();
     final ||= step > toolSteps || count >= maxCalls;
-    emit?.({ type: "model-step", step, final });
-    const response = await next(observations, {
-      final,
-      note: final ? terminalPrompt : "",
-    });
+    const planCanvas = requestCanvas && !reading && !final && (!observations.length || recoveryNext || repairNext);
+    emit?.({ type: "model-step", step, final, ...(planCanvas && { planCanvas: true }) });
+    const modelStarted = performance.now();
+    let response;
+    const cueOptions = (requestCanvas || calculusAnswer) && !reading && observations.findLast(item => item.has_view)?.canvasCues;
+    const cueNote = cueOptions?.length ? " 按语义选择少量正确的画布标记，原样放在对应段落开头或标题文字前面，并留一个空格。摘要不要加标记。可用标记：" +
+      cueOptions.map(({ marker, label }) => marker + label).join("、") : "";
+    const note = canvasAnswer ? canvasPrompt : final ? terminalPrompt : recoveryNext ? canvasRecovery : repairNext
+      ? "按工具返回的校验提示修正实验参数和结构，保留题设；信息本身不足时先确认。" : "";
+    try {
+      response = await next(observations, {
+        final, canvasAnswer, calculusAnswer, opening, note: note + cueNote, planCanvas,
+      });
+    } catch (error) {
+      signal.throwIfAborted();
+      if (!recovery || observations.some((item) => item.has_view)) throw error;
+      return { calls: [], text: withoutCanvas(fallbackText, true), trace, results, usage, finish: "stop" };
+    } finally {
+      reportModel(step, modelStarted, response);
+    }
+    recoveryNext = false;
+    repairNext = false;
     metering(response.usage);
-    if (!response.calls.length) return { ...response, trace, results, usage };
+    if (!response.calls.length) {
+      if (observations.some((item) => item.has_view)) {
+        if (calculusAnswer && ["length", "reasoning-deadline"].includes(response.finish)) {
+          // Keep whole paragraphs if the reasoning budget ran out during prose.
+          const boundary = response.text?.lastIndexOf("\n\n") ?? -1;
+          const completed = boundary > 0 ? response.text.slice(0, boundary).trim() : "";
+          if (response.text) emit?.({ type: "answer", text: completed });
+          emit?.({ type: "model-step", step: step + 1, final: true });
+          const started = performance.now();
+          let continuation;
+          try {
+            continuation = await next(observations, {
+              final: true, canvasAnswer: false, synthesize: true, calculusAnswer, opening, completed,
+              note: canvasPrompt + cueNote,
+            });
+            metering(continuation.usage);
+            if (!continuation.calls.length && continuation.text) {
+              const text = [opening, completed, continuation.text].filter(Boolean).join("\n\n");
+              return { ...continuation, text, closingText: continuation.text, trace, results, usage };
+            }
+          } catch (error) {
+            signal.throwIfAborted();
+            if (!opening && !completed) throw error;
+          } finally {
+            reportModel(step + 1, started, continuation, true);
+          }
+          return { ...response, text: [opening, completed].filter(Boolean).join("\n\n"), closingText: "", finish: "length", trace, results, usage };
+        }
+        if (requestCanvas && !reading && response.finish === "length") {
+          const calculus = observations.some(item => item.has_view && item.verified?.type === "calculus");
+          emit?.({ type: "model-step", step: step + 1, final: true });
+          try {
+            const concise = await next(observations, {
+              final: true,
+              canvasAnswer: calculus ? false : canvasAnswer,
+              synthesize: true,
+              note: (calculus
+                ? "基于已经核验的画布，直接写清学习者提出的概念、关键公式与对应操作。保留多问的必要结论。控制在约600字以内，以实际画布和工具读数为准。"
+                : "画布已经生成。用中文逐问给出结论和关键公式，再用一句话说明如何操作画布。以已取得的题设和工具测量为准。") + cueNote,
+            });
+            metering(concise.usage);
+            if (!concise.calls.length && concise.finish !== "length" && concise.text)
+              return { ...concise, trace, results, usage };
+          } catch {
+            signal.throwIfAborted();
+          }
+        }
+        if (opening)
+          return { ...response, text: opening + "\n\n" + response.text, closingText: response.text, trace, results, usage };
+        return { ...response, trace, results, usage };
+      }
+      const checked = checkCanvasClaims(response.text);
+      if (requestCanvas && !recovery && !final && step < toolSteps) {
+        fallbackText = checked.text;
+        recovery = true;
+        recoveryNext = true;
+        emit?.({ type: "answer", text: "" });
+        continue;
+      }
+      const text = withoutCanvas(checked.text || fallbackText, checked.claimed || recovery);
+      return { ...response, text, trace, results, usage };
+    }
     if (final) throw Error("上游忽略了收束指令，请重试本轮");
     if (response.calls.length > 64)
       throw Error("模型返回了异常数量的工具请求，请重试");
+    let calculusScene;
     let admitted = 0,
-      advanced = false;
+      advanced = false,
+      repairable = false,
+      solvedMathCanvas = false;
     for (const call of response.calls) {
       signal.throwIfAborted();
       const id = step + ":" + call.id;
@@ -73,6 +183,7 @@ export async function runTurn({
         server: call.server,
         name: call.name,
         label: describe(call),
+        ...(input && { input: input(call) }),
       };
       const key = keyFor(call);
       const readOnly = ["whatif.library", "whatif.literature"].includes(
@@ -80,6 +191,7 @@ export async function runTurn({
       );
       let result = readOnly ? prior.get(key) : null;
       let status = "done";
+      const started = Date.now();
       if (result) status = "cached";
       else if (admitted >= perBatch || count >= maxCalls) {
         status = "skipped";
@@ -94,33 +206,97 @@ export async function runTurn({
         advanced = true;
         emit?.({ ...action, type: "tool-start" });
         try {
-          result = await execute(call);
+          let lastProgress = 0;
+          result = await execute(call, (progress) => {
+            const now = Date.now();
+            if (now - lastProgress < 160 || signal.aborted) return;
+            lastProgress = now;
+            emit?.({ ...action, type: "tool-progress", progress });
+          });
           if (result.error) status = "failed";
-        } catch {
+        } catch (error) {
           signal.throwIfAborted();
           status = "failed";
           result = {
             summary: "工具未能完成请求。请用已有证据继续，必要时换一种方式。",
             error: true,
+            failure:
+              error?.code === -32602
+                ? "invalid-input"
+                : error?.code === -32001
+                  ? "timeout"
+                  : "tool",
           };
         }
         signal.throwIfAborted();
         if (readOnly && !result.error) prior.set(key, result);
         if (!result.error) results.push(result);
       }
-      const entry = { ...action, status, view: !!result.html };
+      repairable ||= result.repairCanvas === true || result.failure === "invalid-input";
+      const entry = {
+        ...action,
+        status,
+        view: !!result.html,
+        started,
+        duration: Date.now() - started,
+        ...(details && { details: details(call, result) }),
+      };
       trace.push(entry);
-      emit?.({ ...entry, type: "tool-end" });
       observations.push({
         callId: call.id,
         server: call.server,
         tool: call.name,
         summary: result.summary,
         has_view: !!result.html,
+        ...((requestCanvas || (focusedCalculus && result.scene?.type === "calculus")) && result.html && result.artifactId && result.lessonTargets?.length && {
+          canvasCues: result.lessonTargets.map(({ id, label }) => ({
+            marker: canvasCue(result.artifactId + "-" + id), label,
+          })),
+        }),
+        ...(result.verified && { verified: result.verified }),
+        ...(result.status && { status: result.status }),
+        ...(result.sceneRef && { sceneRef: result.sceneRef, version: result.scene?.version }),
         error: !!result.error,
       });
+      onObservation?.(observations);
+      emit?.({ ...entry, type: "tool-end" });
+      if (entry.view && result.artifactId && !result.error) onCanvas?.(result);
+      const verifiedMath = result.server === "math" && !!result.verified && !!result.artifactId && entry.view && !result.error;
+      solvedMathCanvas ||= verifiedMath;
+      if (verifiedMath && result.scene?.type === "calculus") calculusScene = result;
+      if (requestCanvas && result.graphClarification) {
+        emit?.({ type: "answer", text: result.summary });
+        return { calls: [], text: result.summary, finish: "stop", trace, results, usage };
+      }
+      if (requestCanvas && !reading && response.calls.length === 1 && entry.view && !result.error && result.explanation) {
+        emit?.({ type: "answer", text: result.explanation });
+        return { calls: [], text: result.explanation, finish: "stop", trace, results, usage };
+      }
     }
-    final = !advanced || count >= maxCalls || step === toolSteps;
+    canvasAnswer = finishCanvas && !reading && response.calls.length === 1 && solvedMathCanvas &&
+      (requestCanvas || (focusedCalculus && !!calculusScene));
+    if (focusedCalculus && canvasAnswer && calculusScene) {
+      const { scene, verified, lessonTargets = [] } = calculusScene;
+      opening = calculusOpening(calculusScene);
+      if (opening) emit?.({ type: "answer", text: opening });
+      const initialParameters = calculusScene.defaults ?? scene.parameters;
+      const values = Object.fromEntries(Object.entries(initialParameters).filter(([key]) => key !== "sample"));
+      const sampling = calculusSampling(initialParameters);
+      calculusAnswer = {
+        inputs: scene.inputs,
+        initialParameters: values,
+        ...(sampling && { sampling }),
+        readings: verified.values,
+        ...(verified.signedRegions?.length && { signedRegions: verified.signedRegions }),
+        controls: verified.controls,
+        targets: lessonTargets.map(({ label, detail }) => ({ label, guidance: detail?.guidance })),
+      };
+    }
+    final = canvasAnswer || !advanced || count >= maxCalls || step === toolSteps;
+    if (requestCanvas && !reading && !final && !repaired && repairable && !observations.some(item => item.has_view)) {
+      repairNext = true;
+      repaired = true;
+    }
   }
   throw Error("资料整理未完成，请重试本轮");
 }

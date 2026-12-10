@@ -1,0 +1,77 @@
+[
+  {
+    "id": "math",
+    "title": "绘语数学实验",
+    "description": "从题设构造函数和几何对象，拖动并核对交点、角度与测量。",
+    "subject": "数学",
+    "purposes": ["数学计算", "互动实验"],
+    "url": "http://127.0.0.1:4424/mcp",
+    "sample": {
+      "label": "沿棱 CP 观察二面角",
+      "prompt": "按题设构造四棱锥，显示两个半平面并求 AD。",
+      "tool": "math_build",
+      "arguments": {
+        "type": "pyramid_dihedral",
+        "parameters": {"PA": 2, "AC": 2, "BC": 1, "AB": 1.7320508075688772},
+        "inputs": {"sinSquared": [6, 7]},
+        "source": {"reference":"https://www.jszs.com/uploads/file/202409/25/1727253896333232.pdf#page=4","page":4,"pages":[3,4],"question":"2024 新课标Ⅰ卷第17题","part":"第2问","figure":"四棱锥 P–ABCD","originalText":"PA⊥底面，PA=AC=2，BC=1，AB=√3。第二问附加 AD⊥DC，sin∠A–CP–D=√42/7。"},
+        "output": "canvas"
+      }
+    },
+    "samples": [
+      {
+        "label": "新课标Ⅰ卷 17 · 棱锥外接球与异面角",
+        "prompt": "构造过 P、B、C、D 的球，拖动 P 看球心何时落回底面，再量 AC 与 PO 的夹角。",
+        "tool": "math_build",
+        "arguments": {
+          "type": "right_pyramid_sphere",
+          "parameters": {"AB": 1.4142135623730951, "AD": 2.732050807568877, "BC": 2, "PA": 1.4142135623730951},
+          "source": {"question": "2025 新课标Ⅰ卷数学第 17 题", "reference": "https://gaokaohub.com/paper/2025-xinkebiao-i-math-test.html"},
+          "output": "canvas"
+        }
+      },
+      {
+        "label":"高考棱锥 · 二面角",
+        "prompt":"旋转观察 A–CP–D，计算底边 AD。",
+        "tool":"math_build",
+        "arguments":{"type":"pyramid_dihedral","parameters":{"PA":2,"AC":2,"BC":1,"AB":1.7320508075688772},"inputs":{"sinSquared":[6,7]},"source":{"reference":"https://www.jszs.com/uploads/file/202409/25/1727253896333232.pdf#page=4","page":4,"pages":[3,4],"question":"2024 新课标Ⅰ卷第17题","part":"第二问","figure":"四棱锥 P–ABCD；AD⊥DC，PA 垂直底面"},"output":"canvas"}
+      },
+      {
+        "label":"高考棱锥 · 线面平行",
+        "prompt":"只加载第一问 AD⊥PB，作投影并验证线面平行关系。",
+        "tool":"math_build",
+        "arguments":{"type":"pyramid_parallel","parameters":{"PA":2,"AC":2,"BC":1,"AB":1.7320508075688772},"source":{"reference":"https://www.jszs.com/uploads/file/202409/25/1727253896333232.pdf#page=4","page":4,"pages":[3,4],"question":"2024 新课标Ⅰ卷第17题","part":"第一问","figure":"AD⊥PB，D 在 AC 的另一侧"},"output":"canvas"}
+      },
+      {
+        "label":"椭圆割线与面积",
+        "prompt":"拖动过 P 的割线，看三角形面积何时等于 9。",
+        "tool":"math_build",
+        "arguments":{"type":"ellipse_chord","parameters":{"a":3.4641016151377544,"b":3,"p":3,"q":1.5,"angle":26.56505117707799,"anchorX":0,"anchorY":3},"inputs":{"targetArea":9},"source":{"reference":"https://www.jszs.com/uploads/file/202409/25/1727253896333232.pdf#page=3","page":3,"question":"2024 新课标Ⅰ卷第16题","part":"第二问"},"output":"canvas"}
+      },
+      {
+        "label":"长方体的斜截面",
+        "prompt":"让平面连续通过单位立方体的顶点，观察截面边数和真实面积。",
+        "tool":"math_build",
+        "arguments":{"type":"solid_section","parameters":{"width":1,"height":1,"depth":1,"nx":1,"ny":1,"nz":1,"offset":1.5},"output":"canvas"}
+      },
+      {
+        "label":"北京卷 · 四侧棱、垂足和展开图",
+        "prompt":"核对四条侧棱，再拖动展开图的折叠进度。",
+        "tool":"math_build",
+        "arguments":{"type":"rectangular_pyramid","parameters":{"width":4,"depth":4},"inputs":{"lateralEdges":[4,4,2.8284271247461903,2.8284271247461903]},"source":{"question":"2024 北京卷数学第 8 题","reference":"https://static-gkcx.gaokao.cn/upload/zhenti/20240614/1718337271_8869.pdf"},"output":"canvas"}
+      },
+      {
+        "label":"函数零点与切线",
+        "prompt":"拖动 c，检查 y=x²−2x+c 由两根变为重根的位置。",
+        "tool":"math_build",
+        "arguments":{"type":"quadratic","parameters":{"a":1,"b":-2,"c":0,"probe":1},"output":"canvas"}
+      },
+      {
+        "label":"精确概率与抽卡实验",
+        "prompt":"比较四轮抽卡的精确计数和固定种子的实验频率。",
+        "tool":"math_build",
+        "arguments":{"type":"card_match","parameters":{"threshold":2,"seed":2024},"inputs":{"cardsA":[1,3,5,7],"cardsB":[2,4,6,8]},"source":{"reference":"https://www.jszs.com/uploads/file/202409/25/1727253896333232.pdf#page=3","page":3,"question":"2024 新课标Ⅰ卷第14题"},"output":"canvas"}
+      }
+    ]
+  }
+]

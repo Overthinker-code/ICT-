@@ -1,3 +1,7 @@
+import { solveCoupledSpring } from "./coupled-spring.mjs";
+import { solveMagneticGap } from "./magnetic-gap.mjs";
+import { solveMagneticChannel } from "./magnetic-channel.mjs";
+
 const defaultGravity = 9.8;
 const metric = (label, unit) => ({ label, unit });
 const parameter = (label, unit, min, max) => ({ label, unit, min, max });
@@ -6,6 +10,46 @@ const gravity = { ...parameter("重力加速度 g","m/s²",0.01,100), defaultVal
 
 // Solvers also run inside the offline canvas. All inputs and outputs use SI units.
 export const models = {
+  magnetic_channel: {
+    title:"匀强磁场中的轴向飞行与管壁反弹",
+    assumption:"取圆管的轴向平面。粒子沿轴线射入，洛伦兹力在该平面内，碰管壁只反转法向速度。管两端开口，相切不发生反弹。长管观察上限为 81 次有效边界事件。",
+    fields:{radius:parameter("管道半径","m",.001,50),length:parameter("管道长度","m",.001,10000),mass:parameter("粒子质量","kg",1e-31,100),
+      charge:parameter("带符号电荷","C",-100,100),field:parameter("磁场（出纸面为正）","T",-100,100),speed:parameter("入射速率","m/s",.000001,1e7)},
+    metrics:{x:metric("轴向位置","m"),y:metric("径向位置","m"),vx:metric("轴向速度","m/s"),vy:metric("径向速度","m/s"),
+      speed:metric("速率","m/s"),collisions:metric("已碰壁次数","次")},
+    solve(parameters) { return solveMagneticChannel(parameters); },
+  },
+  spring_capture_track: {
+    title:"双圆弧入轨、黏连与弹簧振动",
+    assumption:"质点从双四分之一圆弧进入下方水平轨道，正碰后与弹簧一侧滑块永久粘连。观察两端滑块的后续振动。",
+    fields:{massIncoming:parameter("入射滑块质量","kg",.03,200),massTarget:parameter("被撞滑块质量","kg",.03,200),
+      massMate:parameter("弹簧另一端滑块质量","kg",.03,200),radius:parameter("圆弧半径 R","m",.02,12),
+      launchSpeed:parameter("圆弧上端初速度","m/s",.1,35),stiffness:parameter("劲度系数 k","N/m",.05,5000),g:gravity},
+  },
+  magnetic_gap: {
+    title:"双磁区与无场通道",
+    assumption:"正粒子从左侧磁区平行边界向上发射，两侧磁场均朝出纸面。长度单位 r₁=mv₀/(qB)，时间单位 m/(qB)，速度单位 v₀。通道宽度为 0 时按回到原点的条件反求，正数时检验能否闭合。",
+    fields:{offset:parameter("发射点距左边界","r₁",.015,1.985),fieldRatio:parameter("右、左磁感应强度比","",.05,30),gap:{...parameter("无场通道宽度（0 自动反求）","r₁",0,18),defaultValue:0}},
+    timeUnit:"m/(qB)",
+    metrics:{x:metric("水平位置","r₁"),y:metric("竖直位置","r₁"),speed:metric("速率","v₀"),passageGap:metric("两次穿越右边界的间距","r₁"),cycleTime:metric("闭合周期","m/(qB)"),channelWidth:metric("通道宽度","r₁"),returnOffset:metric("返程偏移","r₁"),radiusLeft:metric("左磁区半径","r₁"),radiusRight:metric("右磁区半径","r₁")},
+    solve(parameters) { return solveMagneticGap(parameters); },
+  },
+  coupled_spring_collision: {
+    title: "双弹簧耦合与临界再碰",
+    assumption: "A 受两根相同弹簧约束，A₁、A₂ 在平行轨上对称运动且各为 3m/5。B 与 A 首次弹性正碰。位置、速度、时间、能量分别以 L₀、v₀、L₀/v₀、mv₀² 计。题设未给劲度，κ 为无量纲演示参数。画布停在二次接触或首次复原，只展示此后的边界事件。",
+    timeUnit: "L₀/v₀",
+    fields: {
+      massRatio: { ...parameter("质量比 m/M","",0.02,5), defaultValue: 1 / 11 },
+      stiffness: { ...parameter("无量纲劲度 κ","",0.25,20), defaultValue: 3 },
+    },
+    metrics: {
+      a: metric("A 位置","L₀"), side: metric("A₁、A₂ 位置","L₀"), b: metric("B 位置","L₀"),
+      va: metric("A 速度","v₀"), vs: metric("A₁、A₂ 速度","v₀"), vb: metric("B 速度","v₀"),
+      elastic: metric("每根弹簧势能","mv₀²"), length: metric("弹簧长度","L₀"),
+      gap: metric("A、B 间距","L₀"), energy: metric("系统总能量","mv₀²"),
+    },
+    solve(parameters) { return solveCoupledSpring(parameters); },
+  },
   projectile: {
     title: "平抛与斜抛", assumption: "匀强重力，忽略空气阻力，地面为 y=0。",
     fields: { height: parameter("初始高度","m",0,50), vx: parameter("水平初速","m/s",-50,50), vy: parameter("竖直初速","m/s",-50,50), g: gravity },
@@ -80,6 +124,398 @@ export const models = {
           qvx: t>leaveQ+flight?0:qAfter, flux, vx: t>leaveP+flight?0:vx, vy: t>leaveP+flight?0:-g*elapsed, emf, current: emf/resistance, force: -field*width*emf/resistance,
           heat: mass*(pAfter**2-vx**2)/2 };
       } };
+    },
+  },
+  collision_1d: {
+    title: "水平轨道上的两体碰撞",
+    assumption: "A 起初在 B 左侧。两物体沿同一光滑直线运动，间距按接触面计算，接触时间忽略。速度向右为正。",
+    fields: {
+      m1:parameter("A 的质量","kg",0.001,1000), m2:parameter("B 的质量","kg",0.001,1000),
+      u1:parameter("A 初速度","m/s",-100,100), u2:parameter("B 初速度","m/s",-100,100),
+      gap:parameter("初始间距","m",0,100), restitution:parameter("恢复系数","",0,1),
+      duration:{...parameter("观察时长","s",0.01,120),defaultValue:4},
+    },
+    metrics: {
+      x1:metric("A 接触面位置","m"), x2:metric("B 接触面位置","m"), v1:metric("A 速度","m/s"),
+      v2:metric("B 速度","m/s"), momentum:metric("总动量","kg·m/s"), kinetic:metric("总动能","J"),
+      dissipated:metric("已损失机械能","J"), impulse:metric("B 获得的冲量","N·s"),
+    },
+    solve({m1,m2,u1,u2,gap,restitution,duration=4}) {
+      const closing=u1-u2;
+      const contact=closing>0 ? gap/closing : Infinity;
+      const impulse=(1+restitution)*closing*m1*m2/(m1+m2);
+      const first=u1-impulse/m1, second=u2+impulse/m2;
+      const initialKE=(m1*u1*u1+m2*u2*u2)/2;
+      const events=contact<=duration ? [{t:contact,label:"两物体接触"}] : [];
+      return {end:duration,events,position:["x1","track1","x2","track2"],at(t) {
+        const hit=t>=contact, v1=hit?first:u1, v2=hit?second:u2;
+        const before=Math.min(t,contact), after=Math.max(0,t-contact);
+        const kinetic=(m1*v1*v1+m2*v2*v2)/2;
+        return {x1:u1*before+first*after, x2:gap+u2*before+second*after, track1:0,track2:0,
+          v1,v2,momentum:m1*v1+m2*v2,kinetic,dissipated:Math.max(0,initialKE-kinetic),impulse:hit?impulse:0};
+      }};
+    },
+  },
+  spring_rebound: {
+    title:"弹簧释能、平抛与地面反弹",
+    assumption:"离台时为零时刻。光滑桌面上弹性势能全部转化为水平动能。水平地面上切向速度不变，竖直速度反向并乘以恢复系数。观察至第二次触地前。",
+    fields:{
+      mass:parameter("球的质量","kg",0.0001,1000), energy:parameter("初始弹性势能","J",0.00001,10000),
+      restitution:parameter("地面竖直恢复系数","",0.001,1), reboundHeight:parameter("首次反弹最大高度","m",0.00001,100), g:gravity,
+    },
+    metrics:{
+      x:metric("距桌沿水平距离","m"), y:metric("离地高度","m"), vx:metric("水平速度","m/s"), vy:metric("竖直速度","m/s"),
+      speed:metric("速率","m/s"), kinetic:metric("动能","J"), gravitational:metric("重力势能","J"), dissipated:metric("首次碰撞损失","J"),
+    },
+    solve({mass,energy,restitution,reboundHeight,g=defaultGravity}) {
+      const exitSpeed=Math.sqrt(2*energy/mass);
+      const launchHeight=reboundHeight/restitution**2;
+      const hitTime=Math.sqrt(2*launchHeight/g);
+      const up=Math.sqrt(2*g*reboundHeight), reboundPeak=hitTime+up/g, end=hitTime+2*up/g;
+      const firstRange=exitSpeed*hitTime;
+      const loss=mass*g*(launchHeight-reboundHeight);
+      const observables={launchHeight,exitSpeed,firstRange,hitTime,reboundPeak};
+      return {end,...observables,observables,position:["x","y"],events:[
+        {t:0,label:"离台"},{t:hitTime,label:"首次触地反弹"},{t:reboundPeak,label:"反弹最高点"},{t:end,label:"再次触地"},
+      ],at(t) {
+        const elapsed=t-hitTime;
+        const vy=elapsed<0 ? -g*t : up-g*elapsed;
+        const y=Math.max(0,elapsed<0 ? launchHeight-g*t*t/2 : up*elapsed-g*elapsed*elapsed/2);
+        const speed=Math.hypot(exitSpeed,vy);
+        return {x:exitSpeed*t,y,vx:exitSpeed,vy,speed,kinetic:mass*speed**2/2,gravitational:mass*g*y,dissipated:elapsed<0?0:loss};
+      }};
+    },
+  },
+  spring_rebound_scaled: {
+    title:"已知反弹高度的平抛（无量纲）",
+    assumption:"原题只给符号。以反弹高度 h、离台速率 v₀=√(2Eₚ/m)、时间 T=√(2h/g) 定标。横坐标除以 v₀T，纵坐标除以 h；各轴使用各自单位。首次触地时竖直速度反向，切向速度保持。",
+    timeUnit:"T",
+    fields:{restitution:parameter("地面竖直恢复系数","",0.001,1)},
+    metrics:{x:metric("水平距离","v₀T"),y:metric("高度","h"),vx:metric("水平速度","v₀"),vy:metric("竖直速度","gT")},
+    solve({restitution}) {
+      const hitTime=1/restitution, end=hitTime+2, reboundPeak=hitTime+1;
+      const observables={launchHeight:hitTime**2,firstRange:hitTime,exitSpeed:1,hitTime,reboundPeak};
+      return {end,...observables,observables,timeLabel:"时间 t/T",position:["x","y"],events:[
+        {t:0,label:"离台"},{t:hitTime,label:"首次触地反弹"},{t:reboundPeak,label:"反弹最高点"},{t:end,label:"再次触地"},
+      ],at(t) {
+        const elapsed=t-hitTime;
+        return {x:t,y:Math.max(0,elapsed<0 ? hitTime*hitTime-t*t : 2*elapsed-elapsed*elapsed),vx:1,vy:elapsed<0 ? -t : 1-elapsed};
+      }};
+    },
+  },
+  induction_same_landing: {
+    title:"双棒同落点：由落点反推导轨上的运动",
+    assumption:"金属 P 初静止，绝缘 Q 以 v₀ 从左侧追碰，弹性碰撞后各水平离开同一桌沿。两棒从同高度落在同一点。金属棒 P 在轨时与 U 形导轨组成闭合回路，离轨后回路断开，电流归零。取 τ=mR/(B²ℓ²)，速度以 v₀、位置以 v₀τ、时间以 τ 计。轨端标记保留各棒离轨读数。",
+    timeUnit:"τ",
+    fields:{
+      massRatio:parameter("质量比 mQ/mP","",0.01,100),
+      fieldSign:{...parameter("磁场方向（相对轨道平面，+1 出 / −1 入）","",-1,1),values:[-1,1]},
+    },
+    metrics:{
+      px:metric("P 在轨位置","v₀τ"),qx:metric("Q 在轨位置","v₀τ"),
+      pv:metric("P 水平速度（离轨后保留）","v₀"),qv:metric("Q 水平速度","v₀"),
+      emf:metric("顺时针电动势","|B|ℓv₀"),current:metric("顺时针电流","|B|ℓv₀/R"),
+      force:metric("向右安培力","mv₀/τ"),heat:metric("累计焦耳热","mv₀²"),
+    },
+    solve({massRatio,fieldSign}) {
+      if (!(massRatio>1)) throw Error("这组质量无法使弹性碰撞后的 Q 向右离轨。请核对同落点条件和两棒质量。");
+      if (![1,-1].includes(fieldSign)) throw Error("请确认磁场相对轨道平面朝外（+1）或朝内（−1）。");
+      const pAfter=2*massRatio/(1+massRatio), qAfter=(massRatio-1)/(massRatio+1);
+      // Equal time of flight from the same edge requires equal exit speeds.
+      // In units of v0*tau the distance is pAfter - qAfter = 1.
+      const leaveP=Math.log(pAfter/qAfter), leaveQ=1/qAfter;
+      const observables={pAfter,qAfter,pExit:qAfter,railDistance:1,leaveP,leaveQ,heat:(pAfter-qAfter)*(pAfter+qAfter)/2};
+      return {end:leaveQ,timeLabel:"碰后时间 t/τ",events:[{t:0,label:"弹性碰撞后"},{t:leaveP,label:"P 离轨"},{t:leaveQ,label:"Q 离轨"}],
+        timeAtRailPosition(rod, distance) {
+          const x=Math.min(1,Math.max(0,distance));
+          return rod==="p" ? -Math.log1p(-x/pAfter) : x/qAfter;
+        },
+        observables,position:["px","track1","qx","track2"],at(t) {
+          const onRail=t<leaveP, speed=onRail?pAfter*Math.exp(-t):qAfter;
+          return {px:onRail?-pAfter*Math.expm1(-t):1,qx:Math.min(1,qAfter*t),track1:0,track2:0,pv:speed,qv:qAfter,
+            emf:onRail?fieldSign*speed:0,current:onRail?fieldSign*speed:0,force:onRail?-speed:0,heat:(pAfter-speed)*(pAfter+speed)/2};
+        }};
+    },
+  },
+  magnetic_cylinder: {
+    title:"匀强磁场中的粒子与光滑圆筒",
+    assumption:"小孔 P 位于右端 (R,0)。粒子在横截面内运动，从指向圆心的方向朝 +y 偏转入射角。B>0 出纸面。碰壁只反射法向速度，回到理想点孔时出射。显示段数控制观察窗口。",
+    fields:{
+      radius:parameter("筒半径 R","m",0.001,50), mass:parameter("粒子质量","kg",1e-31,100),
+      charge:parameter("带符号电荷","C",-100,100), field:parameter("磁感应强度","T",-100,100), speed:parameter("初速","m/s",0.000001,1e7),
+      entryAngle:{...parameter("相对向心方向的入射角","°",-85,85), defaultValue:0},
+      arcs:{...parameter("最多显示的运动段数","",1,48),defaultValue:8,integer:true},
+    },
+    metrics:{x:metric("水平坐标","m"),y:metric("竖直坐标","m"),vx:metric("水平速度","m/s"),vy:metric("竖直速度","m/s"),
+      speed:metric("速率","m/s"),radial:metric("径向速度（向外为正）","m/s"),tangent:metric("沿逆时针切向的速度","m/s"),collisions:metric("已反射次数","次")},
+    solve({radius,mass,charge,field,speed,entryAngle=0,arcs=8}) {
+      if (!Number.isInteger(arcs)) throw Error("显示运动段数需要整数。");
+      const omega=charge*field/mass, entry=entryAngle*Math.PI/180;
+      const ux=-speed*Math.cos(entry), uy=speed*Math.sin(entry);
+      // Solve |r(t)|²=R² at the next wall crossing. atan2 chooses the long arc when necessary.
+      const phase=2*Math.atan2(radius*Math.abs(omega)*Math.cos(entry),speed+radius*omega*Math.sin(entry));
+      const duration=omega===0 ? -2*radius*ux/(speed*speed) : phase/Math.abs(omega);
+      function flight(t) {
+        const s=omega*t, sinc=s?Math.sin(s)/s:1, cosc=s?2*Math.sin(s/2)**2/s:0;
+        return {x:radius+t*(ux*sinc+uy*cosc),y:t*(uy*sinc-ux*cosc),
+          vx:ux*Math.cos(s)+uy*Math.sin(s),vy:uy*Math.cos(s)-ux*Math.sin(s)};
+      }
+      const wall=flight(duration), step=Math.atan2(wall.y,wall.x);
+      if (Math.abs(step)<1e-12) throw Error("相邻碰壁点在当前尺度下无法分辨。请换用与轨道半径相当的长度单位或参数。");
+      let count=arcs, exit=false;
+      const events=[{t:0,label:"从 P 入筒"}];
+      for(let i=1;i<=arcs;i++){
+        const angle=i*step;
+        // Only a full turn (or multiple) returns to an ideal point hole.
+        exit=Math.abs(angle)>Math.PI && Math.abs(Math.atan2(Math.sin(angle),Math.cos(angle)))<1e-10;
+        events.push({t:duration*i,label:exit?"从 P 出筒":"碰壁 "+i+" 次"});
+        if(exit){count=i;break;}
+      }
+      const end=count*duration;
+      return {end,events,position:["x","y"],boundary:{shape:"circle",x:0,y:0,radius},
+        observables:{arcTime:duration,wallAngle:step*180/Math.PI,reflections:count-(exit?1:0),exited:exit}, at(t){
+          let index=Math.min(count,Math.floor(t/duration));
+          // Match analytical wall times exactly, including values rounded slightly downward by division.
+          if(index<count && t>=(index+1)*duration) index++;
+          const through=exit && index===count;
+          const seg=through ? count-1 : index;
+          const local=flight(through?duration:Math.max(0,t-seg*duration));
+          const theta=seg*step, c=Math.cos(theta), s=Math.sin(theta);
+          const x=c*local.x-s*local.y,y=s*local.x+c*local.y,vx=c*local.vx-s*local.vy,vy=s*local.vx+c*local.vy;
+          const r=Math.hypot(x,y);
+          return {x,y,vx,vy,speed,radial:r>radius*1e-13?(x*vx+y*vy)/r:null,
+            tangent:r>radius*1e-13?(x*vy-y*vx)/r:null,collisions:index-(through?1:0)};
+        }};
+    },
+  },
+  lamp_meter: {
+    title:"小灯泡的伏安特性与电表接法",
+    assumption:"使用题图或实测的 U–I 点，在相邻采样点之间线性插值。外接时 A 读灯电流与 V 支路电流之和；内接时 V 读灯电压与 A 内阻分压之和。比较两种接法在同一灯泡工作点的示数。",
+    fields:{
+      ammeter:parameter("电流表内阻","Ω",0,1e4), voltmeter:parameter("电压表内阻","Ω",0.01,1e10),
+      sourceWiring:{...parameter("采样接法（0 灯本身、1 A外接、2 A内接）","",0,2),values:[0,1,2]},
+      lampVoltage:parameter("所考察的灯端电压","V",0,1000),
+    },
+    metrics:{
+      lampVoltage:metric("灯端电压","V"),lampCurrent:metric("灯的电流","A"),power:metric("灯功率","W"),
+      outerV:metric("外接电压表示数","V"),outerI:metric("外接电流表示数","A"),innerV:metric("内接电压表示数","V"),innerI:metric("内接电流表示数","A"),
+    },
+    solve({ammeter,voltmeter,sourceWiring,lampVoltage},points=[]) {
+      if(points.length<2) throw Error("请提供灯泡伏安曲线上至少两个已读出的 [电压 V, 电流 A] 数据点；可先核对坐标轴和电表接法。");
+      if(![0,1,2].includes(sourceWiring)) throw Error("请确认这些测量点来自灯泡本身、安培表外接还是安培表内接。");
+      const nodes=points.map(([u,i])=>sourceWiring===1?[u,i-u/voltmeter]:sourceWiring===2?[u-ammeter*i,i]:[u,i])
+        .sort(([a],[b])=>a-b);
+      if(nodes.some(([u,i],k)=>u<0||i<0||(k&&(u<=nodes[k-1][0]||i<nodes[k-1][1]))))
+        throw Error("修正仪表误差后，灯泡的电压须递增、电流须非负且不递减。请核对接点、量程及采样点。");
+      const min=nodes[0][0], max=nodes[nodes.length-1][0];
+      if(lampVoltage<min || lampVoltage>max) throw Error("所选灯端电压超出图上可读区间 ["+min+", "+max+"] V，请给出更多数据点或选择区间内电压。");
+      function reading(u) {
+        const j=nodes.findIndex(node=>node[0]>=u);
+        const [ub,ib]=nodes[j], [ua,ia]=nodes[Math.max(0,j-1)];
+        const i=ub===ua ? ib : ia+(ib-ia)*(u-ua)/(ub-ua);
+        return {lampVoltage:u,lampCurrent:i,power:u*i,outerV:u,outerI:i+u/voltmeter,innerV:u+ammeter*i,innerI:i};
+      }
+      const now=reading(lampVoltage);
+      return {end:0,at(){return now;},curveCaption:"电压 / V · 电流 / A（蓝：A 外接；橙：A 内接）",
+        lines:[nodes.map(([u,i])=>[u,i+u/voltmeter]),nodes.map(([u,i])=>[u+ammeter*i,i])],
+        points:[[now.outerV,now.outerI],[now.innerV,now.innerI]]};
+    },
+  },
+  field_stages: {
+    title:"分区电场、漂移与有限磁场",
+    assumption:"带电粒子依次进入匀强电场、无场区与垂直纸面的匀强磁场。分区方向默认向右，可按题图改为向下。各区沿边界方向无界，外部无场。忽略重力、辐射和相对论。边界保持速度连续，轨迹相切时不越界。",
+    fields:{
+      mass:parameter("粒子质量","kg",1e-31,100),charge:parameter("带符号电荷","C",-100,100),
+      vx:parameter("沿分区方向的入射速度","m/s",0,1e7),vy:{...parameter("沿边界方向的入射速度","m/s",-1e7,1e7),defaultValue:0},
+      ex:parameter("沿分区方向的电场分量","V/m",-1e5,1e5),ey:parameter("沿边界方向的电场分量","V/m",-1e5,1e5),
+      eWidth:parameter("电场区宽度","m",0.001,1e4),gap:parameter("无场区宽度","m",0,1e4),
+      field:parameter("垂直磁场（出纸面为正）","T",-1e3,1e3),bWidth:parameter("磁场区宽度","m",0.001,1e4),
+      duration:parameter("观察时间","s",1e-7,60),
+      vertical:{...parameter("分区方向（0 向右，1 向下）","",0,1),values:[0,1],defaultValue:0},
+    },
+    metrics:{x:metric("水平位置","m"),y:metric("竖直位置","m"),vx:metric("水平速度","m/s"),vy:metric("竖直速度","m/s"),
+      speed:metric("速率","m/s"),fx:metric("场力水平分量","N"),fy:metric("场力竖直分量","N"),kinetic:metric("动能","J"),
+      work:metric("累计电场功","J"),zone:metric("区域（1 电场，2 磁场，0 无场）","")},
+    solve({mass,charge,vx,vy=0,ex,ey,eWidth,gap,field,bWidth,duration,vertical=0}) {
+      const ax=charge*ex/mass, ay=charge*ey/mass, omega=charge*field/mass;
+      if (vx === 0 && ax < 0) throw Error("入射速度为零时，电场力沿分区的反方向，粒子不能从起始边界进入。请核对入射方向。");
+      const magneticStart=eWidth+gap, magneticEnd=magneticStart+bWidth;
+      const regions=[{a:-Infinity,b:0,z:0},{a:0,b:eWidth,z:1}];
+      if(gap>0) regions.push({a:eWidth,b:magneticStart,z:0});
+      regions.push({a:magneticStart,b:magneticEnd,z:2},{a:magneticEnd,b:Infinity,z:0});
+      const names=["无场区","电场区","磁场区"];
+      let region=1, t0=0;
+      let current={x:0,y:0,vx,vy};
+      const initialKE=mass*(vx*vx+vy*vy)/2, events=[{t:0,label:"进入电场区"}],segments=[];
+      function propagate(s,dt,z) {
+        if(z===2 && omega!==0) {
+          const u=omega*dt, a=u?Math.sin(u)/u:1, b=u?2*Math.sin(u/2)**2/u:0;
+          return {x:s.x+dt*(a*s.vx+b*s.vy),y:s.y+dt*(a*s.vy-b*s.vx),vx:s.vx*Math.cos(u)+s.vy*Math.sin(u),vy:s.vy*Math.cos(u)-s.vx*Math.sin(u)};
+        }
+        const gx=z===1?ax:0,gy=z===1?ay:0;
+        return {x:s.x+s.vx*dt+gx*dt*dt/2,y:s.y+s.vy*dt+gy*dt*dt/2,vx:s.vx+gx*dt,vy:s.vy+gy*dt};
+      }
+      function nextAt(s,wall,outward,z) {
+        if(!Number.isFinite(wall)) return Infinity;
+        const dx=wall-s.x, choices=[];
+        if(z===2 && omega!==0) {
+          // vx sin(u) − vy cos(u) = omega*(wall−x) − vy, with u=omega*t.
+          const mag=Math.hypot(s.vx,s.vy);
+          if(!mag) return Infinity;
+          const arg=(omega*dx-s.vy)/mag;
+          if(Math.abs(arg)>1+1e-13) return Infinity;
+          const shift=Math.atan2(s.vy,s.vx), a=Math.asin(Math.max(-1,Math.min(1,arg)));
+          for(const base of [shift+a,shift+Math.PI-a]) {
+            let angle=(Math.sign(omega)*base)%(2*Math.PI);
+            if(angle<0)angle+=2*Math.PI;
+            const dt=angle/Math.abs(omega);
+            if(dt>0) choices.push(dt);
+            choices.push((angle+2*Math.PI)/Math.abs(omega));
+          }
+        } else {
+          const g=z===1?ax:0;
+          if(!g){if(s.vx)choices.push(dx/s.vx);}
+          else {
+            const discriminant=s.vx*s.vx+2*g*dx;
+            if(discriminant>0){
+              const root=Math.sqrt(discriminant);
+              const q=-s.vx-(s.vx>=0?root:-root);
+              choices.push(q/g, -2*dx/q);
+            }
+          }
+        }
+        let best=Infinity;
+        for(const dt of choices) {
+          if(!(dt>0) || dt>=best)continue;
+          const at=propagate(s,dt,z);
+          if(at.vx*outward>1e-12*Math.max(1,Math.hypot(at.vx,at.vy)))best=dt;
+        }
+        return best;
+      }
+      let electricWork=0;
+      while(t0<duration) {
+        if(segments.length>=100) throw Error("当前观察时间超过 100 次跨区事件，请缩短时间以清楚显示各次过界。");
+        const {a,b,z}=regions[region], left=nextAt(current,a,-1,z), right=nextAt(current,b,1,z);
+        const dt=Math.min(left,right), crosses=Number.isFinite(dt)&&dt<=duration-t0;
+        const end=crosses?t0+dt:duration;
+        if(crosses && !(end>t0)) throw Error("两次跨区时间在当前数值精度下重合，请核对物理单位。");
+        segments.push({start:t0,end,z,s:current,work:electricWork});
+        if (z === 2 && omega !== 0 && (current.vx || current.vy)) {
+          const first = Math.atan2(-current.vx, current.vy) * Math.sign(omega);
+          const angle = ((first % Math.PI) + Math.PI) % Math.PI;
+          const span = Math.min((end-t0)*Math.abs(omega), 2*Math.PI);
+          for (let turn = angle > 1e-12 ? angle : Math.PI; turn < span+1e-12; turn += Math.PI) {
+            const interval=turn/Math.abs(omega), point=propagate(current,interval,z);
+            const tolerance=1e-9*Math.max(1, b-a, Math.abs(point.x));
+            if (Math.abs(point.x-a)<=tolerance || Math.abs(point.x-b)<=tolerance) {
+              events.push({t:t0+interval,label:Math.abs(point.x-b)<=tolerance ? "与磁场远端边界相切" : "与磁场近端边界相切"});
+            }
+          }
+        }
+        if(!crosses)break;
+        const next=propagate(current,dt,z);
+        next.x=left<right?a:b;
+        if(z===1) electricWork+=charge*(ex*(next.x-current.x)+ey*(next.y-current.y));
+        current=next;t0=end;region+=left<right?-1:1;
+        events.push({t:t0,label:"进入"+names[regions[region].z]});
+        if(t0===duration) segments.push({start:t0,end:t0,z:regions[region].z,s:current,work:electricWork});
+      }
+      return {end:duration,events,position:["x","y"],vertical:Boolean(vertical),fieldRegions:[{from:0,to:eWidth,kind:"electric"},{from:magneticStart,to:magneticEnd,kind:"magnetic"}],at(t) {
+        const seg=segments.findLast(part=>part.start<=t)??segments[0];
+        const state=propagate(seg.s,t-seg.start,seg.z),speed=Math.hypot(state.vx,state.vy);
+        const fx=seg.z===1?charge*ex:seg.z===2?charge*field*state.vy:0, fy=seg.z===1?charge*ey:seg.z===2?-charge*field*state.vx:0;
+        const work=seg.work+(seg.z===1?charge*(ex*(state.x-seg.s.x)+ey*(state.y-seg.s.y)):0);
+        const projected = vertical ? {x:state.y,y:-state.x,vx:state.vy,vy:-state.vx,fx:fy,fy:-fx} : {...state,fx,fy};
+        return {...projected,speed,kinetic:mass*speed**2/2,work,zone:seg.z};
+      },observables:{initialKinetic:initialKE}};
+    },
+  },
+  spring_vertical_track: {
+    title:"弹簧释放后进入竖直半圆轨道",
+    assumption:"从圆弧底点向右进入光滑的右半圆内侧；轨道只能向圆心推物体。E 为释放前的弹性势能。位置除以 R，速率除以 √(gR)，时间除以 √(R/g)，力除以 mg。演示覆盖返回 B、沿轨到达最高点，或脱轨后抛体上升到最高处。",
+    timeUnit:"√(R/g)",
+    fields:{energyRatio:parameter("初始弹性势能 E/(mgR)","",0,30)},
+    metrics:{x:metric("相对轨道底点的水平位置","R"),y:metric("相对轨道底点的高度","R"),speed:metric("速率","√(gR)"),
+      vx:metric("水平速度","√(gR)"),vy:metric("竖直速度","√(gR)"),angle:metric("自底点起的圆心角","°"),
+      normal:metric("轨道支持力","mg"),inward:metric("向心加速度","g"),kinetic:metric("动能","mgR"),potential:metric("重力势能","mgR")},
+    solve({energyRatio}) {
+      const w=2*energyRatio,turn=w<=2, detach=w>2 && w<5;
+      const thetaEnd=turn?2*Math.asin(Math.sqrt(w)/2):detach?Math.acos((2-w)/3):Math.PI;
+      const releaseHeight=2*Math.sin(thetaEnd/2)**2;
+      const releaseSpeed=Math.sqrt(Math.max(0,w-2*releaseHeight));
+      const releaseVy=detach?releaseSpeed*Math.sin(thetaEnd):0;
+      const maxHeight=releaseHeight+releaseVy**2/2;
+      // Use theta=end*(2u-u²) to remove the endpoint singularity at a turning point.
+      const thetaAt=u=>thetaEnd*u*(2-u), parts=512, table=[0];
+      function speed2(theta) {
+        return turn ? Math.max(0,4*Math.sin((thetaEnd+theta)/2)*Math.sin((thetaEnd-theta)/2))
+          : Math.max(0,w-4*Math.sin(theta/2)**2);
+      }
+      function dtdu(u) {
+        if(!w) return 0;
+        if(u===1) return turn ? Math.sqrt(2*thetaEnd/Math.sin(thetaEnd)) : 0;
+        return 2*thetaEnd*(1-u)/Math.sqrt(speed2(thetaAt(u)));
+      }
+      let previous=dtdu(0);
+      for(let i=1;i<=parts;i++) {
+        const next=dtdu(i/parts);
+        table.push(table[i-1]+(previous+next)/(2*parts));
+        previous=next;
+      }
+      const ascent=table[parts],end=ascent*(turn?2:1)+releaseVy;
+      const label=turn?"速度为零后折返":detach?"支持力为零，脱轨":"到达轨道最高点";
+      const events=w?[{t:0,label:"从轨道底点入轨"},{t:ascent,label},...(turn?[{t:end,label:"返回轨道底点"}]:detach?[{t:end,label:"脱轨后到达最高处"}]:[])]:[{t:0,label:"静止在轨道底点"}];
+      function thetaFromTime(time) {
+        if(time<=0)return 0;
+        if(time>=ascent)return thetaEnd;
+        let lo=0,hi=parts;
+        while(hi-lo>1){const mid=(hi+lo)>>1;if(table[mid]<time)lo=mid;else hi=mid;}
+        return thetaAt((lo+(time-table[lo])/(table[hi]-table[lo]))/parts);
+      }
+      return {end,events,timeLabel:"时间 t/√(R/g)",position:["x","y"],observables:{
+        energyRatio,criticalEnergy:2.5,topReachable:w>=5,maxAngle:thetaEnd*180/Math.PI,maxHeight,
+        topSpeed:w>=5?Math.sqrt(w-4):null,topNormal:w>=5?w-5:null,
+        finalCondition:!w?"rest":turn?"return":detach?"detachment":"top",
+      },at(t) {
+        if(detach&&t>ascent) {
+          const dt=Math.min(releaseVy,t-ascent), vx=releaseSpeed*Math.cos(thetaEnd), vy=releaseVy-dt;
+          const x=Math.sin(thetaEnd)+vx*dt,y=releaseHeight+releaseVy*dt-dt**2/2;
+          const speed=Math.hypot(vx,vy);
+          return {x,y,vx,vy,speed,angle:thetaEnd*180/Math.PI,normal:0,inward:null,kinetic:speed**2/2,potential:y,flight:true};
+        }
+        const down=turn&&t>ascent,theta=thetaFromTime(down?end-t:t),v2=speed2(theta),speed=Math.sqrt(v2),v=down?-speed:speed;
+        const x=Math.sin(theta),y=2*Math.sin(theta/2)**2;
+        return {x,y,vx:v*Math.cos(theta),vy:v*Math.sin(theta),speed,angle:theta*180/Math.PI,
+          normal:Math.max(0,v2+Math.cos(theta)),inward:v2,kinetic:v2/2,potential:y};
+      }};
+    },
+  },
+  water_jet: {
+    title:"由水柱落点反推管口流速与流量",
+    assumption:"水从水平放置、满管且截面流速均匀的管口喷出，在空气中平抛，忽略阻力与水柱截面尺寸。坐标以管口正下方的水面点为原点。",
+    fields:{height:parameter("管口至水面落差 h","m",0.0001,1000),range:parameter("水平射程 d","m",0.0001,1000),
+      area:parameter("有效出水截面积 S","m²",1e-9,100),direction:{...parameter("出水朝向（向右+1 / 向左−1）","",-1,1),values:[-1,1],defaultValue:1},g:gravity},
+    metrics:{x:metric("水平位置","m"),y:metric("距水面高度","m"),vx:metric("水平速度","m/s"),vy:metric("竖直速度","m/s"),
+      speed:metric("出口速率","m/s"),flow:metric("体积流量","m³/s")},
+    solve({height,range,area,direction=1,g=defaultGravity}) {
+      const end=Math.sqrt(2*height/g),speed=range/end,flow=area*speed;
+      return {end,position:["x","y"],events:[{t:0,label:"离开管口"},{t:end,label:"到达水面"}],observables:{flightTime:end,exitSpeed:speed,flow},at(t){
+        return {x:direction*speed*t,y:Math.max(0,height-g*t*t/2),vx:direction*speed,vy:-g*t,speed,flow};
+      }};
+    },
+  },
+  water_jet_scaled: {
+    title:"水平水柱的落点与流量（符号尺度）",
+    assumption:"原题若只给符号，取 T=√(2h/g)、V=d/T、Q₀=SV。以原射程 d 与落差 h 为横、纵尺度，滑块调的是相对原题的倍数。水平放置、满管、稳定流出，水滴做平抛。",
+    timeUnit:"T",
+    fields:{heightRatio:{...parameter("落差 / 原落差","",0.05,8),defaultValue:1},rangeRatio:{...parameter("射程 / 原射程","",0.05,8),defaultValue:1},
+      areaRatio:{...parameter("截面积 / 原截面积","",0.05,8),defaultValue:1},direction:{...parameter("出水朝向（向右+1 / 向左−1）","",-1,1),values:[-1,1],defaultValue:1}},
+    metrics:{x:metric("水平位置","d"),y:metric("距水面高度","h"),vx:metric("水平速度","V"),vy:metric("竖直速度","h/T"),speed:metric("出口速率","V"),flow:metric("体积流量","Q₀")},
+    solve({heightRatio=1,rangeRatio=1,areaRatio=1,direction=1}) {
+      const end=Math.sqrt(heightRatio),speed=rangeRatio/end,flow=areaRatio*speed;
+      return {end,timeLabel:"时间 t/T",position:["x","y"],events:[{t:0,label:"离开管口"},{t:end,label:"到达水面"}],observables:{flightTime:end,exitSpeed:speed,flow},at(t){
+        return {x:direction*speed*t,y:Math.max(0,heightRatio-t*t),vx:direction*speed,vy:-2*t,speed,flow};
+      }};
     },
   },
   wave: {

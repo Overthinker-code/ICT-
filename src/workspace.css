@@ -8,7 +8,7 @@
 }
 .history .nav-row.active,
 .history .nav-row:hover {
-  background: #e7eee7;
+  background: var(--surface);
 }
 .history .nav-row button {
   display: inline-flex;
@@ -57,7 +57,7 @@
   position: fixed;
   z-index: 55;
   border: 1px solid #d5ded7;
-  background: #fcfdfb;
+  background: var(--paper);
   box-shadow: 0 8px 28px #18312522;
   padding: 5px;
   border-radius: 10px;
@@ -94,7 +94,7 @@
 }
 .side-actions button[aria-pressed="true"],
 .side-actions button:hover {
-  background: #e0ebe2;
+  background: var(--wash);
 }
 .sidebar .sidelabel {
   margin: 10px 0 3px;
@@ -115,7 +115,7 @@
 }
 .composer-context button,
 .composer-context summary {
-  background: #eff4ee;
+  background: var(--surface);
   color: #46674f;
   border-radius: 6px;
   padding: 4px 7px;
@@ -177,7 +177,7 @@
   padding: 5px 7px;
   border: 1px solid #d9e3da;
   border-radius: 8px;
-  background: #f8faf6;
+  background: var(--paper);
 }
 .file-chip img {
   width: 30px;
@@ -205,7 +205,7 @@
 }
 .sent-files button,
 .save-policy select {
-  background: #e9f0e9;
+  background: var(--wash);
   border: 0;
   color: #335946;
 }
@@ -273,12 +273,12 @@ select {
 .sheet button:hover,
 .catalog-tool:hover,
 .pref-line button:hover {
-  background: #edf3ec;
+  background: var(--surface);
 }
 .sheet footer button,
 .library-bar button,
 .confirm-line button {
-  background: #edf3ed;
+  background: var(--surface);
 }
 .sheet fieldset {
   border: 0;
@@ -397,7 +397,7 @@ select {
   margin-right: 6px;
 }
 .storage-meter {
-  background: #e4ebe2;
+  background: var(--wash);
   height: 6px;
   border-radius: 5px;
   margin: 12px 0 6px;
@@ -526,7 +526,31 @@ select {
 .answer .katex-display {
   max-width: 100%;
   overflow: auto hidden;
-  padding-block: 4px;
+  margin-block: 0.7em 0.9em;
+  padding-block: 0.45em;
+}
+
+.answer .katex-display > .katex {
+  width: max-content;
+  min-width: 100%;
+}
+
+/* Keep a fine stroke inside the extra space reserved during math layout. */
+.answer .mfrac .frac-line {
+  border-bottom-color: transparent;
+  position: relative;
+}
+
+.answer .mfrac .frac-line::after {
+  position: absolute;
+  inset: auto 0 calc(-0.0575em - 0.5px);
+  block-size: 1px;
+  background: currentColor;
+  content: "";
+}
+
+.answer :is(p, li, td):has(.mfrac) {
+  line-height: 2.05;
 }
 [data-reduce-motion="true"] *,
 [data-reduce-motion="true"] *::before,

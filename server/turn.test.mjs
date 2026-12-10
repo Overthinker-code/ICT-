@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { runTurn } from "./turn.mjs";
+import { emptyTurn, applyTurnEvent } from "../shared/turn-state.mjs";
 import { searchPapers, linkPaperMarkers } from "./literature.mjs";
 
 const call = (id, page) => ({
@@ -8,6 +9,31 @@ const call = (id, page) => ({
   name: "open_page",
   server: "whatif.library",
   arguments: { page },
+});
+
+test("画布通过校验后立刻准备讲解，确定性结构错误优先快速修正一次", async () => {
+  const steps = [], events = [];
+  let attempts = 0;
+  const result = await runTurn({
+    requestCanvas: true,
+    signal: new AbortController().signal,
+    describe: () => "建模",
+    emit: event => events.push(event.type),
+    onCanvas: (scene) => { assert.equal(scene.artifactId, "verified"); events.push("prepare-lesson"); },
+    execute: () => ++attempts < 3 ? { error: true, repairCanvas: true, summary: "补控制参数" }
+      : { artifactId: "verified", html: "<svg></svg>", summary: "核对通过" },
+    next: (_, options) => {
+      steps.push(options.planCanvas);
+      return steps.length <= 3 ? { calls: [call(String(steps.length), steps.length)] } : { calls: [], text: "结论" };
+    },
+  });
+  assert.deepEqual(steps, [true, true, false, false]);
+  assert.deepEqual(events.slice(-3), ["tool-end", "prepare-lesson", "model-step"]);
+  assert.equal(result.text, "结论");
+  let live = applyTurnEvent(emptyTurn(), { type: "canvas-lesson", artifact: "verified", pending: true });
+  assert.equal(live.canvasGuides.verified.pending, true);
+  live = applyTurnEvent(live, { type: "canvas-lesson", artifact: "verified", pending: false, steps: [{ title: "入轨" }] });
+  assert.deepEqual(live.canvasGuides.verified, { pending: false, steps: [{ title: "入轨" }] });
 });
 test("超量批次与重复调用收束，每个调用 ID 仍收到对应结果", async () => {
   const calls = Array.from({ length: 12 }, (_, i) => call("a" + i, i + 1));
@@ -85,6 +111,95 @@ test("论文阅读最多两批补读，某个工具失败仍能整理其他结�
   });
 });
 
+test("画布已经可用时，长回答截断只补讲解，不重跑建模", async () => {
+  let requests = 0;
+  let builds = 0;
+  const result = await runTurn({
+    requestCanvas: true,
+    signal: new AbortController().signal,
+    describe: () => "生成画布",
+    execute: () => {
+      builds++;
+      return { html: "<canvas></canvas>", summary: "经过边界两次" };
+    },
+    next: (observations, options) => {
+      requests++;
+      if (requests === 1) return { calls: [{ id: "build", server: "physics", name: "physics_build", arguments: {} }] };
+      if (requests === 2) return { calls: [], finish: "length", text: "令……" };
+      assert.equal(observations[0].has_view, true);
+      assert.equal(options.synthesize, true);
+      assert.equal(options.final, true);
+      return { calls: [], text: "两次经过边界，间距由画布读出。" };
+    },
+  });
+  assert.equal(requests, 3);
+  assert.equal(builds, 1);
+  assert.equal(result.trace[0].view, true);
+  assert.equal(result.text, "两次经过边界，间距由画布读出。");
+});
+
+test("微积分讲解触及输出上限时用短整理完成当前图的讲解", async () => {
+  const options = [];
+  const result = await runTurn({
+    requestCanvas: true,
+    finishCanvas: true,
+    signal: new AbortController().signal,
+    describe: () => "定积分",
+    execute: () => ({server:"math",artifactId:"integral",html:"<canvas></canvas>",summary:"参考积分为 0",verified:{type:"calculus"}}),
+    next: (observations, state) => {
+      options.push(state);
+      if (!observations.length) return {calls:[{id:"a",server:"math",name:"math_build",arguments:{type:"calculus"}}]};
+      if (options.length === 2) return {calls:[],finish:"length",text:""};
+      return {calls:[],finish:"stop",text:"正负面积的代数和为 0。"};
+    },
+  });
+  assert.equal(options[1].canvasAnswer,true);
+  assert.equal(options[2].canvasAnswer,false);
+  assert.equal(options[2].synthesize,true);
+  assert.equal(result.trace.length,1);
+  assert.equal(result.finish,"stop");
+});
+
+test("学科工具提供精确讲解时，与同一画布同时交付", async () => {
+  let requests = 0;
+  const result = await runTurn({
+    requestCanvas: true,
+    signal: new AbortController().signal,
+    describe: () => "双磁区轨迹",
+    execute: () => ({ html: "<canvas></canvas>", summary: "计算读数", explanation: "轨迹分五段。" }),
+    next: () => {
+      requests++;
+      return { calls: [{ id: "build", server: "physics", name: "physics_build", arguments: {} }] };
+    },
+  });
+  assert.equal(requests, 1);
+  assert.equal(result.text, "轨迹分五段。");
+  assert.equal(result.trace[0].view, true);
+});
+
+test("单画布进入正文时禁用修订，保留第一次验证通过的读数", async () => {
+  const requests=[];
+  let calls=0;
+  const result=await runTurn({
+    requestCanvas:true,finishCanvas:true,signal:new AbortController().signal,
+    describe:()=> "立体几何",execute:()=>{
+      calls++;
+      return {server:"math",artifactId:"first",html:"<canvas></canvas>",summary:"角度 19.47122°",verified:{type:"spatial_construction"}};
+    },
+    next:(observations,options)=>{
+      requests.push(options);
+      if (!observations.length) return {calls:[{id:"a",server:"math",name:"math_build",arguments:{}}]};
+      assert.equal(options.final,true);
+      assert.equal(options.canvasAnswer,true);
+      assert.equal(observations[0].summary,"角度 19.47122°");
+      return {calls:[],text:"正文"};
+    },
+  });
+  assert.equal(calls,1);
+  assert.equal(requests.length,2);
+  assert.equal(result.text,"正文");
+});
+
 test("停止信号阻止后续调用，取消也不会编造工具结果", async () => {
   const ctrl = new AbortController();
   let executed = 0;
@@ -137,4 +252,80 @@ test("公开书目只收录有效 DOI，网络失败可恢复", async () => {
     ).error,
     true,
   );
+});
+
+test("交错的工具进度按调用归位，停止保留已完成的证据与复用状态", () => {
+  let turn = emptyTurn(1000);
+  const emit = (type, at, fields) => {
+    turn = applyTurnEvent(turn, { type, at, ...fields });
+  };
+  emit("tool-start", 1001, { id: "read", name: "open_page" });
+  emit("tool-start", 1002, { id: "lab", name: "create_graph" });
+  emit("tool-progress", 1003, {
+    id: "lab",
+    progress: { value: 1, total: 3, message: "绘制坐标轴" },
+  });
+  emit("tool-end", 1004, {
+    id: "read",
+    status: "done",
+    details: { sources: [{ key: "S1", id: "doc", page: 1 }] },
+  });
+  emit("tool-end", 1005, {
+    id: "reuse",
+    status: "cached",
+    details: { sources: [{ key: "S1", id: "doc", page: 1 }] },
+  });
+  emit("finished", 1008, { status: "stopped" });
+  const [part] = turn.parts;
+  assert.equal(turn.parts.length, 1);
+  assert.deepEqual(
+    part.tools.map((t) => [t.id, t.status]),
+    [
+      ["read", "done"],
+      ["lab", "interrupted"],
+      ["reuse", "cached"],
+    ],
+  );
+  assert.deepEqual(
+    [part.tools[1].started, part.tools[1].at, part.tools[1].progress.value],
+    [1002, 1008, 1],
+  );
+  assert.deepEqual(turn.sources, [{ key: "S1", id: "doc", page: 1 }]);
+});
+
+test("微积分正文继续时保留已经完成的段落，只给后续请求补剩余讲解", async () => {
+  const options = [];
+  const timing = [];
+  const result = await runTurn({
+    requestCanvas: true,
+    finishCanvas: true,
+    focusedCalculus: true,
+    signal: new AbortController().signal,
+    describe: () => "定积分",
+    execute: () => ({
+      server: "math",
+      artifactId: "derived",
+      html: "<canvas></canvas>",
+      summary: "正面积为 4",
+      scene: { type: "calculus", inputs: { expression: "ln(x)", mode: "integral" }, parameters: { a: .5, b: 2, n: 8 } },
+      measurements: { integral: .186, positive: .386, negative: .153, riemann: .187 },
+      verified: { type: "calculus", values: { "正面积": { value: 4, unit: "" } } },
+    }),
+    onTiming: event => timing.push(event),
+    next: (_, state) => {
+      options.push(state);
+      if (options.length === 1)
+        return { calls: [{ id: "a", server: "math", name: "math_build", arguments: {} }] };
+      if (options.length === 2) return { calls: [], finish: "length", text: "有向面积会抵消。\n\n未写完的公式 $" };
+      return { calls: [], finish: "stop", text: "用原函数在上下限的差求积分。" };
+    },
+  });
+  assert.equal(options[1].calculusAnswer.inputs.expression, "ln(x)");
+  assert.equal(options[2].completed, "有向面积会抵消。");
+  assert.strictEqual(options[1].calculusAnswer, options[2].calculusAnswer);
+  assert.equal(timing.at(-1).continuation, true);
+  assert.match(options[1].opening, /8 个矩形/);
+  assert.match(result.text, /用正面积减去负面积大小。\n\n有向面积会抵消。\n\n用原函数在上下限的差求积分。$/);
+  assert.equal(result.closingText, "用原函数在上下限的差求积分。");
+  assert.equal(result.trace.length, 1);
 });

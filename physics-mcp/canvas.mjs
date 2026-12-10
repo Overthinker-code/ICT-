@@ -1,10 +1,21 @@
+import { eventCueTime } from "../shared/canvas-lesson.mjs";
 import { readFileSync } from "node:fs";
+import { createScenePlayback } from "../shared/scene-playback.mjs";
+import { renderCoupledSpring } from "./coupled-canvas.mjs";
+import { solveMagneticGap } from "./magnetic-gap.mjs";
+import { solveMagneticChannel } from "./magnetic-channel.mjs";
 import { formatNumber } from "./format.mjs";
 import { models } from "./models.mjs";
+import { renderTrack } from "./track-view.mjs";
+import { renderLanding } from "./measured_track.mjs";
+import { renderCircuit } from "./circuit-view.mjs";
+import { renderSpring } from "./studio/spring.mjs";
+import { instrument, lightPattern, signalPlot } from "./studio/diagrams.mjs";
 
-const solvers = readFileSync(new URL("./models.mjs", import.meta.url), "utf8").replace(/^export /gm, "");
+const solvers = readFileSync(new URL("./models.mjs", import.meta.url), "utf8")
+  .replace(/^import .*\n/gm, "").replace(/^export /gm, "");
 
-function mount({type, parameters, points}) {
+function mount({type, parameters, points, network, original}) {
   const inputValues = new Map();
   function showParameter(input, value) {
     inputValues.set(input, { text: formatNumber(value), value });
@@ -17,11 +28,35 @@ function mount({type, parameters, points}) {
   const selector = byId("metric");
   const svg = byId("chart");
   const ns = "http://www.w3.org/2000/svg";
-  const start = type === "induction" ? -1.2 : 0;
-  let solution, sweep, samples, frame = start, tick, previous, sceneParameters;
+  const stage = instrument(svg);
+  const syncPlot = signalPlot(byId("sync-chart"));
+  const optical = byId("light-pattern");
+  const timeUnit = model.timeUnit || "s";
+  let notifyFrame = 0, opticalExtent;
+  const doubleRod = type === "induction_same_landing";
+  const gapOrbit = type === "magnetic_gap";
+  const fieldTrajectory = gapOrbit || type === "field_stages" || type === "magnetic_channel";
+  const start = doubleRod ? -.22 : type === "induction" ? -1.2 : 0;
+  let solution, sweep, samples, frame = doubleRod ? 0 : start, tick, previous, sceneParameters;
+  let sceneHit, sceneDrag, seekRequest, restartRail = doubleRod;
+  const flight = byId("flight"), playButton = byId("play");
+  const isLanding = () => doubleRod && byId("view").value === "landing";
+  const railPlayback = createScenePlayback(value => {
+    if (isLanding()) flight.value = value;
+    else frame = value;
+    draw();
+  }, () => {
+    playButton.textContent = "重播";
+    reportState();
+  });
+  const railMeasures = byId("rail-measures");
+  const primaryReadings = doubleRod ? ["pv", "qv", "current", "heat"].map(
+    key => [key, byId("rail-reading-" + key)],
+  ) : [];
   const steps = 240;
   const allowedSize = n => Number.isInteger(n) && n >= 12 && n <= 22;
   const format = n => n == null ? "—" : formatNumber(n);
+  const formatTime = t => doubleRod ? String(Number(t.toFixed(3))) : format(t);
 
   function element(tag, attributes, label, target = svg) {
     const node = document.createElementNS(ns, tag);
@@ -102,53 +137,13 @@ function mount({type, parameters, points}) {
   }
 
   function sample(t) {
+    if (t < 0 && doubleRod) {
+      return { ...solution.at(0), px:0,qx:t,pv:0,qv:1,emf:0,current:0,force:0,heat:0 };
+    }
     if (t >= 0 || type !== "induction") return solution.at(t);
     const {vp,vq,height} = sceneParameters;
     return {...solution.at(0), x:vp*t, qx:vq*t, y:height, qy:height,
       vx:vp, qvx:vq, flux:null, current:null, emf:null, force:null, heat:0};
-  }
-
-  function drawSpring(current, blue, orange) {
-    const launch = solution.events.find(event => event.label === "离台")?.t;
-    const compression = sceneParameters.compression;
-    const onTable = launch === undefined || frame < launch;
-    const phase = launch === undefined ? "未压缩 · 滑块静止"
-      : onTable ? "台上 · 弹簧释放" : frame < solution.end ? "离台 · 平抛" : "落地";
-    const label = (x,y,text,fill="#244553") =>
-      element("text",{x,y,fill,"font-size":12},text);
-    const remaining = onTable ? Math.max(0,-current.x) : 0;
-    const block = compression ? 121-48*remaining/compression : 121;
-    const spring = Array.from({length:17},(_,i)=>
-      [30+(block-40)*i/16, 48+(i===0||i===16?0:i%2?5:-5)]);
-    element("path",{d:"M30 37V62H132",fill:"none",stroke:"#8ca4af","stroke-width":2});
-    element("polyline",{points:spring.map(point=>point.join(",")).join(" "),fill:"none",stroke:orange,"stroke-width":2});
-    if (onTable) element("rect",{x:block-10,y:41,width:20,height:14,rx:2,fill:orange});
-    label(30,25,"弹簧与滑块（局部放大）");
-    label(148,43,phase,onTable?orange:blue);
-    label(148,61,"剩余压缩 "+format(remaining)+" m");
-
-    const last = samples.at(-1);
-    const distance = Math.max(compression+last.x,0.01);
-    const height = sceneParameters.height;
-    const project = point => [
-      40+292*(point.x+compression)/distance,
-      171-79*(height ? point.y/height : 0),
-    ];
-    const [edgeX,edgeY] = project({x:0,y:height});
-    const [startX] = project({x:-compression,y:height});
-    element("path",{d:"M28 175H348 M"+(startX-9)+" "+(edgeY+5)+"H"+edgeX+"V175",
-      fill:"none",stroke:"#8ca4af","stroke-width":2});
-    if (launch !== undefined) {
-      element("line",{x1:startX,y1:edgeY,x2:edgeX,y2:edgeY,stroke:orange,"stroke-width":3});
-      const flight = Array.from({length:81},(_,i)=>sample(launch+(solution.end-launch)*i/80));
-      element("polyline",{points:flight.map(point=>project(point).join(",")).join(" "),
-        fill:"none",stroke:blue,"stroke-width":2});
-    }
-    const [cx,cy] = project(current);
-    element("rect",{x:cx-5,y:cy-5,width:10,height:10,rx:2,fill:onTable?orange:blue});
-    label(30,202,"台上释放",orange);
-    label(116,202,"离台平抛",blue);
-    label(202,202,"轨迹（横纵轴分别缩放）");
   }
 
   function makeSweep() {
@@ -183,19 +178,96 @@ function mount({type, parameters, points}) {
     }
   }
 
+  function reportState() {
+    if (typeof parent === "undefined" || parent === window || !solution || notifyFrame) return;
+    notifyFrame=requestAnimationFrame(()=>{
+      notifyFrame=0;
+      if (!solution) return;
+      const reading=sweep?.at(frame)?.reading ?? sample(frame);
+      parent.postMessage({type:"learning:config",values:{...sceneParameters,fontSize:Number(byId("size").value)},
+        measurements:{...reading, t:frame}},"*");
+    });
+  }
   function draw() {
     if (!solution) return;
-    svg.replaceChildren();
     time.value = frame;
     const scan = sweep?.at(frame);
     const current = scan?.reading ?? sample(frame);
-    byId("clock").textContent = scan?.text ?? (solution.timeLabel ? format(frame) : format(frame)+" s");
+    byId("clock").textContent = scan?.text ?? (solution.timeLabel ? formatTime(frame) : format(frame)+" "+timeUnit);
     byId("readings").replaceChildren(...Object.entries(model.metrics).map(([key,{label,unit}])=>{
       const item = document.createElement("li");
       item.textContent = label+" "+format(current[key])+(current[key]==null || !unit ? "" : " "+unit);
       return item;
     }));
-    const blue="#126e99", orange="#ba6024";
+    if (type === "double_slit" || type === "polarization") lightPattern(optical,type,sceneParameters,current,scan?.point,solution);
+    const diagramView=byId("view").value;
+    const landing=isLanding();
+    const tabletop=doubleRod && diagramView==="tabletop";
+    if(doubleRod) {
+      const direct=landing || tabletop || diagramView==="apparatus";
+      const activated=landing ? byId("flight") : time;
+      svg.dataset.direct=String(direct);
+      svg.setAttribute("role",direct?"slider":"img");
+      svg.setAttribute("tabindex",direct?"0":"-1");
+      svg.setAttribute("aria-label",landing?"沿双棒平抛轨迹拖动":direct?"拖动双棒在导轨上的位置":"实验示意与曲线");
+      for(const [key,value] of [["min",activated.min],["max",activated.max],["now",activated.value]]) {
+        if(direct) svg.setAttribute("aria-value"+key,value);
+        else svg.removeAttribute("aria-value"+key);
+      }
+      byId("scene-help").hidden=!direct;
+      byId("scene-help").textContent=landing?"沿轨迹拖动，比较两根棒的落点。":"拖动 P 或 Q 回看运动，点击磁场标记可反转磁场。";
+      sceneHit=undefined;
+      railMeasures.hidden=landing;
+      for (const [key, output] of primaryReadings) {
+        const value = format(current[key]);
+        if (output.textContent !== value) output.textContent = value;
+      }
+      for (const button of byId("events").querySelectorAll("[data-cue]")) {
+        button.toggleAttribute("data-current", Number(button.dataset.cue) === frame);
+      }
+    }
+    byId("flight-controls").hidden=!landing;
+    byId("timeline").hidden=landing;
+    byId("events").hidden=landing;
+    byId("metric").hidden=landing || byId("view").hidden;
+    byId("step").hidden=landing;
+    if(landing){
+      byId("sync-chart").setAttribute("hidden","");
+      const progress=flight.valueAsNumber;
+      byId("flight-clock").textContent=format(progress)+" T";
+      sceneHit=stage.landing(solution,progress);
+      return;
+    }
+    const rail=tabletop || ((type==="induction" || doubleRod) && diagramView==="apparatus");
+    const cart=type==="collision_1d" && diagramView==="position";
+    const tube=type==="magnetic_cylinder" && diagramView==="position";
+    const fieldZones=fieldTrajectory && diagramView==="position";
+    if(fieldTrajectory) {
+      svg.dataset.direct=String(fieldZones);
+      svg.setAttribute("role",fieldZones?"slider":"img");
+      svg.setAttribute("tabindex",fieldZones?"0":"-1");
+      svg.setAttribute("aria-label",fieldZones?"沿电磁场轨迹回看":"实验读数曲线");
+      for (const [key,value] of [["min",time.min],["max",time.max],["now",frame]]) {
+        if(fieldZones) svg.setAttribute("aria-value"+key,value);
+        else svg.removeAttribute("aria-value"+key);
+      }
+      byId("scene-help").hidden=!fieldZones;
+      byId("scene-help").textContent="拖动轨迹上的粒子，回看过界或相切的位置。";
+    }
+    if(!(rail||cart||tube||fieldZones)) byId("sync-chart").setAttribute("hidden","");
+    if(rail||cart||tube||fieldZones) {
+      const key=selector.value || (rail?"current":cart?"v1":"speed");
+      syncPlot(samples,key,model.metrics[key],current,frame,timeUnit);
+      if(rail) {
+        sceneHit=stage.rail(type,current,sceneParameters,solution,frame,tabletop);
+        return;
+      }
+      if(fieldZones) { sceneHit=stage.regions(current,samples,solution,sceneParameters,frame); return; }
+      if(cart) return stage.carts(current,samples,solution,frame);
+      return stage.cylinder(current,samples,solution,sceneParameters,frame);
+    }
+    svg.replaceChildren();
+    const blue="#26745f", orange="#b97136";
     const curve = points => ({points,color:blue});
     if (type === "circuit") return drawCircuit(current.closed,current.total);
     if (type === "piston") {
@@ -211,39 +283,10 @@ function mount({type, parameters, points}) {
         [{point:[x,current.force],color:blue},{point:[x,current.linear],color:orange}],
         "位移 / cm · 回复力 / N（蓝实线：绝热；橙虚线：线性）");
     }
-    if (type === "spring_launch" && byId("view").value === "position")
-      return drawSpring(current,blue,orange);
-    if (type === "induction" && byId("view").value === "apparatus") {
-      const length=inputs.elements.namedItem("length").valueAsNumber;
-      const field=inputs.elements.namedItem("field").valueAsNumber;
-      element("path",{d:"M325 65H38V150H325",fill:"none",stroke:"#174962","stroke-width":3});
-      element("text",{x:48,y:35,fill:"#244553","font-size":14},"俯视 · "+(field>0?"⊙ 磁场出纸面":field<0?"⊗ 磁场入纸面":"无磁场")+" · 向右为 +x");
-      for (const [letter,x,colour] of [["P",current.x,blue],["Q",current.qx,orange]]) {
-        if (x>=length) continue;
-        const approach = -start*sceneParameters.vq;
-        const xPixel=55+270*(x+approach)/(length+approach);
-        element("line",{x1:xPixel,y1:65,x2:xPixel,y2:150,stroke:colour,"stroke-width":letter==="P"?5:3,"stroke-dasharray":letter==="Q"?"6 3":""});
-        element("text",{x:xPixel+(letter==="Q"?-14:6),y:175,fill:colour},letter);
-      }
-      if (frame===0) {
-        const approach = -start*sceneParameters.vq;
-        const x = 55+270*approach/(length+approach);
-        element("circle",{cx:x,cy:108,r:15,fill:"none",stroke:"#db8b21","stroke-width":3});
-        element("text",{x:48,y:202,fill:"#744208","font-size":14},"碰撞！P 与 Q 的速度瞬间改变");
-        return;
-      }
-      if (frame<0) {
-        element("text",{x:48,y:202,fill:"#244553","font-size":14},"碰撞前：绝缘棒 Q 正在追上金属棒 P");
-        return;
-      }
-      const direction=current.current>0?"顺时针":current.current<0?"逆时针":"无电流";
-      element("text",{x:48,y:202,fill:"#244553","font-size":13},"电流 "+direction+(current.force?" · P 受力向左":""));
-      return;
-    }
     if (solution.position && byId("view").value === "position") {
       const pairs = [solution.position.slice(0,2),solution.position.slice(2)].filter(p=>p.length);
       const series=pairs.map(([x,y],i)=>({points:samples.map(s=>[s[x],s[y]]),color:i?orange:blue}));
-      return plot(series,pairs.map(([x,y],i)=>({point:[current[x],current[y]],color:i?orange:blue})),type==="induction"?"轨迹 / m（蓝 P，橙 Q）":"轨迹 / m", true);
+      return plot(series,pairs.map(([x,y],i)=>({point:[current[x],current[y]],color:i?orange:blue})),type==="induction"?"轨迹 / m（绿 P，橙 Q）":type==="spring_rebound_scaled"?"横轴 x/(v₀T) · 纵轴 y/h":"轨迹 / m", true);
     }
     if (solution.compare) {
       const [x,y,z]=solution.compare;
@@ -255,18 +298,19 @@ function mount({type, parameters, points}) {
       const lines=solution.lines.map(curve);
       if (type==="refraction") lines.push({points:[[-1,0],[1,0]],color:"#849ca7"},{points:[[0,-1],[0,1]],color:"#849ca7"});
       const markers = scan?.point ? [scan.point] : solution.points || [];
-      return plot(lines,markers.map(point=>({point,color:orange})),caption[type],type==="refraction");
+      return plot(lines,markers.map(point=>({point,color:orange})),solution.curveCaption || caption[type] || model.title,type==="refraction");
     }
     if (solution.profile && byId("view").value === "position")
       return plot([curve(solution.profile(frame))],[],"当前波形 · 位置 / m");
-    const key=selector.value, duration=solution.end;
-    return plot([curve(samples.flatMap((s,i)=>s[key]==null?[]:[[start+i*(duration-start)/steps,s[key]]]))],current[key]==null?[]:[{point:[frame,current[key]],color:orange}],model.metrics[key].label+" / "+model.metrics[key].unit+" · 时间 / s");
+    const key=selector.value;
+    return plot([curve(samples.flatMap(s=>s[key]==null?[]:[[s.t,s[key]]]))],current[key]==null?[]:[{point:[frame,current[key]],color:orange}],model.metrics[key].label+" / "+model.metrics[key].unit+" · 时间 / "+timeUnit);
   }
 
   function stop() {
     cancelAnimationFrame(tick);
     tick = undefined;
-    byId("play").textContent = "播放";
+    railPlayback.stop();
+    playButton.textContent = "播放";
   }
 
   function recalculate() {
@@ -276,38 +320,59 @@ function mount({type, parameters, points}) {
       for (const [key,{min,max}] of Object.entries(model.fields)) {
         const input=inputs.elements.namedItem(key), saved=inputValues.get(input);
         const value=saved?.text===input.value ? saved.value : input.valueAsNumber;
-        if (!Number.isFinite(value) || value<min || value>max || (key==="closed" && !Number.isInteger(value)))
+        if (!Number.isFinite(value) || value<min || value>max || (model.fields[key].values && !model.fields[key].values.includes(value)) || (key==="closed" && !Number.isInteger(value)))
           throw Error("请检查参数范围和开关状态。");
         next[key]=value;
       }
-      solution=model.solve(next,points);
+      solution=model.solve(next,points,network);
+      if(type==="double_slit") {
+        opticalExtent ??= solution.lines[0].at(-1)[0];
+        solution.lines[0]=Array.from({length:481},(_,i)=>{
+          const x=opticalExtent*(i/240-1);return [x,solution.intensityAt(x)];
+        });
+      }
       sceneParameters=next;
       sweep=makeSweep();
-      samples=Array.from({length:steps+1},(_,i)=>sample(start+(solution.end-start)*i/steps));
+      const sampleTimes=Array.from({length:steps+1},(_,i)=>start+(solution.end-start)*i/steps);
+      if (fieldTrajectory || type==="magnetic_cylinder") {
+        for (const {t} of solution.events) sampleTimes.push(t);
+      }
+      if (doubleRod) {
+        for (const {t} of solution.events) sampleTimes.push(t - 1e-6, t);
+      }
+      samples=[...new Set(sampleTimes)].sort((a,b)=>a-b).map(t=>({t,...sample(t)}));
       time.min=start;
       const end = sweep ? 1 : solution.end;
       frame=sweep ? sweep.initial : Math.min(frame,end);
       time.max=end;
       time.disabled=!end;
+      flight.disabled=false;
       byId("clock-label").textContent=sweep?.label ?? (solution.timeLabel || "实验时间");
       for (const id of ["play","step"]) byId(id).disabled=!end;
-      byId("status").textContent=type==="induction"
+      byId("status").textContent=doubleRod
+        ? "碰撞前的短段为示意。碰撞位置取 x = 0。"
+        : type==="induction"
         ? "0 s 为碰撞时刻。负时间段示意两棒匀速接近，碰前间距由示意时长确定。"
         : solution.timeLabel || "";
       byId("events").replaceChildren(...(solution.events||[]).flatMap(({t,label})=>{
         const makeButton=(text,value)=>{
           const button=document.createElement("button");
           button.textContent=text;
-          button.onclick=()=>{stop();frame=value;draw();};
+          if (doubleRod && value===t) button.setAttribute("data-cue",t);
+          button.onclick=()=>{stop();restartRail=false;frame=value;draw();reportState();};
           return button;
         };
-        return [makeButton(label+" "+format(t)+" s",t),...(t>start?[makeButton(t===0?"碰撞前一刻":label+"前一刻",Math.max(start,t-0.001))]:[])];
+        return [makeButton(label+" "+formatTime(t)+" "+timeUnit,t),...(t>start?[makeButton(t===0?"碰撞前一刻":label+"前一刻",Math.max(start,t-0.001))]:[])];
       }));
       draw();
     } catch (error) {
       solution=undefined;
+      sceneHit=undefined;
+      railMeasures.hidden=true;
       byId("status").textContent=error.message;
       for (const id of ["readings","events","chart"]) byId(id).replaceChildren();
+      byId("sync-chart").setAttribute("hidden","");
+      flight.disabled=true;
       if (type==="piston") byId("apparatus").replaceChildren();
       time.disabled=true;
       for (const id of ["play","step"]) byId(id).disabled=true;
@@ -334,24 +399,133 @@ function mount({type, parameters, points}) {
     recalculate();
   };
   inputs.addEventListener("submit",e=>e.preventDefault());
-  inputs.addEventListener("input",recalculate);
+  inputs.addEventListener("input",()=>{recalculate();reportState()});
   for (const [key,{label}] of Object.entries(model.metrics)) selector.add(new Option(label,key));
-  byId("view").hidden=!["projectile","spring_launch","magnetic","induction","wave"].includes(type);
+  byId("view").hidden=!fieldTrajectory && !["projectile","spring_rebound_scaled","magnetic","magnetic_cylinder","collision_1d","induction","induction_same_landing","wave"].includes(type);
   selector.hidden=byId("view").hidden;
-  if(type==="induction") {
+  if(type==="induction" || type==="induction_same_landing") {
+    selector.value="current";
     byId("view").add(new Option("导轨俯视图","apparatus"));
     byId("view").value="apparatus";
   }
+  if(doubleRod) {
+    byId("view").add(new Option("桌面斜视图","tabletop"));
+    byId("view").add(new Option("同落点比较","landing"));
+    byId("view").value="tabletop";
+  }
+  if(type==="collision_1d") selector.value="v1";
+  if(fieldTrajectory || type==="magnetic_cylinder") selector.value="speed";
   if(type==="piston") byId("piston-curve").onchange=draw;
-  byId("view").onchange=draw;
-  selector.onchange=()=>{byId("view").value="curve";draw();};
-  time.oninput=()=>{stop();frame=Number(time.value);draw();};
-  byId("step").onclick=()=>{if(solution){stop();frame=Math.min(sweep?1:solution.end,frame+(sweep ? sweep.step ?? 1/40 : (solution.end-start)/steps));draw();}};
+  byId("view").onchange=()=>{stop();draw();};
+  flight.oninput=()=>{stop();draw();};
+  if (fieldTrajectory) {
+    function seekPath(event) {
+      const transform=svg.getScreenCTM();
+      if(!sceneHit?.nearest || !transform)return;
+      const point=new DOMPoint(event.clientX,event.clientY).matrixTransform(transform.inverse());
+      frame=sceneHit.nearest(point.x,point.y,frame);draw();
+    }
+    svg.onpointerdown=event=>{
+      if(!sceneHit?.nearest || byId("view").value!=="position")return;
+      stop();svg.setPointerCapture(event.pointerId);seekPath(event);
+    };
+    svg.onpointermove=event=>{if(svg.hasPointerCapture(event.pointerId))seekPath(event);};
+    svg.onlostpointercapture=reportState;
+    svg.onkeydown=event=>{
+      if (!solution || byId("view").value!=="position" || !["ArrowLeft","ArrowRight","Home","End"].includes(event.key)) return;
+      event.preventDefault();
+      stop();
+      const delta=solution.end/40;
+      frame=event.key==="Home"?0:event.key==="End"?solution.end:
+        Math.min(solution.end,Math.max(0,frame+(event.key==="ArrowLeft"?-delta:delta)));
+      draw();reportState();
+    };
+  }
+  if (doubleRod) {
+    const coordinate = (event) => {
+      const transform=svg.getScreenCTM();
+      if (!transform) return null;
+      const point=new DOMPoint(event.clientX,event.clientY).matrixTransform(transform.inverse());
+      return sceneHit?.fromStage ? point.matrixTransform(sceneHit.fromStage) : point;
+    };
+    const seek = (x) => {
+      if (!sceneHit || !solution) return;
+      const position=x-sceneDrag.offset;
+      if (sceneHit.progress) flight.value=sceneHit.progress(position);
+      else {
+        restartRail=false;
+        const distance=sceneHit.distance(position);
+        frame=sceneDrag.rod==="q" && distance<0 ? Math.max(start,distance) :
+          solution.timeAtRailPosition(sceneDrag.rod,distance);
+      }
+      draw();
+    };
+    svg.addEventListener("pointerdown", (event) => {
+      if (event.button!==0 || !sceneHit || sceneDrag) return;
+      if (event.target.closest("[data-field-toggle]")) {
+        showParameter(inputs.elements.namedItem("fieldSign"),-sceneParameters.fieldSign);
+        recalculate();
+        reportState();
+        return;
+      }
+      const cursor=coordinate(event);
+      if (!cursor || cursor.x<16 || cursor.x>359 || cursor.y<32 || cursor.y>170) return;
+      const picked=event.target.closest("[data-rod]")?.dataset.rod;
+      const rod=picked ??
+        (cursor.x<sceneHit.p && cursor.y>125 ? "q" :
+          Math.abs(cursor.x-sceneHit.q)<Math.abs(cursor.x-sceneHit.p) ? "q" : "p");
+      const flightHandle=event.target.closest("[data-flight-handle]");
+      const offset=picked ? cursor.x-sceneHit[picked] : flightHandle ? cursor.x-sceneHit.tipX : 0;
+      stop();
+      sceneDrag={id:event.pointerId,rod,offset,x:cursor.x};
+      svg.setPointerCapture(event.pointerId);
+      if (!picked && !flightHandle) seek(cursor.x);
+    });
+    svg.addEventListener("pointermove", (event) => {
+      if (sceneDrag?.id!==event.pointerId) return;
+      const cursor=coordinate(event);
+      if (!cursor) return;
+      sceneDrag.x=cursor.x;
+      if (seekRequest!==undefined) return;
+      seekRequest=requestAnimationFrame(()=>{
+        seekRequest=undefined;
+        if (sceneDrag) seek(sceneDrag.x);
+      });
+    });
+    svg.addEventListener("lostpointercapture", (event) => {
+      if (sceneDrag?.id!==event.pointerId) return;
+      if (seekRequest!==undefined) {
+        cancelAnimationFrame(seekRequest);
+        seekRequest=undefined;
+        seek(sceneDrag.x);
+      }
+      sceneDrag=undefined;
+      reportState();
+    });
+    svg.addEventListener("keydown", (event) => {
+      const keys=["ArrowLeft","ArrowRight","Home","End"];
+      if (!sceneHit || !keys.includes(event.key)) return;
+      event.preventDefault();
+      stop();
+      const control=sceneHit.progress?byId("flight"):time;
+      const min=Number(control.min),max=Number(control.max);
+      const sign=event.key==="ArrowRight"?1:-1;
+      const value=event.key==="Home"?min:event.key==="End"?max:
+        control.valueAsNumber+sign*(max-min)/40;
+      control.value=Math.max(min,Math.min(max,value));
+      control.oninput();
+    });
+  }
+  selector.onchange=()=>{if(!["induction","induction_same_landing","collision_1d","magnetic_cylinder"].includes(type))byId("view").value="curve";draw();};
+  time.oninput=()=>{stop();restartRail=false;frame=Number(time.value);draw();reportState();};
+  byId("step").onclick=()=>{if(solution){stop();restartRail=false;frame=Math.min(sweep?1:solution.end,frame+(sweep ? sweep.step ?? 1/40 : (solution.end-start)/steps));draw();reportState();}};
   byId("reset").onclick=()=>{
     for(const [key,{defaultValue}] of Object.entries(model.fields))
-      showParameter(inputs.elements.namedItem(key), parameters[key] ?? defaultValue);
-    frame=start;
-    recalculate();
+      showParameter(inputs.elements.namedItem(key), original?.parameters?.[key] ?? parameters[key] ?? defaultValue);
+    frame=doubleRod ? 0 : start;
+    restartRail=doubleRod;
+    flight.value="0";
+    recalculate();reportState();
   };
   function play(now) {
     if (now < previous) {
@@ -366,24 +540,71 @@ function mount({type, parameters, points}) {
     frame=crossing?transition:next;
     previous=now+(crossing?450:0);
     draw();
-    if (frame===end) stop();
+    if (frame===end) {stop();reportState()}
     else tick=requestAnimationFrame(play);
   }
-  byId("play").onclick=()=>{
+  playButton.onclick=()=>{
     if (!solution || (!sweep && !solution.end)) return;
-    if (tick!==undefined) return stop();
+    if (fieldTrajectory) {
+      if(railPlayback.active){stop();reportState();return;}
+      if(frame>=solution.end)frame=0;
+      const stops=[...new Set([0,...solution.events.map(event=>event.t),solution.end])].sort((a,b)=>a-b);
+      const cues=stops.slice(1).map((to,i)=>({from:stops[i],to,duration:950+Math.min(1800,(to-stops[i])*350),hold:to===solution.end?0:560}));
+      playButton.textContent="暂停";
+      railPlayback.start(frame,cues,()=>Number(byId("rail-speed").value));
+      return;
+    }
+    if (doubleRod) {
+      if (railPlayback.active) {stop();reportState();return}
+      const speed = () => Number(byId("rail-speed").value);
+      const { leaveP, leaveQ } = solution.observables;
+      playButton.textContent = "暂停";
+      if (isLanding()) {
+        if (flight.valueAsNumber===1) flight.value=0;
+        draw();
+        railPlayback.start(flight.valueAsNumber, [{ from:0, to:1, duration:3600 }], speed);
+      } else {
+        if (frame>=leaveQ || (frame===0 && restartRail)) frame=start;
+        restartRail=false;
+        draw();
+        railPlayback.start(frame, [
+          { from:start, to:0, duration:1100, hold:900 },
+          { from:0, to:leaveP, duration:2800, hold:1050 },
+          { from:leaveP, to:leaveQ, duration:2300 },
+        ], speed);
+      }
+      return;
+    }
+    if (tick!==undefined) {stop();reportState();return}
     if (frame>=(sweep?1:solution.end) || (sweep && frame===sweep.initial)) frame=start;
     previous=performance.now();
-    byId("play").textContent="暂停";
+    playButton.textContent="暂停";
     tick=requestAnimationFrame(play);
   };
   const size=byId("size");
   size.oninput=()=>{
     document.documentElement.style.fontSize=size.value+"px";
-    parent.postMessage({type:"learning:config",values:{fontSize:Number(size.value)}},"*");
+    parent.postMessage({type:"learning:config",values:{...sceneParameters,fontSize:Number(size.value)}},"*");
   };
   addEventListener("message",({source,data})=>{
-    if(source===parent && data?.type==="learning:init" && allowedSize(data.values?.fontSize)){
+    if(source!==parent) return;
+    if(data?.type==="learning:cue" && Array.isArray(data.actions)) {
+      const actions=data.actions;
+      const time=eventCueTime(solution?.events,actions[0]);
+      if(time!==null) { stop();frame=time;draw();reportState(); }
+      parent.postMessage({type:"learning:cue-result",ticket:data.ticket,applied:!actions.length || time!==null},"*");
+      return;
+    }
+    if(source!==parent || data?.type!=="learning:init") return;
+    let changed=false;
+    for(const [key,field] of Object.entries(model.fields)){
+      const v=data.values?.[key];
+      if(Number.isFinite(v) && v>=field.min && v<=field.max && v!==sceneParameters?.[key]){
+        showParameter(inputs.elements.namedItem(key),v);changed=true;
+      }
+    }
+    if(changed) recalculate();
+    if(allowedSize(data.values?.fontSize)){
       size.value=data.values.fontSize;
       document.documentElement.style.fontSize=size.value+"px";
     }
@@ -391,17 +612,58 @@ function mount({type, parameters, points}) {
   recalculate();
 }
 
-export function render(scene) {
-  const data = JSON.stringify({type:scene.type,parameters:scene.parameters,points:scene.points}).replaceAll("<","\\u003c");
-  return `<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+export function render(scene, presentation) {
+  if (scene.type==="coupled_spring_collision") return renderCoupledSpring(scene);
+  if (["spring_vertical_track","water_jet","water_jet_scaled"].includes(scene.type)) return renderTrack(scene);
+  if (scene.type === "landing_momentum") return renderLanding(scene);
+  if (scene.type === "circuit_network") return renderCircuit(scene);
+  if (["spring_launch","spring_rebound","spring_rebound_scaled"].includes(scene.type)) return renderSpring(scene,presentation);
+  const fieldTrajectory=["magnetic_gap","field_stages","magnetic_channel"].includes(scene.type);
+  const sectionClass=fieldTrajectory?"induction-lab field-lab":scene.type==="induction_same_landing"?"induction-lab":"";
+  const data = JSON.stringify({type:scene.type,parameters:scene.parameters,points:scene.points,network:scene.network,original:scene.original}).replaceAll("<","\\u003c");
+  return `<!doctype html><html lang="zh-CN" data-paper-canvas><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <style>
-:root{font:15px system-ui,sans-serif;color:#173747;background:#f5f9fb}body{margin:0;padding:12px}h1{font-size:1.2rem;margin:0}p{margin:8px 0}form{display:grid;grid-template-columns:repeat(auto-fit,minmax(135px,1fr));gap:8px}label{display:grid;gap:3px}input,button,select{font:inherit;min-height:32px;box-sizing:border-box}input,select,button{border:1px solid #9ab2be;border-radius:5px;background:white;color:inherit}input{width:100%;padding:3px}button{padding:4px 9px;cursor:pointer}input[type=range]{accent-color:#126e99}svg{width:100%;max-height:260px;background:white;margin-top:8px}ul{display:grid;grid-template-columns:repeat(auto-fit,minmax(135px,1fr));padding-left:18px;gap:4px}nav,#events{display:flex;flex-wrap:wrap;gap:6px;margin:8px 0}#status{color:#8b3320}
-</style><section><h1>${models[scene.type].title}</h1><p>${models[scene.type].assumption}</p><form id="parameters"></form>
-<nav><button id="switch" hidden>切换开关</button><button id="play">播放</button><button id="step">单步</button><button id="reset">恢复题设参数</button><select aria-label="视图" id="view"><option value="position">轨迹或波形</option><option value="curve">读数曲线</option></select><select aria-label="曲线读数" id="metric"></select></nav>
-<label><span id="clock-label">实验时间</span> <output id="clock"></output><input id="time" type="range" min="0" step="any" value="0"></label>
-<p id="status" role="status"></p><div id="events"></div>
-${scene.type==="piston" ? '<svg id="apparatus" role="img" aria-label="气缸与活塞位置" viewBox="0 0 376 92"></svg><label>曲线<select id="piston-curve"><option value="force">回复力随位移变化</option><option value="pressure">压强随位移变化</option></select></label>' : ""}
-<svg id="chart" role="img" aria-label="实验示意与曲线" viewBox="0 0 376 215"></svg><ul id="readings"></ul>
-<label>画布字号<input id="size" type="range" min="12" max="22" value="15"></label></section>
-<script>${formatNumber.toString()}\n${solvers}\n(${mount.toString()})(${data});</script></html>`;
+:root{font:15px system-ui,"PingFang SC",sans-serif;color:#243d30;background:#fff}*{box-sizing:border-box}body{margin:0}section{max-width:980px;margin:auto}h1,p{margin:0}h1{font-size:1.04rem}p{font-size:.79rem;color:#4a5f50;line-height:1.5}header{padding:9px 12px}input,button,select{font:inherit}button,select,input[type=number]{border:1px solid #bfcebf;border-radius:5px;background:#fff;color:#284936}button{cursor:pointer;padding:4px 9px}button:disabled{opacity:.45}button:focus-visible,summary:focus-visible,input:focus-visible,select:focus-visible{outline:3px solid #b67a43;outline-offset:2px}label{display:grid;gap:3px}input[type=range]{accent-color:#387c57;min-width:24px;width:100%}input[type=number]{width:100%;min-width:0;padding:5px}form{display:grid;grid-template-columns:repeat(auto-fit,minmax(115px,1fr));gap:8px;font-size:.8rem}svg{display:block;width:100%}#chart{height:clamp(174px,32vh,320px);background:#fff}#light-pattern,#apparatus{height:clamp(72px,14vh,116px)}#sync-chart{height:clamp(52px,9vh,78px)}nav,#events,.ribbon{display:flex;gap:5px;align-items:center;flex-wrap:wrap}nav,#events,.ribbon,details{padding:6px 12px;font-size:.8rem}nav{border-top:1px solid #d4e0d1}#play{background:#215b43;color:#fff;border-color:#215b43}#events button{font-size:.74rem;background:#eef3e9}.ribbon input{flex:1}.ribbon output{font-variant-numeric:tabular-nums}details{border-top:1px solid #d3dece}summary{cursor:pointer;color:#3a634a}form,ul{margin:7px 0}ul{list-style:none;display:grid;grid-template-columns:repeat(auto-fit,minmax(118px,1fr));gap:4px;padding:0}li{font-size:.77rem}footer{padding:4px 12px 9px}#status{color:#855822}[hidden]{display:none!important}
+.induction-lab{max-width:860px;padding:10px 12px 4px;margin:auto}
+.induction-lab header{padding:10px 2px 12px}
+.induction-lab h1{font-size:clamp(15px,2.6vw,20px);letter-spacing:.01em}
+.induction-lab #chart{height:auto;aspect-ratio:376/215;background:#fff;border:1px solid #dce5e1;border-radius:10px;box-shadow:0 3px 12px #1d362207}
+.induction-lab #chart[data-direct=true]{cursor:ew-resize;touch-action:none;user-select:none}
+.field-lab #chart[data-direct=true]{cursor:grab;touch-action:none;user-select:none}
+.field-lab #chart[data-direct=true]:active{cursor:grabbing}
+.induction-lab #chart [data-field-toggle]{cursor:pointer}
+.induction-lab #chart:focus{outline:none}
+.induction-lab #chart:focus-visible{outline:2px solid #c19550;outline-offset:-3px}
+.induction-lab #sync-chart{height:clamp(55px,12vw,110px);background:#f7f9f8;margin-top:6px;border-radius:8px}
+.induction-lab nav{border-top:0}
+.induction-lab nav,.induction-lab #events,.induction-lab .ribbon,.induction-lab details,.induction-lab footer{padding-inline:2px}
+.induction-lab button,.induction-lab select{min-height:28px}
+.induction-lab .ribbon output{inline-size:6ch;flex:none;text-align:right}
+.induction-lab #events [data-current]{background:#dbede0;border-color:#699178;color:#174936}
+.induction-lab #rail-measures{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));margin:7px 0 4px;padding:5px 2px;border-block:1px solid #d4e1d5}
+#rail-measures div{padding:3px 8px;min-width:0}
+#rail-measures div+div{border-inline-start:1px solid #d4e1d5}
+#rail-measures dt{font-size:.71rem;color:#526a60}
+#rail-measures dd{display:flex;flex-wrap:wrap;column-gap:.3em;align-items:baseline;margin:0;color:#234d43;font-variant-numeric:tabular-nums}
+#rail-measures output{font:600 1.17rem/1.22 ui-monospace,monospace}
+#rail-measures small{font-size:.68rem}
+#scene-help{padding:9px 2px 4px;color:#486653}
+@media(max-width:440px){.induction-lab{padding:6px}.induction-lab header{padding:8px 2px}.induction-lab #chart{border-radius:9px}.induction-lab button,.induction-lab select{min-height:32px}#rail-measures div{padding-inline:5px}}
+</style><section class="${sectionClass}"><header><h1>${models[scene.type].title}</h1></header>
+${["double_slit","polarization"].includes(scene.type)?'<svg id="light-pattern" role="img" aria-label="光强示意" viewBox="0 0 376 96"></svg>':''}
+${scene.type==="piston"?'<svg id="apparatus" role="img" aria-label="气缸与活塞位置" viewBox="0 0 376 92"></svg><label>曲线<select id="piston-curve"><option value="force">回复力随位移变化</option><option value="pressure">压强随位移变化</option></select></label>':''}
+<svg id="chart" role="img" aria-label="实验示意与曲线" viewBox="0 0 376 215"></svg><svg id="sync-chart" hidden role="img" aria-label="同一时刻的读数曲线" viewBox="0 0 376 58"></svg>
+<dl id="rail-measures" hidden>
+<div><dt>P 水平速度</dt><dd><output id="rail-reading-pv" aria-live="off"></output><small>v₀</small></dd></div>
+<div><dt>Q 水平速度</dt><dd><output id="rail-reading-qv" aria-live="off"></output><small>v₀</small></dd></div>
+<div><dt>顺时针电流</dt><dd><output id="rail-reading-current" aria-live="off"></output><small>|B|ℓv₀/R</small></dd></div>
+<div><dt>焦耳热</dt><dd><output id="rail-reading-heat" aria-live="off"></output><small>mv₀²</small></dd></div>
+</dl>
+<p id="scene-help" hidden></p>
+<nav><button id="switch" hidden>切换开关</button><button id="play">播放</button><button id="step">单步</button><button id="reset">恢复题设参数</button><select aria-label="视图" id="view"><option value="position">轨迹或波形</option><option value="curve">读数曲线</option></select><select aria-label="曲线读数" id="metric"></select><select id="rail-speed" aria-label="演示速度"${sectionClass?"":" hidden"}><option value=".5">0.5×</option><option value="1" selected>1×</option><option value="1.5">1.5×</option></select></nav>
+<label class="ribbon" id="timeline"><span id="clock-label">实验时间</span><input id="time" type="range" min="0" step="any" value="0"><output id="clock"></output></label>
+<div id="flight-controls" hidden><label class="ribbon"><span>各自离轨后的时间</span><input id="flight" type="range" min="0" max="1" step=".005" value="0"><output id="flight-clock"></output></label><footer><p>P、Q 离轨时刻不同。滑杆比较两棒各自离轨后的同一段飞行时间，T 为从同一高度落地所需的时间。</p></footer></div>
+<div id="events"></div><details open><summary>更改题设参数</summary><form id="parameters"></form></details><details><summary>全部实验读数与显示设置</summary><ul id="readings"></ul><label>画布字号<input id="size" type="range" min="12" max="22" value="15"></label></details>
+<footer><p id="status" role="status"></p><p>${models[scene.type].assumption}</p></footer></section>
+<script>${eventCueTime}\n${formatNumber.toString()}\n${solveMagneticGap}\n${solveMagneticChannel}\n${solvers}\n${instrument.toString()}\n${signalPlot.toString()}\n${lightPattern.toString()}\n${createScenePlayback}\n(${mount.toString()})(${data});</script></html>`;
 }

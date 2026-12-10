@@ -1,0 +1,26 @@
+function difference(after, before) {
+  const delta = after - before;
+  if (!Number.isFinite(delta)) return null;
+  const rounding = 8 * Number.EPSILON * Math.max(Math.abs(after), Math.abs(before));
+  return Math.abs(delta) <= rounding ? 0 : delta;
+}
+
+export function compareReadings(a, b, quantities) {
+  const points = [a, b].map(reading => ({ ...reading?.values, ...reading?.measurements }));
+  const [first, second] = points;
+  const rows = Object.entries(quantities).flatMap(([key, field]) => {
+    const before = first[key], after = second[key];
+    if (!Number.isFinite(before) && !Number.isFinite(after)) return [];
+    const delta = Number.isFinite(before) && Number.isFinite(after) ? difference(after, before) : null;
+    return [{ key, ...field, before, after, delta }];
+  });
+  const metrics = [quantities.firstHeight, quantities.secondHeight];
+  if (metrics.every(Boolean) && metrics[0].unit === metrics[1].unit) {
+    const [before, after] = points.map(({ firstHeight, secondHeight }) => difference(secondHeight, firstHeight));
+    if (before !== null || after !== null) rows.unshift({
+      key: "heightGap", label: "两次最高点差（第 2 次 − 第 1 次）", unit: metrics[0].unit,
+      before, after, delta: before !== null && after !== null ? difference(after, before) : null,
+    });
+  }
+  return rows;
+}

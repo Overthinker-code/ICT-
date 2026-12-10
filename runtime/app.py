@@ -44,6 +44,9 @@ async def tutor(payload: dict, context: RequestContext):
     }
     if payload.get("long_reading") is True:
         body["max_tokens"] = 4096 if effort == "none" else 12288
+    max_tokens = payload.get("maxTokens")
+    if type(max_tokens) is int and 1 <= max_tokens <= 12288:
+        body["max_tokens"] = max_tokens
     if payload.get("practice") is True:
         body["response_format"] = {"type": "json_object"}
     if effort != "none":
@@ -60,12 +63,13 @@ async def tutor(payload: dict, context: RequestContext):
     resources = AsyncExitStack()
     owns_stream = False
     try:
-        client = await resources.enter_async_context(httpx.AsyncClient(timeout=85.0))
+        client = await resources.enter_async_context(httpx.AsyncClient(timeout=httpx.Timeout(100.0, connect=10.0)))
         response = await resources.enter_async_context(client.stream(
             "POST", base.rstrip("/") + "/chat/completions",
             headers={"Authorization": "Bearer " + key}, json=body))
         if not response.is_success:
-            return JSONResponse({"error": f"MaaS HTTP {response.status_code}"}, status_code=502)
+            status = response.status_code if response.status_code in (429, 504) else 502
+            return JSONResponse({"error": f"MaaS HTTP {response.status_code}"}, status_code=status)
         if streaming:
             async def chunks():
                 async with resources:
@@ -76,6 +80,8 @@ async def tutor(payload: dict, context: RequestContext):
             return result
         await response.aread()
         return response.json()
+    except httpx.TimeoutException:
+        return JSONResponse({"error": "模型连接超时"}, status_code=504)
     finally:
         if not owns_stream:
             await resources.aclose()

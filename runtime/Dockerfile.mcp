@@ -1,0 +1,16 @@
+FROM node:22-bookworm-slim
+WORKDIR /app
+
+COPY package.json package-lock.json ./
+RUN npm ci --omit=dev
+
+COPY chord-studio.mjs conic-hit.mjs ./
+COPY math-mcp/ math-mcp/
+COPY physics-mcp/ physics-mcp/
+COPY shared/canvas-lesson.mjs shared/scene-playback.mjs shared/
+COPY runtime/subject-mcp.mjs runtime/
+
+ENV NODE_ENV=production
+USER node
+EXPOSE 8000
+CMD ["node", "runtime/subject-mcp.mjs"]

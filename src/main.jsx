@@ -1,8 +1,14 @@
-import React, { useEffect, useState, useRef } from "react";
+import React, {
+  useEffect,
+  useState,
+  useRef,
+  useLayoutEffect,
+  useCallback,
+} from "react";
+import { labKey, readLab, readLabProgress, saveLab } from "./lab-session.js";
 import { createRoot } from "react-dom/client";
 import {
   Library,
-  Wrench,
   Paperclip,
   PanelsTopLeft,
   Blocks,
@@ -10,9 +16,13 @@ import {
   PanelLeftClose,
   PanelLeftOpen,
   SquarePen,
+  Settings,
   Plus,
   Folder,
   ArrowUp,
+  ArrowDown,
+  LoaderCircle,
+  Square,
   RotateCcw,
   ChevronRight,
   MessageSquare,
@@ -21,11 +31,17 @@ import {
   ArrowUpRight,
   Copy,
   Pin,
+  X,
 } from "lucide-react";
-import { api, streamChat } from "./api.js";
+import { api, runEvents } from "./api.js";
 import { brand } from "./brand.js";
 import ComposerActions from "./ComposerActions.jsx";
+import { Observation, readingText } from "./Observation.jsx";
+import StepExercise from "./StepExercise.jsx";
 import CanvasPane from "./CanvasPane.jsx";
+import { LessonLinks } from "./CanvasLesson.jsx";
+import { stripCanvasCues } from "../shared/canvas-lesson.mjs";
+import { useNarrationFollow } from "./useNarrationFollow.js";
 import { Dialog } from "./Dialogs.jsx";
 import { useDraft, forgetDraft } from "./drafts.js";
 import WorkspaceNav from "./WorkspaceNav.jsx";
@@ -36,11 +52,17 @@ import {
   SourceViewer,
   LibraryPanel,
 } from "./Materials.jsx";
+import { StudyPlan } from "./StudyPlan.jsx";
 import { Profile } from "./Personal.jsx";
-const Answer = React.lazy(() => import("./Answer.jsx"));
+import Answer from "./Answer.jsx";
 import "./style.css";
 import "./workspace.css";
-import TurnActivity, { applyTurnEvent } from "./TurnActivity.jsx";
+import "./run.css";
+import "./study.css";
+import "./navigation.css";
+import { wantsMarkdownSource } from "./markdown.js";
+import TurnActivity, { RunTimeline } from "./TurnActivity.jsx";
+import { applyTurnEvent, emptyTurn } from "../shared/turn-state.mjs";
 
 const sections = {
   settings: "设置",
@@ -61,10 +83,27 @@ function Mark({ large = false }) {
     </span>
   );
 }
-function Exercise({ item, onSubmit }) {
+function Exercise(props) {
+  return props.item.work ? (
+    <StepExercise {...props} />
+  ) : (
+    <SingleExercise {...props} />
+  );
+}
+function SingleExercise({
+  item,
+  onSubmit,
+  correctManually,
+  citations,
+  openSource,
+}) {
   const [value, setValue] = useState(""),
     [result, setResult] = useState(null),
-    [busy, setBusy] = useState(false);
+    [busy, setBusy] = useState(false),
+    [hint, setHint] = useState(item.hint || ""),
+    [hintLevel, setHintLevel] = useState(item.hintLevel || 0),
+    [focus, setFocus] = useState(item.hintFocus || ""),
+    [hintError, setHintError] = useState("");
   const done = item.submitted != null || result;
   return (
     <form
@@ -83,30 +122,114 @@ function Exercise({ item, onSubmit }) {
       }}
     >
       <b>随堂练习</b>
-      <React.Suspense fallback={<p>{item.prompt}</p>}>
-        <Answer text={item.prompt} />
-      </React.Suspense>
+      <Answer
+        text={item.prompt}
+        citations={citations}
+        openSource={openSource}
+      />
       {done ? (
-        <small>
-          {(result ? result.correct : item.correct)
-            ? "回答正确"
-            : "这道题已经收进错题记录"}
-          {result && !result.correct ? " · 参考答案 " + result.gold : ""}
-        </small>
-      ) : (
-        <div>
-          <input
-            required
-            maxLength={200}
-            aria-label="练习答案"
-            value={value}
-            onChange={(e) => setValue(e.target.value)}
-            placeholder="输入答案"
-          />
-          <button disabled={busy} className="chip">
-            提交
-          </button>
+        <div className="grade-result">
+          <strong>
+            {(result?.status || item.status) === "check"
+              ? "待核对"
+              : (result ? result.correct : item.correct)
+                ? "回答正确"
+                : "这道题已经收进错题记录"}
+          </strong>
+          <small>{result?.reason || item.reason}</small>
+          <details>
+            <summary>我的作答与参考答案</summary>
+            <p>我的作答 · {item.submitted ?? value}</p>
+            <Answer
+              text={
+                "参考答案 · " + String(result?.gold ?? item.reference ?? "")
+              }
+            />
+          </details>
+          {(result?.status || item.status) === "check" && (
+            <div>
+              {[
+                ["wrong", "核对后列为需订正"],
+                ["correct", "核对后确认答对"],
+              ].map(([status, label]) => (
+                <button
+                  type="button"
+                  key={status}
+                  className="chip"
+                  onClick={async () => {
+                    if (await correctManually(item.id, status))
+                      setResult({
+                        status,
+                        correct: status === "correct",
+                        gold: result?.gold ?? item.reference,
+                        reason:
+                          status === "correct"
+                            ? "本人对照参考答案确认"
+                            : "本人核对后选择订正",
+                      });
+                  }}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+          )}
         </div>
+      ) : (
+        <>
+          {hint && <p className="study-hint">{hint}</p>}
+          {hintError && <small role="alert">{hintError}</small>}
+          <div>
+            {" "}
+            <input
+              required
+              maxLength={200}
+              aria-label="练习答案"
+              value={value}
+              onChange={(e) => setValue(e.target.value)}
+              placeholder="输入答案"
+            />
+            <button disabled={busy} className="chip">
+              提交
+            </button>
+            <select
+              aria-label="我卡在哪里"
+              value={focus}
+              onChange={(e) => {
+                setFocus(e.target.value);
+                setHintLevel(0);
+                setHint("");
+              }}
+            >
+              <option value="">按题意提示</option>
+              <option value="conditions">整理条件</option>
+              <option value="model">选择关系式</option>
+              <option value="calculation">检查计算</option>
+              <option value="units">换算单位</option>
+            </select>
+            {hintLevel < 2 && (
+              <button
+                type="button"
+                className="chip"
+                onClick={async () => {
+                  try {
+                    const r = await api(
+                      "exercises/" + item.id + "/hint",
+                      "POST",
+                      { level: hintLevel + 1, focus: focus || null },
+                    );
+                    setHint(r.hint);
+                    setHintLevel(r.level);
+                  } catch (e) {
+                    setHintError(e.message);
+                  }
+                }}
+              >
+                {hintLevel ? "再给一步提示" : "给我一点提示"}
+              </button>
+            )}
+          </div>
+        </>
       )}
     </form>
   );
@@ -115,24 +238,55 @@ function Recall({ refs, memories }) {
   const records = (refs || []).flatMap((ref) => {
     const current = memories.find((m) => m.key === (ref.key || ref));
     return current
-      ? [{ current, newer: ref.updated && ref.updated !== current.updated }]
+      ? [
+          {
+            current,
+            used: ref.value ?? current.value,
+            newer: ref.updated && ref.updated !== current.updated,
+          },
+        ]
       : [];
   });
   if (!records.length) return null;
   return (
     <details className="tool-trace">
       <summary>本次参考的学习记忆</summary>
-      {records.map(({ current, newer }) => (
+      {records.map(({ current, used, newer }) => (
         <small key={current.key}>
-          {newer
-            ? "这条记忆已更新，当前为「" + current.value + "」"
-            : current.value}{" "}
-          · {current.source}
+          {used}
+          {newer ? " · 此后已更新" : ""}
         </small>
       ))}
     </details>
   );
 }
+function routeChat(chat, pending) {
+  const url = new URL(location.href);
+  if (chat) url.searchParams.set("chat", chat);
+  else url.searchParams.delete("chat");
+  if (pending) url.searchParams.set("pending", pending);
+  else url.searchParams.delete("pending");
+  window.history.replaceState(null, "", url);
+}
+function pendingKey(account, id) {
+  return "whatif.submission:" + account + ":" + id;
+}
+function pendingRead(account, id) {
+  if (!id) return null;
+  try {
+    return JSON.parse(sessionStorage.getItem(pendingKey(account, id)));
+  } catch {
+    return null;
+  }
+}
+function pendingWrite(account, id, item) {
+  try {
+    if (item)
+      sessionStorage.setItem(pendingKey(account, id), JSON.stringify(item));
+    else sessionStorage.removeItem(pendingKey(account, id));
+  } catch {}
+}
+
 function App() {
   const [state, setState] = useState(null),
     [fatal, setFatal] = useState(""),
@@ -141,28 +295,104 @@ function App() {
     [chat, setChat] = useState(null),
     [messages, setMessages] = useState([]),
     [open, setOpen] = useState(null),
+    [requestedStep, setRequestedStep] = useState(null),
+    [followingCanvas, setFollowingCanvas] = useState(null),
+    [lessonFocus, setLessonFocus] = useState(null),
     [query, setQuery] = useState(""),
-    [busy, setBusy] = useState(false),
+    [loading, setLoading] = useState(false),
     [effort, setEffort] = useState("none"),
+    [studyMode, setStudyMode] = useState("explain"),
+    [selection, setSelection] = useState(null),
     [reviewOrigin, setReviewOrigin] = useState(null),
     [useMemory, setUseMemory] = useState(true),
     [dialog, setDialog] = useState(null),
     [collapsed, setCollapsed] = useState(false),
     [mobile, setMobile] = useState(false),
     [toast, setToast] = useState("");
-  const [live, setLive] = useState(null);
-  const controller = useRef(null);
+  const [live, setLive] = useState(null),
+    [activeRun, setActiveRun] = useState(null),
+    [submitting, setSubmitting] = useState(false),
+    [stopping, setStopping] = useState(false),
+    [reconnecting, setReconnecting] = useState(false),
+    [submissionError, setSubmissionError] = useState(null),
+    [scrolledBack, setScrolledBack] = useState(false);
+  const busy = loading || submitting || !!activeRun;
+  const submission = useRef(null);
+  const [returnToReview, setReturnToReview] = useState(false);
+  const threadViewport = useRef(null);
+  const draftNow = useRef(null);
   const epoch = useRef(0),
     identity = useRef(0),
-    tail = useRef(null),
     input = useRef(null),
     timer = useRef(null);
   const focusExercise = useRef(null);
   const followTail = useRef(true);
+  const panelChoice = useRef(0);
+  const narrationOwner = useRef(null);
+  function followCanvas(id) {
+    narrationOwner.current = id;
+    setFollowingCanvas(id);
+    setRequestedStep(step => step?.automatic ? null : step);
+  }
+  const claimPanel = useCallback(() => { panelChoice.current++; }, []);
+  const openSource = useCallback((item) => {
+    claimPanel();
+    setOpen(null);
+    setSource({ ...item, dock: true });
+  }, [claimPanel]);
+  const openArtifact = useCallback((id, automatic = false) => {
+    if (!automatic) claimPanel();
+    setSource(null);
+    setRequestedStep(null);
+    const keepPosition = !automatic && readLabProgress(labKey(state?.accountKey, chat, id));
+    narrationOwner.current = keepPosition ? null : id;
+    setFollowingCanvas(narrationOwner.current);
+    setOpen(id);
+  }, [claimPanel, state?.accountKey, chat]);
+  function openLesson(id, index) {
+    openArtifact(id);
+    followCanvas(null);
+    setRequestedStep({ id, index });
+  }
   useEffect(() => {
-    if (live && followTail.current)
-      tail.current?.scrollIntoView({ block: "nearest" });
-  }, [live]);
+    if (open && open !== "sample") saveLab(labKey(state?.accountKey, chat), open);
+  }, [open, chat, state?.accountKey]);
+  const liveGuide = live?.canvasGuides?.[open];
+  const openMessage = messages.find(m => m.artifacts?.some(a => a.id === open));
+  const companionLesson = liveGuide?.steps ?? openMessage?.artifacts.find(a => a.id === open)?.lesson;
+  const narrationMessage = openMessage ?? messages.find(m => m.run?.id && m.run.id === activeRun?.id);
+  useNarrationFollow(threadViewport, narrationMessage?.id, companionLesson,
+    view === "home" && followingCanvas === open,
+    lessonFocus?.id === open ? lessonFocus : null,
+    (index, automatic) => {
+      if (automatic) {
+        if (narrationOwner.current === open) setRequestedStep({ id: open, index, automatic: true });
+      } else if (open) openLesson(open, index);
+    });
+  const relatedCanvases = liveGuide ? Object.keys(live.canvasGuides) : openMessage?.artifacts.map(a => a.id) ?? [];
+  const newerCanvas = relatedCanvases.indexOf(open) < relatedCanvases.length - 1 ? relatedCanvases.at(-1) : null;
+  function scrollToLatest() {
+    const viewport = threadViewport.current;
+    if (viewport) viewport.scrollTop = viewport.scrollHeight;
+  }
+  function followLatest() {
+    followTail.current = true;
+    setScrolledBack(false);
+    scrollToLatest();
+  }
+  useLayoutEffect(() => {
+    if (followTail.current && !focusExercise.current) scrollToLatest();
+  }, [live, messages, view]);
+  useLayoutEffect(() => {
+    const field = input.current;
+    if (!field || CSS.supports("field-sizing", "content")) return;
+    if (field.form.dataset.compact !== "true") return;
+    field.style.height = "auto";
+    field.style.height = field.scrollHeight + "px";
+    return () => {
+      field.style.height = "";
+    };
+  }, [query, view, chat, submitting]);
   const notify = (m) => {
     setToast(m);
     clearTimeout(timer.current);
@@ -175,28 +405,65 @@ function App() {
     [exclude, setExclude] = useState([]),
     [saving, setSaving] = useState(""),
     [toolScope, setToolScope] = useState(null),
+    [labDisplay, setLabDisplay] = useState("auto"),
+    [experiment, setExperiment] = useState(null),
     [profileTab, setProfileTab] = useState(0),
     [sample, setSample] = useState(null),
     [drag, setDrag] = useState(false);
+  const [projectTasks, setProjectTasks] = useState(null);
+  useEffect(() => {
+    let active = true;
+    setProjectTasks(null);
+    if (project && state?.accountKey)
+      api("study/today?project=" + encodeURIComponent(project))
+        .then((items) => {
+          if (active) setProjectTasks({ project, items });
+        })
+        .catch((error) => {
+          if (active) notify(error.message);
+        });
+    return () => {
+      active = false;
+    };
+  }, [project, state?.accountKey, state?.today]);
   const draftKey = state?.accountKey
     ? state.accountKey + "/" + (chat || "new:" + (project || "home"))
     : null;
+  draftNow.current = { text: query, items: queue.items, experiment };
   const draftPolicy = JSON.stringify({
     exclude,
     saving,
     useMemory,
     effort,
     toolScope,
+    labDisplay,
+    experiment,
+    studyMode,
   });
-  useDraft(draftKey, query, queue, setQuery, notify, draftPolicy, (policy) => {
-    const p = JSON.parse(policy);
-    setExclude(p.exclude ?? []);
-    setSaving(p.saving ?? "");
-    setUseMemory(p.useMemory !== false);
-    setToolScope(p.toolScope ?? null);
-    setEffort(state?.supportsEffort ? p.effort || "none" : "none");
-  });
-  const [trashVisit, setTrashVisit] = useState(0);
+  useDraft(
+    draftKey,
+    query,
+    queue,
+    setQuery,
+    notify,
+    draftPolicy,
+    (policy) => {
+      const p = JSON.parse(policy);
+      setExclude(p.exclude ?? []);
+      setSaving(p.saving ?? "");
+      setUseMemory(p.useMemory !== false);
+      setStudyMode(p.studyMode ?? "explain");
+      setToolScope(p.toolScope ?? null);
+      setLabDisplay(p.labDisplay ?? "auto");
+      setExperiment(p.experiment ?? null);
+      setEffort(
+        state?.supportsEffort ? (p.effort ?? state.preferences.effort) : "none",
+      );
+    },
+    !!experiment,
+  );
+  const [trashVisit, setTrashVisit] = useState(null);
+  const previousView = useRef("home");
   const dragDepth = useRef(0);
   const currentProject = useRef(project);
   currentProject.current = project;
@@ -217,11 +484,13 @@ function App() {
     void refreshLibrary();
   }, [project]);
   useEffect(() => {
+    document.documentElement.dataset.readingSize =
+      state?.preferences.readingSize ?? "standard";
     document.documentElement.dataset.reduceMotion = state?.preferences
       .reduceMotion
       ? "true"
       : "false";
-  }, [state?.preferences.reduceMotion]);
+  }, [state?.preferences.reduceMotion, state?.preferences.readingSize]);
   const scopeSave = useRef(Promise.resolve());
   function toggleTool(id) {
     const ids =
@@ -247,28 +516,150 @@ function App() {
       .then((s) => {
         setState(s);
         setEffort(s.supportsEffort ? s.preferences.effort : "none");
+        setStudyMode(s.preferences.studyMode ?? "explain");
+        const url = new URL(location.href);
+        const selected = s.chats.find(
+          (c) => c.id === url.searchParams.get("chat") && !c.deleted,
+        );
+        const pending = pendingRead(
+          s.accountKey,
+          url.searchParams.get("pending"),
+        );
+        if (pending) {
+          if (selected) {
+            setChat(selected.id);
+            setProject(selected.project);
+          }
+          void postSubmission(pending, s.accountKey);
+        } else if (selected) void history(selected, null, s.supportsEffort, null, s.accountKey);
+        else routeChat(null);
       })
       .catch((e) => setFatal(e.message));
     return () => clearTimeout(timer.current);
   }, []);
   useEffect(() => {
     const target =
-      focusExercise.current &&
-      document.getElementById("exercise-" + focusExercise.current);
+      focusExercise.current && document.getElementById(focusExercise.current);
     if (target) {
       target.scrollIntoView({ block: "center" });
       target.focus({ preventScroll: true });
       focusExercise.current = null;
-    } else if (!focusExercise.current)
-      tail.current?.scrollIntoView({ block: "nearest" });
-  }, [messages, busy]);
+    }
+  }, [messages]);
+  useEffect(() => {
+    if (!activeRun) return;
+    const controller = new AbortController();
+    const { signal } = controller;
+    const who = identity.current,
+      page = epoch.current,
+      autoOpenChoice = panelChoice.current;
+    const currentRun = () =>
+      !signal.aborted && who === identity.current && page === epoch.current;
+    let cursor = 0,
+      shownCanvas = null,
+      terminal = false,
+      queued = [],
+      paint = 0;
+    function flush() {
+      paint = 0;
+      const events = queued;
+      queued = [];
+      if (currentRun())
+        setLive((old) =>
+          events.reduce(applyTurnEvent, old || emptyTurn(activeRun.created)),
+        );
+    }
+
+    async function watch() {
+      while (currentRun()) {
+        try {
+          if (!terminal)
+            await runEvents(activeRun.id, cursor, signal, (event) => {
+              if (!currentRun()) return;
+              cursor = event.seq;
+              queued.push(event);
+              if (event.type === "tool-end" && event.view && event.details?.artifact && event.details.artifact !== shownCanvas) {
+                shownCanvas = event.details.artifact;
+                if (panelChoice.current === autoOpenChoice) openArtifact(shownCanvas, true);
+              }
+              if (event.type === "finished") terminal = true;
+              if (!paint) paint = requestAnimationFrame(flush);
+              setReconnecting(false);
+            });
+          const [next, overview] = await Promise.all([
+            api("chats/" + activeRun.chat),
+            api("boot"),
+          ]);
+          if (!currentRun()) return;
+          const produced = next.find((m) => m.run?.id === activeRun.id)?.artifacts?.at(-1);
+          if (produced && produced.id !== shownCanvas && panelChoice.current === autoOpenChoice)
+            openArtifact(produced.id, true);
+          setMessages(next);
+          setState(overview);
+          setActiveRun(null);
+          setLive(null);
+          setStopping(false);
+          setReconnecting(false);
+          return;
+        } catch (error) {
+          if (!currentRun()) return;
+          // A terminal replay may be absent if history loaded just after the last event.
+          if (!terminal) {
+            try {
+              const next = await api("chats/" + activeRun.chat);
+              const snapshot = next.find(
+                (m) => m.run?.id === activeRun.id,
+              )?.run;
+              if (snapshot && snapshot.status !== "running") {
+                terminal = true;
+                if (currentRun()) setLive(snapshot.timeline ?? null);
+                continue;
+              }
+            } catch (refreshError) {
+              if (currentRun() && [401, 404].includes(refreshError.status)) {
+                setActiveRun(null);
+                setLive(null);
+                setMessages((old) =>
+                  old.filter((m) => m.run?.id !== activeRun.id),
+                );
+                setStopping(false);
+                setReconnecting(false);
+                notify(refreshError.message);
+                return;
+              }
+            }
+          }
+          if (currentRun()) {
+            setReconnecting(true);
+            await new Promise((resolve) => setTimeout(resolve, 850));
+          }
+        }
+      }
+    }
+    void watch();
+    return () => {
+      controller.abort();
+      if (paint) cancelAnimationFrame(paint);
+    };
+  }, [activeRun?.id]);
   function reset(v = "home", p = null) {
+    setReturnToReview(false);
     epoch.current++;
+    setStudyMode(state?.preferences.studyMode ?? "explain");
+    setSelection(null);
     focusExercise.current = null;
     setReviewOrigin(null);
     setLive(null);
-    controller.current = null;
-    setBusy(false);
+    setActiveRun(null);
+    setStopping(false);
+    setReconnecting(false);
+    setSubmitting(false);
+    submission.current = null;
+    setSubmissionError(null);
+    setLoading(false);
+    followTail.current = true;
+    setScrolledBack(false);
+    routeChat(null);
     setView(v);
     setProject(p);
     setChat(null);
@@ -278,6 +669,8 @@ function App() {
     setSaving("");
     setExclude([]);
     setToolScope(null);
+    setLabDisplay("auto");
+    setExperiment(null);
     setSource(null);
     setLibrary(false);
     setSample(null);
@@ -288,7 +681,31 @@ function App() {
     setOpen(null);
     setMobile(false);
   }
+  function openBucket(bucket) {
+    navigate("home");
+    setCollapsed(false);
+    setMobile(window.innerWidth <= 740);
+    setTrashVisit({ bucket });
+  }
+  useEffect(() => {
+    function shortcut(e) {
+      if (e.isComposing || document.querySelector("dialog[open]")) return;
+      if ((e.metaKey || e.ctrlKey) && e.key === ",") {
+        e.preventDefault();
+        navigate("settings");
+      } else if (
+        view === "settings" &&
+        e.key === "Escape" &&
+        !e.defaultPrevented
+      ) {
+        navigate(previousView.current);
+      }
+    }
+    window.addEventListener("keydown", shortcut);
+    return () => window.removeEventListener("keydown", shortcut);
+  }, [view]);
   function navigate(v) {
+    if (v === "settings" && view !== "settings") previousView.current = view;
     setView(v);
     setMobile(false);
     setOpen(null);
@@ -300,106 +717,252 @@ function App() {
         .catch((e) => notify(e.message));
     }
   }
-  async function history(c, exerciseId = null) {
+  async function history(
+    c,
+    exerciseId = null,
+    supports = state?.supportsEffort,
+    messageId = null,
+    account = state?.accountKey,
+  ) {
     reset("home", c.project);
-    focusExercise.current = exerciseId;
+    focusExercise.current = exerciseId
+      ? "exercise-" + exerciseId
+      : messageId
+        ? "message-" + messageId
+        : null;
     const seq = epoch.current;
     setChat(c.id);
+    routeChat(c.id);
     setToolScope(c.tool_scope ? JSON.parse(c.tool_scope) : null);
-    setEffort(state.supportsEffort ? c.effort || "none" : "none");
-    setBusy(true);
+    setEffort(supports ? c.effort || "none" : "none");
+    setLoading(true);
     try {
       const rows = await api("chats/" + c.id);
-      if (epoch.current === seq) setMessages(rows);
+      if (epoch.current === seq) {
+        setMessages(rows);
+        const savedPane = readLab(labKey(account, c.id));
+        if (!focusExercise.current && rows.some(message => message.artifacts?.some(artifact => artifact.id === savedPane)))
+          setOpen(savedPane);
+        const active = rows.findLast((m) => m.run?.status === "running")?.run;
+        if (active) {
+          setActiveRun(active);
+          setLive(emptyTurn(active.created));
+        }
+      }
     } catch (e) {
       if (epoch.current === seq) notify(e.message);
     } finally {
-      if (epoch.current === seq) setBusy(false);
+      if (epoch.current === seq) setLoading(false);
     }
   }
-  async function send(e) {
+  function restoreSubmission(item) {
+    if (!item.draft) return;
+    if (
+      draftNow.current.text ||
+      draftNow.current.items.length ||
+      draftNow.current.experiment
+    ) {
+      notify("输入框已有下一问，原问题仍可单独重试");
+      return;
+    }
+    setQuery(item.draft.text);
+    queue.restore(item.draft.items);
+    setSaving(item.draft.saving);
+    setExclude(item.draft.exclude);
+    setUseMemory(item.request.useMemory);
+    setStudyMode(item.request.studyMode ?? "explain");
+    setReviewOrigin(item.draft.reviewOrigin);
+    setExperiment(item.draft.experiment ?? null);
+    pendingWrite(state.accountKey, item.request.requestId, null);
+    setSubmissionError(null);
+    routeChat(chat);
+    requestAnimationFrame(() => input.current?.focus({ preventScroll: true }));
+  }
+
+  async function postSubmission(item, account, previous = []) {
+    if (submission.current) return;
+    const seq = epoch.current,
+      who = identity.current;
+    const { request } = item,
+      tag = request.requestId;
+    const inView = () => epoch.current === seq && identity.current === who;
+    submission.current = tag;
+    setSubmitting(true);
+    setSubmissionError(null);
+    const submitted = item.draft && !request.resume;
+    if (submitted)
+      setMessages([
+        ...previous,
+        {
+          id: "pending-" + tag,
+          role: "user",
+          body: request.query,
+          files: item.draft.items.map((f) => f.doc),
+          experiment: item.draft.experiment,
+        },
+      ]);
+    pendingWrite(account, tag, item);
+    routeChat(request.chat, tag);
+    try {
+      await scopeSave.current;
+      let result;
+      try {
+        result = await api("chat/runs", "POST", request);
+      } catch (error) {
+        if (error.status >= 400 && error.status < 500) throw error;
+        // The server may have committed the first request before the connection broke.
+        result = await api("chat/runs", "POST", request);
+      }
+      pendingWrite(account, tag, null);
+      if (!inView()) {
+        if (identity.current === who)
+          void api("boot")
+            .then((overview) => {
+              if (identity.current === who) setState(overview);
+            })
+            .catch(() => {});
+        return;
+      }
+      setState(result.state);
+      setChat(result.run.chat);
+      routeChat(result.run.chat);
+      if (!request.chat && item.draftKey) void forgetDraft(item.draftKey);
+      setMessages(result.messages);
+      if (result.run.status === "running") {
+        setLive(emptyTurn(result.run.created));
+        setActiveRun(result.run);
+      } else {
+        const produced = result.messages.find((m) => m.run?.id === result.run.id)?.artifacts?.at(-1);
+        if (produced) openArtifact(produced.id);
+      }
+      void refreshLibrary();
+    } catch (error) {
+      if (!inView()) return;
+      const rejected = error.status >= 400 && error.status < 500;
+      const message = rejected
+        ? error.message
+        : "暂时无法确认是否发送成功，可以安全重试";
+      setMessages(previous);
+      setSubmissionError({ item, message });
+      if (rejected) {
+        pendingWrite(account, tag, null);
+        routeChat(request.chat);
+        if (
+          submitted &&
+          !draftNow.current.text &&
+          !draftNow.current.items.length &&
+          !draftNow.current.experiment
+        ) {
+          setQuery(item.draft.text);
+          queue.restore(item.draft.items);
+          setSaving(item.draft.saving);
+          setExclude(item.draft.exclude);
+          setUseMemory(request.useMemory);
+          setStudyMode(request.studyMode ?? "explain");
+          setReviewOrigin(item.draft.reviewOrigin);
+          setExperiment(item.draft.experiment ?? null);
+          setSubmissionError(null);
+          notify(message);
+        }
+      }
+    } finally {
+      if (submission.current === tag) submission.current = null;
+      if (inView()) setSubmitting(false);
+    }
+  }
+
+  function send(e) {
     e?.preventDefault();
-    const text = query.trim() || (queue.items.length ? "请根据附件讲解。" : "");
-    if (!text || busy || queue.items.some((f) => !f.doc)) return;
+    const photoOnly = queue.items.length === 1 && queue.items[0].doc?.mime?.startsWith("image/");
+    const text = query.trim() || (photoOnly && labDisplay !== "text" && studyMode === "explain"
+      ? "请识别这道题，讲解并生成可交互的实验画布。"
+      : queue.items.length ? "请根据附件讲解。" : "");
+    if (!text || busy || submission.current || queue.items.some((f) => !f.doc))
+      return;
     const policy = saving || state.preferences.saving;
     if (project && queue.items.length && policy === "ask") {
       notify("请选择附件归入方式");
       return;
     }
+    const draft = {
+      text,
+      items: queue.items.map((file) => ({
+        ...file,
+        file: { name: file.file.name, size: file.file.size },
+      })),
+      saving,
+      exclude,
+      reviewOrigin,
+      experiment,
+    };
+    const request = {
+      requestId: crypto.randomUUID(),
+      query: text,
+      chat,
+      project,
+      effort,
+      useMemory,
+      reviewOf: reviewOrigin?.id,
+      reviewKind: reviewOrigin?.kind ?? "variant",
+      studyMode,
+      files: draft.items.map((f) => f.doc.id),
+      questionIds: draft.items.flatMap(f=>f.selection && !exclude.includes(f.doc.id)?[f.selection.id]:[]),
+      saving: policy,
+      exclude,
+      tools: toolScope,
+      labDisplay,
+      ...(experiment && {
+        experiment: {
+          id: experiment.id,
+          values: experiment.values,
+          measurements: experiment.measurements,
+          ...(experiment.readingIds && { readingIds: experiment.readingIds }),
+        },
+      }),
+    };
+    followTail.current = true;
+    setScrolledBack(false);
+    setQuery("");
+    queue.clear();
+    setSaving("");
+    setExclude([]);
+    setUseMemory(true);
+    setReviewOrigin(null);
+    setExperiment(null);
+    void postSubmission(
+      { request, draft, draftKey },
+      state.accountKey,
+      messages,
+    );
+    requestAnimationFrame(() => input.current?.focus({ preventScroll: true }));
+  }
 
-    const seq = epoch.current,
-      who = identity.current,
-      previous = messages;
-    const ctrl = new AbortController();
-    const buffered = [];
-    let paint = 0;
-    function flushEvents() {
-      paint = 0;
-      const events = buffered.splice(0);
-      if (epoch.current === seq)
-        setLive((v) => events.reduce(applyTurnEvent, v));
-    }
-    controller.current = ctrl;
-    setLive({ label: "正在连接", text: "", tools: [] });
-    setBusy(true);
-    setMessages([
-      ...messages,
-      { role: "user", body: text, files: queue.items.map((i) => i.doc) },
-    ]);
+  function continueRun(run, nextEffort) {
+    if (busy || submission.current) return;
+    void postSubmission(
+      {
+        request: {
+          requestId: crypto.randomUUID(),
+          resume: run.id,
+          chat: run.chat,
+          effort: nextEffort,
+        },
+      },
+      state.accountKey,
+      messages,
+    );
+  }
+
+  async function stopGeneration() {
+    if (!activeRun || stopping) return;
+    setStopping(true);
+    const seq = epoch.current;
     try {
-      await scopeSave.current;
-      const r = await streamChat(
-        {
-          query: text,
-          chat,
-          project,
-          effort,
-          useMemory,
-          reviewOf: reviewOrigin?.id,
-          files: queue.items.map((f) => f.doc.id),
-          saving: policy,
-          exclude,
-          tools: toolScope,
-        },
-        (e) => {
-          if (epoch.current !== seq) return;
-          buffered.push(e);
-          if (!paint) paint = requestAnimationFrame(flushEvents);
-        },
-        ctrl.signal,
-      );
-      if (identity.current !== who) return;
-      if (epoch.current !== seq) {
-        const latest = await api("boot");
-        if (identity.current === who) setState(latest);
-        return;
-      }
-      setState(r.state);
-      void forgetDraft(draftKey);
-      setQuery("");
-      setChat(r.id);
-      queue.clear();
-      setSaving("");
-      setExclude([]);
-      void refreshLibrary();
-      setReviewOrigin(null);
-      setUseMemory(true);
-      setMessages(r.messages);
-      if (r.active) setOpen(r.active);
-    } catch (e) {
+      await api("chat/runs/" + activeRun.id + "/cancel", "POST");
+    } catch (error) {
       if (epoch.current === seq) {
-        setMessages(previous);
-        setQuery(text);
-        notify(
-          ctrl.signal.aborted ? "已停止生成，问题已放回输入框" : e.message,
-        );
-      }
-    } finally {
-      if (paint) cancelAnimationFrame(paint);
-      if (epoch.current === seq) {
-        setBusy(false);
-        setLive(null);
-        controller.current = null;
+        setStopping(false);
+        notify(error.message);
       }
     }
   }
@@ -458,9 +1021,93 @@ function App() {
     ),
   );
   for (const doc of docs) sources.set(doc.id, doc);
+  function review(a, kind = "variant") {
+    reset("home", a.recycled ? null : a.project || null);
+    setReviewOrigin({ ...a, kind });
+    setStudyMode("practice");
+    setQuery(
+      kind === "transfer"
+        ? "换个情境，验证我对「" + a.topic + "」的理解。"
+        : "围绕「" + a.topic + "」出一道条件不同的变式，等我作答。",
+    );
+    requestAnimationFrame(() => input.current?.focus());
+  }
+  function openOriginal(a) {
+    const c = state.chats.find((c) => c.id === a.chat);
+    if (c) history(c, a.id);
+  }
+  const studyActions = {
+    startPractice: () => {
+      reset("home");
+      setStudyMode("practice");
+      requestAnimationFrame(() => input.current?.focus());
+    },
+    begin: (item) =>
+      item.unfinished
+        ? openOriginal(item.unfinished)
+        : review(item, item.action),
+    later: (item) => mutate("mistakes/" + item.id + "/later", "POST", {}),
+    source: openOriginal,
+  };
+  function studyQuestion(doc,selection,intent) {
+    if (!queue.selectQuestion(doc,selection)) return;
+    const pages=[...new Set(selection.regions.map(r=>r.page))].join("、");
+    const reference="《"+doc.name+"》第 "+pages+" 页"+(selection.question?"，"+selection.question:"的选区");
+    const action= intent==="practice" ? "根据已选的原题出一道可评分的同类变式，改变条件，并等我作答。"
+      : intent==="canvas" ? "按已选题干和附图调用学科工具，生成可调参数的交互实验。" : "讲解我选的这道题。";
+    const prompt=[action,reference, selection.uncertainty&&"请先帮我澄清："+selection.uncertainty].filter(Boolean).join("\n");
+    setQuery(value=>value.trim()?value+"\n"+prompt:prompt);
+    setSource(null);setLibrary(false);setView("home");setExclude(xs=>xs.filter(id=>id!==doc.id));
+    setStudyMode(intent==="practice"?"practice":"explain");
+    setLabDisplay(intent==="canvas"?"canvas":"text");
+    requestAnimationFrame(()=>input.current?.focus());
+  }
+  function askSource(doc, page, text) {
+    const prompt =
+      "请解释《" + doc.name + "》第 " + page + " 页的这段话：“" + text + "”";
+    setSource(null);
+    setLibrary(false);
+    setView("home");
+    setExclude((excluded) => excluded.filter((id) => id !== doc.id));
+    setQuery((value) => (value ? value + "\n" + prompt : prompt));
+    requestAnimationFrame(() => input.current?.focus());
+  }
+  const followSelection = () => {
+    const sel = window.getSelection();
+    const text = sel?.toString().trim();
+    setSelection(
+      text && sel.anchorNode?.parentElement?.closest(".turn-prose,.answer")
+        ? text.slice(0, 500)
+        : null,
+    );
+  };
+  const submissionNotice = submissionError && (
+    <div className="turn-outcome submit-notice" role="alert">
+      <span>{submissionError.message}</span>
+      <div className="turn-outcome-actions">
+        <button
+          type="button"
+          onClick={() =>
+            postSubmission(submissionError.item, state.accountKey, messages)
+          }
+        >
+          重试本次发送
+        </button>
+        {submissionError.item.draft && (
+          <button
+            type="button"
+            onClick={() => restoreSubmission(submissionError.item)}
+          >
+            恢复原草稿
+          </button>
+        )}
+      </div>
+    </div>
+  );
   const composer = (
     <form
       className={"composer" + (drag ? " dragging" : "")}
+      data-compact={!!(chat || submitting)}
       onSubmit={send}
       onDragEnter={(e) => {
         if (e.dataTransfer.types.includes("Files")) {
@@ -482,10 +1129,10 @@ function App() {
         e.preventDefault();
         dragDepth.current = 0;
         setDrag(false);
-        if (!busy) queue.add(e.dataTransfer.files);
+        queue.add(e.dataTransfer.files);
       }}
       onPaste={(e) => {
-        if (e.clipboardData.files.length && !busy) {
+        if (e.clipboardData.files.length) {
           e.preventDefault();
           queue.add(e.clipboardData.files);
         }
@@ -497,47 +1144,17 @@ function App() {
           松开以添加附件
         </div>
       )}
-      <div className="composer-context">
-        {(current || sources.size > 0) && (
+      {(current || queue.items.length > 0) && (
+        <div className="composer-context">
           <button type="button" onClick={() => setLibrary(true)}>
             <Library size={13} />
             {current ? current.name + " · 资料" : "本轮来源"} {sources.size}
           </button>
-        )}
-        {state.tools.some((t) => t.installed) && (
-          <details>
-            <summary>
-              <Wrench size={12} />
-              工具{" "}
-              {
-                state.tools.filter(
-                  (t) =>
-                    t.installed &&
-                    (toolScope === null || toolScope.includes(t.id)),
-                ).length
-              }
-            </summary>
-            <div>
-              {state.tools
-                .filter((t) => t.installed)
-                .map((t) => (
-                  <label key={t.id}>
-                    <input
-                      type="checkbox"
-                      checked={toolScope === null || toolScope.includes(t.id)}
-                      onChange={() => toggleTool(t.id)}
-                    />
-                    {t.title}
-                  </label>
-                ))}
-            </div>
-          </details>
-        )}
-      </div>
+        </div>
+      )}
       <FileQueue
         queue={queue}
         preview={setSource}
-        busy={busy}
         exclude={exclude}
         toggle={(id) =>
           setExclude((v) =>
@@ -575,13 +1192,37 @@ function App() {
           </button>
         </div>
       )}
+      {experiment && (
+        <div className="experiment-context">
+          <Box size={14} aria-hidden="true" />
+          {experiment.readings?.length ? (
+            <Observation experiment={experiment} />
+          ) : (
+            <span
+              title={Object.entries(experiment.values)
+                .map(([key, value]) => key + " = " + value)
+                .join(" · ")}
+            >
+              {experiment.title} ·{" "}
+              {readingText(experiment, experiment.quantities) || "当前参数"}
+            </span>
+          )}
+          <button
+            type="button"
+            aria-label="移除实验参数"
+            onClick={() => setExperiment(null)}
+          >
+            <X size={13} />
+          </button>
+        </div>
+      )}
       {!useMemory && <small className="memory-off">本轮停用自动记忆</small>}
       <textarea
         ref={input}
         placeholder={
           current ? "在这个课题中提问…" : "提出问题，或描述你想探索的现象…"
         }
-        readOnly={busy}
+        rows={1}
         aria-label="学习问题"
         maxLength={3000}
         value={query}
@@ -609,18 +1250,18 @@ function App() {
               ? "DeepSeek Flash"
               : state.model
           }
-          runtime={state.runtime}
           effort={effort}
           onEffort={setEffort}
           tools={state.tools}
-          mutate={mutate}
-          busy={busy}
           useMemory={useMemory}
           onMemory={setUseMemory}
           onFiles={queue.add}
           toolScope={toolScope}
+          labDisplay={labDisplay}
+          onLabDisplay={setLabDisplay}
           onTools={toggleTool}
-          notify={notify}
+          studyMode={studyMode}
+          onStudyMode={setStudyMode}
           onPractice={() => {
             setQuery(
               (v) =>
@@ -631,19 +1272,21 @@ function App() {
           }}
         />
         <div className="sendright">
-          {busy && controller.current ? (
+          {activeRun || submitting ? (
             <button
               type="button"
               className="send"
-              aria-label="停止生成"
-              key="stop"
-              onClick={(e) => {
-                e.preventDefault();
-                e.stopPropagation();
-                controller.current?.abort();
-              }}
+              aria-label={
+                stopping ? "正在停止" : submitting ? "正在发送" : "停止生成"
+              }
+              disabled={stopping || submitting}
+              onClick={stopGeneration}
             >
-              ■
+              {stopping || submitting ? (
+                <LoaderCircle size={17} className="turn-spin" />
+              ) : (
+                <Square size={14} fill="currentColor" />
+              )}
             </button>
           ) : (
             <button
@@ -726,6 +1369,13 @@ function App() {
           ))}
         </div>
         <button
+          className="rail-config"
+          aria-label="设置"
+          onClick={() => navigate("settings")}
+        >
+          <Settings size={17} />
+        </button>
+        <button
           className="railuser"
           aria-label="账户"
           onClick={() =>
@@ -744,9 +1394,13 @@ function App() {
       )}
       <aside className="sidebar">
         <div className="brandrow">
-          <div className="brand">
+          <button
+            className="brand"
+            aria-label={brand + " 首页"}
+            onClick={() => navigate("home")}
+          >
             {brand}
-          </div>
+          </button>
           <button
             className="icon collapse"
             aria-label="收起侧栏"
@@ -763,6 +1417,13 @@ function App() {
           新对话
           <Plus size={14} />
         </button>
+        <button
+          className={"side-tool" + (view === "tools" ? " selected" : "")}
+          onClick={() => navigate("tools")}
+        >
+          <Blocks size={16} />
+          工具中心
+        </button>
         <WorkspaceNav
           {...{
             state,
@@ -777,21 +1438,30 @@ function App() {
           }}
           update={setState}
           dialog={setDialog}
-          settings={() => navigate("settings")}
         />
         <div className="sidefoot">
-          <span className="avatar">
-            <UserRound size={15} />
-          </span>
           <button
-            onClick={() =>
-              state.user.name
-                ? navigate("profile")
-                : setDialog({ type: "auth" })
-            }
+            className="side-account"
+            aria-label="个人主页"
+            onClick={() => navigate("profile")}
           >
-            {state.user.name || "访客空间"}
-            <small>{state.user.name ? "打开个人主页" : "登录 / 注册"}</small>
+            <span className="avatar">
+              {state.user.name?.slice(0, 1) || <UserRound size={17} />}
+            </span>
+            <span>
+              {state.user.name || "访客空间"}
+              <small>
+                {state.user.name ? "个人学习空间" : "个人主页 · 登录 / 注册"}
+              </small>
+            </span>
+          </button>
+          <button
+            className="icon side-settings"
+            aria-label="设置"
+            title="设置"
+            onClick={() => navigate("settings")}
+          >
+            <Settings size={16} />
           </button>
         </div>
       </aside>
@@ -816,13 +1486,6 @@ function App() {
               </>
             )}
           </div>
-          <button
-            className="status"
-            onClick={() => setDialog({ type: "runtime" })}
-          >
-            <i />
-            {state.runtime}
-          </button>
         </header>
         <div className="workspace">
           <div className="content">
@@ -830,6 +1493,17 @@ function App() {
               (chat || messages.length || busy ? (
                 <section className="chatview">
                   <div className="chat-tools">
+                    {returnToReview && (
+                      <button
+                        className="chip"
+                        onClick={() => {
+                          setProfileTab(1);
+                          navigate("profile");
+                        }}
+                      >
+                        返回错题本
+                      </button>
+                    )}
                     <strong>{thread?.title || "新对话"}</strong>
                     {current && (
                       <button
@@ -844,118 +1518,231 @@ function App() {
                   </div>
                   <div
                     className="thread"
+                    data-narration={!!(open && companionLesson?.length)}
+                    onMouseUp={followSelection}
+                    onKeyUp={followSelection}
+                    onTouchEnd={followSelection}
+                    ref={threadViewport}
                     onScroll={(e) => {
                       const el = e.currentTarget;
                       followTail.current =
-                        el.scrollHeight - el.scrollTop - el.clientHeight < 110;
+                        el.scrollHeight - el.scrollTop - el.clientHeight < 90;
+                      setScrolledBack(!followTail.current);
                     }}
                   >
-                    {messages.map((m, i) => (
-                      <div
-                        key={m.id || "pending" + i}
-                        className={"bubble " + m.role}
-                      >
-                        {m.role === "assistant" && (
-                          <div className="assistantname">
-                            <Mark />
-                            {brand}
-                          </div>
-                        )}
-                        {m.files?.length > 0 && (
-                          <div className="sent-files">
-                            {m.files.map((f) => (
-                              <button key={f.id} onClick={() => setSource(f)}>
-                                <Paperclip size={13} />
-                                {f.name}
-                              </button>
-                            ))}
-                          </div>
-                        )}
-                        {m.image && (
-                          <img
-                            className="question-image"
-                            alt="学习者上传的题图"
-                            src={m.image}
-                          />
-                        )}
-                        <React.Suspense fallback={<p>{m.body}</p>}>
-                          {m.role === "assistant" ? (
-                            <Answer
-                              text={m.body}
-                              citations={m.citations}
-                              openSource={setSource}
+                    {messages.map((m, i) => {
+                      const showSource =
+                        m.role === "assistant" &&
+                        wantsMarkdownSource(messages[i - 1]?.body);
+                      const turn =
+                        m.run?.id === activeRun?.id ? live : m.run?.timeline;
+                      const guides = new Map(m.artifacts?.filter(a => a.lesson?.length).map(a => [a.id, a.lesson]));
+                      for (const [artifact, guide] of Object.entries(turn?.canvasGuides ?? {}))
+                        if (guide.steps?.length) guides.set(artifact, guide.steps);
+                      const shownGuide = guides.has(open) ? open : [...guides.keys()].at(-1);
+                      return (
+                        <div
+                          key={m.id || "pending" + i}
+                          id={"message-" + m.id}
+                          tabIndex={-1}
+                          className={"bubble " + m.role}
+                        >
+                          {m.role === "assistant" && (
+                            <div className="assistantname">
+                              <Mark />
+                              {brand}
+                            </div>
+                          )}
+                          {m.files?.length > 0 && (
+                            <div className="sent-files">
+                              {m.files.map((f) => (
+                                <button key={f.id} onClick={() => { claimPanel(); setSource(f); }}>
+                                  <Paperclip size={13} />
+                                  {f.name}
+                                </button>
+                              ))}
+                            </div>
+                          )}
+                          {m.experiment?.readings?.length ? (
+                            <Observation
+                              experiment={m.experiment}
+                              open={openArtifact}
                             />
                           ) : (
-                            <p>{m.body}</p>
+                            m.experiment && (
+                              <button
+                                className="sent-experiment"
+                                title={Object.entries(m.experiment.values)
+                                  .map(([key, value]) => key + " = " + value)
+                                  .join(" · ")}
+                                onClick={() => openArtifact(m.experiment.id)}
+                              >
+                                <Box size={13} aria-hidden="true" />{" "}
+                                {m.experiment.title} · 实验参数
+                              </button>
+                            )
                           )}
-                        </React.Suspense>
-                        {m.role === "assistant" && (
-                          <button
-                            className="copy-answer"
-                            aria-label="复制回答"
-                            onClick={async () => {
-                              try {
-                                await navigator.clipboard.writeText(m.body);
-                                notify("已复制回答");
-                              } catch {
-                                notify("当前浏览器未允许复制");
-                              }
-                            }}
-                          >
-                            <Copy size={13} />
-                          </button>
-                        )}
-                        <Recall refs={m.recall} memories={state.memories} />
-                        {m.trace?.length > 0 && (
-                          <TurnActivity activity={{ tools: m.trace }} />
-                        )}
-                        {m.artifacts?.map((a) => (
-                          <button
-                            key={a.id}
-                            className="artifact"
-                            onClick={() => setOpen(a.id)}
-                          >
-                            <Box size={15} />
-                            {a.title}
-                            <ArrowUpRight size={14} />
-                          </button>
-                        ))}
-                        {m.exercises?.map((a) => (
-                          <Exercise
-                            key={a.id}
-                            item={a}
-                            onSubmit={async (id, answer) => {
-                              try {
-                                const r = await api("exercises/" + id, "POST", {
-                                  answer,
-                                });
-                                setState(r.state);
-                                return r;
-                              } catch (e) {
-                                notify(e.message);
-                                return null;
-                              }
-                            }}
-                          />
-                        ))}
-                      </div>
-                    ))}
-                    {busy && (
-                      <div className="live-reply">
-                        <TurnActivity activity={live} live />
-                        {live?.text && (
-                          <React.Suspense
-                            fallback={
-                              <div className="stream-text">{live.text}</div>
-                            }
-                          >
-                            <Answer text={live.text} streaming />
+                          {m.image && (
+                            <img
+                              className="question-image"
+                              alt="学习者上传的题图"
+                              src={m.image}
+                            />
+                          )}
+                          <React.Suspense fallback={null}>
+                            {m.run ? (
+                              <RunTimeline
+                                run={m.run}
+                                showSource={showSource}
+                                turn={turn}
+                                citations={m.citations}
+                                openSource={openSource}
+                                openArtifact={openArtifact}
+                                onContinue={continueRun}
+                                recover={!busy && m === messages.at(-1)}
+                                reconnecting={
+                                  reconnecting && m.run.id === activeRun?.id
+                                }
+                              />
+                            ) : m.role === "assistant" ? (
+                              <Answer
+                                text={m.body}
+                                showSource={showSource}
+                                citations={m.citations}
+                                openSource={setSource}
+                              />
+                            ) : (
+                              <Answer text={m.body} showSource />
+                            )}
                           </React.Suspense>
-                        )}
+                          {m.role === "assistant" && m.body && (
+                            <button
+                              className="copy-answer"
+                              aria-label="复制回答"
+                              onClick={async () => {
+                                try {
+                                  await navigator.clipboard.writeText(stripCanvasCues(m.body));
+                                  notify("已复制回答");
+                                } catch {
+                                  notify("当前浏览器未允许复制");
+                                }
+                              }}
+                            >
+                              <Copy size={13} />
+                            </button>
+                          )}
+                          <Recall refs={m.recall} memories={state.memories} />
+                          {!m.run && m.trace?.length > 0 && (
+                            <TurnActivity
+                              tools={m.trace}
+                              id={m.id}
+                              {...{ openSource, openArtifact }}
+                            />
+                          )}
+                          {m.artifacts
+                            ?.filter(
+                              (a) =>
+                                !turn?.parts.some((part) =>
+                                  part.tools?.some(
+                                    (tool) => tool.details?.artifact === a.id,
+                                  ),
+                                ) &&
+                                (m.run ||
+                                  !m.trace?.some(
+                                    (tool) => tool.details?.artifact === a.id,
+                                  )),
+                            )
+                            .map((a) => (
+                              <button
+                                key={a.id}
+                                className="artifact"
+                                onClick={() => openArtifact(a.id)}
+                              >
+                                <Box size={15} />
+                                {a.title}
+                                <ArrowUpRight size={14} />
+                              </button>
+                            ))}
+                          {shownGuide && <LessonLinks key={shownGuide} lesson={guides.get(shownGuide)}
+                            select={index => openLesson(shownGuide, index)} />}
+                          {m.exercises?.map((a) => (
+                            <Exercise
+                              key={a.id}
+                              item={a}
+                              citations={m.citations}
+                              openSource={openSource}
+                              correctManually={(id, status) =>
+                                mutate(
+                                  "exercises/" + id + "/correction",
+                                  "POST",
+                                  { status },
+                                )
+                              }
+                              onSubmit={async (id, answer, revision) => {
+                                try {
+                                  const r = await api(
+                                    "exercises/" + id,
+                                    "POST",
+                                    {
+                                      answer,
+                                      revision,
+                                    },
+                                  );
+                                  setState(r.state);
+                                  return r;
+                                } catch (e) {
+                                  notify(e.message);
+                                  return null;
+                                }
+                              }}
+                            />
+                          ))}
+                        </div>
+                      );
+                    })}
+                    {submitting && !activeRun && (
+                      <div className="turn-status" role="status">
+                        <span className="turn-pulse" aria-hidden="true" />
+                        正在发送
                       </div>
                     )}
-                    <div ref={tail} />
                   </div>
+                  {scrolledBack && (
+                    <div className="jump-anchor">
+                      <button
+                        type="button"
+                        className="jump-latest"
+                        onClick={followLatest}
+                      >
+                        <ArrowDown size={14} /> 回到最新
+                      </button>
+                    </div>
+                  )}
+                  {selection && (
+                    <div className="selection-action">
+                      <button
+                        onClick={() => {
+                          setQuery(
+                            (v) =>
+                              (v ? v + "\n" : "") +
+                              "请解释这一步：" +
+                              selection,
+                          );
+                          setSelection(null);
+                          input.current?.focus();
+                        }}
+                      >
+                        追问选中的这一步
+                      </button>
+                      <button
+                        aria-label="取消选句"
+                        onClick={() => setSelection(null)}
+                      >
+                        ×
+                      </button>
+                    </div>
+                  )}
+                  {submissionNotice}
                   {composer}
                 </section>
               ) : (
@@ -991,7 +1778,63 @@ function App() {
                         <h1>有什么想弄懂的？</h1>
                       </>
                     )}
+                    {submissionNotice}
                     {composer}
+                    <StudyPlan
+                      compact
+                      items={
+                        current
+                          ? projectTasks?.project === project
+                            ? projectTasks.items
+                            : []
+                          : state.today
+                      }
+                      {...studyActions}
+                    />
+                    {current && (
+                      <div className="project-resources">
+                        <button
+                          className="chip"
+                          onClick={() => setLibrary(true)}
+                        >
+                          <Library size={14} />
+                          课题资料 · {docs.length}
+                        </button>
+                        {docs.length > 0 && (
+                          <button
+                            className="chip"
+                            onClick={() => {
+                              setStudyMode("practice");
+                              setExclude([]);
+                              setQuery(
+                                "请根据课题资料出一道自测题，标明原文来源，等我作答。",
+                              );
+                              input.current?.focus();
+                            }}
+                          >
+                            用资料自测
+                          </button>
+                        )}
+                        {state.chats
+                          .filter(
+                            (c) =>
+                              c.project === project &&
+                              !c.archived &&
+                              !c.deleted,
+                          )
+                          .sort((a, b) => b.activity - a.activity)
+                          .slice(0, 1)
+                          .map((c) => (
+                            <button
+                              key={c.id}
+                              className="chip"
+                              onClick={() => history(c)}
+                            >
+                              继续上次学习
+                            </button>
+                          ))}
+                      </div>
+                    )}
                     {current && (
                       <div className="project-threads">
                         <h2>课题对话</h2>
@@ -1022,12 +1865,10 @@ function App() {
                   reset("home", id);
                   setLibrary(true);
                 }}
-                trash={() => {
-                  reset();
-                  setCollapsed(false);
-                  setMobile(window.innerWidth <= 740);
-                  setTrashVisit((n) => n + 1);
-                }}
+                trash={() => openBucket("trash")}
+                archive={() => openBucket("archive")}
+                back={() => navigate(previousView.current)}
+                runtime={() => setDialog({ type: "runtime" })}
                 profile={(i) => {
                   setProfileTab(i);
                   navigate("profile");
@@ -1069,31 +1910,79 @@ function App() {
                 state={state}
                 initialTab={profileTab}
                 mutate={mutate}
-                resume={history}
+                resume={(...args) => {
+                  void history(...args);
+                  if (args[1]) setReturnToReview(true);
+                }}
                 auth={() => setDialog({ type: "auth" })}
                 logout={logout}
-                review={(a) => {
-                  reset("home", a.recycled ? null : a.project || null);
-                  setReviewOrigin(a);
-                  setQuery(
-                    "我上次在「" +
-                      a.topic +
-                      "」答错了这道题：" +
-                      a.prompt +
-                      "。请出一道条件不同的变式，等我作答后再讲解。",
-                  );
-                  setTimeout(() => input.current?.focus(), 0);
+                importMistake={async (data) => {
+                  const result = await api("mistakes", "POST", data);
+                  setState(result.state);
+                  return result;
+                }}
+                review={review}
+                studyActions={studyActions}
+                notify={notify}
+                repeat={async (item) => {
+                  try {
+                    const e = await api(
+                      "mistakes/" + item.id + "/repeat",
+                      "POST",
+                      {},
+                    );
+                    openOriginal(e);
+                    setReturnToReview(true);
+                  } catch (err) {
+                    notify(err.message);
+                  }
                 }}
               />
             )}
           </div>
+          {view === "home" && source?.dock && (
+            <SourceViewer
+              key={source.id + ":" + source.page}
+              source={source}
+              accountKey={state.accountKey}
+              askSource={askSource}
+              studyQuestion={studyQuestion}
+              dock
+              close={() => setSource(null)}
+            />
+          )}
           {open && (
             <CanvasPane
               key={open}
               id={open}
               sample={open === "sample" ? sample : null}
               auto={state.user.auto}
-              close={() => setOpen(null)}
+              sessionKey={open === "sample" ? null : labKey(state.accountKey, chat, open)}
+              selected={experiment?.id === open}
+              openPrevious={openArtifact}
+              lessonSteps={companionLesson}
+              preparingLesson={liveGuide?.pending === true}
+              onEngage={claimPanel}
+              following={followingCanvas === open}
+              onFocusStep={setLessonFocus}
+              onFollow={enabled => {
+                if (enabled || narrationOwner.current === open) followCanvas(enabled ? open : null);
+              }}
+              openNewer={newerCanvas ? () => openArtifact(newerCanvas) : null}
+              requestedStep={requestedStep?.id === open ? requestedStep : null}
+              onUse={
+                chat && open !== "sample"
+                  ? (value) => {
+                      setExperiment(value);
+                      input.current?.focus({ preventScroll: true });
+                    }
+                  : null
+              }
+              close={() => {
+                claimPanel();
+                if (open !== "sample") saveLab(labKey(state.accountKey, chat), null);
+                setOpen(null);
+              }}
             />
           )}
         </div>
@@ -1107,10 +1996,13 @@ function App() {
           preview={setSource}
         />
       )}
-      {source && (
+      {source && !source.dock && (
         <SourceViewer
-          key={source.id}
+          key={source.id + ":" + (source.page ?? "last")}
           source={source}
+          accountKey={state.accountKey}
+          askSource={askSource}
+              studyQuestion={studyQuestion}
           close={() => setSource(null)}
         />
       )}

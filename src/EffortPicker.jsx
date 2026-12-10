@@ -27,17 +27,13 @@ const EFFORT_BUBBLES = [
   { top: 15, size: 3, duration: 3.3, delay: -1.2 },
   { top: 7, size: 4, duration: 3.6, delay: -3.1 },
 ];
-export function EffortPicker({ value, onChange, model, runtime }) {
+export function EffortPicker({ value, onChange, model }) {
   const index = effortLevels.findIndex((level) => level.id === value),
     current = effortLevels[index];
   const [hover, setHover] = useState(null);
   const fraction = index / (effortLevels.length - 1);
   return (
     <section className="model-picker" aria-label="模型与推理强度">
-      <div className="picker-provider">
-        <span>华为云 MaaS</span>
-        <small>{runtime}</small>
-      </div>
       <div className="picker-model">
         <strong>{model}</strong>
         <Check size={15} />
