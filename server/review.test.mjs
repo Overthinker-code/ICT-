@@ -23,7 +23,7 @@ test("识别等价的数值输入，保留单位的大小写，不使用 JS 字�
 });
 
 test("旧数据库迁移后保留超过 40 条的错题、原作答及关闭状态", async () => {
-  const dir = mkdtempSync(join(tmpdir(), "whatif-review-")),
+  const dir = mkdtempSync(join(tmpdir(), "huiyu-review-")),
     file = join(dir, "old.db");
   const old = new DatabaseSync(file);
   old.exec(

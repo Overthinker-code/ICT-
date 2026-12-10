@@ -39,7 +39,7 @@ function client(base) {
   return request;
 }
 test("资料、课题与回收站的完整生命周期", async (t) => {
-  const dir = await mkdtemp(path.join(tmpdir(), "whatif-library-")),
+  const dir = await mkdtemp(path.join(tmpdir(), "huiyu-library-")),
     file = path.join(dir, "db");
   const seen = [];
   const model = createServer(async (req, res) => {

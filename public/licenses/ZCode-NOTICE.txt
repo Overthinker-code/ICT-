@@ -1,5 +1,5 @@
-What If uses an adapted discrete reasoning control inspired by ZCode.
+绘语 (Huiyu) uses an adapted discrete reasoning control inspired by ZCode.
 Upstream: https://github.com/zai-org/ZCode/tree/a4b4445141eb7d3b3e99eada9292775383bfc44e/packages/ui/src/chat-input-toolbar
 Source: ComposerModelMenu.tsx and composer-thought-slider.css. License: Apache-2.0.
-Changes: reused slider styles, track geometry, particles and native range input adapted as a standalone React control, three Huawei DeepSeek levels, native keyboard input and What If colours.
+Changes: reused slider styles, track geometry, particles and native range input adapted as a standalone React control, three Huawei DeepSeek levels, native keyboard input and Huiyu colours.
 Upstream notices: https://github.com/zai-org/ZCode/blob/a4b4445141eb7d3b3e99eada9292775383bfc44e/NOTICE.md

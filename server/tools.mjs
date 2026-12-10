@@ -30,7 +30,7 @@ export async function connectTools(servers, signal) {
     errors = [];
   await Promise.all(
     servers.map(async (s) => {
-      const c = new Client({ name: "learning-workspace", version: "0.1.0" });
+      const c = new Client({ name: "huiyu-learning-workspace", version: "0.1.0" });
       try {
         const key = s.tokenEnv && process.env[s.tokenEnv];
         if (s.tokenEnv && !key) throw Error("缺少服务凭证");

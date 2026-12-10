@@ -1,7 +1,7 @@
 [
   {
     "id": "physics",
-    "title": "物理实验",
+    "title": "绘语物理实验",
     "description": "调节物理量，核对关键事件和实验读数。",
     "subject": "物理",
     "purposes": [

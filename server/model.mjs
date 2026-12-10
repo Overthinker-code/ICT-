@@ -22,7 +22,7 @@ const localSdk =
   sdkURL &&
   ["127.0.0.1", "localhost", "[::1]"].includes(new URL(sdkURL).hostname);
 const runtimeKey = localSdk
-  ? process.env.WHATIF_LOCAL_TOKEN
+  ? process.env.HUIYU_LOCAL_TOKEN || process.env.WHATIF_LOCAL_TOKEN
   : process.env.AGENTARTS_KEY;
 if (
   provider === "agentarts-sdk" &&

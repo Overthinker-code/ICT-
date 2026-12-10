@@ -1,1 +1,1 @@
-export const brand = "What If";
+export const brand = "绘语";

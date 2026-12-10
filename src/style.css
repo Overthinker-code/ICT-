@@ -646,15 +646,8 @@ input:not([type="range"]) {
   height: 100%;
 }
 .brand {
-  font:
-    italic 600 31px/1.1 Georgia,
-    "Times New Roman",
-    serif;
-  letter-spacing: -0.06em;
-  word-spacing: 0.04em;
-}
-.brand i {
-  color: #4c9c87;
+  font: 700 28px/1.15 "Songti SC", "Noto Serif CJK SC", "PingFang SC", serif;
+  letter-spacing: 0.08em;
 }
 .brandrow {
   min-height: 33px;

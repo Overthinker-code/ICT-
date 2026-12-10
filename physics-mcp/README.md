@@ -1,4 +1,4 @@
-# ICT 物理 MCP
+# 绘语物理 MCP
 
 ## 本地启动
 
@@ -12,10 +12,10 @@ npm start
 服务默认地址为 `http://127.0.0.1:4421/mcp`。若将本目录放入原 ICT-physics
 仓库，也可沿用仓库根目录的 `npm run mcp:physics`。接入工作台时保留已有工具，
 把下面的条目合并到实际的 `MCP_REGISTRY_JSON` 或 `MCP_REGISTRY_FILE`，重启工作台后
-在工具中心启用“物理实验”。
+在工具中心启用“绘语物理实验”。
 
 ```json
-{"id":"physics","title":"物理实验","subject":"物理","purposes":["物理计算","互动实验"],"url":"http://127.0.0.1:4421/mcp","sample":{"prompt":"画出弹簧释能后滑块离台平抛的过程","tool":"physics_build","arguments":{"type":"spring_launch","parameters":{"mass":1,"stiffness":100,"compression":0.2,"height":4.9},"output":"canvas"}}}
+{"id":"physics","title":"绘语物理实验","subject":"物理","purposes":["物理计算","互动实验"],"url":"http://127.0.0.1:4421/mcp","sample":{"prompt":"画出弹簧释能后滑块离台平抛的过程","tool":"physics_build","arguments":{"type":"spring_launch","parameters":{"mass":1,"stiffness":100,"compression":0.2,"height":4.9},"output":"canvas"}}}
 ```
 
 服务依赖 Express、Zod 与 MCP SDK。画布使用自研 HTML、SVG 和解析求解器，

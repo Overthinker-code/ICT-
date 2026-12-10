@@ -1,4 +1,4 @@
-"""What If's AgentArts Runtime entry point, usable locally and on managed hosting."""
+"""绘语的 AgentArts 运行时入口，支持本地调试和云端托管。"""
 import hmac
 import os
 from contextlib import AsyncExitStack
@@ -19,9 +19,13 @@ instructions = (here / "tutor.txt").read_text(encoding="utf-8").strip()
 app = AgentArtsRuntimeApp()
 
 
+def local_token():
+    return os.environ.get("HUIYU_LOCAL_TOKEN") or os.environ.get("WHATIF_LOCAL_TOKEN")
+
+
 @app.entrypoint
 async def tutor(payload: dict, context: RequestContext):
-    local_key = os.environ.get("WHATIF_LOCAL_TOKEN")
+    local_key = local_token()
     if local_key and not hmac.compare_digest(
         context.request.headers.get("authorization", ""), "Bearer " + local_key
     ):
@@ -79,7 +83,7 @@ async def tutor(payload: dict, context: RequestContext):
 
 if __name__ == "__main__":
     hosted = os.environ.get("AGENTARTS_HOSTED") == "1"
-    if not hosted and not os.environ.get("WHATIF_LOCAL_TOKEN"):
-        raise SystemExit("本地调试需配置 WHATIF_LOCAL_TOKEN")
+    if not hosted and not local_token():
+        raise SystemExit("本地调试需配置 HUIYU_LOCAL_TOKEN")
     app.run(host="0.0.0.0" if hosted else "127.0.0.1",
             port=int(os.environ.get("RUNTIME_PORT", "8080" if hosted else "4422")))

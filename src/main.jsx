@@ -746,7 +746,6 @@ function App() {
         <div className="brandrow">
           <div className="brand">
             {brand}
-            <i>.</i>
           </div>
           <button
             className="icon collapse"

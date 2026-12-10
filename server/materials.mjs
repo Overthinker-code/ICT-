@@ -34,7 +34,7 @@ async function command(bin, args) {
   }
 }
 async function withPdf(data, action) {
-  const dir = await mkdtemp(path.join(tmpdir(), "whatif-pdf-"));
+  const dir = await mkdtemp(path.join(tmpdir(), "huiyu-pdf-"));
   try {
     const file = path.join(dir, "source.pdf");
     await writeFile(file, data);
@@ -328,7 +328,7 @@ export function materialRoutes(app) {
     )
       throw fail(400, "请选择 PDF 中的一页");
     const img = await renderPDF(m.original, page);
-    const dir = await mkdtemp(path.join(tmpdir(), "whatif-ocr-"));
+    const dir = await mkdtemp(path.join(tmpdir(), "huiyu-ocr-"));
     try {
       const file = path.join(dir, "page.png");
       await writeFile(file, img);

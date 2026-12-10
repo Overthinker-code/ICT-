@@ -43,7 +43,7 @@ export function previewToolApp({ onView = () => {} } = {}) {
   const app = express();
   app.use(express.json({ limit: "64kb" }));
   app.post("/mcp", async (req, res) => {
-    const mcp = new McpServer({ name: "canvas-preview", version: "1.0.0" });
+    const mcp = new McpServer({ name: "huiyu-canvas-preview", title: "绘语画布预览", version: "1.0.0" });
     mcp.registerTool(
       "make_view",
       {

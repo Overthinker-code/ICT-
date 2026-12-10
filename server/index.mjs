@@ -941,5 +941,5 @@ app.use((e, req, res, next) => {
 app.listen(
   Number(process.env.PORT || 4419),
   process.env.HOST || "127.0.0.1",
-  () => console.log("学习工作台已启动"),
+  () => console.log("绘语学习空间已启动"),
 );

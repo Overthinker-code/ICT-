@@ -119,7 +119,7 @@ export function physicsApp() {
   const app=express();
   app.use(express.json({limit:"128kb"}));
   app.post("/mcp",async (req,res)=>{
-    const mcp=new McpServer({name:"physics-lab",version:solverVersion});
+    const mcp=new McpServer({name:"huiyu-physics-lab",title:"绘语物理实验",version:solverVersion});
     mcp.registerTool("physics_build",{
       description:"用已确认的高中物理对象与参数构建实验并计算，可生成离线互动画布。先从题干和附图整理参数、单位及来源，不清楚就填 uncertainties。不能将原图引用当作已识别数据。不能用于任意刚体、任意电路、空间变磁场或相对论。\n"+descriptions,
       inputSchema:{ type:typeSchema, parameters:numbers.optional(), points:pointsSchema.optional().describe("experiment 实测点 [时间 s, 位置 m]"),
