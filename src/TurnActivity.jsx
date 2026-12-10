@@ -18,6 +18,7 @@ import {
 import Answer from "./Answer.jsx";
 const empty = [];
 const phaseLabels = {
+  planning: "正在组织可视化讲解",
   preparing: "正在准备资料",
   building: "正在按题设搭建实验",
   waiting: "等待模型响应",

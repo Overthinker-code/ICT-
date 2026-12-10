@@ -1,0 +1,73 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { attention, binarySearch, diceSupport, market, montyRound, montySimulation, moonPosition, period, seaBreeze } from "../labs/models.mjs";
+import { buildConceptArtifact, conceptLab, conceptLesson, diagramCandidate } from "./concept-lab.mjs";
+import { calculusMode, presentationMode } from "./subject-tools.mjs";
+import { prepareMarkdown } from "../src/markdown.js";
+
+test("binary search works on fresh arrays, duplicates, and misses",()=>{
+  const items=[-8,-3,-3,0,5,16,25];
+  const hit=binarySearch(items,16);
+  assert.equal(hit.at(-1).mid,5);
+  assert.equal(hit.at(-1).found,true);
+  assert.equal(binarySearch(items,-3).at(-1).found,true);
+  const miss=binarySearch(items,7).at(-1);
+  assert.ok(miss.low>miss.high);
+  assert.deepEqual(conceptLab("二分查找，在 [-8,-3,-3,0,5,16,25] 找 16").input.items,items);
+  assert.equal(conceptLab("二分查找，在 [4,1] 找 1"),null);
+});
+
+test("attention uses stable softmax at equal scores and extreme temperatures",()=>{
+  assert.deepEqual(attention([0,0],[[0,1],[1,0]],.1),{weights:[.5,.5],output:[.5,.5]});
+  const result=attention([-6,6,1],[[1,0],[0,1],[0,0]],.1);
+  assert.ok(result.weights[1]>.9999&&Math.abs(result.weights.reduce((a,b)=>a+b)-1)<1e-12);
+});
+
+test("Monty Hall opens empty doors and actual trials change the estimated odds",()=>{
+  for(const doors of [3,5,10]){
+    for(const chosen of [0,doors-1]){
+      const {prize,alternate,opened}=montyRound(doors,chosen,()=>.72);
+      assert.equal(opened.length,doors-2);
+      assert.ok(!opened.includes(chosen)&&!opened.includes(prize)&&alternate!==chosen);
+      const trial=montySimulation(doors,chosen,5000,173);
+      assert.equal(trial.stay+trial.switched,5000);
+      assert.ok(Math.abs(trial.stay/5000-1/doors)<.03);
+      assert.notDeepEqual(trial,montySimulation(doors,chosen,5000,7117));
+    }
+  }
+});
+
+test("concept canvas readings obey the model at both ends of an experiment",()=>{
+  assert.equal(moonPosition(180,0).facing,-1);
+  assert.equal(moonPosition(180,1).facing,1);
+  assert.ok(seaBreeze(14,7).difference>0);
+  assert.ok(seaBreeze(2,7).difference<0);
+  assert.equal(period(4)/period(1),2);
+  assert.equal(diceSupport(6,6).pairs.length,11);
+  assert.deepEqual(market(5,5),{quantity:6,price:13});
+});
+
+test("concept mode preserves question input and explicit text preference",()=>{
+  assert.equal(presentationMode("不要画图，一句话告诉我微积分的基本原理","canvas"),"text");
+  assert.equal(presentationMode("微积分到底把哪两件事联系起来了？","auto"),"canvas");
+  assert.equal(calculusMode("微分与积分为什么互逆？"),"relationship");
+  assert.equal(calculusMode("为什么净流入和流过的总量不同？"),"integral");
+  assert.equal(diagramCandidate("城市的热岛效应是如何形成的？","auto"),true);
+  assert.equal(diagramCandidate("电影从拍摄到上映通常怎么走？用一张流程图讲各环节的顺序。","auto"),true);
+  assert.equal(diagramCandidate("面包为什么会发起来？","auto"),true);
+  assert.equal(presentationMode("请用纯文字解释这种现象，可视化可省。","canvas"),"text");
+  assert.equal(diagramCandidate("2022 全国卷：画出弹簧碰撞过程","canvas"),false);
+  const lab=conceptLab("我想看五扇门版本的三门问题，换门怎样？");
+  assert.ok(lab.opening.includes("$4/5$"));
+  const beat=conceptLab("比较 300 Hz 和 310 Hz 的拍频。");
+  assert.equal(beat.defaults.f2,310);
+  assert.ok(beat.opening.includes("10 Hz"));
+  assert.ok(buildConceptArtifact(lab).html.includes('id="lab-data"'));
+  assert.equal(conceptLesson(lab,"test-id").steps.length,2);
+});
+
+test("adjacent Chinese quotation emphasis renders while code stays intact",()=>{
+  const input="是**“变化”与“累积”**这两件事。";
+  assert.equal(prepareMarkdown(input),"是 **“变化”与“累积”** 这两件事。");
+  assert.equal(prepareMarkdown("\x60"+input+"\x60"),"\x60"+input+"\x60");
+});

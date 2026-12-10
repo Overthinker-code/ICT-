@@ -30,6 +30,18 @@ test("响应流建立前允许一次短暂限流重试，保留模型请求参�
   assert.equal((await turn([])).text,"已完成");
   assert.deepEqual(bodies,[bodies[0],bodies[0]]);
 });
+test("教学图规划使用自己的指令并保留结构化结果", async () => {
+  const lessonGuide = "只返回教学图 JSON";
+  const diagram = { layout: "flow", steps: [{ label: "开始", text: "检查初始状态。" }] };
+  const content = JSON.stringify({ reply: "外层答复", topic: "概念", diagram });
+  const turn = maasTurn({ ...context, lesson: true, lessonGuide }, async (_, request) => {
+    const body = JSON.parse(request.body);
+    assert.deepEqual(body.messages[0], { role: "system", content: lessonGuide });
+    assert.deepEqual(body.response_format, { type: "json_object" });
+    return packet({ content });
+  });
+  assert.deepEqual(JSON.parse((await turn([], { final: true })).text).diagram, diagram);
+});
 test("原生函数调用区分不同服务上的同名工具，按调用 ID 回传结果", async () => {
   let requests = 0;
   const next = maasTurn(

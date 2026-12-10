@@ -81,11 +81,19 @@ export function chatTool(tool) {
   };
 }
 
+export function calculusMode(query) {
+  if (/微积分.{0,16}(?:原理|基本定理|联系|互逆)|微分(?:和|与)积分.{0,8}互逆|导数与积分.{0,8}互逆/.test(query))
+    return "relationship";
+  if (/净流入.{0,20}(?:总量|总流量)|流过的总量/.test(query)) return "integral";
+  return null;
+}
+
 export function presentationMode(query, preference = "auto") {
   const text = String(query || "");
   const negative = /(?:不(?:用|要|必|需要)|别|无需)(?:再|帮我|给我|另外|生成|打开|使用|用|绘制|展示|显示|任何|附|配|作|做|画|可视化|可交互|互动|交互){0,5}(?:图|画布|动画|实验|可视化|轨迹)|只(?:要|需)?(?:用?文字|讲解|推公式)|别(?:再)?画/;
-  if (negative.test(text)) return "text";
+  if (negative.test(text) || /(?:请|仅|只)?用纯文字|只看文字/.test(text)) return "text";
   if (preference !== "auto") return preference;
+  if (calculusMode(text) === "relationship") return "canvas";
   if (/(?:可视化|看图|用图|画图|动画)(?:来|地|演示|解释|讲解|讲|展示|说明|一下|弄懂|看懂|理解)|(?:交互|互动).{0,3}(?:演示|实验)|(?:可|能)(?:以)?操作的.{0,8}(?:演示|画布)/.test(text)) return "canvas";
   if (/(?:交互|互动)(?:式)?(?:的)?轨迹|可(?:交互|互动)(?:的)?(?:图像|图形|图表)/.test(text)) return "canvas";
   if (/(?:交互|互动|实验)画布[，。\s]*(?:优先|需要|用来|里展示|$)/.test(text)) return "canvas";

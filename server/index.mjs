@@ -1,3 +1,4 @@
+import { buildConceptArtifact, conceptLab, conceptLesson, diagramCandidate, planDiagram } from "./concept-lab.mjs";
 import { crossCheckExercise, sourceExercise } from "./source-practice.mjs";
 import { bindQuestions, ownedQuestions } from "./question-selections.mjs";
 import { checkPart, finishParts, progress } from "./steps.mjs";
@@ -54,7 +55,7 @@ import { runTurn } from "./turn.mjs";
 import { bandedTrackGuide, canvasGuideFromTargets, frustumGuide, planCanvasLesson, springRampGuide } from "./canvas-lesson.mjs";
 import { checkCanvasClaims } from "./visual-answer.mjs";
 import { validParameter } from "../shared/lab-parameters.mjs";
-import { chatTool, presentationMode } from "./subject-tools.mjs";
+import { calculusMode, chatTool, presentationMode } from "./subject-tools.mjs";
 import { sceneDetails, recentScene, subjectRequest } from "./scene-history.mjs";
 import {
   chatRun,
@@ -1462,18 +1463,28 @@ async function timedPreparation(emit, stage, work) {
   finally { emit({ type: "turn-timing", stage, duration: Math.round(performance.now() - start) }); }
 }
 
+function canBuildConcept(context, continued) {
+  return !continued && context.mode === "explain" && context.labDisplay !== "text"
+    && context.scope === null && !context.origin && !context.experiment
+    && !context.image && !context.files.length
+    && !/可评分|自测题|等我作答|只要结论|一句话|不要讲解/.test(context.q);
+}
+
 async function answer(context, entry, runtime, continued) {
   const { signal, emit } = runtime;
-  const discoverEarly = !continued && provider !== "offline" && context.mode === "explain" &&
+  const canVisualize = canBuildConcept(context, continued);
+  const knownLab = canVisualize ? conceptLab(context.q) : null;
+  const wantsDiagram = canVisualize && supportsEffort && diagramCandidate(context.q, context.labDisplay);
+  const discoverEarly = !knownLab && !wantsDiagram && !continued && provider !== "offline" && context.mode === "explain" &&
     context.labDisplay === "canvas" && context.enabled.length > 0;
   const discovery = discoverEarly ? timedPreparation(emit, "mcp_discovery", () => connectTools(context.enabled, signal)) : null;
   // Observe the promise even if source preparation stops this turn before it can be used.
   discovery?.catch(() => {});
-  try { return await writeAnswer(context, entry, runtime, continued, discovery); }
+  try { return await writeAnswer(context, entry, runtime, continued, discovery, knownLab); }
   finally { await discovery?.then(clients => clients.close(), () => {}); }
 }
 
-async function writeAnswer(context, entry, { signal, emit, checkpoint }, continued, discovery) {
+async function writeAnswer(context, entry, { signal, emit, checkpoint }, continued, discovery, knownLab) {
   const {
     user,
     q,
@@ -1629,7 +1640,39 @@ async function writeAnswer(context, entry, { signal, emit, checkpoint }, continu
   }
   const clarification=evidence.clarification || supplied?.clarification;
   let rejectedExercise=false;
-  if (clarification) {
+  let lab = knownLab;
+  const planningDiagram = !lab && !discovery && canBuildConcept(context, continued) && !evidence.selected.length && !lookup &&
+    supportsEffort && diagramCandidate(q, context.labDisplay);
+  if (planningDiagram) {
+    emit({ type: "phase", phase: "planning" });
+    const planned = await timedPreparation(emit, "visual_plan", () => planDiagram(q, context, AbortSignal.any([
+      signal, AbortSignal.timeout(12000),
+    ]))).catch(() => { signal.throwIfAborted(); return {}; });
+    lab = planned.lab;
+    const metered = planned.usage;
+    if (Number.isSafeInteger(metered?.prompt_tokens) && Number.isSafeInteger(metered?.completion_tokens)) {
+      usage = { input: metered.prompt_tokens, output: metered.completion_tokens, requests: 1,
+        cachedInput: metered.prompt_tokens_details?.cached_tokens ?? metered.prompt_cache_hit_tokens ?? 0 };
+    }
+  }
+  if (lab && !evidence.selected.length && !lookup) {
+    signal.throwIfAborted();
+    const started = Date.now(), action = { id: "concept-canvas", server: "visual", name: lab.kind, label: "绘制交互讲解", started };
+    emit({ ...action, type:"tool-start" });
+    const result = buildConceptArtifact(lab);
+    const ref = storeArtifact(entry.reply, result, {});
+    result.artifactId = ref;
+    const lesson = conceptLesson(lab, ref);
+    run("UPDATE artifacts SET lesson=? WHERE id=?", JSON.stringify(lesson.steps), ref);
+    const record={...action,status:"done",view:true,duration:Date.now()-started,details:toolOutput(action,result)};
+    trace.push(record);
+    results.push(result);
+    emit({...record,type:"tool-end"});
+    emit({type:"canvas-lesson",artifact:ref,pending:false,steps:lesson.steps,guideFrom:"solver"});
+    text = lesson.answer;
+    reportedTopic = lab.title;
+    emit({ type: "answer", text });
+  } else if (clarification) {
     text=clarification;
     publish({type:"text",text});
   } else if (supplied?.exercise) {
@@ -1676,6 +1719,15 @@ async function writeAnswer(context, entry, { signal, emit, checkpoint }, continu
         trace.push(entry);
         emit?.({ ...entry, type: "tool-end" });
       }
+      const lessonMode = focusedCalculus && context.mode === "explain" && !lookup &&
+        context.labDisplay === "canvas" && !experiment && q.length < 160 &&
+        clients.menu.some(tool => tool.server === "math" && tool.name === "math_build")
+        ? calculusMode(q) : null;
+      const calculusPlan = lessonMode === "relationship"
+        ? "本题比较求变化率、累积量及二者关系。直接调用 math_build，type=calculus、output=canvas、inputs.mode=relationship。inputs.expression 填 x 的表达式，inputs.domain 填适合演示的区间。未指定初值就省略 parameters。"
+        : lessonMode === "integral"
+        ? "本题比较有向积分和流过的总量。直接调用 math_build，type=calculus、output=canvas、inputs.mode=integral。将题目的时间变量写为 x，表达式填 inputs.expression，题设区间端点填 parameters.a 和 parameters.b，未给定的矩形数量和取样位置由工具生成。省略 source，不需要先生成通用函数图。"
+        : "";
       const next = createTurn({
         sessionId: id,
         resuming: hasPriorWork,
@@ -1694,6 +1746,8 @@ async function writeAnswer(context, entry, { signal, emit, checkpoint }, continu
         learnerInstructions: user.instructions,
         instructions: [
           user.instructions,
+          calculusPlan,
+          planningDiagram ? "本次未构建出适合题意的短图。直接给出完整讲解，可采用表格呈现对照。不要承诺画布或询问学习者是否需要已要求的图。" : "",
           context.labDisplay === "text" ? "本轮只作文字讲解。需要核算时使用 compute。"
             : context.labDisplay === "canvas" ? "学习者要自己操作。题意明确时，用已启用的学科工具生成 canvas；关键条件模糊时先确认。能由运动方向、相切或相似等已知约束推出的量属于建模结果。把等比演示单位写入 scaleNote，不把推得的方向、位置或演示比例列为 uncertainties。" : "",
           context.labDisplay === "canvas" && clients.menu.some((tool) => tool.server === "math" || tool.server === "physics") ?
@@ -1760,6 +1814,7 @@ async function writeAnswer(context, entry, { signal, emit, checkpoint }, continu
         onCanvas: prepareLesson,
         onTiming: emit,
         focusedCalculus,
+        verifiedExplanation: !!lessonMode,
         requestCanvas: context.labDisplay === "canvas" && clients.menu.length > 0,
         finishCanvas: context.labDisplay !== "text" && context.mode === "explain" && !lookup && !sourcePractice &&
           !/分别.{0,16}(?:画|建模|场景)|多(?:个|张)(?:场景|画布|实验)|(?:两|三|四|[2-9])(?:个|张)(?:场景|画布|实验)|每(?:问|题).{0,8}(?:各|单独|一个)/.test(q),
@@ -1874,7 +1929,11 @@ async function writeAnswer(context, entry, { signal, emit, checkpoint }, continu
         currentLesson?.abort();
         throw error;
       });
+      const planningUsage = usage;
       ({ text, closingText, results, usage, finish } = turn);
+      if (planningUsage) {
+        usage = Object.fromEntries(Object.entries(planningUsage).map(([key, value]) => [key, value + (usage?.[key] ?? 0)]));
+      }
       trace.push(...turn.trace);
       text = linkPaperMarkers(text, papers);
       if (

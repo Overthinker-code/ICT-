@@ -157,10 +157,10 @@ export default function CanvasPane({
     setPlayback(play && !missing ? "playing" : "manual");
     setCue({ index, automatic, play, ticket: ++nextTicket.current, applied: missing ? false : null });
   }
-  function pause() {
+  function pause(stopFrame = true) {
     if (clock.current) remaining.current = Math.max(0, clock.current.until - performance.now());
     clearClock();
-    frame.current?.contentWindow?.postMessage({ type:"learning:pause-demo" }, "*");
+    if (stopFrame) frame.current?.contentWindow?.postMessage({ type:"learning:pause-demo" }, "*");
     setPlayback(mode => mode === "playing" ? "paused" : mode);
   }
   function manualControl() {
@@ -202,7 +202,7 @@ export default function CanvasPane({
     const { ticket } = cue;
     const applyResult = applied => {
       setCue(current => current?.ticket === ticket ? { ...current, applied } : current);
-      if (!applied) pause();
+      if (!applied && !cue.automatic) pause();
     };
     const timeout = setTimeout(() => applyResult(false), 1600);
     const listener = event => {
@@ -305,12 +305,21 @@ export default function CanvasPane({
         });
     }
     function receive(e) {
+      if (e.source === frame.current?.contentWindow && e.data?.type === "learning:select-step") {
+        const index = e.data.index;
+        if (data.server === "visual" && data.tool === "sequence" &&
+            Number.isInteger(index) && index >= 0 && index < (steps?.length ?? 0))
+          manualJump(index);
+        return;
+      }
       if (e.source === frame.current?.contentWindow && e.data?.type === "learning:appearance") {
         if (["paper", "ink"].includes(e.data.theme)) savePreference(themeKey, e.data.theme);
         return;
       }
       if (frame.current && e.source === frame.current.contentWindow && e.data?.type === "learning:user-control") {
-        pause();
+        // These widgets handle their own controls. A reply to pointerdown could
+        // otherwise pause a playback the same click has just started.
+        pause(data.server !== "visual");
         manualControl();
         return;
       }
@@ -367,6 +376,8 @@ export default function CanvasPane({
       if (changed.length || missing.length || readings.length) setEdited(true);
       setAvailable(canMeasure(data, values.current, measurements.current));
       const view = e.data.trackState;
+      if (data.server === "visual" && changed.length)
+        saveLabProgress(sessionKey, data.version, { values: Object.fromEntries(entries) });
       if (view && Number.isFinite(view.time) && view.time >= 0) {
         trackView.current = view;
         saveLabProgress(sessionKey, data.version, { values: Object.fromEntries(entries), view });
@@ -440,6 +451,7 @@ export default function CanvasPane({
     }
   }
   const pickedReadings = picked.map(key => saved.find(reading => reading.id === key)).filter(Boolean);
+  const diagram = data?.server === "visual" && data.tool === "sequence";
   function cite() {
     const readings = pickedReadings;
     onUse({
@@ -478,7 +490,7 @@ export default function CanvasPane({
               <h2>{data.title}</h2>
               {(data.summary || data.previous) && (
                 <details className="experiment-summary">
-                  <summary>{data.previous ? "题设与本次修改" : "查看题设与读数"}</summary>
+                  <summary>{data.previous ? "题设与本次修改" : diagram ? "查看要点" : "查看题设与读数"}</summary>
                   {data.source?.question && <p>{data.source.question}{data.source.figure && " · " + data.source.figure}</p>}
                   {data.sourceDocument?.selection?.conditions && <p>已确认条件　{data.sourceDocument.selection.conditions}</p>}
                   {data.sourceDocument?.selection?.target && <p>待求　{data.sourceDocument.selection.target}</p>}
@@ -555,7 +567,7 @@ export default function CanvasPane({
               实验显示遇到问题，可以重新载入。已保存的测量仍可引用。
             </p>
           )}
-          {onUse && !sample && (
+          {onUse && !sample && !diagram && (
             <div className="lab-readings">
               {saved.length > 0 && (
                 <details open={saved.length <= 2 || undefined}>

@@ -98,6 +98,7 @@ export function maasTurn(
     learnerInstructions = "",
     resuming = false,
     lesson = false,
+    lessonGuide = "",
     effort = "none",
     image = null,
     images = [],
@@ -137,7 +138,7 @@ export function maasTurn(
       },
     }));
   const messages = [
-    { role: "system", content: guide },
+    { role: "system", content: lessonGuide || guide },
     ...history.map(({ role, body, image }) => ({
       role,
       content: image
@@ -192,7 +193,7 @@ export function maasTurn(
   });
   const initial = messages.slice();
   let observed = 0;
-  return async (observations, { final, note, planCanvas, synthesize, canvasAnswer, calculusAnswer, opening, completed } = {}) => {
+  return async (observations, { final, note, planCanvas, synthesize, canvasAnswer, calculusAnswer, opening, completed, verifiedExplanation } = {}) => {
     for (const result of resuming ? [] : observations.slice(observed)) {
       messages.push({
         role: "tool",
@@ -352,7 +353,7 @@ export function maasTurn(
       (!practice || /画布|可视化|交互/.test(query))
     )
       body.tools = definitions;
-    if (effort !== "none" && !planCanvas && (!synthesize || canvasAnswer)) {
+    if (effort !== "none" && !planCanvas && !verifiedExplanation && (!synthesize || canvasAnswer)) {
       body.thinking.type = "enabled";
       body.reasoning_effort = effort;
       body.max_tokens = 8192;
@@ -362,7 +363,7 @@ export function maasTurn(
       if (provider === "maas" && supportsEffort && body.tools && tools.some(tool => /^(?:math|physics)_(?:build|revise)$/.test(tool.name)))
         body.tool_choice = "required";
     }
-    if (synthesize && !canvasAnswer) body.max_tokens = 4096;
+    if ((synthesize && !canvasAnswer) || verifiedExplanation) body.max_tokens = 4096;
     const boundedThinking = !!calculusAnswer && effort === "max" && body.thinking.type === "enabled";
     if (boundedThinking) body.max_tokens = 4096;
     if (reading) {
@@ -448,7 +449,7 @@ export function maasTurn(
             ? {
                 messages: body.messages.slice(1),
                 ...(reading && { long_reading: true }),
-                effort: planCanvas || (synthesize && !canvasAnswer) ? "none" : effort,
+                effort: planCanvas || verifiedExplanation || (synthesize && !canvasAnswer) ? "none" : effort,
                 maxTokens: body.max_tokens,
                 stream: !!emit,
                 practice,
@@ -592,6 +593,7 @@ export function maasTurn(
         envelope = JSON.parse(fenced?.[1] || text);
       } catch {}
       if (
+        !lessonGuide &&
         typeof envelope?.reply === "string" &&
         envelope.reply.trim() &&
         (envelope.exercise || envelope.topic)

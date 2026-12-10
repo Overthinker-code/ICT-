@@ -40,6 +40,7 @@ export async function runTurn({
   requestCanvas = false,
   finishCanvas = false,
   focusedCalculus = false,
+  verifiedExplanation = false,
 }) {
   const observations = resumed ? [...resumed] : [],
     trace = [],
@@ -93,6 +94,7 @@ export async function runTurn({
     try {
       response = await next(observations, {
         final, canvasAnswer, calculusAnswer, opening, note: note + cueNote, planCanvas,
+        verifiedExplanation: verifiedExplanation && !!calculusAnswer,
       });
     } catch (error) {
       signal.throwIfAborted();
