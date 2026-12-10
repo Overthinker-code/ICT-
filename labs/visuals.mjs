@@ -44,28 +44,77 @@ export function lunar(ctx, w, h, { phase, spin, earthView }) {
   label(ctx,"月球",x,y+(y>cy?-22:32),"#254445","center");
 }
 
-export function coast(ctx,w,h, {hour, amplitude}) {
-  const { daylight, difference, land, sea } = seaBreeze(hour, amplitude);
-  const shore = w*.49, ground=h*.68;
+export function coast(ctx,w,h,{hour,amplitude}) {
+  const {land,sea,difference}=seaBreeze(hour,amplitude);
+  const daylight=Math.cos((hour-12)/24*tau);
+  const light=Math.min(1,Math.max(0,(daylight+.16)/.46));
+  const ground=h*.73, shore=w*.48;
+  const blend=(night,day)=>"rgb("+night.map((value,index)=>Math.round(value+(day[index]-value)*light)).join(",")+")";
   const sky=ctx.createLinearGradient(0,0,0,ground);
-  sky.addColorStop(0,daylight?"#c5e8f1":"#243951");sky.addColorStop(1,daylight?"#f6faf3":"#58788a");
-  ctx.fillStyle=sky;ctx.fillRect(0,0,w,h);
-  circle(ctx,w*.76,h*.16,12,daylight?"#eac570":"#eef1e4");
-  ctx.fillStyle=daylight?"#72b4c3":"#397487";ctx.fillRect(0,ground,shore,h-ground);
-  ctx.fillStyle=daylight?"#b3c89d":"#779281";ctx.fillRect(shore,ground,w-shore,h-ground);
-  for(let x=10;x<shore;x+=26)line(ctx,[[x,ground+14],[x+12,ground+14]],"#fff7",1);
-  const air=daylight?"#254b57":"#f0f6ee";
-  const left=w*.23,right=w*.77;
+  sky.addColorStop(0,blend([20,40,61],[167,213,232]));
+  sky.addColorStop(1,blend([64,90,108],[246,249,231]));
+  ctx.fillStyle=sky;
+  ctx.fillRect(0,0,w,ground+1);
+
+  const halfDay=(hour+18)%12/12;
+  const starY=ground-7-Math.sin(Math.PI*halfDay)*h*.56;
+  const starX=w*(.12+.76*halfDay);
+  const halo=ctx.createRadialGradient(starX,starY,4,starX,starY,27);
+  halo.addColorStop(0,daylight>0?"#ffe8a9aa":"#f2f7ff90");
+  halo.addColorStop(1,"#ffffff00");
+  circle(ctx,starX,starY,27,halo);
+  circle(ctx,starX,starY,10,daylight>0?"#ffe3a1":"#e8eef3");
+
+  const water=ctx.createLinearGradient(0,ground,0,h);
+  water.addColorStop(0,blend([63,114,136],[134,190,206]));
+  water.addColorStop(1,blend([30,69,101],[52,123,148]));
+  ctx.fillStyle=water;ctx.fillRect(0,ground,shore+2,h-ground);
+  for(let row=0;row<3;row++){
+    ctx.beginPath();
+    for(let x=0;x<=shore;x+=3){
+      const y=ground+8+row*15+1.7*Math.sin(x/12+row);
+      if(!x)ctx.moveTo(x,y);else ctx.lineTo(x,y);
+    }
+    ctx.lineTo(shore,ground+8+row*15);
+    ctx.strokeStyle="#f0fbfc50";ctx.lineWidth=1;ctx.stroke();
+  }
+
+  const soil=ctx.createLinearGradient(0,ground-19,0,h);
+  soil.addColorStop(0,blend([93,125,110],[155,172,121]));
+  soil.addColorStop(.36,blend([79,102,86],[176,168,125]));
+  soil.addColorStop(1,blend([57,77,79],[161,131,95]));
+  ctx.fillStyle=soil;
+  ctx.beginPath();ctx.moveTo(shore-3,ground);
+  ctx.quadraticCurveTo(w*.56,ground-10,w*.66,ground-15);
+  ctx.quadraticCurveTo(w*.82,ground-27,w,ground-14);
+  ctx.lineTo(w,h);ctx.lineTo(shore-3,h);ctx.closePath();ctx.fill();
+
+  const left=w*.20,right=w*.80, center=(left+right)/2;
+  const high=h*.29, near=h*.58;
+  const topColor=blend([218,239,246],[41,83,111]);
+  const nearColor=blend([132,218,235],[29,104,130]);
+  const riseColor=blend([251,201,133],[167,89,32]);
   if(Math.abs(difference)>.25){
     const warm=difference>0?right:left,cool=difference>0?left:right;
-    arrow(ctx,cool,ground-13,warm,ground-13,"#237a93");
-    arrow(ctx,warm,ground-22,warm,h*.32,"#c1803f");
-    arrow(ctx,warm,h*.28,cool,h*.28,air);
-    arrow(ctx,cool,h*.32,cool,ground-22,air);
+    arrow(ctx,cool,near,warm,near,nearColor);
+    arrow(ctx,warm,near-10,warm,high+9,riseColor);
+    arrow(ctx,warm,high,cool,high,topColor);
+    arrow(ctx,cool,high+9,cool,near-10,topColor);
+    callout(ctx,"高空回流",center,high-10);
+    callout(ctx,difference>0?"近地面 · 海风":"近地面 · 陆风",center,near-10);
+  }else{
+    callout(ctx,"海陆温差小 · 环流弱",center,h*.48);
   }
-  const groundText=daylight?"#183a41":"#f5fbfa";
-  label(ctx,"海洋  "+sea.toFixed(1)+" °C",left,h-18,groundText,"center");
-  label(ctx,"陆地  "+land.toFixed(1)+" °C",right,h-18,groundText,"center");
+  callout(ctx,"海洋 "+sea.toFixed(1)+" °C",w*.25,h-14);
+  callout(ctx,"陆地 "+land.toFixed(1)+" °C",w*.75,h-14);
+}
+
+function callout(ctx,value,x,baseline){
+  ctx.font='650 12px "PingFang SC",sans-serif';
+  const width=ctx.measureText(value).width+16;
+  ctx.fillStyle="#f8fcf5ec";
+  ctx.beginPath();ctx.roundRect(x-width/2,baseline-15,width,21,5);ctx.fill();
+  ctx.fillStyle="#254148";ctx.textAlign="center";ctx.fillText(value,x,baseline);ctx.textAlign="left";
 }
 
 export function waves(ctx,w,h,{f1,f2,detail}) {

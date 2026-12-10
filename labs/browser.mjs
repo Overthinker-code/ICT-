@@ -62,6 +62,24 @@ makers.binary = lab => {
   lab.control("target","查找目标",Math.min(-100,items[0]-1),Math.max(100,items.at(-1)+1),1,"",()=>{stop();return {step:0};},"number");
   lab.button("查找首项",()=>{stop();lab.set({target:items[0],step:0});});
   lab.button("查找末项",()=>{stop();lab.set({target:items.at(-1),step:0});});
+
+  const head=element("div",undefined,"binary-head");
+  const comparison=element("strong",undefined,"comparison");
+  const targetLabel=element("span",undefined,"binary-target");
+  head.append(comparison,targetLabel);
+  const row=element("div",undefined,"tiles");
+  row.style.setProperty("--tile-count",Math.min(items.length,8));
+  const tiles=items.map((value,index)=>{
+    const tile=element("div",undefined,"tile");
+    const indexLabel=element("small",index,"tile-index");
+    tile.append(element("span",value),indexLabel);
+    row.append(tile);
+    return tile;
+  });
+  const caption=element("p",undefined,"binary-caption");
+  lab.stage.dataset.panel="binary";
+  lab.stage.append(head,row,caption);
+
   return {
     stop,
     cues:{compare:()=>({step:1}),finish:()=>({step:binarySearch(items,lab.state.target).length-1})},
@@ -69,36 +87,64 @@ makers.binary = lab => {
       const steps=binarySearch(items,target);
       const i=clamp(step,0,steps.length-1);
       const {low,high,mid,found,text}=steps[i];
-      const row=element("div",undefined,"tiles");
-      items.forEach((value,index)=>{
-        const tile=element("div",undefined,"tile");
-        if(index<low||index>high)tile.classList.add("excluded");
-        if(index===mid)tile.classList.add(found?"hit":"current");
-        const mark=[index===low&&"左",index===mid&&(found?"命中":"中点"),index===high&&"右"].filter(Boolean).join(" · ");
-        tile.append(element("span",value),element("small",mark||"第 "+(index+1)+" 格"));row.append(tile);
+      const candidate=steps[i+1]??steps[i];
+      const count=found?1:Math.max(0,candidate.high-candidate.low+1);
+      targetLabel.textContent="目标 "+target;
+      comparison.textContent=mid===undefined?(i===0?"等待第一次比较":"候选区间为空")
+        :items[mid]+(found?" = ":items[mid]<target?" < ":" > ")+target;
+      head.dataset.result=found?"hit":mid===undefined?"idle":"compare";
+      tiles.forEach((tile,index)=>{
+        const active=index===mid;
+        const retained=index>=candidate.low&&index<=candidate.high&&(!found||active);
+        const discarded=index>=low&&index<=high&&!retained&&!active;
+        tile.className="tile"+(active?(found?" hit":" current"):retained?" candidate":discarded?" discarded":" excluded");
+        const marks=[active&&(found?"命中":"中点"),retained&&"保留",discarded&&"本轮排除"];
+        tile.setAttribute("aria-label",[items[index],"下标 "+index,...marks.filter(Boolean)].join("，"));
       });
-      lab.stage.replaceChildren(row);lab.status.textContent=text;
+      caption.textContent=i===0?"所有元素都在候选区间内。":count===0?"数组中没有这个目标。":found?"命中下标 "+mid+"。":"高亮保留范围：下标 "+candidate.low+" 至 "+candidate.high+"。";
+      lab.status.textContent=text;
       previous.disabled=i===0;next.disabled=i===steps.length-1;
-      return { comparisons:i-Number(i>0&&mid===undefined),candidates:Math.max(0,high-low+1) };
+      return { comparisons:i-Number(i>0&&mid===undefined),candidates:count };
     }
   };
 };
 makers.attention = lab => {
-  const {tokens,values}=lab.scene.input;
+  const {tokens,values,query}=lab.scene.input;
   const keys=tokens.map((_,i)=>"score"+i);
-  keys.forEach((key,i)=>lab.control(key,"「"+tokens[i]+"」匹配分数",-6,6,.1));
   lab.control("temperature","温度",.1,3,.1);
   lab.button("均匀分配",()=>lab.set(Object.fromEntries(keys.map(key=>[key,0]))));
   lab.button("突出首词",()=>lab.set(Object.fromEntries(keys.map((key,i)=>[key,i===0?4:0]))));
-  const query=element("div",lab.scene.input.query,"status"), panel=element("div",undefined,"attention-bars");
-  lab.stage.append(query,panel);
-  const updateMeters=meters(panel,tokens);
+
+  const sentence=element("p",undefined,"attention-query");
+  for(const part of query.split(/(【[^】]+】)/).filter(Boolean)) {
+    sentence.append(part.startsWith("【")?element("mark",part.slice(1,-1)):document.createTextNode(part));
+  }
+  const header=element("div",undefined,"attention-head");
+  header.append(element("span","词语 · 匹配分数"),element("span","归一化权重"));
+  const panel=element("div",undefined,"attention-bars");
+  const bars=tokens.map((token,i)=>{
+    const row=element("div",undefined,"meter attention-row");
+    const input=element("div",undefined,"attention-score");
+    lab.control(keys[i],"「"+token+"」匹配分数",-6,6,.1,"",null,"range",input,token);
+    const track=element("i"),fill=element("b"),value=element("strong");
+    track.append(fill);
+    row.append(input,track,value);
+    panel.append(row);
+    return {row,fill,value};
+  });
+  lab.stage.dataset.panel="attention";
+  lab.stage.append(sentence,header,panel);
+  lab.status.textContent="调分数看权重如何重新分配，再对照下方的加权输出。";
   return {
     cues:{equal:()=>Object.fromEntries(keys.map(key=>[key,0])),focus:()=>Object.fromEntries(keys.map((key,i)=>[key,i===0?4:0]))},
     render(state){
       const {weights,output}=attention(keys.map(key=>state[key]),values,state.temperature);
-      updateMeters(weights.map(weight=>weight*100));
-      lab.status.textContent="调分数看权重如何重新分配，再对照下方示意输出。";
+      const largest=Math.max(...weights), spread=largest-Math.min(...weights);
+      bars.forEach(({row,fill,value},i)=>{
+        row.toggleAttribute("data-most",spread>1e-9&&weights[i]===largest);
+        fill.style.setProperty("--fill",weights[i]*100+"%");
+        value.textContent=(weights[i]*100).toFixed(1)+"%";
+      });
       return {component1:output[0],component2:output[1],total:weights.reduce((a,b)=>a+b,0)*100};
     }
   };
@@ -372,9 +418,9 @@ function button(label, action, primary=false, owner=toolbar){
   const item=element("button",label,primary?"primary":"");
   item.type="button";item.onclick=action;owner.append(item);return item;
 }
-function control(key,label,min,max,step,unit="",paired=null,type="range"){
+function control(key,label,min,max,step,unit="",paired=null,type="range",owner=settings,caption=label){
   ranges[key]=[min,max];
-  const block=element("label",undefined,"control"), title=element("span",label), value=element("output");
+  const block=element("label",undefined,"control"), title=element("span",caption), value=element("output");
   const input=element("input");input.type=type;input.min=min;input.max=max;input.step=step;
   input.setAttribute("aria-label",label);
   inputRefresh.push(()=>{input.value=state[key];value.textContent=Number(state[key].toFixed(2))+unit;});
@@ -383,7 +429,7 @@ function control(key,label,min,max,step,unit="",paired=null,type="range"){
     widget.stop?.();set({[key]:input.valueAsNumber,...(typeof paired==="function"?paired():null)});
   });
   if(type!=="number")title.prepend(value);
-  block.append(title,input);settings.append(block);
+  block.append(title,input);owner.append(block);
 }
 function choice(key,options){
   ranges[key]=[Math.min(...options.map(item=>item[1])),Math.max(...options.map(item=>item[1]))];
