@@ -651,3 +651,13 @@
 .tool-examples button span {flex:1;}
 .tool-examples button:hover:not(:disabled){background:#e4efe1;}
 .tool-examples button:disabled{opacity:.6;cursor:default;}
+
+.canvas .canvas-read-lesson { display: none; }
+@media (max-width: 740px) {
+  .canvas .canvas-read-lesson {
+    display: inline-flex;
+    align-self: flex-start;
+    margin: 0 14px 7px;
+    min-height: 32px;
+  }
+}

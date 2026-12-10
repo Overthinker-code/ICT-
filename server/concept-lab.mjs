@@ -13,6 +13,29 @@ const metric = (label, unit = "") => ({ label, unit });
 const demo = (kind, title, defaults, quantities, opening, steps, input = {}) =>
   ({ kind, title, defaults, quantities, opening, steps, input });
 
+function breezeObservations(question) {
+  if (!/摄氏|°\s*C|℃|温度曲线|题给温度|给的数据|按我这组数据|不要演示值/i.test(question)) return undefined;
+  const labels = /上午|下午|正午|白天|中午|深夜|夜晚|凌晨|夜间|晚上/g;
+  const boundaries = [...question.matchAll(labels)];
+  const sample = {};
+  for (const [i, match] of boundaries.entries()) {
+    const phase = /深夜|夜晚|凌晨|夜间|晚上/.test(match[0]) ? "night" : "day";
+    const clause = question.slice(match.index + match[0].length, boundaries[i+1]?.index);
+    const fields = [...clause.matchAll(/(陆地|海面|海水|海洋)(?:温度|气温)?\s*(?:[：:=为是]\s*)?([+\-−]?\d+(?:\.\d+)?)\s*(?:°\s*C|摄氏度|度\b)/gi)];
+    if (!fields.length) continue;
+    if (sample[phase]) return null;
+    const values = {};
+    for (const [, subject, text] of fields) {
+      const key = subject === "陆地" ? "land" : "sea";
+      if (Object.hasOwn(values,key)) return null;
+      values[key] = Number(text.replace("−","-"));
+    }
+    if (fields.length !== 2) return null;
+    sample[phase] = values;
+  }
+  return sample.day && sample.night ? sample : null;
+}
+
 export function conceptLab(question) {
   const q = question.normalize("NFKC");
   if (!q || q.length > 450 || /(?:另外再|以及.*?的区别|对比.*?和.*?查找|高考|答案是否|证明题)/.test(q)) return null;
@@ -20,13 +43,15 @@ export function conceptLab(question) {
     const raw = q.match(/\[\s*-?\d+(?:\s*[,，]\s*-?\d+)*\s*\]/)?.[0];
     const items = raw ? raw.slice(1,-1).split(/[,，]/).map(Number) : [2,5,8,12,19,27,36,50];
     if ((!raw && q.includes("[")) || items.length > 24 || items.some((value,i)=>Math.abs(value)>10000 || (i>0&&value<items[i-1]))) return null;
-    const target = Number(q.match(/(?:寻找|查找|找|目标(?:是|值为|为)?)[ ]*(-?\d+)/)?.[1] ?? items[Math.floor(items.length*.68)]);
+    const target = Number(q.match(/(?:寻找|查找|找|目标(?:是|值为|为)?)\s*(-?\d+)/)?.[1] ?? items[Math.floor(items.length*.68)]);
+    const prediction = /先(?:猜|预测|选)|预测.{0,8}中点|每步.{0,10}作答/.test(q);
     if (!Number.isSafeInteger(target) || Math.abs(target)>10000) return null;
     return demo("binary","二分查找",{target,step:0},{comparisons:metric("已比较"),candidates:metric("候选数")},
       "数组有序，所以与中点比较一次，就能确定哪一侧不可能包含目标。这一步让搜索范围大致减半。",
-      [["compare","先和中点比较","按「下一步」。中点比目标小时，连同中点一起排除左侧，大于目标时排除右侧。"],
-        ["finish","命中或排除完毕","继续推进。中点等于目标时停止，候选区间为空则查找失败。换一个不在数组里的数比较两种过程。"]],
-      {items});
+      [["start","先看候选区间",prediction?"从高亮范围中选出你预测的中点，再看这一轮的比较和保留范围。":"当前保留完整数组。按「下一步」做第一次比较。"],
+       ["compare","用中点缩小区间","中点比目标小时，连同中点一起排除左侧，大于目标时排除右侧。"],
+       ["finish","命中或排除完毕","中点等于目标时停止。候选区间为空则查找失败。更换目标可以验证两种结果。"]],
+      {items,prediction});
   }
   if (/月[球亮]|moon/i.test(q) && /自转|同一[面张]|公转|背面/.test(q) && !/求轨道|偏心率|摄动|日食|月食/.test(q)) {
     return demo("moon","月球为什么总以同一面朝向地球",{phase:0,spin:1,earthView:0},{},
@@ -34,14 +59,20 @@ export function conceptLab(question) {
       [["half","先看不自转","把月球拨到半圈位置。红点在太空中的朝向不变，此刻却到了地球看不见的一侧。"],
        ["sync","再看同步自转","保持半圈位置，切到同步自转。月面也转了半圈，红点重新朝向地球。演示使用圆轨道，时间和尺寸按示意比例。"]]);
   }
-  if (/海陆风|海风|陆风/.test(q) && /吹|形成|白天|夜晚|昼夜|晚上|原理/.test(q) && !/台风|季风|数值预报/.test(q)) {
-    return demo("breeze","海风与陆风",{hour:14,amplitude:7},
+  if (/海陆风|海风|陆风/.test(q) && /吹|形成|白天|夜晚|昼夜|晚上|原理|海岸|温差/.test(q) && !/台风|季风|数值预报/.test(q)) {
+    const observations = breezeObservations(q);
+    if (observations===null) return null;
+    const differenceLabel = ({land,sea}) => land>sea?"近地面从海向陆":land<sea?"近地面从陆向海":"该模型下没有温差驱动";
+    const observed = observations && Object.entries(observations).map(([slot, point]) =>
+      (slot==="day"?"白天":"夜间")+"陆地 "+point.land+" °C、海面 "+point.sea+" °C，"+differenceLabel(point)).join("。");
+    return demo("breeze", "海风与陆风", observations?{hour:12}:{hour:14,amplitude:7},
       {land:metric("陆地气温","°C"),sea:metric("海面气温","°C"),difference:metric("陆地减海面","°C")},
-      "白天陆地通常比海面升温快，近地面从海向陆吹。夜里陆地降温快，海面相对较暖，近地面风向反过来。",
-      [["day","白天：从海向陆","陆地上方暖空气上升，高空补偿气流由陆返海。看剖面下方的箭头，近地面气流吹向陆地。"],
-       ["night","夜间：从陆向海","模拟切到凌晨 2 点。海面相对较暖，抬升的一端换到了海侧。气温是理想周期模型的示意值，真实风场还会受背景风影响。"]]);
+      observed ? observed+"。画布按题给的两个时点切换。"
+        : "白天陆地通常比海面升温快，近地面从海向陆吹。夜里陆地降温快，海面相对较暖，风向反过来。图中温度来自理想周期模型。",
+      [["day","白天：比较陆地和海面",observations?differenceLabel(observations.day)+"。对照图里的近地面风向。":"陆地上方暖空气上升，高空补偿气流由陆返海。"],
+       ["night","夜间：重新比较温差",observations?differenceLabel(observations.night)+"。切换时保留题给的两组读数。":"海面相对较暖，抬升的一端换到了海侧。"]],{observations});
   }
-  if (/拍频|声波.*叠加/.test(q) && !/相位|振幅比|三列|三个频率/.test(q)) {
+  if ((/拍频|声波.*叠加/.test(q) || /音叉|两种声音|两个音/.test(q) && /忽强忽弱|一强一弱|时强时弱|音量.{0,8}(?:起伏|变化)|频率.{0,10}(?:接近|叠加)/.test(q)) && !/相位|振幅比|三列|三个频率/.test(q)) {
     const numbers = [...q.matchAll(new RegExp("(" + numeric + ")\\s*(?:Hz|赫兹)","gi"))].map(match=>Number(match[1]));
     if (numbers.length === 1 || numbers.length > 2 || numbers.some(n=>n<1||n>2000||!Number.isInteger(n))) return null;
     const [f1,f2]=numbers.length?numbers:[440,444];
@@ -69,6 +100,26 @@ export function conceptLab(question) {
       [["compare","从同一角度释放","比较短摆和长摆。两摆从各自最大位移同时释放，计时不必依赖屏幕动画的帧率。"],
        ["after","看完长摆一个周期","跳到右摆做完一轮的时刻，看看左摆走了多少轮。摆长变为四倍时，摆动一次需要两倍时间。"]]);
   }
+  if (/递归|调用栈/.test(q) && /栈|可视化|交互|怎么|怎样|运行|调用到返回/.test(q) &&
+      !/斐波那契|fib\b|汉诺塔|快排|二叉树|归并|尾调用|尾递归|互相调用|代码|源码|[a-z]+\(\s*\d+\s*\)\s*=/i.test(q)) {
+    if (/[−.-]\d+\s*!/.test(q)) return null;
+    const n = Number(q.match(/(\d+)\s*!/)?.[1] ?? q.match(/(?:factorial|fact)\s*\(\s*(\d+)\s*\)/i)?.[1] ?? 3);
+    if (n>7) return null;
+    return demo("recursion","递归调用栈",{n,step:0},{},
+      "用阶乘演示递归。每一次调用都占一个栈帧，直到 0! 返回 1，随后一层层乘上当前的 n 并释放栈帧。",
+      [["start","开始调用","设定 n，按「下一步」观察第一次调用入栈。"],
+       ["call","入栈：等待下一层","每一帧保留各自的 n。栈顶继续调用，下面的帧等待回传。"],
+       ["base","基线：0! = 1","最深一层遇到基线条件，产生首个返回值 1。"],
+       ["return","回传与弹栈","把收到的返回值乘上本层的 n，再弹出本层。最后回传到起点。"]]);
+  }
+  if (/红绿灯|交通信号灯/.test(q) && /循环|切换|状态|暂停|运行|交互/.test(q) &&
+      !/\d|行人|车道|路口控制|调度|绿波/.test(q)) {
+    return demo("signal","交通信号灯的循环",{time:0},{},
+      "这个教学模型按绿灯、黄灯、红灯的顺序循环。可以播放观察，并在任意时刻暂停，或按「下一步」跳到灯色切换的时刻。",
+      [["green","绿灯","绿灯亮时通行。计时结束后切到黄灯。"],
+       ["amber","黄灯","黄灯提示即将进入禁止通行状态。倒计时结束后切到红灯。"],
+       ["red","红灯","红灯亮时停止。计时结束后回到绿灯。"]]);
+  }
   if (/三门问题|蒙提霍尔|蒙特霍尔|Monty Hall/i.test(q) && !/主持人.{0,7}(?:随机开|不知道)|不一定开门|不是无条件/.test(q)) {
     const label=q.match(/(\d+|[三四五六七八九十])\s*(?:扇门|道门|门版本)/)?.[1];
     const count=label===undefined?3:/^\d+$/.test(label)?Number(label):"一二三四五六七八九十".indexOf(label)+1;
@@ -79,12 +130,17 @@ export function conceptLab(question) {
       [["host","主持人开门之后","第一次选错的概率更大。选错时，主持人必须保留藏车的那扇门。选对时，换门才会输。"],
        ["compare","对照重复试验","点击换门或坚持体验一局。改变模拟次数，再按「重新抽样」，检查两种策略的频率是否逐渐接近理论值。"]],{doors:count});
   }
-  if (/两[枚颗个]骰子|两个骰子/.test(q) && /至少.{0,7}(?:六|6)/.test(q) && /都(?:是|为)?(?:六|6)|两个.{0,5}(?:六|6)/.test(q) && !/不公平|不均匀|有偏|指定/.test(q)) {
-    const {good,pairs}=diceSupport(6,6);
-    return demo("dice","已知至少一个六",{filtered:0},{eligible:metric("条件内结果"),good:metric("两个六"),chance:metric("条件概率","%")},
-      "答案是 $"+good+"/"+pairs.length+"$。已知「至少一个六」把样本空间从 36 对缩到 11 对，其中只有 (6,6) 同时满足两个都是六。",
+  if (/两[枚颗个]骰子|两个骰子/.test(q) && /至少.{0,8}(?:六|6)/.test(q) && !/不公平|不均匀|有偏|指定/.test(q)) {
+    const both = /都(?:是|为)?(?:六|6)|两个.{0,5}(?:六|6)/.test(q);
+    const position = q.match(/第([一二12])[枚颗个]?(?:骰子)?\s*(?:是|为|掷出|得到|出现)?\s*(?:六|6)/)?.[1];
+    const event = both ? "both" : /[一1]/.test(position??"") ? "first" : /[二2]/.test(position??"") ? "second" : null;
+    if (!event) return null;
+    const {good,pairs}=diceSupport(6,6,event);
+    const outcome = event==="both"?"两个六":event==="first"?"第一枚为六":"第二枚为六";
+    return demo("dice","已知至少一个六",{filtered:0},{eligible:metric("条件内结果"),good:metric(outcome),chance:metric("条件概率","%")},
+      "答案是 $"+good+"/"+pairs.length+"$。已知「至少一个六」把样本空间从 36 对缩到 11 对，其中 "+good+" 个结果满足「"+outcome+"」。",
       [["sample","先看所有点数组合","横纵两维分别对应两颗有区分的公平骰子。每格同样可能。"],
-       ["condition","再把条件作为筛选","只保留第六行与第六列，交叉格只算一次。如果题意指定第一颗已经是六，才只剩六种可能。"]],{sides:6,face:6});
+       ["condition","再把条件作为筛选","只保留第六行与第六列，交叉格只算一次。深色格对应所求事件。"]],{sides:6,face:6,event});
   }
   if (/供需|供给.*需求|需求.*供给|冰淇淋/.test(q) && /需求|供给|成本/.test(q) && /价格|均衡|销量|供需/.test(q) && !/\d|弹性系数|税率|垄断/.test(q)) {
     const withTemperature=/温度|高温|气温/.test(q);
@@ -95,6 +151,8 @@ export function conceptLab(question) {
        ["both","分别比较两种冲击","需求和成本同幅变化时，这个示例里数量不变。让一侧变化更大，看看成交量往哪边走。"]]);
   }
   if (/\b(?:attention|transformer)\b|自注意力|注意力机制/i.test(q) && !/反向传播|梯度|flashattention|源码|训练/.test(q)) {
+    const heads = /多头|多个头|不同头|两[个种]?头|multi.head/i.test(q) ? 2 : 1;
+    if (heads>1&&/(?:[3-9]|\d{2,}|[三四五六七八九十])\s*个(?:注意力)?头/.test(q)) return null;
     const cat=/小猫喝水/.test(q);
     const sentence = cat ? "小猫喝水，因为它渴了" : q.match(/[「“]([^」”]{4,50})[」”]/)?.[1];
     const words=sentence&&[...new Intl.Segmenter("zh",{granularity:"word"}).segment(sentence)]
@@ -104,12 +162,13 @@ export function conceptLab(question) {
     const values = cat?[[1,0],[0,1],[0,0],[.25,0],[0,.7]]:tokens.map((_,index)=>[(index+1)/tokens.length,1-index/tokens.length]);
     const scores = cat?[2.4,.5,0,.3,1.1]:tokens.map((_,index)=>index===0?2:0);
     return demo("attention","词语之间怎样分配注意力",
-      {temperature:1,...Object.fromEntries(scores.map((score,i)=>["score"+i,score]))},
-      {component1:metric("输出向量 · 第一维"),component2:metric("输出向量 · 第二维"),total:metric("权重合计","%")},
-      "当前词的查询向量 Q 与各词的键 K 匹配打分，再经 Softmax 变成和为 1 的权重，最后对各词的值向量 V 做加权求和。这里的两维值向量和分数是教学示例。",
+      {temperature:1,...Object.fromEntries(scores.map((score,i)=>["score"+i,score])),
+        ...(heads>1&&{head:0,...Object.fromEntries(scores.map((_,i)=>["head2Score"+i,i===1?2:0]))})},
+      {component1:metric("当前头输出 · 第一维"),component2:metric("当前头输出 · 第二维"),total:metric("当前头权重合计","%")},
+      (heads>1?"这里有两个独立的教学注意力头，可以分别调分数，查看每个头自己的权重和输出。实际多头注意力再拼接各头输出，并做线性投影。":"")+"当前词的查询向量 Q 与各词的键 K 匹配打分，再经 Softmax 变成和为 1 的权重，最后对各词的值向量 V 做加权求和。这里的两维值向量和分数是教学示例。",
       [["equal","同分时怎样汇总","把所有分数设为相同，权重平均分配，输出正好是各值向量的平均值。"],
        ["focus","一个词得分升高时","提高首词分数，其他词的权重会一起降低，输出向量偏向首词。温度越低，分布通常越集中。实际模型的指代结论还依赖上下文、多头及多层计算。"]],
-       {tokens,values,query:cat?"小猫喝水，因为【它】渴了":sentence ? sentence+" · 示意查询" : "【学生】读书"});
+       {tokens,values,heads,query:cat?"小猫喝水，因为【它】渴了":sentence ? sentence+" · 示意查询" : "【学生】读书"});
   }
   return null;
 }
@@ -165,7 +224,7 @@ export async function planDiagram(q, context, signal) {
     signal,lesson:true,lessonGuide:"你为学习者设计互动教学图。严格只返回符合结构的 JSON 对象，直接以 layout 等字段开头，不加 reply、topic 或外层包装。"+schema
     +(flow?"本题有先后顺序，layout 写 flow。":"")
     +"opening 直接回答。每张图选 3–4 个节点或对照维度，label 2–20 字，解释写自然短句。确需数学公式时，写在一对美元符号内。"
-    +"纯文字更合适、必须运行数值模拟或关键条件不明时，输出 {}。不要输出代码、HTML 或图片链接。",
+    +"这些呈现只支持逐项切换阅读。用户需要运行数值模拟、根据输入实时计算、连续播放、先作答后判分，或关键条件不明时，输出 {}。不要承诺额外控件，不要输出代码、HTML 或图片链接。",
     instructions:context.user.instructions?"写作风格偏好："+context.user.instructions:"",
   });
   const result=await next([], { final:true, note:"只返回短图和讲解的 JSON。" });
@@ -198,11 +257,12 @@ export function buildConceptArtifact(lab) {
   };
   const {kind,title,defaults,quantities,input}=lab;
   const data=JSON.stringify({kind,title,defaults,quantities,input}).replaceAll("<","\\u003c");
+  const main= ["binary","recursion","signal"].includes(kind) ? "<main data-interactive-timeline>" : "<main>";
   return {
     server:"visual",tool:kind,title,topic:title,defaults,quantities,preferenceKeys:[],
     parameterKeys:Object.keys(defaults),measurementKeys:Object.keys(quantities),summary:lab.opening,
     scene:{type:kind,parameters:defaults,version:createHash("sha256").update(data).digest("hex").slice(0,20)},
-    html:'<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><style>'+assets.css+'</style><body><main></main><script type="application/json" id="lab-data">'+data+'</script><script>'+assets.js+'</script></body></html>',
+    html:'<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><style>'+assets.css+'</style><body>'+main+'</main><script type="application/json" id="lab-data">'+data+'</script><script>'+assets.js+'</script></body></html>',
   };
 }
 

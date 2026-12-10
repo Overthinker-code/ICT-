@@ -58,7 +58,11 @@ export function moonPosition(phase, spin) {
   return { angle, mark, facing: Math.cos(mark - angle - Math.PI) };
 }
 
-export function seaBreeze(hour, amplitude) {
+export function seaBreeze(hour, amplitude, observations) {
+  if (observations) {
+    const { land, sea } = hour >= 6 && hour < 18 ? observations.day : observations.night;
+    return { land, sea, difference: land - sea };
+  }
   // Delayed daily temperature peaks. Values are illustrative, not forecasts.
   const oscillation = Math.cos((hour - 14) / 24 * tau);
   const land = 23 + amplitude * oscillation;
@@ -74,12 +78,49 @@ export function period(length, gravity = 9.81) {
   return tau * Math.sqrt(length / gravity);
 }
 
-export function diceSupport(sides, face, total) {
+export function diceSupport(sides, face, event = "both") {
   const pairs = [];
   for (let a = 1; a <= sides; a++) for (let b = 1; b <= sides; b++) {
-    if (a === face || b === face) pairs.push({ a, b, match: total ? a + b === total : a === face && b === face });
+    if (a !== face && b !== face) continue;
+    const match = event === "first" ? a === face : event === "second" ? b === face : a === face && b === face;
+    pairs.push({ a, b, match });
   }
   return { pairs, good: pairs.filter(pair => pair.match).length };
+}
+
+export function factorialTrace(n) {
+  const stack = [];
+  const trace = [{ phase: "ready", stack: [], returned: null }];
+  for (let value = n; value >= 0; value--) {
+    stack.unshift(value);
+    trace.push({ phase: "call", stack: [...stack], returned: null });
+  }
+  let result = 1;
+  trace.push({ phase: "base", stack: [...stack], returned: result });
+  while (stack.length) {
+    const popped = stack.shift();
+    result *= Math.max(1, popped);
+    trace.push({ phase: "return", stack: [...stack], returned: result, popped });
+  }
+  return trace;
+}
+
+export const signalPhases = [
+  { key: "green", label: "绿灯", action: "通行", duration: 5 },
+  { key: "amber", label: "黄灯", action: "即将切换到红灯", duration: 2 },
+  { key: "red", label: "红灯", action: "停止", duration: 5 },
+];
+export const signalDuration = signalPhases.reduce((total, phase) => total + phase.duration, 0);
+
+export function signalAt(time) {
+  const elapsed = (time % signalDuration + signalDuration) % signalDuration;
+  let start = 0;
+  for (const [index, phase] of signalPhases.entries()) {
+    const end = start + phase.duration;
+    if (elapsed < end)
+      return { ...phase, index, start, end, remaining: end - elapsed };
+    start = end;
+  }
 }
 
 export function market(demandShift, costShift) {

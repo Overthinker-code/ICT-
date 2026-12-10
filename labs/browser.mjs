@@ -1,5 +1,5 @@
 import { sendWidgetAction } from "./actions.mjs";
-import { attention, binarySearch, clamp, diceSupport, market, montyRound, montySimulation, moonPosition, period, seaBreeze } from "./models.mjs";
+import { attention, binarySearch, clamp, diceSupport, factorialTrace, market, montyRound, montySimulation, moonPosition, period, seaBreeze, signalAt, signalDuration, signalPhases } from "./models.mjs";
 import { busBraking, coast, lunar, pendulums, supplyDemand, waves } from "./visuals.mjs";
 
 const makers = {};
@@ -47,21 +47,32 @@ function meters(root, labels) {
   });
 }
 makers.binary = lab => {
-  const items=lab.scene.input.items;
-  let playing=false, timer;
+  const {items,prediction}=lab.scene.input;
+  let playing=false, timer, wrong=-1;
+  const trace=()=>binarySearch(items,lab.state.target);
   function stop(){playing=false;clearTimeout(timer);play.textContent="播放";}
-  function tick() {
-    const last=binarySearch(items,lab.state.target).length-1;
-    if(lab.state.step>=last){stop();return;}
-    lab.set({step:lab.state.step+1});
+  function move(step){
+    wrong=-1;
+    lab.set({step:clamp(step,0,trace().length-1)});
+  }
+  function tick(){
+    if (lab.state.step>=trace().length-1){stop();return;}
+    move(lab.state.step+1);
     timer=setTimeout(tick,900);
   }
-  const previous=lab.button("上一步",()=>{stop();lab.set({step:lab.state.step-1});});
-  const next=lab.button("下一步",()=>{stop();lab.set({step:lab.state.step+1});},true);
+  function predict(index){
+    const next=trace()[lab.state.step+1];
+    if(!next||next.mid===undefined)return;
+    if(index===next.mid)move(lab.state.step+1);
+    else { wrong=index; lab.set({}); }
+  }
+  const previous=lab.button("上一步",()=>{stop();move(lab.state.step-1);});
+  const next=lab.button("下一步",()=>{stop();move(lab.state.step+1);},true);
   const play=lab.button("播放",()=>{if(playing)stop();else{playing=true;play.textContent="暂停";tick();}});
-  lab.control("target","查找目标",Math.min(-100,items[0]-1),Math.max(100,items.at(-1)+1),1,"",()=>{stop();return {step:0};},"number");
-  lab.button("查找首项",()=>{stop();lab.set({target:items[0],step:0});});
-  lab.button("查找末项",()=>{stop();lab.set({target:items.at(-1),step:0});});
+  const resetTarget=()=>{stop();wrong=-1;return {step:0};};
+  lab.control("target","查找目标",-10000,10000,1,"",resetTarget,"number");
+  lab.button("查找首项",()=>lab.set({target:items[0],...resetTarget()}));
+  lab.button("查找末项",()=>lab.set({target:items.at(-1),...resetTarget()}));
 
   const head=element("div",undefined,"binary-head");
   const comparison=element("strong",undefined,"comparison");
@@ -70,24 +81,35 @@ makers.binary = lab => {
   const row=element("div",undefined,"tiles");
   row.style.setProperty("--tile-count",Math.min(items.length,8));
   const tiles=items.map((value,index)=>{
-    const tile=element("div",undefined,"tile");
-    const indexLabel=element("small",index,"tile-index");
-    tile.append(element("span",value),indexLabel);
-    row.append(tile);
+    const tile=prediction?lab.button("",()=>predict(index),false,row):element("div");
+    tile.className="tile";
+    tile.append(element("span",value),element("small",index,"tile-index"));
+    if(!prediction)row.append(tile);
     return tile;
   });
   const caption=element("p",undefined,"binary-caption");
   lab.stage.dataset.panel="binary";
   lab.stage.append(head,row,caption);
 
+  function onKey(event){
+    if(prediction||event.altKey||event.ctrlKey||event.metaKey||!["ArrowLeft","ArrowRight"].includes(event.key))return;
+    if(event.target.closest("input,button"))return;
+    event.preventDefault();stop();move(lab.state.step+(event.key==="ArrowRight"?1:-1));
+  }
+  document.addEventListener("keydown",onKey);
+
   return {
     stop,
-    cues:{compare:()=>({step:1}),finish:()=>({step:binarySearch(items,lab.state.target).length-1})},
+    reset(){wrong=-1;lab.set(lab.scene.defaults);},
+    chapter:({step})=>step===0?0:step>=trace().length-1?2:1,
+    cues:{ start:()=>({step:0}),compare:()=>({step:prediction?lab.state.step:1}),finish:()=>({step:prediction?lab.state.step:trace().length-1}) },
     render({target,step}){
       const steps=binarySearch(items,target);
       const i=clamp(step,0,steps.length-1);
       const {low,high,mid,found,text}=steps[i];
-      const candidate=steps[i+1]??steps[i];
+      const nextStep=steps[i+1];
+      const candidate=nextStep??steps[i];
+      const guessing=prediction&&nextStep?.mid!==undefined;
       const count=found?1:Math.max(0,candidate.high-candidate.low+1);
       targetLabel.textContent="目标 "+target;
       comparison.textContent=mid===undefined?(i===0?"等待第一次比较":"候选区间为空")
@@ -97,54 +119,92 @@ makers.binary = lab => {
         const active=index===mid;
         const retained=index>=candidate.low&&index<=candidate.high&&(!found||active);
         const discarded=index>=low&&index<=high&&!retained&&!active;
-        tile.className="tile"+(active?(found?" hit":" current"):retained?" candidate":discarded?" discarded":" excluded");
-        const marks=[active&&(found?"命中":"中点"),retained&&"保留",discarded&&"本轮排除"];
-        tile.setAttribute("aria-label",[items[index],"下标 "+index,...marks.filter(Boolean)].join("，"));
+        tile.className="tile"+(active?(found?" hit":" current"):retained?" candidate":discarded?" discarded":" excluded")+
+          (guessing&&wrong===index?" wrong":"");
+        if(prediction){
+          tile.disabled=!guessing||!retained;
+          tile.setAttribute("aria-label","预测下标 "+index+"，数值 "+items[index]);
+        } else {
+          const marks=[active&&(found?"命中":"中点"),retained&&"保留",discarded&&"本轮排除"];
+          tile.setAttribute("aria-label",[items[index],"下标 "+index,...marks.filter(Boolean)].join("，"));
+        }
       });
-      caption.textContent=i===0?"所有元素都在候选区间内。":count===0?"数组中没有这个目标。":found?"命中下标 "+mid+"。":"高亮保留范围：下标 "+candidate.low+" 至 "+candidate.high+"。";
-      lab.status.textContent=text;
-      previous.disabled=i===0;next.disabled=i===steps.length-1;
+      caption.textContent=guessing?"在保留范围内点击你预测的中点。":count===0?"数组中没有这个目标。":found?"命中下标 "+mid+"。":"保留范围：下标 "+candidate.low+" 至 "+candidate.high+"。";
+      lab.status.textContent=guessing&&wrong>=0?"下标 "+wrong+" 不是中点。用左右边界的下标平均值向下取整，再试一次。":text;
+      previous.disabled=i===0;
+      play.hidden=prediction;
+      next.hidden=guessing;
+      next.disabled=i===steps.length-1;
       return { comparisons:i-Number(i>0&&mid===undefined),candidates:count };
     }
   };
 };
-makers.attention = lab => {
-  const {tokens,values,query}=lab.scene.input;
-  const keys=tokens.map((_,i)=>"score"+i);
-  lab.control("temperature","温度",.1,3,.1);
-  lab.button("均匀分配",()=>lab.set(Object.fromEntries(keys.map(key=>[key,0]))));
-  lab.button("突出首词",()=>lab.set(Object.fromEntries(keys.map((key,i)=>[key,i===0?4:0]))));
 
+makers.attention = lab => {
+  const {tokens,values,query,heads=1}=lab.scene.input;
+  const groups=Array.from({length:heads},(_,head)=>tokens.map((_,i)=>(head===0?"score":"head2Score")+i));
   const sentence=element("p",undefined,"attention-query");
-  for(const part of query.split(/(【[^】]+】)/).filter(Boolean)) {
+  for(const part of query.split(/(【[^】]+】)/).filter(Boolean))
     sentence.append(part.startsWith("【")?element("mark",part.slice(1,-1)):document.createTextNode(part));
-  }
   const header=element("div",undefined,"attention-head");
   header.append(element("span","词语 · 匹配分数"),element("span","归一化权重"));
-  const panel=element("div",undefined,"attention-bars");
-  const bars=tokens.map((token,i)=>{
-    const row=element("div",undefined,"meter attention-row");
-    const input=element("div",undefined,"attention-score");
-    lab.control(keys[i],"「"+token+"」匹配分数",-6,6,.1,"",null,"range",input,token);
-    const track=element("i"),fill=element("b"),value=element("strong");
-    track.append(fill);
-    row.append(input,track,value);
-    panel.append(row);
-    return {row,fill,value};
+  const tools=element("div",undefined,"attention-tools");
+  if(heads>1)lab.choice("head",[["第一头",0],["第二头",1]],tools);
+  lab.control("temperature","温度",.1,3,.1,"",null,"range",tools);
+  const stack=element("div",undefined,"attention-bars");
+  const outputStrip=element("div",undefined,"attention-output");
+  const panes=groups.map((keys,head)=>{
+    const lane=element("div");
+    stack.append(lane);
+    const bars=tokens.map((token,i)=>{
+      const row=element("div",undefined,"meter attention-row");
+      const input=element("div",undefined,"attention-score");
+      lab.control(keys[i],"「"+token+"」匹配分数",-6,6,.1,"",null,"range",input,token);
+      const track=element("i"),fill=element("b"),value=element("strong");
+      track.append(fill);
+      row.append(input,track,value);
+      lane.append(row);
+      return {row,fill,value};
+    });
+    const reading=element("strong");
+    const plot=element("div",undefined,"attention-vector");
+    const dimensions=values[0].map((_, i)=>{
+      const axis=element("i");
+      const fill=element("b");
+      axis.style.setProperty("--component",i===0?"#277b65":"#527da8");
+      axis.append(fill);
+      plot.append(axis);
+      return fill;
+    });
+    const tag=element("div");
+    tag.append(element("span",heads===1?"加权输出":"第 "+(head+1)+" 头输出"),reading,plot);
+    outputStrip.append(tag);
+    return {lane,bars,reading,dimensions};
   });
   lab.stage.dataset.panel="attention";
-  lab.stage.append(sentence,header,panel);
-  lab.status.textContent="调分数看权重如何重新分配，再对照下方的加权输出。";
+  lab.stage.append(sentence,tools,header,stack,outputStrip);
+  const changedScores=(focus)=>Object.fromEntries(groups[lab.state.head??0].map((key,i)=>[key,i===0&&focus?4:0]));
+  lab.button("均匀分配",()=>lab.set(changedScores(false)));
+  lab.button("突出首词",()=>lab.set(changedScores(true)));
+  lab.status.textContent=heads>1?"切换到另一个头，观察它保持自己的分数。两个头的输出并列显示。":"改变匹配分数，观察归一化权重与加权输出一起变化。";
   return {
-    cues:{equal:()=>Object.fromEntries(keys.map(key=>[key,0])),focus:()=>Object.fromEntries(keys.map((key,i)=>[key,i===0?4:0]))},
+    cues:{equal:()=>changedScores(false),focus:()=>changedScores(true)},
     render(state){
-      const {weights,output}=attention(keys.map(key=>state[key]),values,state.temperature);
-      const largest=Math.max(...weights), spread=largest-Math.min(...weights);
-      bars.forEach(({row,fill,value},i)=>{
-        row.toggleAttribute("data-most",spread>1e-9&&weights[i]===largest);
-        fill.style.setProperty("--fill",weights[i]*100+"%");
-        value.textContent=(weights[i]*100).toFixed(1)+"%";
+      const active=state.head??0;
+      const results=groups.map(keys=>attention(keys.map(key=>state[key]),values,state.temperature));
+      panes.forEach(({lane,bars,reading,dimensions},index)=>{
+        lane.hidden=index!==active;
+        const {weights,output}=results[index];
+        const largest=Math.max(...weights), spread=largest-Math.min(...weights);
+        bars.forEach(({row,fill,value},i)=>{
+          row.toggleAttribute("data-most",spread>1e-9&&weights[i]===largest);
+          fill.style.setProperty("--fill",weights[i]*100+"%");
+          value.textContent=(weights[i]*100).toFixed(1)+"%";
+        });
+        reading.textContent="["+output.map(value=>value.toFixed(3)).join(", ")+"]";
+        dimensions.forEach((fill,axis)=>fill.style.setProperty("--fill",clamp(output[axis],0,1)*100+"%"));
       });
+      const {weights,output}=results[active];
       return {component1:output[0],component2:output[1],total:weights.reduce((a,b)=>a+b,0)*100};
     }
   };
@@ -220,16 +280,25 @@ makers.moon = lab => {
   };
 };
 makers.breeze = lab => {
-  const draw=canvasView(lab.stage,coast);
-  lab.control("hour","时间",0,24,.25," 时");
-  lab.control("amplitude","陆地温度日振幅",2,12,.5," °C");
-  lab.button("下午 2 点",()=>{stop();lab.set({hour:14});});
-  lab.button("凌晨 2 点",()=>{stop();lab.set({hour:2});});
-  const stop=lab.animate("播放昼夜","hour",24,1.7);
-  return {stop,cues:{day:()=>({hour:14}),night:()=>({hour:2})},
+  const {observations}=lab.scene.input;
+  const day=observations?12:14, night=observations?0:2;
+  const draw=canvasView(lab.stage, (ctx,w,h,state)=>coast(ctx,w,h,{...state,observations}));
+  const modes=element("div",undefined,"scene-controls");
+  if(!observations){
+    lab.control("hour","时间",0,24,.25," 时",null,"range",modes);
+    lab.control("amplitude","陆地温度日振幅",2,12,.5," °C");
+  }
+  lab.stage.after(modes);
+  const stop=observations?()=>{}:lab.animate("播放昼夜","hour",24,1.7);
+  const dayButton=lab.button(observations?"白天数据":"下午 2 点",()=>{stop();lab.set({hour:day});},false,modes);
+  const nightButton=lab.button(observations?"夜间数据":"凌晨 2 点",()=>{stop();lab.set({hour:night});},false,modes);
+  return {stop,cues:{day:()=>({hour:day}),night:()=>({hour:night})},
     render(state){
-      draw(state);const {land,sea,difference}=seaBreeze(state.hour,state.amplitude);
-      lab.status.textContent=Math.abs(difference)<.25?"海陆温差很小，局地热力环流变弱。":difference>0?"海风 · 近地面从海洋吹向陆地。":"陆风 · 近地面从陆地吹向海洋。";
+      draw(state);const {land,sea,difference}=seaBreeze(state.hour,state.amplitude,observations);
+      dayButton.setAttribute("aria-pressed",String(state.hour===day));
+      nightButton.setAttribute("aria-pressed",String(state.hour===night));
+      lab.status.textContent=(observations?"题给读数。":"示意温度。")+
+        (Math.abs(difference)<.25?"海陆温差很小，局地热力环流变弱。":difference>0?"海风，近地面从海洋吹向陆地。":"陆风，近地面从陆地吹向海洋。");
       return {land,sea,difference};
     }
   };
@@ -278,11 +347,11 @@ makers.braking = lab => {
   };
 };
 makers.dice = lab => {
-  const {sides,face,total}=lab.scene.input;
+  const {sides,face,event}=lab.scene.input;
   lab.choice("filtered",[["全部结果",0],["只看符合条件",1]]);
   return {cues:{sample:()=>({filtered:0}),condition:()=>({filtered:1})},
     render({filtered}){
-      const {pairs,good}=diceSupport(sides,face,total);
+      const {pairs,good}=diceSupport(sides,face,event);
       const byPosition=new Map(pairs.map(pair=>[(pair.a-1)*sides+pair.b-1,pair]));
       const grid=element("div",undefined,"dice");
       grid.style.setProperty("--sides",sides);
@@ -333,6 +402,130 @@ function diagramText(node, fragments) {
   }));
   return node;
 }
+
+makers.recursion = lab => {
+  let timer=0;
+  let snapshots;
+  let tracedN;
+  function trace(n){
+    if(tracedN!==n){tracedN=n;snapshots=factorialTrace(n);}
+    return snapshots;
+  }
+  function stop(){clearTimeout(timer);timer=0;play.textContent="播放";}
+  function move(step){lab.set({step:clamp(step,0,trace(lab.state.n).length-1)});}
+  function tick(){
+    if(lab.state.step===trace(lab.state.n).length-1){stop();return;}
+    move(lab.state.step+1);
+    timer=setTimeout(tick,980);
+  }
+  const previous=lab.button("上一步",()=>{stop();move(lab.state.step-1);});
+  const next=lab.button("下一步",()=>{stop();move(lab.state.step+1);},true);
+  const play=lab.button("播放",()=>{
+    if(timer){stop();return;}
+    if(lab.state.step===trace(lab.state.n).length-1)move(0);
+    play.textContent="暂停";tick();
+  });
+  const controls=element("div",undefined,"scene-controls");
+  lab.control("n","阶乘 n",0,7,1,"",()=>({step:0}),"range",controls);
+  const board=element("div",undefined,"stack-board");
+  const frames=element("ol",undefined,"stack-frames");
+  const empty=element("p","栈为空","stack-empty");
+  const output=element("div",undefined,"stack-result");
+  const outputName=element("span","当前返回值");
+  const value=element("strong","—");
+  const progress=element("span",undefined,"stack-progress");
+  const tiles=Array.from({length:8},(_,index)=>{
+    const tile=element("li");
+    const call=element("strong",index+"!");
+    const description=element("span");
+    tile.append(call,description);
+    return {tile,description};
+  });
+  for(const {tile} of tiles)frames.append(tile);
+  const stackPane=element("div",undefined,"stack-pane");
+  stackPane.append(element("strong","调用栈"),frames,empty);
+  output.append(outputName,value,progress);
+  board.append(stackPane,output);
+  lab.stage.dataset.panel="recursion";
+  lab.stage.append(controls,board);
+  let previousStack=[];
+  let previousEvent;
+  const chapter=state=>["ready","call","base","return"].indexOf(trace(state.n)[state.step]?.phase??"ready");
+  const phaseIndex=(phase)=>trace(lab.state.n).findIndex(step=>step.phase===phase);
+  return {
+    stop,chapter,
+    cues:{start:()=>({step:0}),call:()=>({step:phaseIndex("call")}),base:()=>({step:phaseIndex("base")}),return:()=>({step:phaseIndex("return")})},
+    render({n,step}){
+      const all=trace(n);
+      const current=clamp(step,0,all.length-1);
+      const event=all[current];
+      const {stack,returned,phase,popped}=event;
+      const first=stack[0];
+      const changed=previousEvent!==event;
+      tiles.forEach(({tile,description},index)=>{
+        const shown=stack.includes(index);
+        tile.hidden=!shown;
+        tile.toggleAttribute("data-top",index===first);
+        if(changed)tile.toggleAttribute("data-pushed",shown&&!previousStack.includes(index));
+        description.textContent=index!==first?"等待 "+(index-1)+"!":phase==="base"?"基线返回 1":phase==="return"?"收到返回值 "+returned:"当前栈顶";
+      });
+      empty.hidden=stack.length>0;
+      outputName.textContent=current===all.length-1?"最终结果":"当前返回值";
+      value.textContent=returned??"—";
+      progress.textContent=current+" / "+(all.length-1)+" 步";
+      lab.status.textContent=phase==="ready"?"按「下一步」开始求 "+n+"!。":phase==="call"?"把 "+first+"! 压入调用栈。":phase==="base"?"0! = 1，开始回传。":"弹出 "+popped+"!，返回 "+returned+"。";
+      previous.disabled=current===0;
+      next.disabled=current===all.length-1;
+      previousStack=stack;
+      previousEvent=event;
+      return {};
+    }
+  };
+};
+
+makers.signal = lab => {
+  const scene=element("div",undefined,"signal-scene");
+  const housing=element("div",undefined,"signal-housing");
+  const bulbs=Object.fromEntries([...signalPhases].reverse().map(phase=>{
+    const bulb=element("span",undefined,"signal-light");
+    bulb.dataset.color=phase.key;
+    bulb.setAttribute("aria-hidden","true");
+    housing.append(bulb);
+    return [phase.key,bulb];
+  }));
+  const readout=element("div",undefined,"signal-readout");
+  const label=element("strong"), action=element("span"), countdown=element("span");
+  const progress=element("progress");
+  progress.max=1;
+  progress.setAttribute("aria-label","本阶段计时进度");
+  readout.append(label,action,countdown,progress);
+  scene.append(housing,readout);
+  lab.stage.dataset.panel="signal";
+  lab.stage.append(scene);
+  const stop=lab.animate("播放循环","time",signalDuration,1);
+  lab.button("上一步",()=>{
+    stop();
+    const {index,start}=signalAt(lab.state.time);
+    lab.set({time:index===0?signalDuration-signalPhases.at(-1).duration:start-signalPhases[index-1].duration});
+  });
+  lab.button("下一步",()=>{stop();lab.set({time:signalAt(lab.state.time).end%signalDuration});});
+  return {
+    stop,
+    chapter:state=>signalAt(state.time).index,
+    cues:{green:()=>({time:0}),amber:()=>({time:signalPhases[0].duration}),red:()=>({time:signalDuration-signalPhases.at(-1).duration})},
+    render({time}){
+      const phase=signalAt(time);
+      for(const [key,bulb] of Object.entries(bulbs))bulb.toggleAttribute("data-lit",key===phase.key);
+      scene.dataset.phase=phase.key;
+      label.textContent=phase.label;
+      action.textContent=phase.action;
+      countdown.textContent="剩余 "+Math.ceil(phase.remaining)+" 秒";
+      progress.value=1-phase.remaining/phase.duration;
+      lab.status.hidden=true;
+      return {};
+    }
+  };
+};
 
 makers.sequence = lab => {
   const {layout="flow",steps,subjects}=lab.scene.input, last=steps.length-1;
@@ -391,6 +584,7 @@ status.setAttribute("aria-live","polite");
 main.append(stage,status,metrics,toolbar,settings);
 const state={...scene.defaults}, inputRefresh=[], ranges={};
 const derived=Object.entries(scene.quantities);
+let lastChapter=-1;
 const metricViews=derived.map(([key,{label,unit}])=>{
   const block=element("div",undefined,"measure"), value=element("strong","—");
   block.append(element("span",label),value);metrics.append(block);
@@ -403,7 +597,15 @@ function render(send=true){
     const result=readings[key], output=Number.isFinite(result)?Number(result.toFixed(4))+ (unit?" "+unit:""):"—";
     if(text.textContent!==output)text.textContent=output;
   }
-  if(send)parent.postMessage({type:"learning:config",values:{...state},measurements:readings},"*");
+  if(send){
+    parent.postMessage({type:"learning:config",values:{...state},measurements:readings},"*");
+    const chapter=widget.chapter?.(state);
+    if(Number.isInteger(chapter)&&chapter!==lastChapter){
+      const locate=lastChapter>=0;
+      lastChapter=chapter;
+      parent.postMessage({type:"learning:select-step",index:chapter,locate},"*");
+    }
+  }
 }
 function set(changes,send=true){
   for(const [key,value] of Object.entries(changes)){
@@ -431,9 +633,9 @@ function control(key,label,min,max,step,unit="",paired=null,type="range",owner=s
   if(type!=="number")title.prepend(value);
   block.append(title,input);owner.append(block);
 }
-function choice(key,options){
+function choice(key,options,owner){
   ranges[key]=[Math.min(...options.map(item=>item[1])),Math.max(...options.map(item=>item[1]))];
-  const pair=options.map(([label,value])=>[button(label,()=>{widget.stop?.();set({[key]:value});}),value]);
+  const pair=options.map(([label,value])=>[button(label,()=>{widget.stop?.();set({[key]:value});},false,owner),value]);
   inputRefresh.push(()=>pair.forEach(([item,value])=>item.setAttribute("aria-pressed",String(state[key]===value))));
 }
 function animate(label,key,max,speed){
@@ -456,14 +658,14 @@ function animate(label,key,max,speed){
   return stop;
 }
 const widget=makers[scene.kind]({scene,stage,status,state,set,button,control,choice,animate});
-const reset=button("重置实验",()=>{widget.stop?.();set(scene.defaults);});reset.classList.add("reset");
+const reset=button("重置实验",()=>{widget.stop?.();if(widget.reset)widget.reset();else set(scene.defaults);});reset.classList.add("reset");
 settings.hidden=!settings.childElementCount;
 addEventListener("resize",()=>render(false));
 document.addEventListener("visibilitychange",()=>{if(document.hidden)widget.stop?.();});
 addEventListener("message",event=>{
   if(event.source!==parent)return;
   const data=event.data;
-  if(data?.type==="learning:init")set(data.values??{});
+  if(data?.type==="learning:init"){lastChapter=-1;set(data.values??{});}
   if(data?.type==="learning:pause-demo")widget.stop?.();
   if(data?.type==="learning:cue"){
     const action=data.actions?.find(item=>item.kind==="plot"&&Object.hasOwn(widget.cues??{},item.key));

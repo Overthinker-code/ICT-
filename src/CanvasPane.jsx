@@ -105,6 +105,7 @@ export default function CanvasPane({
   following,
   onFollow,
   onFocusStep,
+  onReadStep,
 }) {
   const [data, setData] = useState(null),
     [error, setError] = useState(""),
@@ -125,6 +126,7 @@ export default function CanvasPane({
   const clock = useRef(null);
   const remaining = useRef(null);
   const steps = lessonSteps ?? data?.lesson;
+  const manualTimeline = data?.server === "visual" && data.html?.includes("<main data-interactive-timeline>");
   const unavailableSteps = new Set(trajectory ? (steps ?? []).flatMap((step, index) =>
     (step.actions ?? []).some(action => action.kind === "event" &&
       trajectory.events.filter(label => label === action.label).length <= action.occurrence) ? [index] : []) : []);
@@ -143,9 +145,9 @@ export default function CanvasPane({
   useEffect(() => {
     onFocusStep?.({
       id, index: activeIndex, status: focusStatus, reason: focusReason,
-      ticket: cue?.ticket, locate: !!cue && !cue.automatic,
+      ticket: cue?.ticket, locate: !!cue && !cue.automatic && cue.locate !== false,
     });
-  }, [id, activeIndex, focusStatus, focusReason, cue?.ticket, cue?.automatic, onFocusStep]);
+  }, [id, activeIndex, focusStatus, focusReason, cue?.ticket, cue?.automatic, cue?.locate, onFocusStep]);
   function clearClock() {
     clearTimeout(clock.current?.id);
     clock.current = null;
@@ -190,14 +192,15 @@ export default function CanvasPane({
     else setPlayback("playing");
   }
   useEffect(() => {
-    if (!requestedStep || (requestedStep.automatic && !following)) return;
+    if (!requestedStep || !data || (requestedStep.automatic && (!following || manualTimeline))) return;
     jump(requestedStep.index, false, requestedStep.automatic);
-  }, [requestedStep]);
+  }, [requestedStep, data?.id, manualTimeline]);
   useEffect(() => {
-    if (loaded) frame.current?.contentWindow?.postMessage({ type: "learning:follow", enabled: following }, "*");
-  }, [loaded, following]);
+    if (loaded) frame.current?.contentWindow?.postMessage({ type: "learning:follow", enabled: following && !manualTimeline }, "*");
+  }, [loaded, following, manualTimeline]);
   useEffect(() => {
-    if (!loaded || !cue || (cue.automatic && !following) || !stepCount || !frame.current || unavailableSteps.has(activeIndex)) return;
+    if (!loaded || !cue || cue.local || (cue.automatic && (!following || manualTimeline)) ||
+        !stepCount || !frame.current || unavailableSteps.has(activeIndex)) return;
     const content = frame.current.contentWindow;
     const { ticket } = cue;
     const applyResult = applied => {
@@ -216,7 +219,7 @@ export default function CanvasPane({
       clearTimeout(timeout);
       window.removeEventListener("message", listener);
     };
-  }, [cue?.ticket, loaded, actions, stepCount, unavailableSteps.has(activeIndex), following]);
+  }, [cue?.ticket, loaded, actions, stepCount, unavailableSteps.has(activeIndex), following, manualTimeline]);
   useEffect(() => {
     if (playback !== "playing" || !stepLength || cue?.applied !== true || frameFailed || unavailable) return;
     const duration = remaining.current ?? Math.min(14000, Math.max(4200, stepLength * 125));
@@ -306,10 +309,15 @@ export default function CanvasPane({
     }
     function receive(e) {
       if (e.source === frame.current?.contentWindow && e.data?.type === "learning:select-step") {
-        const index = e.data.index;
-        if (data.server === "visual" && data.tool === "sequence" &&
-            Number.isInteger(index) && index >= 0 && index < (steps?.length ?? 0))
-          manualJump(index);
+        const { index, locate } = e.data;
+        if (data.server === "visual" && Number.isInteger(index) && index >= 0 && index < (steps?.length ?? 0)) {
+          if (data.tool === "sequence") manualControl();
+          if (["sequence","binary","recursion","signal"].includes(data.tool)) {
+            clearClock();
+            setPlayback("manual");
+            setCue({ index, ticket: ++nextTicket.current, local: true, applied: true, locate });
+          }
+        }
         return;
       }
       if (e.source === frame.current?.contentWindow && e.data?.type === "learning:appearance") {
@@ -526,9 +534,12 @@ export default function CanvasPane({
               <RotateCcw />
             </button>
           </div>
-          <CanvasLesson steps={steps} active={activeIndex} jump={manualJump} following={following} toggleFollow={() => onFollow?.(!following)} unavailable={unavailable}
+          {onReadStep && !!steps?.length && (
+            <button type="button" className="chip canvas-read-lesson" onClick={() => onReadStep(Math.max(activeIndex, 0))}>查看对应讲解</button>
+          )}
+          {!manualTimeline && <CanvasLesson steps={steps} active={activeIndex} jump={manualJump} following={following} toggleFollow={() => onFollow?.(!following)} unavailable={unavailable}
             unavailableSteps={unavailableSteps} reason={trajectory?.reason}
-            preparing={preparingLesson} playback={playback} play={play} pause={pause} />
+            preparing={preparingLesson} playback={playback} play={play} pause={pause} />}
           {!steps?.length && trajectory?.reason && <p role="status" className="lab-notice">{trajectory.reason}</p>}
           <div className={"experiment-stage" + (compareSource ? " comparing" : "")}>
           {compareSource && data.sourceDocument && (

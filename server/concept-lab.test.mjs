@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { attention, binarySearch, diceSupport, market, montyRound, montySimulation, moonPosition, period, seaBreeze } from "../labs/models.mjs";
+import { attention, binarySearch, diceSupport, factorialTrace, market, montyRound, montySimulation, moonPosition, period, seaBreeze, signalAt } from "../labs/models.mjs";
 import { buildConceptArtifact, conceptLab, conceptLesson, diagramCandidate } from "./concept-lab.mjs";
 import { calculusMode, presentationMode } from "./subject-tools.mjs";
 import { prepareMarkdown } from "../src/markdown.js";
@@ -70,4 +70,29 @@ test("adjacent Chinese quotation emphasis renders while code stays intact",()=>{
   const input="是**“变化”与“累积”**这两件事。";
   assert.equal(prepareMarkdown(input),"是 **“变化”与“累积”** 这两件事。");
   assert.equal(prepareMarkdown("\x60"+input+"\x60"),"\x60"+input+"\x60");
+});
+
+test("audited wording keeps temperatures, experiment modes, and probability events intact",()=>{
+  const readings=conceptLab("用海岸剖面展示海陆风：正午海面 25°C、陆地 35°C，深夜海面 25°C、陆地 15°C。");
+  assert.deepEqual(readings.input.observations,{day:{land:35,sea:25},night:{land:15,sea:25}});
+  assert.deepEqual(seaBreeze(12,undefined,readings.input.observations),{land:35,sea:25,difference:10});
+  assert.deepEqual(seaBreeze(0,undefined,readings.input.observations),{land:15,sea:25,difference:-10});
+  assert.equal(conceptLab("画海陆风，白天陆地 35°C、海面 25°C。"),null);
+  assert.equal(conceptLab("两个音叉是 440 Hz 和 444 Hz，音量为什么一强一弱？").kind,"beat");
+  assert.equal(conceptLab("两个音叉是 440 Hz 和 444 Hz，画拍频。").defaults.f2,444);
+  assert.equal(conceptLab("二分查找，在 [1,3,5,8] 找 5。我想先预测中点。").input.prediction,true);
+  assert.equal(conceptLab("用两个注意力头展示多头 Attention").input.heads,2);
+  assert.equal(conceptLab("两枚骰子已知至少一个六，第二枚是六的概率？").input.event,"second");
+  assert.deepEqual([diceSupport(6,6,"second").good,diceSupport(6,6,"both").good],[6,1]);
+});
+
+test("factorial stack frames and signal phase boundaries remain deterministic",()=>{
+  const trace=factorialTrace(3);
+  assert.deepEqual(trace.map(frame=>frame.stack.length),[0,1,2,3,4,4,3,2,1,0]);
+  assert.deepEqual(trace.map(frame=>frame.returned).filter(value=>value!==null),[1,1,1,2,6]);
+  assert.equal(factorialTrace(0).at(-1).returned,1);
+  assert.equal(factorialTrace(7).at(-1).returned,5040);
+  assert.deepEqual([0,5,7,12].map(time=>signalAt(time).key),["green","amber","red","green"]);
+  assert.equal(conceptLab("斐波那契的递归调用怎么画栈？"),null);
+  assert.ok(buildConceptArtifact(conceptLab("用互动图演示递归调用栈")).html.includes("data-interactive-timeline"));
 });

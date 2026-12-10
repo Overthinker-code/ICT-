@@ -44,8 +44,8 @@ export function lunar(ctx, w, h, { phase, spin, earthView }) {
   label(ctx,"月球",x,y+(y>cy?-22:32),"#254445","center");
 }
 
-export function coast(ctx,w,h,{hour,amplitude}) {
-  const {land,sea,difference}=seaBreeze(hour,amplitude);
+export function coast(ctx,w,h,{hour,amplitude,observations}) {
+  const {land,sea,difference}=seaBreeze(hour,amplitude,observations);
   const daylight=Math.cos((hour-12)/24*tau);
   const light=Math.min(1,Math.max(0,(daylight+.16)/.46));
   const ground=h*.73, shore=w*.48;

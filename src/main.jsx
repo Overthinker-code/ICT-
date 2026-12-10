@@ -298,6 +298,7 @@ function App() {
     [requestedStep, setRequestedStep] = useState(null),
     [followingCanvas, setFollowingCanvas] = useState(null),
     [lessonFocus, setLessonFocus] = useState(null),
+    [readingLesson, setReadingLesson] = useState(null),
     [query, setQuery] = useState(""),
     [loading, setLoading] = useState(false),
     [effort, setEffort] = useState("none"),
@@ -344,6 +345,7 @@ function App() {
     if (!automatic) claimPanel();
     setSource(null);
     setRequestedStep(null);
+    setReadingLesson(null);
     const keepPosition = !automatic && readLabProgress(labKey(state?.accountKey, chat, id));
     narrationOwner.current = keepPosition ? null : id;
     setFollowingCanvas(narrationOwner.current);
@@ -361,9 +363,20 @@ function App() {
   const openMessage = messages.find(m => m.artifacts?.some(a => a.id === open));
   const companionLesson = liveGuide?.steps ?? openMessage?.artifacts.find(a => a.id === open)?.lesson;
   const narrationMessage = openMessage ?? messages.find(m => m.run?.id && m.run.id === activeRun?.id);
-  useNarrationFollow(threadViewport, narrationMessage?.id, companionLesson,
-    view === "home" && followingCanvas === open,
-    lessonFocus?.id === open ? lessonFocus : null,
+  const textLesson = readingLesson?.chat === chat && !open ? readingLesson : null;
+  function readLessonStep(index) {
+    if (!narrationMessage?.id || !companionLesson?.[index]) return;
+    claimPanel();
+    followCanvas(null);
+    setReadingLesson({ chat, message: narrationMessage.id, steps: companionLesson,
+      focus: { index, status: "current", locate: true, ticket: Date.now() } });
+    if (open !== "sample") saveLab(labKey(state.accountKey, chat), null);
+    setOpen(null);
+  }
+  useNarrationFollow(threadViewport, open ? narrationMessage?.id : textLesson?.message,
+    open ? companionLesson : textLesson?.steps,
+    view === "home" && !!open && followingCanvas === open,
+    open && lessonFocus?.id === open ? lessonFocus : textLesson?.focus,
     (index, automatic) => {
       if (automatic) {
         if (narrationOwner.current === open) setRequestedStep({ id: open, index, automatic: true });
@@ -1965,6 +1978,7 @@ function App() {
               onEngage={claimPanel}
               following={followingCanvas === open}
               onFocusStep={setLessonFocus}
+              onReadStep={narrationMessage && companionLesson?.length ? readLessonStep : null}
               onFollow={enabled => {
                 if (enabled || narrationOwner.current === open) followCanvas(enabled ? open : null);
               }}
