@@ -13,7 +13,7 @@ import { hyperbola } from "./hyperbola.mjs";
 import { hyperbolaHTML } from "./hyperbola-canvas.mjs";
 import { mathIntentMismatch } from "./intent.mjs";
 import { evaluateSpatial, renderSpatial, spatialKind, spatialDescription } from "./spatial.mjs";
-import { resolvedFrustumNotes } from "./spatial-proofs.mjs";
+import { resolvedFrustumNotes, verifiedDihedralExplanation } from "./spatial-proofs.mjs";
 import { frustumAngle, verifiedFrustumExplanation } from "./frustum-angle.mjs";
 import { proofFromSource, proofExplanation } from "./proof-readouts.mjs";
 import {
@@ -371,7 +371,8 @@ export function evaluateMath(args) {
         if (!args.scene) {
           const proof=frustumAngle(args.question ?? "",args.question ?? "") ??
             frustumAngle(scene.source?.originalText ?? "",args.question ?? "");
-          result.explanation=verifiedFrustumExplanation(proof,result.measurements);
+          result.explanation=verifiedFrustumExplanation(proof,result.measurements) ??
+            verifiedDihedralExplanation(scene, context, result);
         }
       }
     }

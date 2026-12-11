@@ -139,7 +139,7 @@ export function subjectRequest(call, { owner, chat, experiment, mode, confirmed,
     const proof=spatialProofs(bound.inputs,bound.parameters,statement);
     if (proof.error) return { repairCanvas:true, error:proof.error };
     args.inputs=proof.inputs;
-    args.parameters=spatialAngleExtremum(proof.inputs,bound.parameters,statement,query);
+    args.parameters=spatialAngleExtremum(proof.inputs,proof.parameters ?? bound.parameters,statement,query);
   }
   if (call.server === "physics" && call.name === "physics_build") {
     delete args.graphReadings;

@@ -9,7 +9,7 @@ import { evaluateMath as run, mathApp } from "./service.mjs";
 import { vec, angleAtEdge, rectangularPyramid, boxSection } from "./geometry.mjs";
 import { solidNet, netPose } from "./net.mjs";
 import { solveSpatial } from "./spatial.mjs";
-import { bindSpatialConstraints, spatialAngleExtremum, spatialProofs } from "./spatial-proofs.mjs";
+import { bindSpatialConstraints, spatialAngleExtremum, spatialProofs, verifiedDihedralExplanation } from "./spatial-proofs.mjs";
 import { frustumAngle, verifiedFrustumExplanation } from "./frustum-angle.mjs";
 import { proofFromSource } from "./proof-readouts.mjs";
 
@@ -550,4 +550,34 @@ test("按确认的题图字段生成可评分变式，拒绝有歧义的题和�
     ),
     null,
   );
+});
+
+test("按题设重建共棱的点序，并将动点放在满足二面角条件的位置", () => {
+  const inputs = {
+    title: "可拖动的二面角", controls: {t:{label:"沿棱位置",min:0,max:1}}, drag:{P:"t"},
+    points:{A2:[0,0,1], C2:[2,2,3], D2:[0,2,2], B:[2,0,0], B1:[2,0,4], B2:[2,0,2], P:{along:["B","B1"],at:"t"}},
+    measures:[
+      {key:"opening",kind:"dihedral",label:"二面角",points:["P","A2","C2","D2"]},
+      {key:"distance",kind:"distance",label:"线段长度",points:["B2","P"]},
+    ],
+  };
+  const checked = spatialProofs(inputs, {t:.5}, "当二面角 P–A₂C₂–D₂ 为 150° 时，求 B₂P。");
+  assert.deepEqual(checked.inputs.measures[0].points, ["A2","C2","P","D2"]);
+  const initial = solveSpatial(checked.inputs, checked.parameters);
+  close(initial.values[0].value, 150);
+  close(initial.values[1].value, 1);
+  const center = solveSpatial(checked.inputs, {t:.5});
+  close(center.values[0].value, 180);
+  close(center.values[1].value, 0);
+  const statement = "（1）证明 B₂C₂∥A₂D₂。（2）当二面角 P–A₂C₂–D₂ 为 150° 时，求 B₂P。";
+  const proofInput = {...inputs,points:{...inputs.points,C2:[2,2,3]}};
+  const constructed = spatialProofs(proofInput, {t:.5}, statement);
+  const verified = solveSpatial(constructed.inputs, constructed.parameters);
+  const readings = Object.fromEntries(verified.values.map(({key,value}) => [key,value]));
+  const explanation = verifiedDihedralExplanation({ ...constructed, type:"spatial_construction" }, statement, {
+    points: verified.points, measurements: readings,
+  });
+  assert.ok(explanation.includes("0.25") && explanation.includes("0.75"));
+  assert.ok(explanation.includes("B_{2}P=1"));
+  assert.match(explanation, /#canvas-v\d+/);
 });

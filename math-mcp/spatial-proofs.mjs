@@ -1,5 +1,6 @@
 import { solveSpatial } from "./spatial.mjs";
 import { vec } from "./geometry.mjs";
+import { canvasCue, lessonTargets } from "../shared/canvas-lesson.mjs";
 
 const normalizeLabels = statement => statement.normalize("NFKC").replace(/([A-Z])\s*_\{?(\d)\}?/g, "$1$2");
 
@@ -13,6 +14,15 @@ export function bindSpatialConstraints(inputs, parameters, statement, allowDrag)
     if (new Set([middle,a,b]).size===3 && [middle,a,b].every(name=>names.has(name))) {
       points[names.get(middle)]={along:[names.get(a),names.get(b)],at:.5};
     }
+  }
+  for (const [, point, first, second] of source.matchAll(/(?:点\s*)?([A-Z]\d?)\s*在\s*(?:棱|线段)\s*([A-Z]\d?)([A-Z]\d?)\s*上/g)) {
+    const moving = names.get(point), endpoints = [names.get(first), names.get(second)];
+    const definition = points[moving], control = drag[moving], range = controls[control];
+    if (!range || typeof control !== "string" || !Number.isFinite(values[control]) || definition?.at !== control ||
+        !endpoints.every(name => definition.along?.includes(name))) continue;
+    if (range.min === 0 && range.max === 1) continue;
+    controls[control] = { ...range, label: point + " 沿 " + first + second + " 的位置比例", min: 0, max: 1 };
+    values[control] = Math.max(0, Math.min(1, values[control]));
   }
   const segment=(a,b)=>[a,b].sort().join("–");
   const equalLengths=Array.from(source.matchAll(/([A-Z]\d?[A-Z]\d?(?:\s*=\s*[A-Z]\d?[A-Z]\d?)+)/g), ([chain]) =>
@@ -93,12 +103,59 @@ export function spatialAngleExtremum(inputs, parameters, statement, query) {
   return valueAt(value)>valueAt(parameters[control])+1e-8 ? {...parameters,[control]:value} : parameters;
 }
 
+const givenDihedral = /二面角\s*([A-Z]\d?)\s*[-−–—]\s*([A-Z]\d?)([A-Z]\d?)\s*[-−–—]\s*([A-Z]\d?)\s*(?:为|是|等于|=)\s*(\d+(?:\.\d+)?)\s*(?:°|度)/g;
+const markedAngles = value => normalizeLabels(value).replaceAll("$", "").replace(/\^?\{?\\circ\}?/g, "°");
+
+function dihedralPositions(inputs, parameters, measure, target) {
+  const moving = measure.points.slice(2).filter(name => {
+    const point = inputs.points[name];
+    return point?.along && typeof point.at === "string" && point.at === inputs.drag?.[name];
+  });
+  if (moving.length !== 1) return null;
+  const control = inputs.drag[moving[0]];
+  const range = inputs.controls?.[control];
+  if (!range || !Number.isFinite(parameters[control]) || !(range.max > range.min)) return null;
+  const valuesAt = value => {
+    try {
+      const { values } = solveSpatial({ ...inputs, measures: [measure] }, { ...parameters, [control]: value });
+      return values[0].value - target;
+    } catch { return NaN; }
+  };
+  // Locate all crossings so a valid branch near the initially shown point wins.
+  const steps = 40;
+  const roots = [];
+  let low = range.min;
+  let previous = valuesAt(low);
+  for (let index = 1; index <= steps; index++) {
+    const high = range.min + (range.max - range.min) * index / steps;
+    const next = valuesAt(high);
+    if (index === 1 && Math.abs(previous) < 1e-8) roots.push(low);
+    if (Math.abs(next) < 1e-8) roots.push(high);
+    if (previous * next < 0) {
+      let left = low, right = high;
+      for (let i = 0; i < 30; i++) {
+        const middle = (left + right) / 2;
+        const error = valuesAt(middle);
+        if (!Number.isFinite(error)) break;
+        if (Math.sign(error) === Math.sign(previous)) left = middle;
+        else right = middle;
+      }
+      const value = (left + right) / 2;
+      if (Math.abs(valuesAt(value)) < 1e-5) roots.push(value);
+    }
+    previous = next;
+    low = high;
+  }
+  roots.sort((a, b) => Math.abs(a - parameters[control]) - Math.abs(b - parameters[control]) || b - a);
+  return { control, range, roots };
+}
+
 // Only directly stated line-to-line proof targets are used here. A three-point
 // angle can be geometrically valid yet measure a different pair of lines.
 export function spatialProofs(inputs, parameters, statement) {
   const known = new Map(Object.keys(inputs?.points || {}).map(name => [name.normalize("NFKC").toUpperCase(), name]));
   const measures = [...(Array.isArray(inputs?.measures) ? inputs.measures : [])];
-  const normalized=normalizeLabels(statement).replaceAll("\\perp", "⊥").replaceAll("\\parallel", "∥");
+  const normalized=markedAngles(statement).replaceAll("\\perp", "⊥").replaceAll("\\parallel", "∥");
   const uniqueMeasureKey = name => {
     while (Object.hasOwn(inputs.controls ?? {}, name) || measures.some(item => item?.key === name)) name += "a";
     return name;
@@ -119,6 +176,20 @@ export function spatialProofs(inputs, parameters, statement) {
     checks.push({key,relation,fragments});
   }
   let checkedTarget=false;
+  let dihedralTarget;
+  for (const [, c, a, b, d, angle] of normalized.matchAll(givenDihedral)) {
+    const target = Number(angle);
+    if (!(target > 0 && target < 180) || new Set([a, b, c, d]).size !== 4 || ![a, b, c, d].every(name => known.has(name))) continue;
+    const points = [a, b, c, d].map(name => known.get(name));
+    const at = measures.findIndex(item => item?.kind === "dihedral" &&
+      points.every(name => Array.isArray(item.points) && item.points.includes(name)));
+    const key = at >= 0 ? measures[at].key : uniqueMeasureKey("givenDihedral");
+    const measure = { kind: "dihedral", key, label: "二面角 " + c + "-" + a + b + "-" + d, points };
+    if (at < 0) measures.push(measure);
+    else measures[at] = measure;
+    dihedralTarget = { measure, target };
+    checkedTarget = true;
+  }
   for (const [,c,a,b,d] of normalized.matchAll(/二面角\s*([A-Z]\d?)\s*[-−–—]\s*([A-Z]\d?)([A-Z]\d?)\s*[-−–—]\s*([A-Z]\d?)\s*(?:的)?\s*正弦/g)) {
     if (![a,b,c,d].every(name=>known.has(name))) continue;
     const points=[a,b,c,d].map(name=>known.get(name));
@@ -149,7 +220,8 @@ export function spatialProofs(inputs, parameters, statement) {
       if (Math.abs(observed-expected)>1e-4) return { error:`原题要求证明 ${fragments.join(relation)}，当前构造的两直线夹角为 ${Number(observed.toFixed(4))}°。请按原题约束重新核对参与证明的点。` };
     }
   } catch (error) { return { error:error.message }; }
-  return {inputs:checked};
+  const fitted = dihedralTarget && dihedralPositions(checked, parameters, dihedralTarget.measure, dihedralTarget.target);
+  return { inputs: checked, ...(fitted?.roots.length && { parameters: { ...parameters, [fitted.control]: fitted.roots[0] } }) };
 }
 
 // Coordinates inferred from a frustum's similarity are usable when the
@@ -164,4 +236,67 @@ export function resolvedFrustumNotes(source, inputs, parameters) {
   try { solveSpatial(inputs,parameters ?? {}); }
   catch { return source; }
   return {...source,uncertainties:remaining};
+}
+
+// Only assemble the complete proof when the source names both the parallel
+// lines and the distance to find, and the canvas independently verifies them.
+export function verifiedDihedralExplanation(scene, statement, result) {
+  const source = markedAngles(statement).replaceAll("\\parallel", "∥");
+  const angle = [...new Set([...source.matchAll(givenDihedral)].map(match => JSON.stringify(match.slice(1))))];
+  const parallel = /证明\s*[:：]?\s*([A-Z]\d?)([A-Z]\d?)\s*∥\s*([A-Z]\d?)([A-Z]\d?)/.exec(source);
+  const length = /求\s*(?:线段\s*)?([A-Z]\d?)([A-Z]\d?)(?:\s*的长度)?(?=[。？？，；.)\s]|$)/.exec(source);
+  if (angle.length !== 1 || !parallel || !length || /[（(]\s*[3-9]\s*[)）]/.test(source)) return;
+  const [c, a, b, d, target] = JSON.parse(angle[0]);
+  const names = new Map(Object.keys(result.points).map(key => [normalizeLabels(key).toUpperCase(), key]));
+  const [axis1, axis2, side1, side2] = [a, b, c, d].map(name => names.get(name));
+  const [f, g, h, i] = parallel.slice(1).map(name => names.get(name));
+  const [k, l] = length.slice(1).map(name => names.get(name));
+  const distanceEndpoints = [k, l];
+  const controls = scene.inputs.measures;
+  const measure = controls.find(item => item.kind === "dihedral" && item.points.join("|") === [axis1, axis2, side1, side2].join("|"));
+  const distance = controls.find(item => item.kind === "distance" && distanceEndpoints.every(key => item.points.includes(key)));
+  const proof = controls.find(item => item.kind === "lineLineAngle" && item.points.join("|") === [f, g, h, i].join("|"));
+  if (!measure || !distance || !proof || Math.abs(result.measurements[measure.key] - Number(target)) > 1e-5 ||
+      !(result.measurements[proof.key] < 1e-5)) return;
+
+  const options = dihedralPositions(scene.inputs, scene.parameters, measure, Number(target));
+  if (!options?.roots.length) return;
+  const { control, range, roots } = options;
+  const moving = [side1, side2].find(name => scene.inputs.drag[name] === control);
+  const fixed = moving === side1 ? side2 : side1;
+  const ends = scene.inputs.points[moving].along;
+  const pointAt = t => solveSpatial(scene.inputs, { ...scene.parameters, [control]: t });
+  let endpoints;
+  try { endpoints = [pointAt(range.min).points, pointAt(range.max).points]; } catch { return; }
+  const constant = [axis1, axis2, fixed, ...ends, f, g, h, i].every(key =>
+    vec.norm(vec.sub(endpoints[0][key], endpoints[1][key])) < 1e-8);
+  if (!constant || range.min !== 0 || range.max !== 1 || !distanceEndpoints.includes(moving)) return;
+  const distanceAt = root => pointAt(root).values.find(item => item.key === distance.key).value;
+  const span = result.measurements[distance.key];
+  if (roots.some(root => Math.abs(distanceAt(root) - span) > 1e-6)) return;
+
+  const p = result.points;
+  const axis = vec.sub(p[axis2], p[axis1]);
+  const offset = vec.sub(p[ends[0]], p[axis1]);
+  const step = vec.sub(p[ends[1]], p[ends[0]]);
+  const fixedOffset = vec.sub(p[fixed], p[axis1]);
+  const tex = name => normalizeLabels(name).replace(/([A-Z])(\d+)/g, "$1_{$2}");
+  const scalar = n => Number(n.toFixed(6)).toString();
+  const tuple = numbers => "(" + numbers.map(scalar).join(",") + ")";
+  const arrow = (from, to) => "\\overrightarrow{" + tex(from) + tex(to) + "}";
+  const targets = lessonTargets(scene);
+  const show = key => canvasCue(targets.find(item => item.action.key === key).id);
+  return [
+    show(proof.key) + "**（1）证明两直线平行。** 在画布坐标系下，方向向量 $" + arrow(f, g) + "=" + tuple(vec.sub(p[g], p[f])) +
+      "$，$" + arrow(h, i) + "=" + tuple(vec.sub(p[i], p[h])) + "$。这两个非零向量成比例，所以原题两直线平行。",
+    show(measure.key) + "**（2）用共棱的垂直投影计算二面角。** 设动点 $" + tex(moving) + "$ 从 $" + tex(ends[0]) +
+      "$ 到 $" + tex(ends[1]) + "$ 的比例为 $t\\in[0,1]$。以 $" + tex(axis1) + "$ 为起点，共棱方向 $s=" + tuple(axis) +
+      "$，指向动点的向量 $p(t)=" + tuple(offset) + "+t" + tuple(step) + "$，指向另一侧的向量 $q=" + tuple(fixedOffset) + "$。",
+    "把两个向量投影到垂直于共棱的平面。设 $u=p(t)-\\frac{p(t)\\cdot s}{s\\cdot s}s$，$v=q-\\frac{q\\cdot s}{s\\cdot s}s$，则方向角满足",
+    "$$u\\cdot v=\\cos(" + target + "^\\circ)\\,\\lVert u\\rVert\\lVert v\\rVert.$$",
+    "代入上述向量，平方解方程，再用原式核对内积符号，在线段范围内得到 $t=" +
+      roots.slice().sort((x, y) => x - y).map(scalar).join("\\quad\\text{或}\\quad ") + "$。",
+    show(distance.key) + "把动点坐标代入两点距离公式，得到 $" + tex(k) + tex(l) + "=" + scalar(span) +
+      "$。拖动动点可以同时查看角度与线段长度，恢复题设可回到满足角度条件的位置。",
+  ].join("\n\n");
 }

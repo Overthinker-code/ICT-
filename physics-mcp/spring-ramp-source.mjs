@@ -22,6 +22,11 @@ export function springRampIntent(statement) {
     heightRatio(source) !== undefined;
 }
 
+export function hasSpringSymbolicUnits(statement) {
+  const source = normalize(statement).replaceAll("₀", "0");
+  return /v0t0/.test(source) && /t=?[02]?t0|t=0/.test(source) && !/m\/s/.test(source);
+}
+
 export function springRampRequest(args, request, confirmed) {
   const source=confirmed ?? args.source;
   const statement=[request,source?.originalText,...(source?.known ?? []),source?.figure].filter(Boolean).join("\n");

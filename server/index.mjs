@@ -1602,7 +1602,7 @@ async function writeAnswer(context, entry, { signal, emit, checkpoint }, continu
     const artifact = result.artifactId;
     const exactGuide = focusedCalculus && result.scene?.type === "calculus" ? canvasGuideFromTargets(result.lessonTargets, artifact)
       : !result.explanation ? [] : result.server === "math" ? (
-        result.lessonTargets.some(target=>target.action.key==="footDistance") ? canvasGuideFromTargets(result.lessonTargets, artifact) : frustumGuide(result.lessonTargets))
+        (result.lessonTargets.some(target=>target.action.key==="footDistance") || result.explanation.includes("#canvas-" + artifact + "-v")) ? canvasGuideFromTargets(result.lessonTargets, artifact) : frustumGuide(result.lessonTargets))
       : result.scene?.type === "spring_ramp_return" ? springRampGuide(result.lessonTargets)
       : result.scene?.type === "banded_friction_track" ? bandedTrackGuide(result.lessonTargets)
       : result.scene?.type === "mechanics_track" ? canvasGuideFromTargets(result.lessonTargets, artifact)
@@ -1744,18 +1744,22 @@ async function writeAnswer(context, entry, { signal, emit, checkpoint }, continu
       const directPlane = !directLesson && focusedCalculus && !studentTest && !lookup && !experiment &&
         !evidence.selected.length && context.labDisplay==="canvas" && !user.instructions &&
         clients.menu.some(tool=>tool.server==="math"&&tool.name==="math_build") && coordinatePlanePlan(q);
-      let photoSpring;
-      if (photo && context.labDisplay==="canvas" && !studentTest && !hasPriorWork && !experiment &&
+      let photoSpringReview;
+      if (photo && context.mode === "explain" && context.labDisplay === "canvas" && !studentTest &&
+          !hasPriorWork && !experiment && !lookup && !user.instructions &&
           /第二次碰撞|再次碰撞|二次碰撞/.test(q) && /弹簧|斜面|往返/.test(q) &&
           /v\s*[-–－—]\s*t|速度.{0,5}图/.test(q) &&
-          clients.menu.some(tool=>tool.server==="physics"&&tool.name==="physics_build")) {
-        emit({type:"phase",phase:"sourceReview"});
-        try {
-          const observed=await timedPreparation(emit,"graph_readings",()=>readSpringSetup({id,images:evidence.images,signal}));
-          lessons.push(Promise.resolve(observed.usage));
-          if(observed.plan)photoSpring=observed.plan;
-        } catch { signal.throwIfAborted(); }
+          clients.menu.some(tool => tool.server === "physics" && tool.name === "physics_build")) {
+        emit({ type: "phase", phase: "sourceReview" });
+        const observed = await readSpringSetup({
+          id, images: evidence.images, signal,
+          onTiming: timing => emit({ type: "turn-timing", ...timing }),
+          onReview: () => emit({ type: "phase", phase: "sourceReview" }),
+        });
+        for (const usage of observed.usage) lessons.push(Promise.resolve(usage));
+        if (observed.code !== "inapplicable") photoSpringReview = observed;
       }
+      const photoSpring = photoSpringReview?.plan;
       const firstCall = directLesson ? { id:"verified-calculus",server:"math",name:"math_build",arguments:directLesson.args }
         : directPlane ? { id:"verified-plane",server:"math",name:"math_build",arguments:directPlane.args }
         : directPhysics || photoSpring ? { id:"verified-physics",server:"physics",name:"physics_build",arguments:{...(directPhysics??photoSpring),output:"canvas"} } : null;
@@ -1840,7 +1844,11 @@ async function writeAnswer(context, entry, { signal, emit, checkpoint }, continu
           ...(lookup ? [literatureTool] : []),
         ],
       });
-      const turn = await runTurn({
+      const turn = photoSpringReview && !photoSpring ? {
+        text: "原图有几处数据仍需确认：" + photoSpringReview.labels.join("、")
+          + "。请补一张清晰的局部图，或把这些数值写出来，我再继续建模和推导。",
+        results: [], trace: [],
+      } : await runTurn({
         next,
         emit,
         signal,
@@ -1921,14 +1929,15 @@ async function writeAnswer(context, entry, { signal, emit, checkpoint }, continu
           const tool = clients.menu.find((item) => item.server === call.server && item.name === call.name);
           const request = subjectRequest(call, { owner: user.id, chat: id, experiment, mode: context.labDisplay, confirmed, photo, query: q, tool });
           if (request.error) return { summary: request.error, status: "needs_clarification", error: true, repairCanvas: request.repairCanvas };
-          if (photoSpring && call===firstCall) {
-            const {incoming,common,peakTime}=photoSpring.parameters;
-            request.call.arguments.graphReadings={incoming,common,peakTime};
+          if (photoSpring && call === firstCall) {
+            const { incoming, common, peakTime, ...verified } = photoSpring.parameters;
+            request.call.arguments.parameters = { ...request.call.arguments.parameters, ...verified };
+            request.call.arguments.graphReadings = { incoming, common, peakTime };
           }
           let result = await clients.call(request.call, signal, progress);
           signal.throwIfAborted();
           const args = request.call.arguments;
-          if (photo && !reviewedGraph && request.call.server === "physics" && request.call.name === "physics_build" &&
+          if (photo && !photoSpring && !reviewedGraph && request.call.server === "physics" && request.call.name === "physics_build" &&
               args.type === "spring_ramp_return" && result.status === "needs_clarification") {
             const fields = springGraphReview(args.parameters ?? {}, result.summary);
             if (fields.length) {
@@ -1983,6 +1992,10 @@ async function writeAnswer(context, entry, { signal, emit, checkpoint }, continu
           if (directLesson && call === firstCall) result.explanation = verifiedCalculusLesson(result, directLesson);
           if (directPlane && call===firstCall && result.artifactId && result.verified && result.scene?.type==="spatial_construction")
             result.explanation=coordinatePlaneLesson(directPlane,result);
+          if (result.explanation && result.artifactId && result.scene?.type === "spatial_construction") {
+            const original = result.explanation;
+            result.explanation = original.replace(/#canvas-(v\d+)(?=\))/g, "#canvas-" + result.artifactId + "-$1");
+          }
           if (result.explanation && ["magnetic","spring_friction_track","faraday_half_loop"].includes(result.scene?.type)) {
             const paragraphs=result.explanation.split("\n\n");
             const guides=result.lessonTargets.slice(0,3);
