@@ -50,3 +50,80 @@ export function calculusOpening({
   }
   return "";
 }
+
+function readLesson(result, key, text) {
+  const target = result.lessonTargets.find(item => item.action.key === key);
+  return (target ? canvasCue(result.artifactId + "-" + target.id) : "") + text;
+}
+
+function polynomialPrimitive(expression, variable) {
+  const terms = expression.replace(/\^\+/g, "^").match(/[+-]?[^+-]+/g);
+  if (!terms || terms.join("") !== expression.replace(/\^\+/g, "^")) return null;
+  const powers = new Map();
+  for (const term of terms) {
+    const match = /^([+-]?)(?:(\d+(?:\.\d+)?)?\*?x(?:\^(\d+))?|(\d+(?:\.\d+)?))$/.exec(term);
+    if (!match) return null;
+    const degree = match[4] ? 0 : Number(match[3] ?? 1);
+    if (degree > 12) return null;
+    const coefficient = (match[1] === "-" ? -1 : 1) * Number(match[4] ?? match[2] ?? 1);
+    powers.set(degree, (powers.get(degree) ?? 0) + coefficient);
+  }
+  let primitive = "";
+  for (const [degree, coefficient] of [...powers].sort((a, b) => b[0] - a[0])) {
+    if (!coefficient) continue;
+    const exponent = degree + 1, magnitude = Math.abs(coefficient), ratio = magnitude / exponent;
+    const factor = ratio === 1 ? "" : Number.isInteger(ratio) ? number(ratio) : "\\frac{" + number(magnitude) + "}{" + exponent + "}";
+    primitive += (coefficient < 0 ? "-" : primitive ? "+" : "") + factor + variable + (degree ? "^{" + exponent + "}" : "");
+  }
+  return primitive || "0";
+}
+
+export function verifiedCalculusLesson(result, plan) {
+  if (!result.html || !result.verified || !result.lessonTargets?.length) return;
+  const { scene, measurements: m, defaults: p } = result;
+  const { mode, expression } = scene.inputs;
+  const v = plan.variable;
+  const opening = calculusOpening(result);
+  if (!opening) return;
+  const finite = (...values) => values.every(Number.isFinite);
+  if (mode === "integral") {
+    const regions = result.verified.signedRegions;
+    if (!regions?.length || !finite(m.positive, m.negative, m.integral, m.riemann, m.error)) return;
+    const primitive = polynomialPrimitive(expression, v);
+    const pText = primitive === null
+      ? "画布用适应曲线变化的数值积分作参考。分段数值只给到读数精度。"
+      : "逐项找原函数 $F(" + v + ")=" + primitive + "$。各段用右端点的 $F$ 值减左端点的 $F$ 值，整个有向积分是 $F(" + number(p.b) + ")-F(" + number(p.a) + ")\\approx " + number(m.integral) + "$。";
+    const signed = readLesson(result, "signed",
+      "**按过零点分段。** " + (regions.length === 1 ? "这个区间内没有需要分开的变号点。" : "") + regions.map(({from, to, area}) =>
+        "$[" + number(from) + "," + number(to) + "]$ 的积分 $\\approx " + number(area) + "$").join("，") +
+      "。\n\n" + pText + " 正面积约为 $" + number(m.positive) + "$，负面积的大小约为 $" + number(m.negative) +
+      "$。几何总面积把它们相加，约为 $" + number(m.positive+m.negative) + "$；有向积分按区间方向求差，约为 $" + number(m.integral) + "$。" +
+      (plan.flow ? " 这里有向积分是净流入，负值表示流出的量更多。总流量把两个方向都计入。若流量单位是体积每秒，积分结果的单位就是体积。" : ""));
+    const rectangles = readLesson(result, "rectangles",
+      "**用矩形逼近。** 等分区间后，每块的有向面积是 $" + (plan.flow ? "q" : "f") + "(" + v + "_i)\\,\\Delta " + v + "$。当前用 " + p.n +
+      " 个矩形，" + calculusSampling(p) + "取样，黎曼和约为 $" + number(m.riemann) + "$，和参考值相差约 $" +
+      number(m.error) + "$。保持区间，先切换取样位置，再增加矩形数量。曲线连续时，各种固定取样规则都会趋向同一个有向积分。");
+    const drag = readLesson(result, "signed", "**拖动上限检验。** 看新划入的区域在横轴上方还是下方。它会分别使净值增加或减小，而总面积总会计入新区域的大小。交换上下限时，有向积分变号，两侧区域的几何面积大小保持不变。");
+    return [rectangles, signed, drag].join("\n\n");
+  }
+  if (mode === "accumulation" || mode === "relationship") {
+    if (!finite(m.accumulated, m.added, m.areaRate, m.height)) return;
+    const strip = readLesson(result, "strip",
+      "**缩小新增条带。** 移动上限 $x$ 时，$A(x+\\Delta x)-A(x)$ 是从 $x$ 到 $x+\\Delta x$ 的有向面积。把它除以 $\\Delta x$，就是该小区间内的平均函数高度。当前约为 $" + number(m.areaRate) + "$，$x$ 处函数高度约为 $" + number(m.height) +
+      "$。缩小间隔，如果原函数在该点连续，平均高度就趋向 $f(x)$，所以 $A'(x)=f(x)$。");
+    const area = readLesson(result, mode === "accumulation" ? "accumulation" : "strip",
+      "**对应到累积曲线。** 上图的面积给出下图的 $A(x)=\\int_a^x f(t)\\,dt$。当 $f(x)>0$ 时 $A$ 在当地上升，$f(x)<0$ 时则下降。" +
+      (mode === "accumulation" ? " 初始累积量约为 $" + number(m.accumulated) + "$，新增条带约为 $" + number(m.added) + "$。" : ""));
+    if (mode === "accumulation") {
+      const primitive = polynomialPrimitive(expression, "x");
+      const exact = primitive === null ? "" : "例如对这条曲线逐项积分得到 $F(x)=" + primitive + "$。所以 $A(x)=F(x)-F(a)$，求导后常数 $F(a)$ 消失，回到 $f(x)$。";
+      return [area, strip, exact].filter(Boolean).join("\n\n");
+    }
+    if (!finite(m.secant, m.riemann, m.integral)) return;
+    const rate = readLesson(result, "secant",
+      "**导数看一点附近的变化。** 把 Q 向 P 拖近，割线的斜率 $\\frac{f(x+\\Delta x)-f(x)}{\\Delta x}$ 逐渐逼近切线斜率。示例 $f(x)=x^2$ 的差商是 $2x+\\Delta x$，所以导数是 $2x$。");
+    const sum = readLesson(result, "rectangles",
+      "**积分把小块面积加起来。** 每块用函数高度乘小段宽度。增加分割数，观察黎曼和怎样靠近参考积分。移过零点时，轴下贡献应计为负数；想求几何面积时，要把每一段的大小相加。");
+    return [rate, sum, area, strip].join("\n\n");
+  }
+}

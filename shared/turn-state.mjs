@@ -21,7 +21,8 @@ export function applyTurnEvent(turn, event) {
       return {
         ...turn,
         step: event.step,
-        phase: event.planCanvas ? "building" : event.final ? "synthesizing" : "waiting",
+        phase: event.repair ? "repairing" : event.planCanvas ? "building" : event.canvasAnswer ? "explaining"
+          : event.final ? "synthesizing" : "waiting",
         since: event.at,
         progress: 0,
       };

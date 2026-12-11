@@ -299,6 +299,35 @@ function launchReadings(type,solution) {
   return {};
 }
 
+function focusedLabExplanation(type, p, solved) {
+  const f = value => value == null ? "—" : Number(value.toPrecision(6)).toString();
+  const value = solved.at(solved.initial ?? 0);
+  if (type==="spring_friction_track") return [
+    "离开弹簧时速度为 **"+f(value.exitSpeed)+" m/s**。"+(value.stopDistance===null ? "当前摩擦为零，物块离开弹簧后保持匀速。":"进入粗糙面后滑行 **"+f(value.stopDistance)+" m** 停下。"),
+    "光滑段只有弹簧做功。设弹簧的压缩量为 $x_0$，则 $$\\tfrac12 kx_0^2=\\tfrac12 mv^2,\\qquad v=x_0\\sqrt{k/m}.$$",
+    "进入粗糙水平面后，滑动摩擦力为 $\\mu mg$。当 $\\mu>0$ 时，摩擦力消耗全部动能，$$\\mu mgd=\\tfrac12 mv^2,\\qquad d=\\frac{kx_0^2}{2\\mu mg}.$$",
+    "先把时间拨到「弹簧恢复原长」，确认弹性势能转成动能。再看物块停下的位置。增大压缩量会同时改变离开速度和停下距离，调摩擦只会改变离开后的滑行。",
+  ].join("\n\n");
+  if (type==="magnetic" && p.turnAngle > 0) {
+    const omega = p.charge*p.field/p.mass;
+    const direction = Math.sign(-omega);
+    return [
+      p.speed===0 ? "粒子初速为零，磁场力为零。" : direction===0 ? "当前磁场力为零，粒子沿原方向匀速运动。"
+        : "粒子初始向"+(direction>0?"上":"下")+"偏转，轨道半径为 **"+f(value.radius)+" m**。",
+      "取右为 $+x$、上为 $+y$，纸外为 $+z$。由 $\\mathbf F=q\\mathbf v\\times\\mathbf B$，初始的 $F_y=-qvB$。磁场力垂直于速度，因此只改变速度方向。",
+      "$$r=\\frac{mv}{|qB|},\\qquad t=\\frac{m\\theta}{|qB|}.$$ 角度 $\\theta$ 用弧度。",
+      solved.initial > 0 && p.speed>0 ? "偏转 **"+f(p.turnAngle)+"°** 时经过 **"+f(solved.initial)+" s**，位置约为 $("+f(value.x)+","+f(value.y)+")\\,\\mathrm{m}$。改变磁场强度再读半径。磁场改号后也能看到弯曲方向如何翻转。"
+        : "当前观察窗内没有所请求的转角事件。可以调磁场后查看轨迹和可用读数。",
+    ].join("\n\n");
+  }
+  if (type==="faraday_half_loop") return [
+    "在 **"+f(solved.initial)+" s**，安培力大小约为 **"+f(Math.abs(value.force))+" N**"+(value.force ? "，方向向"+(value.force>0?"上":"下") : "")+"。从开始到该时刻产生的焦耳热为 **"+f(value.heat)+" J**。",
+    "半个正方形在磁场里，有效面积是 $a^2/2$，总电阻为 $R=4a\\lambda$。取纸外为正，感应电流 $$I=-\\frac{a^2}{2R}\\frac{dB}{dt}.$$ 电流读数为正表示逆时针。",
+    "磁场内只有线框下半部。两段导线受力的水平分量相消，竖直分量相加。取向上为正，$$F_y=-B(t)I\\sqrt{2}a,\\qquad Q(t)=I^2Rt.$$",
+    "拖动线框旁的时间滑杆。观察磁场减弱时，电流仍保持恒定，力箭头变短，热量继续累积。把变化率改成零，再看电流、安培力和热量。",
+  ].join("\n\n");
+}
+
 export function evaluate(args) {
   const type = args.scene?.type ?? args.type;
   const model = models[type];
@@ -376,8 +405,8 @@ export function evaluate(args) {
       ...(solution.topology?{topology:solution.topology}:{}),...(solution.residuals ? {residuals:solution.residuals} : {})};
     if(args.output==="canvas") {
       const defaults=Object.fromEntries(Object.entries(model.fields).map(([key,field])=>[key,scene.parameters[key]??field.defaultValue]).filter(([,v])=>Number.isFinite(v)));
-      const initialTime=type==="induction" ? -1.2 : type==="coupled_spring_collision" ? -.5 : 0;
-      const readings=solution.at(type==="coupled_spring_collision" ? initialTime : 0);
+      const initialTime=type==="induction" ? -1.2 : type==="coupled_spring_collision" ? -.5 : solution.initial ?? 0;
+      const readings=solution.at(type==="induction" ? 0 : initialTime);
       if(type==="induction") Object.assign(readings,{
         x:defaults.vp*initialTime,qx:defaults.vq*initialTime,vx:defaults.vp,qvx:defaults.vq,
         emf:null,current:null,flux:null,force:null,heat:0,
@@ -395,6 +424,7 @@ export function evaluate(args) {
       Object.assign(result,{presentation,parameterKeys:Object.keys(model.fields),...(Object.keys(optionalParameters).length?{optionalParameters}:{}),defaults:{...defaults,fontSize:15},preferenceKeys:["fontSize"],
         measurements:{...measurements,t:initialTime,...launch},measurementKeys:[...Object.keys(model.metrics),"t",...Object.keys(launch)],quantities,html:render(scene,presentation)});
       if (type === "magnetic_gap") result.explanation = magneticGapExplanation(scene.parameters, solution.observables);
+      result.explanation ??= focusedLabExplanation(type,scene.parameters,solution);
       if (type === "field_stages" && !args.scene) {
         const statement = [scene.source?.originalText, args.question].filter(Boolean).join("\n");
         result.explanation = parallelFieldExplanation(scene.parameters, result.events, statement, args.question ?? "");

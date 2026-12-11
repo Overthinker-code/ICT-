@@ -1,5 +1,5 @@
 import { sendWidgetAction } from "./actions.mjs";
-import { attention, binarySearch, clamp, diceSupport, factorialTrace, market, montyRound, montySimulation, moonPosition, period, seaBreeze, signalAt, signalDuration, signalPhases } from "./models.mjs";
+import { attention, binarySearch, clamp, diceSupport, factorialTrace, fibonacciTrace, market, marketCeiling, montyRound, montySimulation, moonPosition, period, seaBreeze, signalAt, signalDuration, signalPhases } from "./models.mjs";
 import { busBraking, coast, lunar, pendulums, supplyDemand, waves } from "./visuals.mjs";
 
 const makers = {};
@@ -213,7 +213,7 @@ makers.monty = lab => {
   const {doors}=lab.scene.input;
   let selection,seed,round;
   const newRound=()=>lab.set({seed:lab.state.seed+1,stage:0,outcome:-1});
-  lab.control("trials","重复局数",10,5000,10," 局");
+  lab.control("trials","重复局数",1,10000,1," 局");
   lab.button("下一局",newRound);
   const reveal=lab.button("主持人开门",()=>lab.set({stage:1}),true);
   const stay=lab.button("坚持",()=>lab.set({stage:2,outcome:Number(round.prize===lab.state.chosen)}));
@@ -388,6 +388,73 @@ makers.market = lab => {
     }
   };
 };
+makers.ceiling = lab => {
+  const {supply,intercept,demand}=lab.scene.input;
+  const eq=marketCeiling(0,supply,intercept,demand).equilibrium;
+  const maximum=Math.max(eq*1.4,lab.state.cap);
+  const draw=canvasView(lab.stage,(ctx,w,h,{cap,price,supply:qs,demand:qd})=>{
+    const l=42,r=w-20,t=30,b=h-40;
+    const point=(q,p)=>[l+(r-l)*q/intercept,b-(b-t)*p/maximum];
+    function line(a,b,color,dashes=[]){
+      ctx.setLineDash(dashes);ctx.strokeStyle=color;ctx.lineWidth=2;
+      ctx.beginPath();ctx.moveTo(...point(...a));ctx.lineTo(...point(...b));ctx.stroke();ctx.setLineDash([]);
+    }
+    line([0,0],[0,maximum],"#97aaa3");line([0,0],[intercept,0],"#97aaa3");
+    const supplyEnd=Math.min(maximum,intercept/supply), demandEnd=Math.min(maximum,intercept/demand);
+    line([0,0],[supply*supplyEnd,supplyEnd],"#278271");
+    line([intercept,0],[intercept-demand*demandEnd,demandEnd],"#435e9a");
+    line([0,cap],[intercept,cap],"#b66e36",[5,4]);
+    if(qd>qs+1e-8)line([qs,price],[qd,price],"#a34345");
+    for(const [q,color] of [[qs,"#278271"],[qd,"#435e9a"]]){
+      ctx.fillStyle=color;ctx.beginPath();ctx.arc(...point(q,price),4,0,2*Math.PI);ctx.fill();
+    }
+    ctx.font="12px system-ui";ctx.fillStyle="#3c5754";
+    ctx.fillText("价格",10,t-10);ctx.fillText("数量",r-24,b+22);
+    ctx.fillText("供给",r-31,t+12);ctx.fillStyle="#435e9a";ctx.fillText("需求",l+10,t+12);
+    ctx.fillStyle="#986038";ctx.fillText("限价",l+8,Math.max(15,point(0,cap)[1]-7));
+  });
+  const sliderStep=10**Math.floor(Math.log10(maximum/100));
+  lab.control("cap","最高限价",0,maximum,sliderStep);
+  return {cues:{binding:()=>({cap:eq*.6}),free:()=>({cap:eq*1.18})},
+    render({cap}){
+      const result=marketCeiling(cap,supply,intercept,demand);
+      draw({cap,...result});
+      lab.status.textContent=cap<eq?"橙色虚线是限价。红线标出需求量和供给量之间的缺口。":"限价达到或超过均衡价，实际成交价停留在供需交点。";
+      return result;
+    }
+  };
+};
+makers.osmosis = lab => {
+  const draw=canvasView(lab.stage,(ctx,w,h,{volume,flow})=>{
+    const cx=w/2,cy=h*.49,rw=Math.min(w*.29,125),rh=h*.29;
+    const scale=Math.sqrt(volume/100);
+    const box=(x,y,a,b,r,fill,stroke)=>{
+      ctx.beginPath();ctx.roundRect(x,y,a,b,r);ctx.fillStyle=fill;ctx.fill();ctx.strokeStyle=stroke;ctx.lineWidth=2;ctx.stroke();
+    };
+    box(cx-rw-8,cy-rh-8,2*rw+16,2*rh+16,16,"#edf5ec","#478174");
+    box(cx-rw*scale,cy-rh*scale,2*rw*scale,2*rh*scale,14,"#d4e6f3","#48778f");
+    ctx.font="12px system-ui";ctx.textAlign="center";ctx.fillStyle="#37596c";ctx.fillText("液泡",cx,cy+4);
+    ctx.fillStyle="#315a4f";ctx.fillText("细胞壁",cx,cy-rh-17);
+    if(flow)for(const sign of [-1,1]){
+      const x0=cx+sign*(flow>0?rw*.67:rw*1.37),x1=cx+sign*(flow>0?rw*1.37:rw*.67);
+      const arrow=Math.sign(x1-x0);
+      ctx.beginPath();ctx.moveTo(x0,cy);ctx.lineTo(x1,cy);ctx.lineTo(x1-arrow*7,cy-4);
+      ctx.moveTo(x1,cy);ctx.lineTo(x1-arrow*7,cy+4);ctx.strokeStyle="#2b718f";ctx.lineWidth=2;ctx.stroke();
+    }
+  });
+  lab.control("concentration","外液相对浓度（等渗为 100）",45,185,1,"% ",()=>({progress:0}));
+  lab.control("progress","观察进度",0,100,1,"%");
+  const stop=lab.animate("播放变化","progress",100,23);
+  return {stop,cues:{concentrated:()=>({concentration:155,progress:0}),dilute:()=>({concentration:58,progress:0})},
+    render({concentration,progress}){
+      const flow=Math.sign(concentration-100);
+      const volume=clamp(82-(concentration-100)*.7*progress/100,26,100);
+      draw({volume,flow});
+      lab.status.textContent=flow>0?"外液浓度较高，水净向外移。对比液泡与细胞壁。":flow<0?"外液浓度较低，水净流入细胞。":"等渗条件下没有净水流。";
+      return {volume};
+    }
+  };
+};
 function diagramText(node, fragments) {
   if (typeof fragments === "string") {
     node.textContent=fragments;
@@ -404,11 +471,13 @@ function diagramText(node, fragments) {
 }
 
 makers.recursion = lab => {
+  const fibonacci = lab.scene.input.algorithm === "fibonacci";
+  const name = n => fibonacci ? "F("+n+")" : n+"!";
   let timer=0;
   let snapshots;
   let tracedN;
   function trace(n){
-    if(tracedN!==n){tracedN=n;snapshots=factorialTrace(n);}
+    if(tracedN!==n){tracedN=n;snapshots=(fibonacci ? fibonacciTrace : factorialTrace)(n);}
     return snapshots;
   }
   function stop(){clearTimeout(timer);timer=0;play.textContent="播放";}
@@ -426,7 +495,7 @@ makers.recursion = lab => {
     play.textContent="暂停";tick();
   });
   const controls=element("div",undefined,"scene-controls");
-  lab.control("n","阶乘 n",0,7,1,"",()=>({step:0}),"range",controls);
+  lab.control("n",fibonacci ? "Fibonacci n" : "阶乘 n",0,7,1,"",()=>({step:0}),"range",controls);
   const board=element("div",undefined,"stack-board");
   const frames=element("ol",undefined,"stack-frames");
   const empty=element("p","栈为空","stack-empty");
@@ -434,9 +503,10 @@ makers.recursion = lab => {
   const outputName=element("span","当前返回值");
   const value=element("strong","—");
   const progress=element("span",undefined,"stack-progress");
+  const repeats=element("p",undefined,"stack-progress");
   const tiles=Array.from({length:8},(_,index)=>{
     const tile=element("li");
-    const call=element("strong",index+"!");
+    const call=element("strong",name(index));
     const description=element("span");
     tile.append(call,description);
     return {tile,description};
@@ -445,6 +515,7 @@ makers.recursion = lab => {
   const stackPane=element("div",undefined,"stack-pane");
   stackPane.append(element("strong","调用栈"),frames,empty);
   output.append(outputName,value,progress);
+  if (fibonacci) output.append(repeats);
   board.append(stackPane,output);
   lab.stage.dataset.panel="recursion";
   lab.stage.append(controls,board);
@@ -459,7 +530,7 @@ makers.recursion = lab => {
       const all=trace(n);
       const current=clamp(step,0,all.length-1);
       const event=all[current];
-      const {stack,returned,phase,popped}=event;
+      const {stack,returned,phase,popped,visits}=event;
       const first=stack[0];
       const changed=previousEvent!==event;
       tiles.forEach(({tile,description},index)=>{
@@ -467,13 +538,17 @@ makers.recursion = lab => {
         tile.hidden=!shown;
         tile.toggleAttribute("data-top",index===first);
         if(changed)tile.toggleAttribute("data-pushed",shown&&!previousStack.includes(index));
-        description.textContent=index!==first?"等待 "+(index-1)+"!":phase==="base"?"基线返回 1":phase==="return"?"收到返回值 "+returned:"当前栈顶";
+        description.textContent=index!==first?"等待子调用":phase==="base"?"基线返回 "+returned:phase==="return"?"刚收到返回值 "+returned:"当前栈顶";
       });
       empty.hidden=stack.length>0;
       outputName.textContent=current===all.length-1?"最终结果":"当前返回值";
       value.textContent=returned??"—";
       progress.textContent=current+" / "+(all.length-1)+" 步";
-      lab.status.textContent=phase==="ready"?"按「下一步」开始求 "+n+"!。":phase==="call"?"把 "+first+"! 压入调用栈。":phase==="base"?"0! = 1，开始回传。":"弹出 "+popped+"!，返回 "+returned+"。";
+      if (fibonacci) {
+        const repeated = Object.entries(visits).filter(([,count]) => count > 1);
+        repeats.textContent = repeated.length ? "重复调用 · "+repeated.map(([key,count])=>name(key)+" × "+count).join("、") : "还没有重复调用";
+      }
+      lab.status.textContent=phase==="ready"?"按「下一步」开始求 "+name(n)+"。":phase==="call"?"把 "+name(first)+" 压入调用栈。":phase==="base"?name(first)+" = "+returned+"，开始回传。":"弹出 "+name(popped)+"，返回 "+returned+"。";
       previous.disabled=current===0;
       next.disabled=current===all.length-1;
       previousStack=stack;
@@ -648,7 +723,7 @@ function animate(label,key,max,speed){
   function tick(now){
     if(previous&&now-previous>=30){
       const value=state[key]+Math.min(.1,(now-previous)/1000)*speed;
-      if(scene.kind==="braking"&&value>=max){set({[key]:max});stop();return;}
+      if(["braking","osmosis"].includes(scene.kind)&&value>=max){set({[key]:max});stop();return;}
       const report=now-reported>220;
       set({[key]:value%max},report);
       if(report)reported=now;

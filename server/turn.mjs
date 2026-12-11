@@ -41,6 +41,7 @@ export async function runTurn({
   finishCanvas = false,
   focusedCalculus = false,
   verifiedExplanation = false,
+  firstCall,
 }) {
   const observations = resumed ? [...resumed] : [],
     trace = [],
@@ -83,7 +84,9 @@ export async function runTurn({
     signal.throwIfAborted();
     final ||= step > toolSteps || count >= maxCalls;
     const planCanvas = requestCanvas && !reading && !final && (!observations.length || recoveryNext || repairNext);
-    emit?.({ type: "model-step", step, final, ...(planCanvas && { planCanvas: true }) });
+    const localPlan = step === 1 && firstCall;
+    if (!localPlan) emit?.({ type: "model-step", step, final, ...(planCanvas && { planCanvas: true }),
+      ...(repairNext && { repair:true }), ...(canvasAnswer && { canvasAnswer:true }) });
     const modelStarted = performance.now();
     let response;
     const cueOptions = (requestCanvas || calculusAnswer) && !reading && observations.findLast(item => item.has_view)?.canvasCues;
@@ -92,7 +95,7 @@ export async function runTurn({
     const note = canvasAnswer ? canvasPrompt : final ? terminalPrompt : recoveryNext ? canvasRecovery : repairNext
       ? "按工具返回的校验提示修正实验参数和结构，保留题设；信息本身不足时先确认。" : "";
     try {
-      response = await next(observations, {
+      response = localPlan ? { calls: [firstCall] } : await next(observations, {
         final, canvasAnswer, calculusAnswer, opening, note: note + cueNote, planCanvas,
         verifiedExplanation: verifiedExplanation && !!calculusAnswer,
       });
@@ -101,7 +104,7 @@ export async function runTurn({
       if (!recovery || observations.some((item) => item.has_view)) throw error;
       return { calls: [], text: withoutCanvas(fallbackText, true), trace, results, usage, finish: "stop" };
     } finally {
-      reportModel(step, modelStarted, response);
+      if (!localPlan) reportModel(step, modelStarted, response);
     }
     recoveryNext = false;
     repairNext = false;
@@ -156,6 +159,26 @@ export async function runTurn({
         if (opening)
           return { ...response, text: opening + "\n\n" + response.text, closingText: response.text, trace, results, usage };
         return { ...response, trace, results, usage };
+      }
+      if (["length","reasoning-deadline"].includes(response.finish) && !response.text?.trim() && !fallbackText) {
+        emit?.({ type:"phase",phase:"recovering" });
+        const started = performance.now();
+        let recovered;
+        try {
+          recovered = await next(observations, {
+            final:true,synthesize:true,
+            note:"请先用文字直接给出结论和关键推导。只使用已明确的题设与资料。若用户要图但当前没有画布，明确给出能讲解的范围。",
+          });
+          metering(recovered.usage);
+          if (!recovered.calls.length && recovered.text?.trim()) {
+            return {...recovered,text:withoutCanvas(recovered.text,requestCanvas),trace,results,usage};
+          }
+        } catch {
+          signal.throwIfAborted();
+        } finally {
+          reportModel(step+1,started,recovered,true);
+        }
+        return {...response,trace,results,usage};
       }
       const checked = checkCanvasClaims(response.text);
       if (requestCanvas && !recovery && !final && step < toolSteps) {
@@ -244,6 +267,10 @@ export async function runTurn({
         ...(details && { details: details(call, result) }),
       };
       trace.push(entry);
+      if (localPlan && result.error) {
+        emit?.({ ...entry, type: "tool-end" });
+        continue;
+      }
       observations.push({
         callId: call.id,
         server: call.server,
@@ -270,12 +297,12 @@ export async function runTurn({
         emit?.({ type: "answer", text: result.summary });
         return { calls: [], text: result.summary, finish: "stop", trace, results, usage };
       }
-      if (requestCanvas && !reading && response.calls.length === 1 && entry.view && !result.error && result.explanation) {
+      if ((requestCanvas || localPlan || finishCanvas) && !reading && response.calls.length === 1 && entry.view && !result.error && result.explanation) {
         emit?.({ type: "answer", text: result.explanation });
         return { calls: [], text: result.explanation, finish: "stop", trace, results, usage };
       }
     }
-    canvasAnswer = finishCanvas && !reading && response.calls.length === 1 && solvedMathCanvas &&
+    canvasAnswer = (finishCanvas || localPlan) && !reading && response.calls.length === 1 && solvedMathCanvas &&
       (requestCanvas || (focusedCalculus && !!calculusScene));
     if (focusedCalculus && canvasAnswer && calculusScene) {
       const { scene, verified, lessonTargets = [] } = calculusScene;

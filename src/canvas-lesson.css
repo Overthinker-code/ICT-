@@ -4,7 +4,7 @@
 .lesson-links li button { display:flex; align-items:center; gap:8px; width:100%; padding:5px 7px; color:#284d42; border:0; border-radius:6px; background:transparent; text-align:left; font:inherit; font-size:.86rem; }
 .lesson-links li button:hover { background:var(--accent-wash); }
 .lesson-links li button svg:last-child { margin-left:auto; flex:none; opacity:.66; }
-.canvas-lesson { flex:none; margin: 2px 12px 8px; background:var(--paper); border:1px solid var(--border); border-radius:11px; color:#24463e; }
+.canvas-lesson { flex:none; margin: 2px 12px 8px; background:#f7faf8; border:1px solid var(--border); border-radius:9px; color:#24463e; }
 .lesson-toolbar { display:flex; align-items:center; flex-wrap:wrap; min-height:40px; gap:6px; padding:5px 8px; font-size:.82rem; }
 .lesson-heading { display:flex; align-items:center; gap:6px; font-weight:680; margin-right:auto; }
 .lesson-heading svg { color:#3b7a67; }
@@ -28,7 +28,7 @@
 .lesson-active label { display:flex; align-items:center; gap:6px; }
 .lesson-index { display:inline-grid; place-items:center; border-radius:5px; flex:none; min-width:20px; height:20px; padding:0 3px; color:#245649; background:#deebe0; font-size:.71rem; font-weight:690; font-variant-numeric:tabular-nums; }
 .lesson-active select { width:auto; max-width:calc(100% - 26px); min-width:0; border:0; border-radius:5px; padding:2px 6px; background:transparent; color:#235548; font:inherit; font-weight:650; font-size:.86rem; }
-.lesson-active .answer { color:#2d4b41; font-size:.82rem; max-height:124px; overflow:auto; }
+.lesson-active .answer { color:#2d4b41; font-size:.84rem; max-height:105px; overflow:auto; }
 .lesson-active .answer p { margin:4px 0 0; }
 .lesson-active small { display:block; margin-top:5px; color:#835029; }
 .lesson-checkpoint { display:flex; align-items:center; gap:6px; margin:7px 0 1px; padding:5px 7px; border-left:2px solid #a77a4d; color:#6d492c; background:#f6ede0; font-size:.78rem; }
@@ -42,6 +42,9 @@
 .follow-narration[aria-pressed="true"] { background:var(--accent-wash); color:#184b3b; border-color:#a7c7b3; }
 .answer .narration-current { background:var(--accent-wash); border-radius:3px; box-shadow:-3px 0 #399580, -7px 0 var(--accent-wash); }
 @container (max-width: 510px) {
+  .canvas-lesson { margin-inline:8px; }
+  .lesson-active .answer { max-height:64px; }
+  .lesson-nav button,.lesson-start,.lesson-explore { min-height:32px; }
   .canvas:has(.reading-comparison) .lesson-active { display:none; }
   .canvas:has(.reading-comparison) .lesson-toolbar { gap:4px; }
   .canvas:has(.reading-comparison) .lesson-explore:not(.follow-narration) { display:none; }

@@ -20,7 +20,11 @@ const empty = [];
 const phaseLabels = {
   planning: "正在组织可视化讲解",
   preparing: "正在准备资料",
+  sourceReview: "正在读原图并核对速度曲线",
   building: "正在按题设搭建实验",
+  repairing: "正在核对并修正实验参数",
+  explaining: "画布已就绪，正在整理推导",
+  recovering: "正在用已有资料补写讲解",
   waiting: "等待模型响应",
   synthesizing: "正在整理已读资料",
   reasoning: "正在分析问题",
@@ -546,7 +550,7 @@ export function RunTimeline({
             since={turn?.since || run.created}
             lastData={
               !reconnecting &&
-              ["building", "waiting", "reasoning", "synthesizing"].includes(phase)
+              ["building", "repairing", "explaining", "recovering", "waiting", "reasoning", "synthesizing"].includes(phase)
                 ? turn?.progress || turn?.since || run.created
                 : undefined
             }

@@ -64,15 +64,61 @@ export const models = {
   },
   magnetic: {
     title: "匀强磁场中的带电粒子", assumption: "非相对论，磁场覆盖整个示意区域。B>0 指向纸外，初速度沿 +x。",
-    fields: { mass: parameter("质量","kg",0.01,10), charge: parameter("电荷","C",-10,10), field: parameter("磁感应强度","T",-10,10), speed: parameter("初速","m/s",0,30) },
-    metrics: { x: metric("x","m"), y: metric("y","m"), vx: metric("水平速度","m/s"), vy: metric("竖直速度","m/s"), speed: metric("速率","m/s") },
-    solve({ mass, charge, field, speed }) {
+    fields: { mass: parameter("质量","kg",0.01,10), charge: parameter("电荷","C",-10,10), field: parameter("磁感应强度（出纸面为正）","T",-10,10), speed: parameter("初速","m/s",0,30),
+      turnAngle:{...parameter("定位到的偏转角","°",0,360),defaultValue:0} },
+    metrics: { x: metric("x","m"), y: metric("y","m"), vx: metric("水平速度","m/s"), vy: metric("竖直速度","m/s"), speed: metric("速率","m/s"),radius:metric("轨道半径","m") },
+    solve({ mass, charge, field, speed, turnAngle=0 }) {
       const w = charge*field/mass;
-      const end = w ? Math.min(5,2*Math.PI/Math.abs(w)) : 5;
-      return { end, at(t) {
+      const requested = w && speed && turnAngle ? turnAngle*Math.PI/180/Math.abs(w) : 0;
+      const end = w ? Math.min(120, Math.max(requested,Math.min(5,2*Math.PI/Math.abs(w)))) : 5;
+      const initial = requested <= end ? requested : 0;
+      const events = [{t:0,label:"粒子入射"},...(initial?[{t:initial,label:"偏转 "+turnAngle+"°"}]:[])];
+      return { end, initial, events, at(t) {
         const a = w*t;
-        return { x: a ? speed*t*Math.sin(a)/a : speed*t, y: a ? -2*speed*t*Math.sin(a/2)**2/a : 0, vx: speed*Math.cos(a), vy: -speed*Math.sin(a), speed };
+        return { x: a ? speed*t*Math.sin(a)/a : speed*t, y: a ? -2*speed*t*Math.sin(a/2)**2/a : 0, vx: speed*Math.cos(a), vy: -speed*Math.sin(a), speed, radius:w ? speed/Math.abs(w) : null };
       }, position: ["x","y"] };
+    },
+  },
+  spring_friction_track:{
+    title:"弹簧释能与粗糙面滑行",
+    assumption:"物块从静止释放，弹簧在光滑水平段只推不拉，从原长位置起进入水平粗糙段。",
+    fields:{mass:parameter("质量","kg",.01,200),stiffness:parameter("劲度系数","N/m",.01,10000),
+      compression:parameter("初始压缩量","m",0,20),friction:parameter("动摩擦因数","",0,3),g:gravity},
+    metrics:{x:metric("距原长位置","m"),speed:metric("速率","m/s"),exitSpeed:metric("离开速度","m/s"),
+      stopDistance:metric("停下距离","m"),springEnergy:metric("弹性势能","J"),kinetic:metric("动能","J"),heat:metric("摩擦耗散","J")},
+    solve({mass,stiffness,compression,friction,g=defaultGravity}){
+      const w=Math.sqrt(stiffness/mass), exitTime=compression ? Math.PI/(2*w) : 0;
+      const exitSpeed=compression*w, a=friction*g, stopTime=a ? exitSpeed/a : 0;
+      const stopDistance=a ? exitSpeed**2/(2*a) : null;
+      const end=exitTime+(a ? stopTime : 3);
+      const events=[{t:0,label:"释放"},{t:exitTime,label:"弹簧恢复原长"},...(a&&compression?[{t:end,label:"物块停下"}]:[])];
+      return {end,events,at(t){
+        const free=Math.max(0,t-exitTime);
+        const press=t<exitTime ? compression*Math.cos(w*t) : 0;
+        const speed=t<exitTime ? exitSpeed*Math.sin(w*t) : Math.max(0,exitSpeed-a*free);
+        const distance=a ? Math.min(stopDistance,exitSpeed*free-.5*a*Math.min(free,stopTime)**2) : exitSpeed*free;
+        return {x:t<exitTime?-press:distance,speed,exitSpeed,stopDistance,springEnergy:.5*stiffness*press**2,
+          kinetic:.5*mass*speed**2,heat:mass*a*distance};
+      }};
+    },
+  },
+  faraday_half_loop:{
+    title:"悬挂线框与变化磁场",
+    assumption:"固定正方形线框的下半部在匀强磁场内。磁场垂直线框平面，出纸面为正，感应电流取逆时针为正。忽略自感。",
+    fields:{edge:parameter("正方形边长","m",.001,30),resistancePerMeter:parameter("单位长度电阻","Ω/m",.000001,10000),
+      fieldStart:parameter("初始磁感应强度","T",-20,20),fieldRate:parameter("磁场变化率","T/s",-20,20),
+      duration:parameter("观测时长","s",.01,120),observationTime:{...parameter("定位观测时刻","s",0,120),defaultValue:0}},
+    metrics:{field:metric("有向磁感应强度","T"),current:metric("感应电流（逆时针为正）","A"),
+      force:metric("安培力（向上为正）","N"),heat:metric("累计焦耳热","J"),flux:metric("磁通量","Wb")},
+    solve({edge,resistancePerMeter,fieldStart,fieldRate,duration,observationTime=0}){
+      const area=edge**2/2, resistance=4*edge*resistancePerMeter;
+      const current=-area*fieldRate/resistance, initial=Math.min(duration,observationTime);
+      const events=[{t:0,label:"磁场开始变化"},...(initial>0&&initial<duration?[{t:initial,label:"观察题设时刻"}]:[]),
+        {t:duration,label:"比较末端读数"}];
+      return {end:duration,initial,events,at(t){
+        const field=fieldStart+fieldRate*t;
+        return {field,current,force:-field*current*Math.SQRT2*edge,heat:current**2*resistance*t,flux:area*field};
+      }};
     },
   },
   circuit: {

@@ -61,7 +61,7 @@ export default function CanvasLesson({ steps, active, jump, unavailable, unavail
           </option>)}
         </select>
       </label>
-      {!unavailable && <Answer text={lesson.text} />}
+      {!unavailable && <div className="lesson-copy" aria-live="polite"><Answer text={lesson.text} /></div>}
       {!unavailable && checkpoint && <div className="lesson-checkpoint" role="status"><Hand size={13} />动手试一试，准备好后继续讲解</div>}
       {unavailable && !reason && <small role="status">当前画布无法定位这一步。可恢复题设参数后重试。</small>}
     </div>}

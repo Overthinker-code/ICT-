@@ -74,7 +74,9 @@ canvas { display: block; width: 100%; height: clamp(215px, 40vh, 420px); }
 #problem { margin: 9px 14px; color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }
 #problem.error { color: #a34a32; }
 #metrics { display: flex; flex-wrap: wrap; gap: 7px 0; margin: 6px 14px 12px; }
-#metrics div { border-inline-start: 1px solid var(--line); padding: 1px 11px; min-width: 83px; }
+#metrics div { border-inline-start: 1px solid var(--line); padding: 3px 10px; min-width: 78px; }
+#metrics [data-featured] { order:-1; background:var(--wash); }
+#metrics [data-featured] b { color:var(--accent); }
 #metrics small, #metrics b { display: block; }
 #metrics small { color: var(--muted); font-size: 11px; }
 #metrics b { font-size: 17px; font-weight: 620; font-variant-numeric: tabular-nums; }

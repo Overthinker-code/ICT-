@@ -9,6 +9,7 @@ import { frustumAngle } from "../math-mcp/frustum-angle.mjs";
 import { proofFromSource } from "../math-mcp/proof-readouts.mjs";
 import { symbolicInclineRig } from "../physics-mcp/incline-collision.mjs";
 import { trackRig } from "../physics-mcp/track-rig.mjs";
+import { physicsStatementKind, physicsStatementPlan } from "../physics-mcp/statement-plans.mjs";
 
 function sceneRecord(owner, chat, server, ref) {
   return row(
@@ -156,6 +157,24 @@ export function subjectRequest(call, { owner, chat, experiment, mode, confirmed,
   physicalQuestion({ ...call, arguments: args }, query, matched?.source);
   if (call.server === "physics" && call.name === "physics_build" && mode === "canvas") {
     const question = [query, args.source?.originalText, args.source?.figure].filter(Boolean).join(" ").normalize("NFKC");
+    const expectedType = physicsStatementKind(query) ?? physicsStatementKind(question);
+    if (expectedType) {
+      const verified = physicsStatementPlan(query,expectedType) ?? physicsStatementPlan(question,expectedType);
+      if (verified && !args.source?.uncertainties?.length) {
+        Object.assign(args,verified);
+        delete args.rig;
+        delete args.network;
+        delete args.points;
+        delete args.time;
+      } else if (args.type !== expectedType) {
+        const label = {
+          spring_friction_track:"弹簧在水平光滑段释能，随后物块在粗糙水平面滑行",
+          magnetic:"粒子沿正 x 方向进入匀强磁场，B 正数表示纸外，纸内用负值，正电荷与负电荷须区分",
+          faraday_half_loop:"固定线框下半部处于变化磁场，保留磁场方向、磁感应强度变化率和观测时长",
+        }[expectedType];
+        return { repairCanvas:true,error:"请用 "+expectedType+"，保留题设："+label+"。" };
+      }
+    }
     const springAfterRamp = /弹簧/.test(question) && /粗糙斜面/.test(question) &&
         /分离后/.test(question) && /再次碰撞|二次碰撞/.test(question) &&
         !/两根弹簧|双弹簧|两个对称/.test(question);

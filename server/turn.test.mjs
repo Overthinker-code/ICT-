@@ -329,3 +329,42 @@ test("微积分正文继续时保留已经完成的段落，只给后续请求�
   assert.equal(result.closingText, "用原函数在上下限的差求积分。");
   assert.equal(result.trace.length, 1);
 });
+
+test("定积分的预先建模失败时，不把未经过模型生成的工具消息传给模型", async () => {
+  const firstCall = { id: "verified-calculus", server: "math", name: "math_build", arguments: {} };
+  const timings = [];
+  const turn = await runTurn({
+    firstCall,
+    signal: new AbortController().signal,
+    describe: () => "定积分",
+    execute: call => {
+      assert.strictEqual(call, firstCall);
+      return { error: true, summary: "请核实函数定义域。" };
+    },
+    onTiming: event => timings.push(event),
+    next: observations => {
+      assert.deepEqual(observations, []);
+      return { calls: [], text: "请先确认积分区间内函数是否有定义。", finish: "stop" };
+    },
+  });
+  assert.equal(turn.trace[0].status, "failed");
+  assert.equal(timings.length, 1);
+  assert.equal(turn.text, "请先确认积分区间内函数是否有定义。");
+});
+test("empty exhausted turns recover with existing evidence and no new tools",async()=>{
+  const options=[], events=[];
+  const result=await runTurn({
+    requestCanvas:true,signal:new AbortController().signal,describe:()=>"",
+    execute:async()=>{throw Error("recovery must not call tools");},emit:event=>events.push(event),
+    next:async(_,optionsForTurn)=>{
+      options.push(optionsForTurn);
+      return options.length===1?{calls:[],text:"",finish:"length"}:{calls:[],text:"先比较两侧的水势。",finish:"stop"};
+    },
+  });
+  assert.equal(options.length,2);
+  assert.equal(options[1].final,true);
+  assert.equal(options[1].synthesize,true);
+  assert.equal(result.finish,"stop");
+  assert.match(result.text,/先比较两侧的水势/);
+  assert.ok(events.some(event=>event.phase==="recovering"));
+});

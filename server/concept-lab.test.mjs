@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { attention, binarySearch, diceSupport, factorialTrace, market, montyRound, montySimulation, moonPosition, period, seaBreeze, signalAt } from "../labs/models.mjs";
+import { attention, binarySearch, diceSupport, factorialTrace, fibonacciTrace, market, marketCeiling, montyRound, montySimulation, moonPosition, period, seaBreeze, signalAt } from "../labs/models.mjs";
 import { buildConceptArtifact, conceptLab, conceptLesson, diagramCandidate } from "./concept-lab.mjs";
 import { calculusMode, presentationMode } from "./subject-tools.mjs";
 import { prepareMarkdown } from "../src/markdown.js";
@@ -93,6 +93,26 @@ test("factorial stack frames and signal phase boundaries remain deterministic",(
   assert.equal(factorialTrace(0).at(-1).returned,1);
   assert.equal(factorialTrace(7).at(-1).returned,5040);
   assert.deepEqual([0,5,7,12].map(time=>signalAt(time).key),["green","amber","red","green"]);
-  assert.equal(conceptLab("斐波那契的递归调用怎么画栈？"),null);
+  const fib=conceptLab("用互动流程演示 Fibonacci(5) 的递归，可以单步检查调用栈。");
+  assert.equal(fib.input.algorithm,"fibonacci");
+  assert.equal(fib.defaults.n,5);
+  assert.equal(fibonacciTrace(5).at(-1).returned,5);
+  assert.equal(fibonacciTrace(5).at(-1).visits[2],3);
+  assert.equal(conceptLab("可视化 Fibonacci(8) 递归"),null);
+  assert.equal(conceptLab("用调用栈展示 Fibonacci(-1) 递归"),null);
   assert.ok(buildConceptArtifact(conceptLab("用互动图演示递归调用栈")).html.includes("data-interactive-timeline"));
+});
+
+test("natural prompts preserve the requested experiment and its quantitative inputs",()=>{
+  const binary=conceptLab("二分查找数组 [1,3,5] 找 5，每轮我先点中点。");
+  assert.equal(binary.input.prediction,true);
+  const selection=conceptLab("三扇门中先选一扇，再比较坚持和换门各玩 503 次的胜率。");
+  assert.equal(selection.defaults.trials,503);
+  assert.equal(conceptLab("三扇门游戏，主持人随机开，可以试一下换门吗？"),null);
+  const scene=conceptLab("画互动海岸剖面，只用我的温度：正午陆地 34°C、海面 23°C，深夜陆地 13°C、海面 22°C。切换看气流方向和读数。");
+  assert.deepEqual(scene.input.observations,{day:{land:34,sea:23},night:{land:13,sea:22}});
+  assert.deepEqual(marketCeiling(3,1,10,1),{equilibrium:5,price:3,supply:3,demand:7,shortage:4});
+  assert.equal(marketCeiling(7,1,10,1).shortage,0);
+  assert.equal(conceptLab("最高限价。设供给 Qs=2P，需求 Qd=12−P，让我拖动最高价。").input.supply,2);
+  assert.equal(conceptLab("用图演示高浓度盐水中植物细胞的质壁分离，观察液泡。").kind,"osmosis");
 });

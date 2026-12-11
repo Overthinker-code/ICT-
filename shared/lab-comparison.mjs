@@ -5,13 +5,20 @@ function difference(after, before) {
   return Math.abs(delta) <= rounding ? 0 : delta;
 }
 
+function measurementDifference(after, before) {
+  const delta = difference(after, before);
+  // Integrators can differ in the last few digits after a harmless partition change.
+  return delta !== null && Math.abs(delta) <= 1e-10 * Math.max(Math.abs(after), Math.abs(before)) ? 0 : delta;
+}
+
 export function compareReadings(a, b, quantities) {
   const points = [a, b].map(reading => ({ ...reading?.values, ...reading?.measurements }));
   const [first, second] = points;
   const rows = Object.entries(quantities).flatMap(([key, field]) => {
     const before = first[key], after = second[key];
     if (!Number.isFinite(before) && !Number.isFinite(after)) return [];
-    const delta = Number.isFinite(before) && Number.isFinite(after) ? difference(after, before) : null;
+    const delta = Number.isFinite(before) && Number.isFinite(after)
+      ? (key === "positive" || key === "negative" ? measurementDifference : difference)(after, before) : null;
     return [{ key, ...field, before, after, delta }];
   });
   const metrics = [quantities.firstHeight, quantities.secondHeight];

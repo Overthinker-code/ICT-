@@ -122,6 +122,7 @@ export default function CanvasPane({
   const [trajectory, setTrajectory] = useState(null);
   const [trackFocus, setTrackFocus] = useState(null);
   const trackView = useRef(null);
+  const cameraView = useRef(null);
   const nextTicket = useRef(0);
   const clock = useRef(null);
   const remaining = useRef(null);
@@ -275,7 +276,11 @@ export default function CanvasPane({
           const adjusted = Object.fromEntries(Object.entries(savedSession?.values ?? {}).filter(([key, value]) =>
             (a.parameterKeys ?? a.preferenceKeys ?? []).includes(key) && validParameter(a.defaults, a.optionalParameters ?? {}, key, value)));
           trackView.current = savedSession?.view ?? null;
-          if (savedSession?.view?.time > 0 || Object.keys(adjusted).some(key => adjusted[key] !== a.defaults[key]))
+          cameraView.current = savedSession?.camera ?? null;
+          const previousStep = savedSession?.step;
+          if (Number.isInteger(previousStep) && previousStep >= 0)
+            setCue(current => current ?? { index:previousStep, ticket:++nextTicket.current, local:true, applied:true });
+          if (savedSession?.view?.time > 0 || savedSession?.camera || Object.keys(adjusted).some(key => adjusted[key] !== a.defaults[key]))
             setNotice("已恢复上次实验");
           values.current = { ...a.defaults, ...adjusted };
           measurements.current = Object.keys(adjusted).some(key => adjusted[key] !== a.defaults[key])
@@ -294,7 +299,16 @@ export default function CanvasPane({
   useEffect(() => {
     if (!data) return;
     let timer,
+      stateTimer,
+      pendingState,
       active = true;
+    function savePosition() {
+      if (!pendingState) return;
+      saveLabProgress(sessionKey,data.version,{...readLabProgress(sessionKey,data.version),...pendingState});
+      pendingState=null;
+      clearTimeout(stateTimer);
+      stateTimer=undefined;
+    }
     function save() {
       const v = pending.current;
       if (!v) return;
@@ -384,11 +398,14 @@ export default function CanvasPane({
       if (changed.length || missing.length || readings.length) setEdited(true);
       setAvailable(canMeasure(data, values.current, measurements.current));
       const view = e.data.trackState;
-      if (data.server === "visual" && changed.length)
-        saveLabProgress(sessionKey, data.version, { values: Object.fromEntries(entries) });
+      const camera = e.data.camera;
+      if (camera && ["plot", "spatial"].includes(camera.kind)) cameraView.current = camera;
+      if (view && Number.isFinite(view.time) && view.time >= 0) trackView.current = view;
+      if (changed.length || missing.length || view || camera) {
+        pendingState={values:values.current,view:trackView.current,camera:cameraView.current};
+        stateTimer ??= setTimeout(savePosition,180);
+      }
       if (view && Number.isFinite(view.time) && view.time >= 0) {
-        trackView.current = view;
-        saveLabProgress(sessionKey, data.version, { values: Object.fromEntries(entries), view });
         const report = e.data.trajectory;
         if (Array.isArray(report?.events)) {
           const events = report.events.filter(label => typeof label === "string").slice(0, 40);
@@ -413,13 +430,22 @@ export default function CanvasPane({
       timer = setTimeout(save, 450);
     }
     window.addEventListener("message", receive);
+    window.addEventListener("pagehide", savePosition);
     return () => {
       active = false;
       clearTimeout(timer);
+      savePosition();
       window.removeEventListener("message", receive);
+      window.removeEventListener("pagehide", savePosition);
       save();
     };
   }, [id, sample, auto, data, onEngage, sessionKey, steps]);
+  useEffect(() => {
+    if (!data || activeIndex < 0 || !activeStep) return;
+    saveLabProgress(sessionKey, data.version, {
+      ...readLabProgress(sessionKey, data.version), step: activeIndex,
+    });
+  }, [data, sessionKey, activeIndex, !!activeStep]);
   useEffect(() => {
     if (data?.id === id && sessionKey) saveLab(sessionKey + ":readings", picked);
   }, [data, id, sessionKey, picked]);
@@ -567,7 +593,7 @@ export default function CanvasPane({
             srcDoc={frameDoc}
             onLoad={() => {
               frame.current?.contentWindow?.postMessage(
-                { type: "learning:init", values: values.current, view: trackView.current, theme: savedPreference(themeKey) ?? "paper" }, "*",
+                { type: "learning:init", values: values.current, view: trackView.current, camera: cameraView.current, theme: savedPreference(themeKey) ?? "paper" }, "*",
               );
               setLoaded(count => count + 1);
             }}

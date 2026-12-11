@@ -105,6 +105,27 @@ export function factorialTrace(n) {
   return trace;
 }
 
+export function fibonacciTrace(n) {
+  const stack = [];
+  const visits = {};
+  const trace = [{ phase: "ready", stack: [], returned: null, visits: {} }];
+  function record(phase, returned = null, popped) {
+    trace.push({ phase, stack: [...stack].reverse(), returned, popped, visits: { ...visits } });
+  }
+  function visit(value) {
+    stack.push(value);
+    visits[value] = (visits[value] ?? 0) + 1;
+    record("call");
+    const result = value < 2 ? value : visit(value - 1) + visit(value - 2);
+    if (value < 2) record("base", result);
+    stack.pop();
+    record("return", result, value);
+    return result;
+  }
+  visit(n);
+  return trace;
+}
+
 export const signalPhases = [
   { key: "green", label: "绿灯", action: "通行", duration: 5 },
   { key: "amber", label: "黄灯", action: "即将切换到红灯", duration: 2 },
@@ -126,4 +147,11 @@ export function signalAt(time) {
 export function market(demandShift, costShift) {
   const quantity = (12 + demandShift - costShift) / 2;
   return { quantity, price: quantity + 2 + costShift };
+}
+
+export function marketCeiling(cap, supplySlope, demandIntercept, demandSlope) {
+  const equilibrium=demandIntercept/(supplySlope+demandSlope);
+  const price=Math.min(cap,equilibrium), supply=supplySlope*price;
+  const demand=Math.max(0,demandIntercept-demandSlope*price);
+  return {equilibrium,price,supply,demand,shortage:Math.max(0,demand-supply)};
 }

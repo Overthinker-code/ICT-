@@ -100,6 +100,21 @@ export function applySpringGraphReview(args, fields, observations) {
     ...(source && { source: { ...source, uncertainties } }) };
 }
 
+export function checkedCommonSpeed(parameters, evidence) {
+  // A begins at rest. For an elastic spring contact, its exit speed
+  // equals 2V and B's exit speed equals 2V minus its incoming speed.
+  const text=normalize(evidence);
+  const coefficient="(\\d+(?:\\.\\d+)?)";
+  const aExit=asNumber(text,"A(?:曲线|的速度|的)?(?:末速度|终值|分离(?:速率|速度))(?:标为|为|=|是)?"+coefficient);
+  const bExit=asNumber(text,"B(?:曲线|的速度|的)?(?:末速度|终值|分离(?:速率|速度))(?:标为|为|=|是)?"+coefficient);
+  const crossing=asNumber(text,"(?:交点(?:的)?纵坐标|共速(?:速度)?)(?:标为|为|=|是)?"+coefficient);
+  const sample=[aExit,bExit,crossing,parameters.incoming];
+  if (!sample.every(value=>Number.isFinite(value)&&value>0) ||
+      crossing>=parameters.incoming || parameters.incoming>=2*crossing ||
+      Math.abs(aExit-2*crossing)>1e-7 || Math.abs(bExit+parameters.incoming-2*crossing)>1e-7) return;
+  return crossing;
+}
+
 const decimal=value=>Number(value.toFixed(6)).toString();
 export function springRampExplanation(parameters, solution) {
   const {common,peakTime,travelA,peakRatio,symbolic}=parameters;

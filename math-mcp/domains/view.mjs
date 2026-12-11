@@ -207,14 +207,23 @@ export function mountDomain(config,family,h) {
     if(current.secondary)drawPlot(secondary,current.secondary);
     get("formula").textContent=current.formula;get("problem").textContent=current.summary;get("problem").classList.remove("error");
     const reads=current.readings.filter(r=>Number.isFinite(r.value));
-    const metrics=current.readings.map(r=>{const div=document.createElement("div"),small=document.createElement("small"),b=document.createElement("b");div.dataset.reading=r.key;small.textContent=r.label;b.textContent=h.format(r.value)+(r.unit?" "+r.unit:"");div.append(small,b);return div;});
+    const mainReading=focus==="signed"?["positive","negative"]:focus==="rectangles"?["riemann","error"]:[];
+    const metrics=current.readings.map(r=>{
+      const div=document.createElement("div"),small=document.createElement("small"),b=document.createElement("b");
+      div.dataset.reading=r.key;
+      if(mainReading.includes(r.key))div.dataset.featured="";
+      small.textContent=r.label;b.textContent=h.format(r.value)+(r.unit?" "+r.unit:"");
+      div.append(small,b);return div;
+    });
     get("metrics").replaceChildren(...metrics);get("basis").replaceChildren(...current.details.map(s=>{const e=document.createElement("p");e.textContent=s;return e;}));
     get("legend").replaceChildren(...current.legend.map(([c,label])=>{const t=document.createElement("span"),icon=document.createElement("i");icon.style.setProperty("--color",color(c));t.append(icon,document.createTextNode(label));return t;}));
     const plan=motionPlan();
     animate.hidden=!plan; if(plan&&!timeline)animate.textContent="▶ "+plan.label;
     get("zoom").hidden=!activePlot;get("scale").textContent=Math.round(camera.scale*100)+"%";
     primary.classList.toggle("plot-surface",!!activePlot);
-    if(transmit)parent.postMessage({type:"learning:config",values:{...p},measurements:Object.fromEntries(reads.map(r=>[r.key,r.value]))},"*");
+    if(transmit)parent.postMessage({type:"learning:config",values:{...p},
+      camera:{kind:"plot",...camera,focus},
+      measurements:Object.fromEntries(reads.map(r=>[r.key,r.value]))},"*");
   }
   function schedule(send=false){shouldSend||=send;if(!animation)animation=requestAnimationFrame(draw);}
   function set(k,v){const f=model.fields[k];v=Math.max(f.min,Math.min(f.max,f.integer?Math.round(v):v));p[k]=Number(v.toPrecision(9));updateControl(k);}
@@ -227,10 +236,10 @@ export function mountDomain(config,family,h) {
     const weight=1-camera.scale/next;
     camera.x+=(target[0]-(a+b)/2)*weight;camera.y+=(target[1]-(c+d)/2)*weight;
     camera.scale=next;
-    schedule();
+    schedule(true);
   }
-  function fit(){Object.assign(camera,{scale:1,x:0,y:0});schedule();}
-  function pan(dx,dy){camera.x-=dx/activePlot.sx;camera.y+=dy/activePlot.sy;schedule();}
+  function fit(){Object.assign(camera,{scale:1,x:0,y:0});schedule(true);}
+  function pan(dx,dy){camera.x-=dx/activePlot.sx;camera.y+=dy/activePlot.sy;schedule(true);}
   const distance=(a,b)=>Math.hypot(a[0]-b[0],a[1]-b[1]);
   primary.onpointerdown=e=>{
     if(!activePlot||e.button!==0)return;
@@ -301,6 +310,11 @@ export function mountDomain(config,family,h) {
     const data=e.data;
     if(data?.type==="learning:init"){
       const v=data.values||{};
+      const saved=data.camera;
+      if(saved?.kind==="plot"&&[saved.x,saved.y,saved.scale].every(Number.isFinite)&&saved.scale>=.18&&saved.scale<=40){
+        Object.assign(camera,{x:saved.x,y:saved.y,scale:saved.scale});
+        focus=model.lessonTargets?.some(item=>item.action.key===saved.focus)?saved.focus:null;
+      }
       for(const [k,f] of Object.entries(model.fields))if(Number.isFinite(v[k])&&v[k]>=f.min&&v[k]<=f.max&&(!f.integer||Number.isInteger(v[k])))set(k,v[k]);
       setTheme(data.theme);schedule(true);
       return;

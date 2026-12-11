@@ -10,10 +10,11 @@ import {
   studyTopic,
 } from "./memory.mjs";
 import { registry, connectTools, scalars, validExercise } from "./tools.mjs";
-import { readSpringGraph } from "./graph-reading-review.mjs";
+import { readSpringGraph, readSpringSetup } from "./graph-reading-review.mjs";
 import { renderSpatial } from "../math-mcp/spatial.mjs";
 import { evaluate as evaluatePhysics } from "../physics-mcp/service.mjs";
-import { applySpringGraphReview, springGraphLabels, springGraphReview } from "../physics-mcp/spring-ramp-source.mjs";
+import { physicsStatementKind, physicsStatementPlan } from "../physics-mcp/statement-plans.mjs";
+import { applySpringGraphReview, checkedCommonSpeed, springGraphLabels, springGraphReview } from "../physics-mcp/spring-ramp-source.mjs";
 import express from "express";
 import { createHash, randomUUID } from "node:crypto";
 import path from "node:path";
@@ -38,6 +39,9 @@ import {
   db,
 } from "./store.mjs";
 import { createTurn, provider, supportsEffort } from "./model.mjs";
+import { directCalculus } from "./calculus-plan.mjs";
+import { coordinatePlaneLesson, coordinatePlanePlan } from "./coordinate-plane.mjs";
+import { verifiedCalculusLesson } from "./calculus-answer.mjs";
 
 import {
   materialRoutes,
@@ -52,10 +56,11 @@ import {
 import { workspaceRoutes } from "./workspace.mjs";
 import { prefs } from "./store.mjs";
 import { runTurn } from "./turn.mjs";
-import { bandedTrackGuide, canvasGuideFromTargets, frustumGuide, planCanvasLesson, springRampGuide } from "./canvas-lesson.mjs";
+import { bandedTrackGuide, canvasGuideFromTargets, focusedPhysicsGuide, frustumGuide, planCanvasLesson, springRampGuide } from "./canvas-lesson.mjs";
 import { checkCanvasClaims } from "./visual-answer.mjs";
 import { validParameter } from "../shared/lab-parameters.mjs";
 import { calculusMode, chatTool, presentationMode } from "./subject-tools.mjs";
+import { canvasCue } from "../shared/canvas-lesson.mjs";
 import { sceneDetails, recentScene, subjectRequest } from "./scene-history.mjs";
 import {
   chatRun,
@@ -1474,17 +1479,19 @@ async function answer(context, entry, runtime, continued) {
   const { signal, emit } = runtime;
   const canVisualize = canBuildConcept(context, continued);
   const knownLab = canVisualize ? conceptLab(context.q) : null;
-  const wantsDiagram = canVisualize && supportsEffort && diagramCandidate(context.q, context.labDisplay);
+  const calculus = canVisualize && supportsEffort && !context.user.instructions && !context.memory.length && !context.history.length
+    && context.enabled.some(server => server.id === "math") && !wantsRelatedPapers(context.q) ? directCalculus(context.q) : null;
+  const wantsDiagram = canVisualize && !calculus && supportsEffort && diagramCandidate(context.q, context.labDisplay);
   const discoverEarly = !knownLab && !wantsDiagram && !continued && provider !== "offline" && context.mode === "explain" &&
     context.labDisplay === "canvas" && context.enabled.length > 0;
   const discovery = discoverEarly ? timedPreparation(emit, "mcp_discovery", () => connectTools(context.enabled, signal)) : null;
   // Observe the promise even if source preparation stops this turn before it can be used.
   discovery?.catch(() => {});
-  try { return await writeAnswer(context, entry, runtime, continued, discovery, knownLab); }
+  try { return await writeAnswer(context, entry, runtime, continued, discovery, knownLab, calculus); }
   finally { await discovery?.then(clients => clients.close(), () => {}); }
 }
 
-async function writeAnswer(context, entry, { signal, emit, checkpoint }, continued, discovery, knownLab) {
+async function writeAnswer(context, entry, { signal, emit, checkpoint }, continued, discovery, knownLab, calculus) {
   const {
     user,
     q,
@@ -1588,16 +1595,18 @@ async function writeAnswer(context, entry, { signal, emit, checkpoint }, continu
   let reviewedGraph = false;
   const lookup = !evidence.restricted && wantsRelatedPapers(q);
   let currentLesson;
-  const focusedCalculus = provider === "maas" && supportsEffort && !continued && !evidence.refs.length && !image;
+  const focusedCalculus = supportsEffort && !continued && !evidence.refs.length && !image;
   function prepareLesson(result) {
     if (!result.lessonTargets?.length || context.mode !== "explain" || studentTest || lookup) return;
     currentLesson?.abort();
     const artifact = result.artifactId;
     const exactGuide = focusedCalculus && result.scene?.type === "calculus" ? canvasGuideFromTargets(result.lessonTargets, artifact)
-      : !result.explanation ? [] : result.server === "math" ? frustumGuide(result.lessonTargets)
+      : !result.explanation ? [] : result.server === "math" ? (
+        result.lessonTargets.some(target=>target.action.key==="footDistance") ? canvasGuideFromTargets(result.lessonTargets, artifact) : frustumGuide(result.lessonTargets))
       : result.scene?.type === "spring_ramp_return" ? springRampGuide(result.lessonTargets)
       : result.scene?.type === "banded_friction_track" ? bandedTrackGuide(result.lessonTargets)
-      : result.scene?.type === "mechanics_track" ? canvasGuideFromTargets(result.lessonTargets, artifact) : [];
+      : result.scene?.type === "mechanics_track" ? canvasGuideFromTargets(result.lessonTargets, artifact)
+        : focusedPhysicsGuide(result.scene?.type,result.lessonTargets,artifact);
     if (exactGuide.length) {
       run("UPDATE artifacts SET lesson=? WHERE id=? AND message=?", JSON.stringify(exactGuide), artifact, entry.reply);
       emit({ type: "canvas-lesson", artifact, pending: false, steps: exactGuide, guideFrom: "solver" });
@@ -1641,7 +1650,7 @@ async function writeAnswer(context, entry, { signal, emit, checkpoint }, continu
   const clarification=evidence.clarification || supplied?.clarification;
   let rejectedExercise=false;
   let lab = knownLab;
-  const planningDiagram = !lab && !discovery && canBuildConcept(context, continued) && !evidence.selected.length && !lookup &&
+  const planningDiagram = !lab && !calculus && !discovery && canBuildConcept(context, continued) && !evidence.selected.length && !lookup &&
     supportsEffort && diagramCandidate(q, context.labDisplay);
   if (planningDiagram) {
     emit({ type: "phase", phase: "planning" });
@@ -1723,6 +1732,33 @@ async function writeAnswer(context, entry, { signal, emit, checkpoint }, continu
         context.labDisplay === "canvas" && !experiment && q.length < 160 &&
         clients.menu.some(tool => tool.server === "math" && tool.name === "math_build")
         ? calculusMode(q) : null;
+      const directLesson = calculus && focusedCalculus && !evidence.selected.length && !lookup
+        && clients.menu.some(tool => tool.server === "math" && tool.name === "math_build") ? calculus : null;
+      const subjectPhysics = !studentTest && !hasPriorWork && !lookup && !experiment && context.labDisplay==="canvas" &&
+        clients.menu.some(tool => tool.server==="physics" && tool.name==="physics_build") && physicsStatementKind(q);
+      const focusPhysics = subjectPhysics || photo && context.labDisplay==="canvas" &&
+        clients.menu.some(tool=>tool.server==="physics"&&tool.name==="physics_build") &&
+        /磁场/.test(q) && /安培力/.test(q) && /焦耳热/.test(q);
+      const directPhysics = subjectPhysics && !photo && !evidence.scoped && !evidence.selected.length &&
+        !user.instructions && physicsStatementPlan(q,subjectPhysics);
+      const directPlane = !directLesson && focusedCalculus && !studentTest && !lookup && !experiment &&
+        !evidence.selected.length && context.labDisplay==="canvas" && !user.instructions &&
+        clients.menu.some(tool=>tool.server==="math"&&tool.name==="math_build") && coordinatePlanePlan(q);
+      let photoSpring;
+      if (photo && context.labDisplay==="canvas" && !studentTest && !hasPriorWork && !experiment &&
+          /第二次碰撞|再次碰撞|二次碰撞/.test(q) && /弹簧|斜面|往返/.test(q) &&
+          /v\s*[-–－—]\s*t|速度.{0,5}图/.test(q) &&
+          clients.menu.some(tool=>tool.server==="physics"&&tool.name==="physics_build")) {
+        emit({type:"phase",phase:"sourceReview"});
+        try {
+          const observed=await timedPreparation(emit,"graph_readings",()=>readSpringSetup({id,images:evidence.images,signal}));
+          lessons.push(Promise.resolve(observed.usage));
+          if(observed.plan)photoSpring=observed.plan;
+        } catch { signal.throwIfAborted(); }
+      }
+      const firstCall = directLesson ? { id:"verified-calculus",server:"math",name:"math_build",arguments:directLesson.args }
+        : directPlane ? { id:"verified-plane",server:"math",name:"math_build",arguments:directPlane.args }
+        : directPhysics || photoSpring ? { id:"verified-physics",server:"physics",name:"physics_build",arguments:{...(directPhysics??photoSpring),output:"canvas"} } : null;
       const calculusPlan = lessonMode === "relationship"
         ? "本题比较求变化率、累积量及二者关系。直接调用 math_build，type=calculus、output=canvas、inputs.mode=relationship。inputs.expression 填 x 的表达式，inputs.domain 填适合演示的区间。未指定初值就省略 parameters。"
         : lessonMode === "integral"
@@ -1799,7 +1835,7 @@ async function writeAnswer(context, entry, { signal, emit, checkpoint }, continu
         memory,
         project: project?.name || null,
         tools: [
-          ...clients.menu.map(chatTool),
+          ...clients.menu.filter(tool => !focusPhysics || tool.server!=="math").map(chatTool),
           ...(evidence.selected.length && !(photo && evidence.selected.length === 1 && !confirmed.length) ? libraryTools : []),
           ...(lookup ? [literatureTool] : []),
         ],
@@ -1813,6 +1849,7 @@ async function writeAnswer(context, entry, { signal, emit, checkpoint }, continu
         onObservation: saveEvidence,
         onCanvas: prepareLesson,
         onTiming: emit,
+        firstCall,
         focusedCalculus,
         verifiedExplanation: !!lessonMode,
         requestCanvas: context.labDisplay === "canvas" && clients.menu.length > 0,
@@ -1884,6 +1921,10 @@ async function writeAnswer(context, entry, { signal, emit, checkpoint }, continu
           const tool = clients.menu.find((item) => item.server === call.server && item.name === call.name);
           const request = subjectRequest(call, { owner: user.id, chat: id, experiment, mode: context.labDisplay, confirmed, photo, query: q, tool });
           if (request.error) return { summary: request.error, status: "needs_clarification", error: true, repairCanvas: request.repairCanvas };
+          if (photoSpring && call===firstCall) {
+            const {incoming,common,peakTime}=photoSpring.parameters;
+            request.call.arguments.graphReadings={incoming,common,peakTime};
+          }
           let result = await clients.call(request.call, signal, progress);
           signal.throwIfAborted();
           const args = request.call.arguments;
@@ -1896,9 +1937,13 @@ async function writeAnswer(context, entry, { signal, emit, checkpoint }, continu
               const labels = fields.map(key => springGraphLabels[key]);
               progress({ message: "只复核题图 · " + labels.join("、") });
               try {
+                const common = fields.length===1 && fields[0]==="common" ? checkedCommonSpeed(args.parameters, result.summary) : undefined;
                 const check = await readSpringGraph({ id, images: evidence.images, fields, signal });
                 lessons.push(Promise.resolve(check.usage));
-                const corrected = applySpringGraphReview(args, fields, check.readings);
+                const checked=check.readings?.common;
+                const readings = common===undefined || Number.isFinite(checked) && Math.abs(common-checked)<1e-7
+                  ? check.readings : !Number.isFinite(checked) ? {common} : null;
+                const corrected = applySpringGraphReview(args, fields, readings);
                 if (corrected) {
                   const retryCall = { ...request.call, arguments: corrected };
                   const retried = await clients.call(retryCall, signal, progress);
@@ -1918,10 +1963,34 @@ async function writeAnswer(context, entry, { signal, emit, checkpoint }, continu
           }
           if (context.labDisplay === "text" || (studentTest && result.exercise)) result.html = null;
           if (context.mode !== "explain" || sourcePractice || lookup) delete result.explanation;
+          if (directLesson && call === firstCall) {
+            const scene = result.scene;
+            const { inputs, parameters } = directLesson.args;
+            if (!result.html || !result.verified || scene?.type !== "calculus" ||
+                scene.inputs.expression !== inputs.expression || scene.inputs.mode !== inputs.mode ||
+                Object.entries(parameters).some(([key, value]) => result.defaults?.[key] !== value)) {
+              return { ...result, html: null, error: true };
+            }
+          }
+          if (result.status === "needs_clarification") {
+            return { ...result, html:null, scene:null, error:true, repairCanvas:!result.graphClarification };
+          }
           if (result.html || result.scene) {
             const ref = storeArtifact(entry.reply, result, request);
             if (result.scene) result.sceneRef = ref;
             if (result.html) result.artifactId = ref;
+          }
+          if (directLesson && call === firstCall) result.explanation = verifiedCalculusLesson(result, directLesson);
+          if (directPlane && call===firstCall && result.artifactId && result.verified && result.scene?.type==="spatial_construction")
+            result.explanation=coordinatePlaneLesson(directPlane,result);
+          if (result.explanation && ["magnetic","spring_friction_track","faraday_half_loop"].includes(result.scene?.type)) {
+            const paragraphs=result.explanation.split("\n\n");
+            const guides=result.lessonTargets.slice(0,3);
+            for (const [index,target] of guides.entries()) {
+              const paragraph=paragraphs[index+1];
+              if (paragraph) paragraphs[index+1]=canvasCue(result.artifactId+"-"+target.id)+paragraph;
+            }
+            result.explanation=paragraphs.join("\n\n");
           }
           return result;
         },
@@ -2159,10 +2228,11 @@ async function writeAnswer(context, entry, { signal, emit, checkpoint }, continu
     usage.cachedInput = (usage.cachedInput ?? 0) + (counts.prompt_tokens_details?.cached_tokens ?? counts.prompt_cache_hit_tokens ?? 0);
     usage.requests++;
   }
+  const partial = ["length","reasoning-deadline"].includes(finish);
   return {
-    status: finish === "length" ? "partial" : "done",
-    ...(finish === "length" && {
-      reason: "本轮达到输出长度上限，可以继续写未完的部分",
+    status: partial ? "partial" : "done",
+    ...(partial && {
+      reason: text.trim() ? "这次讲解尚未写完，可以接着生成。" : "模型还没有写出讲解。题目和已生成的资料仍可继续使用。",
     }),
     ...(usage && { usage }),
   };

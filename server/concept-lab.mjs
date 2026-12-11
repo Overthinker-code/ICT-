@@ -4,7 +4,7 @@ import { fileURLToPath } from "node:url";
 import { createHash, randomInt } from "node:crypto";
 import { z } from "zod";
 import katex from "katex";
-import { diceSupport, period } from "../labs/models.mjs";
+import { diceSupport, marketCeiling, period } from "../labs/models.mjs";
 import { canvasCue } from "../shared/canvas-lesson.mjs";
 import { createTurn } from "./model.mjs";
 
@@ -44,7 +44,7 @@ export function conceptLab(question) {
     const items = raw ? raw.slice(1,-1).split(/[,，]/).map(Number) : [2,5,8,12,19,27,36,50];
     if ((!raw && q.includes("[")) || items.length > 24 || items.some((value,i)=>Math.abs(value)>10000 || (i>0&&value<items[i-1]))) return null;
     const target = Number(q.match(/(?:寻找|查找|找|目标(?:是|值为|为)?)\s*(-?\d+)/)?.[1] ?? items[Math.floor(items.length*.68)]);
-    const prediction = /先(?:猜|预测|选)|预测.{0,8}中点|每步.{0,10}作答/.test(q);
+    const prediction = /先.{0,3}(?:猜|预测|点|选)|(?:预测|点选).{0,8}中点|每(?:步|轮).{0,10}作答/.test(q);
     if (!Number.isSafeInteger(target) || Math.abs(target)>10000) return null;
     return demo("binary","二分查找",{target,step:0},{comparisons:metric("已比较"),candidates:metric("候选数")},
       "数组有序，所以与中点比较一次，就能确定哪一侧不可能包含目标。这一步让搜索范围大致减半。",
@@ -59,7 +59,8 @@ export function conceptLab(question) {
       [["half","先看不自转","把月球拨到半圈位置。红点在太空中的朝向不变，此刻却到了地球看不见的一侧。"],
        ["sync","再看同步自转","保持半圈位置，切到同步自转。月面也转了半圈，红点重新朝向地球。演示使用圆轨道，时间和尺寸按示意比例。"]]);
   }
-  if (/海陆风|海风|陆风/.test(q) && /吹|形成|白天|夜晚|昼夜|晚上|原理|海岸|温差/.test(q) && !/台风|季风|数值预报/.test(q)) {
+  if (/海陆风|海风|陆风|海岸.{0,30}(?:剖面|气流|海陆温差)/.test(q) &&
+      /吹|形成|白天|正午|深夜|夜晚|昼夜|晚上|原理|海岸|温差/.test(q) && !/台风|季风|数值预报/.test(q)) {
     const observations = breezeObservations(q);
     if (observations===null) return null;
     const differenceLabel = ({land,sea}) => land>sea?"近地面从海向陆":land<sea?"近地面从陆向海":"该模型下没有温差驱动";
@@ -100,8 +101,22 @@ export function conceptLab(question) {
       [["compare","从同一角度释放","比较短摆和长摆。两摆从各自最大位移同时释放，计时不必依赖屏幕动画的帧率。"],
        ["after","看完长摆一个周期","跳到右摆做完一轮的时刻，看看左摆走了多少轮。摆长变为四倍时，摆动一次需要两倍时间。"]]);
   }
+  const fibonacci = /斐波那契|\b(?:fibonacci|fib)\b/i.test(q);
+  if (/递归|调用栈/.test(q) && /栈|可视化|交互|怎么|怎样|运行|调用到返回/.test(q) && fibonacci &&
+      !/记忆化|缓存|迭代|递推优化|自定义|定义为|源码|代码|复杂度|矩阵快速幂/.test(q) &&
+      !/(?:fibonacci|fib)\s*\(\s*[^\d\s][^)]*\)|(?:fibonacci|fib)\s*\(\s*\d+\s*\)\s*=/i.test(q)) {
+    const n = Number(q.match(/(?:fibonacci|fib)\s*\(\s*(\d+)\s*\)|斐波那契.{0,4}[（(]\s*(\d+)\s*[）)]/i)?.slice(1).find(Boolean) ?? 5);
+    if (n > 7) return null;
+    return demo("recursion","Fibonacci 的递归调用栈",{n,step:0},{},
+      "这里用 $F(0)=0$、$F(1)=1$。当 $n\u003e1$ 时，先算 $F(n-1)$，再算 $F(n-2)$，把两个返回值相加。",
+      [["start","从这一次调用开始","「下一步」逐条运行。栈中只显示还没有返回的调用。"],
+       ["call","看父调用如何等待","先进入左子调用。左边返回后，父调用还要等待右子调用。"],
+       ["base","到达递归基线","$F(0)$ 返回 0，$F(1)$ 返回 1。"],
+       ["return","找出重复计算","同一个参数可能从不同分支进入多次。继续运行，对照每项的调用次数和最终答案。"]],
+      {algorithm:"fibonacci"});
+  }
   if (/递归|调用栈/.test(q) && /栈|可视化|交互|怎么|怎样|运行|调用到返回/.test(q) &&
-      !/斐波那契|fib\b|汉诺塔|快排|二叉树|归并|尾调用|尾递归|互相调用|代码|源码|[a-z]+\(\s*\d+\s*\)\s*=/i.test(q)) {
+      !fibonacci && !/汉诺塔|快排|二叉树|归并|尾调用|尾递归|互相调用|代码|源码|[a-z]+\(\s*\d+\s*\)\s*=/i.test(q)) {
     if (/[−.-]\d+\s*!/.test(q)) return null;
     const n = Number(q.match(/(\d+)\s*!/)?.[1] ?? q.match(/(?:factorial|fact)\s*\(\s*(\d+)\s*\)/i)?.[1] ?? 3);
     if (n>7) return null;
@@ -120,11 +135,14 @@ export function conceptLab(question) {
        ["amber","黄灯","黄灯提示即将进入禁止通行状态。倒计时结束后切到红灯。"],
        ["red","红灯","红灯亮时停止。计时结束后回到绿灯。"]]);
   }
-  if (/三门问题|蒙提霍尔|蒙特霍尔|Monty Hall/i.test(q) && !/主持人.{0,7}(?:随机开|不知道)|不一定开门|不是无条件/.test(q)) {
+  const doorGame = /三门问题|蒙提霍尔|蒙特霍尔|Monty Hall/i.test(q) ||
+    /(?:\d+|[三四五六七八九十])\s*(?:扇|道)门/.test(q) && /(?:换门|换一扇|改选)/.test(q) && /选|胜率|概率/.test(q);
+  if (doorGame && !/主持人.{0,10}(?:随机开|不知道)|不一定开门|不是无条件|可能开出.{0,2}(?:车|奖品)/.test(q)) {
     const label=q.match(/(\d+|[三四五六七八九十])\s*(?:扇门|道门|门版本)/)?.[1];
     const count=label===undefined?3:/^\d+$/.test(label)?Number(label):"一二三四五六七八九十".indexOf(label)+1;
-    if (!Number.isInteger(count)||count<3||count>12) return null;
-    return demo("monty","换门能提高胜率吗",{trials:1000,chosen:0,seed:randomInt(1,2**30),sampleSeed:randomInt(1,2**30),stage:0,outcome:-1},
+    const trials=Number(q.match(/(\d+)\s*(?:局|次)/)?.[1] ?? 1000);
+    if (!Number.isInteger(count)||count<3||count>12||trials<1||trials>10000) return null;
+    return demo("monty","换门能提高胜率吗",{trials,chosen:0,seed:randomInt(1,2**30),sampleSeed:randomInt(1,2**30),stage:0,outcome:-1},
       {stayRate:metric("坚持的实测频率","%"),switchRate:metric("换门的实测频率","%"),stayWins:metric("坚持赢局","局"),switchWins:metric("换门赢局","局")},
       "在标准规则下，主持人知道奖品位置，每局一定打开恰好 " + (count-2) + " 扇没有车且未被你选中的门，只留下你选的门和另一扇。坚持的胜率是 $1/"+count+"$，换门的胜率是 $"+(count-1)+"/"+count+"$。",
       [["host","主持人开门之后","第一次选错的概率更大。选错时，主持人必须保留藏车的那扇门。选对时，换门才会输。"],
@@ -141,6 +159,33 @@ export function conceptLab(question) {
       "答案是 $"+good+"/"+pairs.length+"$。已知「至少一个六」把样本空间从 36 对缩到 11 对，其中 "+good+" 个结果满足「"+outcome+"」。",
       [["sample","先看所有点数组合","横纵两维分别对应两颗有区分的公平骰子。每格同样可能。"],
        ["condition","再把条件作为筛选","只保留第六行与第六列，交叉格只算一次。深色格对应所求事件。"]],{sides:6,face:6,event});
+  }
+  if (/价格上限|最高限价/.test(q) && !/税|补贴|配给|非线性/.test(q)) {
+    const numbers = q.replace(/[\s_]/g,"").replaceAll("−","-").match(/Q[sS]=(?:(\d+(?:\.\d+)?)\*?)?P(?=[，,。.;；、]|需求).*?Q[dD]=(\d+(?:\.\d+)?)-(?:(\d+(?:\.\d+)?)\*?)?P(?=[，,。.;；、]|让|$)/);
+    if (numbers) {
+      const [,s,a,d]=numbers;
+      const [supply,intercept,demand]=[Number(s??1),Number(a),Number(d??1)];
+      if ([supply,intercept,demand].some(value=>value<=0||value>10000) || intercept/demand>10000) return null;
+      const eq=marketCeiling(0,supply,intercept,demand).equilibrium;
+      const cap=Number(q.match(/(?:价格上限|最高限价|最高价)(?:为|是|等于|[=:：])\s*(\d+(?:\.\d+)?)/)?.[1] ?? Number((.6*eq).toPrecision(5)));
+      if (cap>10000) return null;
+      const initial=marketCeiling(cap,supply,intercept,demand);
+      const f=value=>Number(value.toPrecision(6));
+      return demo("ceiling","价格上限怎样造成短缺",{cap},
+        {equilibrium:metric("自由市场均衡价"),price:metric("实际成交价"),supply:metric("供给量"),demand:metric("需求量"),shortage:metric("短缺量")},
+        "按题设供需方程，自由市场的均衡价为 **"+f(eq)+"**。价格上限为 **"+f(cap)+"** 时，需求量为 "+f(initial.demand)+"，供给量为 "+f(initial.supply)+"，短缺量为 **"+f(initial.shortage)+"**。",
+        [["binding","把价格上限压到均衡价以下","移动水平限价线。需求量和供给量在同一价格读取，两者的横向间距就是短缺量。"],
+         ["free","把价格上限抬到均衡价以上","成交价回到供需交点。继续上调上限，实际成交价和短缺量都不变。"]],
+        {supply,intercept,demand});
+    }
+  }
+  if (/质壁分离/.test(q) && /植物|液泡|细胞壁/.test(q) && /盐水|溶液|渗透|浓度/.test(q) &&
+      !/\d|求渗透压|求体积|精确测量|实验方案/.test(q)) {
+    return demo("osmosis","植物细胞失水与质壁分离",{concentration:135,progress:0},
+      {volume:metric("示意相对液泡体积","%")},
+      "植物细胞放在外液浓度较高的溶液里，水经选择透过性膜净流向外液。液泡缩小、原生质体收缩，坚硬的细胞壁轮廓基本不变。图用归一化浓度和示意体积，体积和时间没有实测刻度。",
+      [["concentrated","比较细胞壁与收缩的液泡","把浓度调高，观察水朝外移动。留心内膜与细胞壁逐渐分开时的空隙。"],
+       ["dilute","把外液调稀","当示例外液浓度低于细胞初始等渗水平，净水流方向反过来。细胞壁限制膨胀幅度。"]]);
   }
   if (/供需|供给.*需求|需求.*供给|冰淇淋/.test(q) && /需求|供给|成本/.test(q) && /价格|均衡|销量|供需/.test(q) && !/\d|弹性系数|税率|垄断/.test(q)) {
     const withTemperature=/温度|高温|气温/.test(q);

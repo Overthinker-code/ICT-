@@ -163,12 +163,19 @@ function mountSpatial(spec, original) {
   const params={...original}, controls=new Map();
   let model, yaw=.60, pitch=.48, zoom=1, drag=null, hit=[], project, focused=null, lessonFocus=[];
   const fmt=n=>Number(n.toFixed(5));
+  function reportState() {
+    if(parent===window)return;
+    parent.postMessage({type:"learning:config",values:{...params},
+      camera:{kind:"spatial",yaw,pitch,zoom,aux:by("aux").checked,focused,lessonFocus},
+      measurements:Object.fromEntries(model.values.map(({key,value})=>[key,value]))},"*");
+  }
   function focus(key) {
     lessonFocus=[];
     focused=focused===key?null:key;
     for (const button of by("measurements").querySelectorAll("button"))
       button.setAttribute("aria-pressed",String(button.dataset.focus===focused));
     render();
+    reportState();
   }
   function update(report=false) {
     try {
@@ -179,8 +186,7 @@ function mountSpatial(spec, original) {
         box.dataset.focus=key;box.setAttribute("aria-pressed",String(key===focused));box.onclick=()=>focus(key);
         box.append(name,number);return box;
       }));
-      if(report&&parent!==window)parent.postMessage({type:"learning:config",values:{...params},
-        measurements:Object.fromEntries(model.values.map(({key,value})=>[key,value]))},"*");
+      if(report)reportState();
     } catch(error) {by("error").textContent=error.message;}
   }
   const frame=Object.values(solveSpatial(spec,params).points);
@@ -284,10 +290,10 @@ function mountSpatial(spec, original) {
       if(gx*gx+gy*gy>.001)set(key,p+(dx*gx+dy*gy)/(gx*gx+gy*gy));
     } catch {}
   };
-  canvas.onlostpointercapture=()=>{drag=null;};
-  by("larger").onclick=()=>{zoom=Math.min(2.3,zoom*1.15);render();};
-  by("smaller").onclick=()=>{zoom=Math.max(.5,zoom/1.15);render();};
-  by("aux").onchange=render;
+  canvas.onlostpointercapture=()=>{drag=null;update(true);};
+  by("larger").onclick=()=>{zoom=Math.min(2.3,zoom*1.15);update(true);};
+  by("smaller").onclick=()=>{zoom=Math.max(.5,zoom/1.15);update(true);};
+  by("aux").onchange=()=>update(true);
   by("reset").onclick=()=>{
     for(const [key,value] of Object.entries(original)){params[key]=value;const control=controls.get(key);control.box.value=value;control.range.value=value;}
     yaw=.60;pitch=.48;zoom=1;focused=null;lessonFocus=[];by("aux").checked=true;update(true);
@@ -304,11 +310,23 @@ function mountSpatial(spec, original) {
       for (const button of by("measurements").querySelectorAll("button"))
         button.setAttribute("aria-pressed",String(button.dataset.focus===focused));
       render();
+      reportState();
       parent.postMessage({type:"learning:cue-result",ticket:e.data.ticket,applied:!e.data.actions.length || !!allowed.length},"*");
       return;
     }
     if(e.data?.type!=="learning:init")return;
+    const camera=e.data.camera;
+    if(camera?.kind==="spatial"&&[camera.yaw,camera.pitch,camera.zoom].every(Number.isFinite)){
+      yaw=camera.yaw;pitch=Math.max(-1.4,Math.min(1.4,camera.pitch));zoom=Math.max(.5,Math.min(2.3,camera.zoom));
+      by("aux").checked=camera.aux!==false;
+      focused=model.values.some(item=>item.key===camera.focused)?camera.focused:null;
+      lessonFocus=Array.isArray(camera.lessonFocus)?camera.lessonFocus.slice(0,6).filter(action=>
+        action?.kind==="edge" && Number.isInteger(action.index) && model.edges[action.index] ||
+        action?.kind==="face" && Number.isInteger(action.index) && model.faces[action.index] ||
+        action?.kind==="measure" && model.values.some(value=>value.key===action.key)): [];
+    }
     for(const key of controls.keys())if(Number.isFinite(e.data.values?.[key]))set(key,e.data.values[key],false);
+    update();
   });
   update();
   new ResizeObserver(render).observe(canvas);

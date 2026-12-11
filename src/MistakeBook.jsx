@@ -121,7 +121,7 @@ function MistakeCard({ item, onReview, onOriginal, onSaved, repeat, notify }) {
               ? "变式已答对"
               : item.tries
                 ? "变式需再练"
-                : "待复习"}
+                : item.repeat_correct === 1 ? "原题已订正" : "待复习"}
         </span>
       </header>
       <React.Suspense fallback={<p>{item.prompt}</p>}>

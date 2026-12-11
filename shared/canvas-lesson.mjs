@@ -36,7 +36,8 @@ export function lessonTargets(scene, events) {
     }
   }
   if (["mechanics_track", "banded_friction_track", "spring_capture_track", "spring_ramp_return", "magnetic_gap", "field_stages", "induction_same_landing", "coupled_spring_collision", "spring_vertical_track", "water_jet", "water_jet_scaled",
-    "collision_1d", "magnetic_cylinder", "magnetic_channel", "projectile"].includes(scene?.type)) {
+    "collision_1d", "magnetic", "magnetic_cylinder", "magnetic_channel", "projectile",
+    "spring_friction_track", "faraday_half_loop"].includes(scene?.type)) {
     const occurrences = new Map();
     const source = Array.isArray(events) ? events : [];
     const milestones = scene.type === "banded_friction_track"

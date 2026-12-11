@@ -48,6 +48,30 @@ export function canvasGuideFromTargets(targets, artifact) {
   });
 }
 
+export function focusedPhysicsGuide(type, targets, artifact) {
+  const explanations = {
+    magnetic: [
+      "粒子沿初速度方向入射。先根据电荷符号和磁场方向判断最初的弯曲方向。",
+      "读出这个偏转角对应的时间、坐标和半径。改一次磁场强度后再对照。",
+    ],
+    spring_friction_track: [
+      "物块从静止释放，此时能量存于弹簧。可以先增大初始压缩量，预测离开速度。",
+      "弹簧恢复原长时，弹性势能已转为动能。当前离开速度与粗糙面的摩擦因数无关。",
+      "粗糙面消耗动能。比较停下距离与已转化的热量。",
+    ],
+    faraday_half_loop: [
+      "点或叉标出磁场朝向。沿水平边界观察，只有下半个线框计入磁通。",
+      "对照电流方向和安培力箭头。电流由磁场变化率决定，安培力还取决于此刻的场强。",
+      "累计焦耳热随时间增加。把磁场变化率设为零，再观察电流、安培力和焦耳热。",
+    ],
+  }[type];
+  if(!explanations)return [];
+  return canvasGuideFromTargets(targets,artifact).map((item,index)=>({
+    ...item,text:type==="faraday_half_loop"&&item.title==="比较末端读数"
+      ? explanations[2] : explanations[index] ?? item.text,
+  }));
+}
+
 export function bandedTrackGuide(targets) {
   const matched = targets.filter(({action}) => /P 与 Q 正碰|^P (?:离开第|停止)/.test(action.label));
   const steps = matched.length>6 ? [...matched.slice(0,3),...matched.slice(-3)] : matched;

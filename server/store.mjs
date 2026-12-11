@@ -282,6 +282,11 @@ const reviewEntries = `WITH variants AS (
 ), entries AS (
   SELECT e.id,e.user AS owner,e.chat,e.topic,e.prompt,e.submitted,e.gold,e.mistake_note AS note,e.created,e.review_due,e.verified_at,e.deferred_until,
     (SELECT count(*) FROM exercises rep WHERE rep.review_of=e.id AND rep.practice_kind='repeat' AND rep.submitted IS NOT NULL) AS repeats,
+    (SELECT rep.correct FROM exercises rep
+       JOIN chats rc ON rc.id=rep.chat LEFT JOIN projects rp ON rp.id=rc.project
+       WHERE rep.user=e.user AND rep.review_of=e.id AND rep.practice_kind='repeat'
+         AND rep.submitted IS NOT NULL AND rep.correct IS NOT NULL AND rc.deleted=0 AND coalesce(rp.deleted,0)=0
+       ORDER BY rep.graded_at DESC,rep.rowid DESC LIMIT 1) AS repeat_correct,
     (c.deleted>0 OR COALESCE(p.deleted,0)>0) AS recycled,c.project,p.name AS project_name,COALESCE(v.tries,0) AS tries,v.correct AS last_correct,v.variant_id,
     COALESCE(v.graded_at,e.graded_at,e.created) AS touched
   FROM exercises e JOIN chats c ON c.id=e.chat LEFT JOIN projects p ON p.id=c.project
@@ -435,16 +440,20 @@ export function studyToday(owner, project = null, now = Date.now()) {
           ? "接着完成练习"
           : action === "transfer"
             ? "换个情境再验证"
-            : "订正这道错题",
+            : r.repeat_correct === 1
+              ? "用变式检验理解"
+              : "订正这道错题",
       reason:
         action === "resume"
           ? "上次生成的练习还没有提交。"
           : action === "transfer"
             ? "上次已答对，到了独立验证的时间。"
+            : r.repeat_correct === 1
+              ? "原题已重做答对。试一道条件不同的题，看看能否独立做出来。"
             : focus.length
               ? "上次「" + focus[0].skill + "」这一步需要订正。"
               : "最近一次相关作答有误。",
-      minutes: action === "transfer" ? 3 : 2,
+      minutes: action === "transfer" || r.repeat_correct === 1 ? 3 : 2,
       evidence: r.prompt,
       unfinished: r.unfinished ? JSON.parse(r.unfinished) : null,
     });

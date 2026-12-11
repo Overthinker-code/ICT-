@@ -215,7 +215,7 @@ export async function connectTools(servers, signal) {
         scene: sceneIsValid ? scene : null,
         ...(html && sceneIsValid && { lessonTargets: lessonTargets(scene, data.events) }),
         status: data.status === "needs_clarification" ? data.status : undefined,
-        ...((request.server === "physics" && request.name === "physics_build" && ["magnetic_gap","mechanics_track","field_stages","spring_ramp_return","banded_friction_track"].includes(scene?.type) ||
+        ...((request.server === "physics" && request.name === "physics_build" && ["magnetic","magnetic_gap","mechanics_track","field_stages","spring_ramp_return","spring_friction_track","faraday_half_loop","banded_friction_track"].includes(scene?.type) ||
            request.server === "math" && request.name === "math_build" &&
              ["spatial_construction","right_pyramid_sphere","ellipse_chord"].includes(scene?.type)) && sceneIsValid &&
           html && typeof data.explanation === "string" && { explanation: data.explanation.slice(0, 4000) }),
