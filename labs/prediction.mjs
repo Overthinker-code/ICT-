@@ -7,6 +7,7 @@ import {pivotModel} from "./pivot.mjs";
 import {opticalBenchReadings} from "./optical-bench.mjs";
 import {rollingRaceReadings} from "./rolling-race.mjs";
 import {balanceReading} from "./balance.mjs";
+import {populationModel} from "./sampling.mjs";
 
 const fmt=x=>String(Number(x.toPrecision(5)));
 const changed=(a,b,unit)=>fmt(a)+" → "+fmt(b)+(unit?" "+unit:"");
@@ -19,6 +20,13 @@ function compare(prompt,patch,a,b,unit,reason){
 // Questions are generated from the current controls. Each answer reuses
 // the same geometry or physics calculation as the next displayed frame.
 export function prediction({kind,input},s){
+  if(kind==="sampling"){
+    const {variance}=populationModel(s.population,input.probability);
+    const sampleSize=s.sampleSize<=25?4*s.sampleSize:Math.round(s.sampleSize/4);
+    return compare("总体不变，把每组样本量从 "+s.sampleSize+" 改为 "+sampleSize+"，样本均值的理论标准差会怎样？",
+      {sampleSize},Math.sqrt(variance/s.sampleSize),Math.sqrt(variance/sampleSize),"",
+      "理论标准差等于总体标准差除以样本量的平方根。注意区分它和有限次抽样的实际波动。");
+  }
   if(kind==="liquid"){
     const oil=input.mode==="oil",r=columnReadings(s);
     const density=oil&&s.oilDepth>0;
@@ -102,27 +110,38 @@ export function prediction({kind,input},s){
 
 // This panel operates on a snapshot. If the learner moves anything else,
 // drop the snapshot and never write it back over the learner's new state.
-const supported=new Set(["liquid","freeSurface","slice","pivot","balance","rollingRace","opticalBench","capillary"]);
+const supported=new Set(["liquid","freeSurface","slice","pivot","balance","rollingRace","opticalBench","capillary","sampling"]);
 export function predictionPanel({scene,state,widget,set,button,toolbar}){
   if(!supported.has(scene.kind)||scene.input?.smooth)return;
-  let before,current,quiz,target;
+  let before,current,quiz,target,trial,feedback,hintOpen=false,holding=false;
   const targetStatus=document.createElement("span");
   targetStatus.className="prediction-delta";
   const panel=document.createElement("section");
   panel.className="prediction";panel.hidden=true;
+  panel.style.cssText="font-size:13px;line-height:1.6;padding:10px 12px;gap:7px";
   const prompt=document.createElement("div");
-  prompt.setAttribute("role","status");
+  const live=document.createElement("span");
+  live.setAttribute("role","status");
+  live.style.cssText="position:absolute;clip-path:inset(50%);width:1px;height:1px;overflow:hidden";
   const choices=document.createElement("div");
   choices.className="row";
-  panel.append(prompt,choices);
+  panel.append(prompt,choices,live);
   toolbar.before(panel);
   function focusFirst(){
-    choices.querySelector("button")?.focus();
+    choices.querySelector("button")?.focus({preventScroll:true});
     panel.scrollIntoView({block:"nearest"});
   }
   function close(){
+    if(trial||current)parent.postMessage({type:"learning:trial-clear"},"*");
     current=null;before=null;quiz=null;target=null;
-    panel.hidden=true;
+    trial=null;feedback=null;hintOpen=false;live.textContent="";
+    delete panel.dataset.result;
+    if(holding){
+      // Dismissing a stale prediction must not move a canvas handle
+      // underneath the pointer. The panel collapses on pointer release.
+      prompt.textContent="条件已改变，松手后可直接查看新的解释。";
+      choices.replaceChildren();
+    }else panel.hidden=true;
     toggle.setAttribute("aria-expanded","false");
     toggle.textContent="先猜再试";
   }
@@ -131,30 +150,48 @@ export function predictionPanel({scene,state,widget,set,button,toolbar}){
     if(!task)return;
     button("调参挑战",()=>{
       widget.stop?.();
-      target=task;
+      target=task;hintOpen=false;
       current={...state};
-      prompt.textContent=task.title+" 允许误差 ±"+task.tolerance+" "+task.unit+"。";
+      trial={kind:"target",before:current};
+      prompt.textContent=task.title+"  误差 ±"+task.tolerance;
       prompt.append(targetStatus);
       choices.replaceChildren();
       const hint=button("看提示",()=>{
-        hint.remove();choices.append(task.hint);
+        hintOpen=!hintOpen;
+        hint.setAttribute("aria-expanded",String(hintOpen));
+        hint.textContent=hintOpen?"收起提示":"看提示";
+        feedback.hidden=!hintOpen;
       },false,choices);
+      hint.setAttribute("aria-expanded","false");
+      feedback=document.createElement("div");feedback.hidden=true;
+      feedback.style.cssText="font-weight:400;font-size:13px;line-height:1.5";
+      feedback.textContent=task.hint;
+      prompt.append(feedback);
+      button("回到起点",()=>{widget.stop?.();set(current);},false,choices);
       button("结束挑战",()=>{close();toggle.focus({preventScroll:true});},false,choices);
       toggle.textContent="先猜再试";
       toggle.setAttribute("aria-expanded","false");
+      delete panel.dataset.result;
       set({});
+      live.textContent=task.title;
       focusFirst();
     },false,choices).className="target-offer";
   }
   function resolve(i){
     const right=quiz.answer===i;
     current={...before,...quiz.patch};
-    const result=(right?"猜对了。":"你选了「"+quiz.options[i]+"」。实际是「"+quiz.options[quiz.answer]+"」。")+quiz.result;
+    trial={kind:"prediction",before,choice:i};
+    const result=(right?"猜对了，答案是「"+quiz.options[i]+"」。":"你选了「"+quiz.options[i]+"」。实际是「"+quiz.options[quiz.answer]+"」。")+quiz.result;
     set(quiz.patch);
     if(!current)return;
     prompt.textContent=result;
+    live.textContent=result;
     panel.dataset.result=right?"yes":"no";
     choices.replaceChildren();
+    if(!right)button("再试一次",()=>{
+      const original=before;
+      close();set(original);begin();
+    },false,choices);
     button("还原刚才的设置",()=>{
       const original=before;
       close();set(original);toggle.focus({preventScroll:true});
@@ -163,15 +200,15 @@ export function predictionPanel({scene,state,widget,set,button,toolbar}){
     offerTarget();
     focusFirst();
   }
-  const toggle=button("先猜再试",()=>{
-    if(current&&!target){close();return;}
-    if(target)close();
+  function begin(){
     widget.stop?.();
     before={...state};
     quiz=prediction(scene,before);
     if(!quiz)return;
+    parent.postMessage({type:"learning:trial-clear"},"*");
     current=before;
     prompt.textContent=quiz.prompt;
+    live.textContent=quiz.prompt;
     delete panel.dataset.result;
     choices.replaceChildren();
     quiz.options.forEach((name,i)=>button(name,()=>resolve(i),false,choices));
@@ -180,6 +217,11 @@ export function predictionPanel({scene,state,widget,set,button,toolbar}){
     toggle.textContent="收起预测";
     toggle.setAttribute("aria-expanded","true");
     focusFirst();
+  }
+  const toggle=button("先猜再试",()=>{
+    if(current&&!target){close();return;}
+    if(target)close();
+    begin();
   });
   close();
   panel.onkeydown=e=>{
@@ -187,12 +229,32 @@ export function predictionPanel({scene,state,widget,set,button,toolbar}){
   };
   return {
     get active(){return !!current;},
+    get trial(){return trial;},
     close,
+    hold(){
+      if(panel.hidden||holding)return;
+      holding=true;
+      panel.style.height=panel.getBoundingClientRect().height+"px";
+      panel.style.overflow="hidden";
+    },
+    release(){
+      if(!holding)return;
+      holding=false;
+      panel.style.height=panel.style.overflow="";
+      if(!current)panel.hidden=true;
+    },
+    settled(note){
+      if(!target)return;
+      if(feedback&&feedback.textContent!==note.next)feedback.textContent=note.next;
+      if(live.textContent!==note.finding)live.textContent=note.finding;
+    },
     update(readings){
       if(target){
         const r=checkTarget(target,state,readings);
         if(targetStatus.textContent!==r.text)targetStatus.textContent=r.text;
-        panel.dataset.result=r.reached?"yes":"trying";
+        const result=r.reached?"yes":"trying";
+        if(panel.dataset.result!==result)panel.dataset.result=result;
+        if(!holding&&feedback&&!r.reached&&feedback.textContent!==r.hint)feedback.textContent=r.hint;
         return;
       }
       toggle.hidden=scene.kind==="rollingRace"&&(!Number.isFinite(readings.raceTime)||!readings.arrivalGap);

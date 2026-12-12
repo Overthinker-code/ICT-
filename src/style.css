@@ -244,9 +244,7 @@ button:disabled {
   font-size: 13px;
 }
 .sidefoot small,
-.accountrow small,
-.setting small,
-.record small {
+.accountrow small {
   display: block;
   margin-top: 4px;
 }
@@ -433,13 +431,6 @@ input::placeholder {
   color: var(--pine);
   border-bottom-color: var(--pine);
 }
-.record button,
-.accountrow > button {
-  font-size: 12px;
-  border: 1px solid var(--border);
-  border-radius: 7px;
-  padding: 7px 9px;
-}
 .accountrow {
   padding: 20px 0 6px;
   border: 0;
@@ -447,24 +438,6 @@ input::placeholder {
 .avatar.big {
   width: 45px;
   height: 45px;
-}
-.setting,
-.record {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 13px;
-  border-bottom: 1px solid var(--border);
-  padding: 14px 0;
-}
-.setting b,
-.record b {
-  font-size: 14px;
-  font-weight: 550;
-}
-.record b {
-  display: block;
-  margin: 4px 0;
 }
 .toggle {
   padding: 3px;
@@ -486,22 +459,6 @@ input::placeholder {
 .toggle.checked i {
   margin-left: auto;
 }
-.notebox {
-  border: 1px solid var(--border);
-  padding: 15px;
-  background: white;
-  border-radius: 9px;
-  margin: 16px 0;
-}
-.notebox label {
-  display: block;
-  font-size: 13px;
-  margin-bottom: 9px;
-}
-.notebox > div {
-  display: flex;
-  gap: 8px;
-}
 input:not([type="range"]) {
   border: 1px solid #ccd8d0;
   border-radius: 7px;
@@ -509,9 +466,6 @@ input:not([type="range"]) {
   min-width: 0;
   color: var(--ink);
   background: white;
-}
-.notebox input {
-  flex: 1;
 }
 .primary {
   background: var(--pine);
@@ -756,7 +710,6 @@ input:not([type="range"]) {
   flex: 1;
   min-width: 0;
 }
-.record button,
 .artifact,
 .project-label,
 .chat-tools,
@@ -766,12 +719,6 @@ input:not([type="range"]) {
   display: flex;
   align-items: center;
   gap: 8px;
-}
-.record b {
-  overflow-wrap: anywhere;
-}
-.record button {
-  flex-shrink: 0;
 }
 .project-home {
   align-items: flex-start;
@@ -1002,9 +949,6 @@ input:not([type="range"]) {
   .page h1 {
     font-size: 31px;
   }
-  .record {
-    align-items: flex-start;
-  }
   .project-home {
     padding-top: 6vh;
   }
@@ -1022,12 +966,6 @@ input:not([type="range"]) {
   }
   .composer textarea {
     font-size: 14px;
-  }
-  .notebox > div {
-    flex-wrap: wrap;
-  }
-  .accountrow h3 {
-    font-size: 16px;
   }
 }
 @media (prefers-reduced-motion: reduce) {
@@ -1204,27 +1142,6 @@ input:not([type="range"]) {
 }
 .composer-menu-options small { white-space: nowrap; }
 .composer-menu-options button > span > small { margin-top: 2px; white-space: normal; }
-.profile-metrics {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 12px;
-  margin: 20px 0 24px;
-}
-.profile-metrics > div {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  border-bottom: 1px solid #cbd9cf;
-  padding: 10px 1px;
-  color: #477162;
-  font-size: 13px;
-}
-.profile-metrics strong {
-  margin-left: auto;
-  font:
-    500 24px Georgia,
-    serif;
-}
 .memory-filters,
 .instruction-foot {
   display: flex;
@@ -1251,9 +1168,6 @@ input:not([type="range"]) {
   background: var(--paper);
   border-radius: 12px;
   padding: clamp(15px, 3vw, 28px);
-}
-.instruction-sheet > svg {
-  color: #38765e;
 }
 .instruction-sheet h2 {
   font:
@@ -1284,10 +1198,6 @@ input:not([type="range"]) {
 }
 .instruction-foot small {
   margin-left: auto;
-}
-.instruction-foot button.primary {
-  background: var(--pine);
-  color: white;
 }
 .attach-preview {
   display: flex;
@@ -1364,74 +1274,19 @@ input:not([type="range"]) {
   }
 }
 @media (max-width: 600px) {
-  .profile-metrics {
-    gap: 6px;
-  }
-  .profile-metrics > div {
-    gap: 4px;
-  }
-  .profile-metrics strong {
-    font-size: 19px;
-  }
   .action-pop {
     min-width: 185px;
   }
 }
-.study-focus {
-  display: flex;
-  align-items: center;
-  gap: 16px;
-  margin: 18px 0 0;
-  padding: 16px 20px;
-  border-left: 3px solid #55816e;
-  background: var(--surface);
-}
-.study-focus > div {
-  flex: 1;
-}
-.study-focus small,
-.study-focus strong {
-  display: block;
-}
-.study-focus small {
-  color: #577564;
-  font-size: 12px;
-  margin-bottom: 5px;
-}
-.study-focus strong {
-  font:
-    500 19px/1.45 "Songti SC",
-    serif;
-}
-.study-focus button,
-.archive-view,
 .copy-answer {
   border: none;
   background: transparent;
   color: #526c5e;
   font-size: 12px;
 }
-.archive-view {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  margin-bottom: 10px;
-}
 .copy-answer {
   margin: 4px 0;
   padding: 5px;
-}
-.memory-edit {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-}
-.memory-edit input {
-  max-width: 100%;
-}
-.record > div:first-child {
-  flex: 1;
-  min-width: 0;
 }
 .pulse-label {
   background-image: linear-gradient(
@@ -1791,21 +1646,6 @@ input:not([type="range"]) {
   color: #607769;
   cursor: pointer;
 }
-.answer-pair {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 12px;
-  margin: 12px 0;
-  padding: 10px;
-  background: var(--paper);
-  border-radius: 7px;
-}
-.answer-pair small,
-.answer-pair span,
-.answer-pair strong {
-  display: block;
-  overflow-wrap: anywhere;
-}
 .mistake-card label {
   display: block;
   font-size: 13px;
@@ -1842,9 +1682,6 @@ input:not([type="range"]) {
   border: 0;
   color: inherit;
 }
-.paused-record {
-  background: var(--surface);
-}
 .quiz:focus-visible {
   outline: 2px solid #74a387;
 }
@@ -1854,16 +1691,6 @@ input:not([type="range"]) {
   }
   .book-controls .book-search {
     flex: 1 0 100%;
-  }
-  .memory-record {
-    gap: 2px;
-  }
-  .memory-record > div {
-    min-width: 0;
-  }
-  .memory-record .icon {
-    width: 26px;
-    padding: 2px;
   }
   .book-controls {
     gap: 6px;

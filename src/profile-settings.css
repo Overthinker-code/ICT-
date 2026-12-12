@@ -1,0 +1,328 @@
+/* The settings frame shares the horizontal rhythm of the learner profile. */
+.page.work-page.settings-page.profile-settings {
+  --settings-ink: #142f2e;
+  --settings-muted: #536c69;
+  --settings-rule: #dfeae7;
+  min-width: 0;
+  max-width: 1080px;
+  margin: 0 auto;
+  padding: clamp(22px, 4vh, 42px) clamp(16px, 3.6vw, 52px) 62px;
+  container-type: inline-size;
+  color: var(--settings-ink);
+}
+.profile-settings.settings-page.work-page .settings-title {
+  display: flex;
+  align-items: center;
+  gap: 13px;
+  margin: 0 0 24px;
+  border-bottom: 1px solid var(--settings-rule);
+  padding-bottom: 18px;
+}
+.profile-settings.settings-page.work-page .settings-title h1 {
+  margin: 0;
+  color: var(--settings-ink);
+  font:
+    650 24px/1.4 system-ui,
+    sans-serif;
+  letter-spacing: -0.02em;
+}
+.profile-settings .settings-title button {
+  border: 1px solid var(--settings-rule);
+  width: 34px;
+  height: 34px;
+  border-radius: 10px;
+}
+.profile-settings.settings-page.work-page .settings-layout {
+  display: grid;
+  grid-template-columns: minmax(170px, 21%) minmax(0, 1fr);
+  gap: clamp(28px, 4.2vw, 68px);
+}
+.profile-settings .settings-nav {
+  top: 12px;
+}
+.profile-settings.settings-page .settings-nav .config-search {
+  margin: 0;
+  display: flex;
+  align-items: center;
+  flex-wrap: nowrap;
+  gap: 8px;
+  background: #f6f9f8;
+  border: 1px solid var(--settings-rule);
+  min-height: 38px;
+  height: auto;
+  border-radius: 10px;
+  padding: 0 11px;
+}
+.profile-settings .settings-nav .config-search input:not([type="range"]) {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  outline: 0;
+  box-shadow: none;
+  background: none;
+  margin: 0;
+  padding: 8px 0;
+  font-size: 13px;
+  line-height: 1.5;
+}
+.profile-settings.settings-page .settings-nav .config-search button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  margin-right: -6px;
+  padding: 5px;
+  min-width: 26px;
+}
+.profile-settings.settings-page .settings-nav .config-search svg {
+  display: block;
+  flex: none;
+}
+.profile-settings.settings-page .settings-nav > div:last-child {
+  margin: 14px 0 0;
+  gap: 4px;
+}
+.profile-settings.settings-page .settings-nav > div:last-child button {
+  font-size: 14px;
+  min-height: 40px;
+  padding: 10px 12px;
+  color: #374e4d;
+}
+.profile-settings.settings-page .settings-nav > div:last-child button[aria-current="page"] {
+  background: #e8f4ef;
+  color: #086759;
+}
+.profile-settings .settings-body .config-count {
+  font-size: 13px;
+  color: var(--settings-muted);
+  margin: 0 0 16px;
+}
+.profile-settings.settings-page .settings-body .pref-section {
+  margin: 0 0 26px;
+  max-width: 720px;
+}
+.profile-settings.settings-page .settings-body .pref-section h2 {
+  color: var(--settings-ink);
+  font:
+    630 19px/1.5 system-ui,
+    sans-serif;
+  margin: 3px 0 7px;
+}
+.profile-settings.settings-page .settings-body .pref-line {
+  margin: 0;
+  min-height: 62px;
+  padding: 17px 0;
+  gap: 10px 20px;
+  line-height: 1.5;
+  font-size: 14px;
+  font-weight: 550;
+  color: var(--settings-ink);
+  border-color: var(--settings-rule);
+}
+.profile-settings.settings-page .settings-body .pref-line:last-child {
+  border-color: transparent;
+}
+.profile-settings.settings-page .settings-body .pref-line small {
+  font-size: 13px;
+  color: var(--settings-muted);
+  line-height: 1.68;
+  margin: 4px 0 0;
+}
+.profile-settings .settings-body .setting-switch {
+  cursor: pointer;
+}
+.profile-settings .settings-body .pref-line:has(+ .setting-preview),
+.profile-settings .settings-body .pref-line:has(+ .setting-keys) {
+  border-bottom-color: transparent;
+  padding-bottom: 11px;
+}
+.profile-settings.settings-page .settings-body .open-setting {
+  text-align: left;
+}
+.profile-settings.settings-page .settings-body .open-setting:hover {
+  color: #06695e;
+}
+.profile-settings.settings-page .settings-body .pref-line > select {
+  flex: none;
+  min-width: 116px;
+  max-width: 100%;
+  height: 36px;
+  line-height: 1.45;
+  margin: 0;
+  background: #fff;
+  border-color: #cfdfdb;
+  outline-offset: 2px;
+  font-weight: 500;
+}
+.profile-settings .setting-preview,
+.profile-settings.settings-page .settings-body .storage-summary {
+  padding: 17px 20px;
+  background: #f4f8f6;
+  border-radius: 13px;
+  margin: 4px 0 8px;
+}
+.profile-settings .setting-preview small {
+  font-size: 12px;
+  color: var(--settings-muted);
+}
+.profile-settings .setting-preview p {
+  font-size: 16px;
+  line-height: 1.82;
+  color: var(--settings-ink);
+  margin: 5px 0 0;
+}
+.profile-settings .setting-preview[data-size="large"] p {
+  font-size: 1.13rem;
+}
+.profile-settings .setting-keys,
+.profile-settings .setting-keys > span {
+  display: flex;
+  align-items: center;
+  gap: 10px 20px;
+  flex-wrap: wrap;
+}
+.profile-settings .setting-keys {
+  margin: 12px 0;
+  color: var(--settings-muted);
+  font-size: 12px;
+}
+.profile-settings .setting-keys > span {
+  gap: 4px;
+}
+.profile-settings .setting-keys kbd {
+  font:
+    500 11px/1.55 system-ui,
+    sans-serif;
+  color: #42605c;
+  min-width: 21px;
+  border: 1px solid var(--settings-rule);
+  border-radius: 5px;
+  background: #f8faf9;
+  padding: 2px 5px;
+  text-align: center;
+}
+.profile-settings .setting-keys kbd:first-child {
+  margin-left: 4px;
+}
+.profile-settings .storage-summary > div:first-child,
+.profile-settings .storage-summary > div:first-child span {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.profile-settings .storage-summary > div:first-child {
+  justify-content: space-between;
+  flex-wrap: wrap;
+  color: #20403d;
+  font-size: 14px;
+}
+.profile-settings .storage-summary b {
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+}
+.profile-settings.settings-page .storage-summary b small {
+  display: inline;
+  font-size: 13px;
+  color: var(--settings-muted);
+}
+.profile-settings.settings-page .storage-summary .storage-meter {
+  margin: 13px 0;
+  background: #d8e7e2;
+}
+.profile-settings.settings-page .settings-body section > .config-warning {
+  color: #9a481e;
+}
+.profile-settings .settings-body input[role="switch"] {
+  width: 36px;
+  height: 22px;
+  background: #95a8a4;
+  position: relative;
+  display: block;
+  flex: none;
+}
+.profile-settings .settings-body input[role="switch"]:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+.profile-settings .settings-body input[role="switch"]:before {
+  height: 18px;
+  width: 18px;
+}
+.profile-settings .settings-body input[role="switch"]:checked:before {
+  transform: translateX(14px);
+}
+.profile-settings .settings-body input[role="switch"]:focus-visible {
+  outline: 2px solid #117161;
+  outline-offset: 3px;
+}
+@container (max-width:720px) {
+  .profile-settings.settings-page.work-page .settings-layout {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 22px;
+  }
+  .profile-settings .settings-nav {
+    position: static;
+  }
+  .profile-settings.settings-page .settings-nav > div:last-child {
+    display: grid;
+    grid-template-columns: minmax(0, 0.7fr) minmax(0, 1.08fr) minmax(0, 0.83fr) minmax(0, 1.1fr);
+    gap: 3px;
+  }
+  .profile-settings.settings-page .settings-nav > div:last-child button {
+    justify-content: center;
+    padding: 8px 2px;
+    white-space: nowrap;
+    min-height: 37px;
+    font-size: 13px;
+    border-radius: 9px;
+    gap: 6px;
+  }
+  .profile-settings.settings-page.work-page .settings-title {
+    margin: 0 0 17px;
+    padding-bottom: 14px;
+  }
+  .profile-settings.settings-page.work-page .settings-title h1 {
+    font-size: 22px;
+  }
+  .profile-settings.settings-page .settings-body .pref-section h2 {
+    font-size: 18px;
+  }
+}
+@container (max-width:450px) {
+  .profile-settings .settings-nav > div:last-child button svg {
+    display: none;
+  }
+  .profile-settings.settings-page .settings-body .pref-line {
+    gap: 9px;
+    padding: 15px 0;
+    flex-wrap: nowrap;
+  }
+  .profile-settings.settings-page .settings-body .pref-line:has(select) {
+    flex-direction: column;
+    align-items: stretch;
+  }
+  .profile-settings.settings-page .settings-body .pref-line select {
+    width: 100%;
+    max-width: none;
+    height: 39px;
+  }
+  .profile-settings.settings-page .settings-body form.pref-line {
+    flex-wrap: wrap;
+  }
+  .profile-settings .setting-preview,
+  .profile-settings.settings-page .settings-body .storage-summary {
+    padding: 13px;
+  }
+}
+@container (max-width:300px) {
+  .profile-settings.settings-page .settings-nav > div:last-child button {
+    font-size: 12px;
+  }
+  .profile-settings .setting-keys {
+    gap: 8px;
+  }
+}
+@media (max-width: 650px) {
+  .page.work-page.settings-page.profile-settings {
+    padding: 18px 14px 48px;
+  }
+}

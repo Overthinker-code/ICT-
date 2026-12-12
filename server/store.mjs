@@ -1,3 +1,4 @@
+import { activityTopic } from "./memory.mjs";
 import { chooseMethod, methodLabel } from "./methods.mjs";
 import { progress } from "./steps.mjs";
 import { DatabaseSync } from "node:sqlite";
@@ -32,6 +33,9 @@ CREATE INDEX IF NOT EXISTS by_chat_message ON messages(chat,id);`);
 for (const [table, columns] of Object.entries({
   artifacts: {
     bookmarked_at: "INTEGER NOT NULL DEFAULT 0",
+    library_removed_at: "INTEGER NOT NULL DEFAULT 0",
+    library_purged: "INTEGER NOT NULL DEFAULT 0",
+    library_title: "TEXT",
     lesson: "TEXT",
     scene: "TEXT",
     parent_artifact: "TEXT",
@@ -47,6 +51,7 @@ for (const [table, columns] of Object.entries({
   memories: {
     paused: "INTEGER NOT NULL DEFAULT 0",
     scope_locked: "INTEGER NOT NULL DEFAULT 0",
+    pinned: "INTEGER NOT NULL DEFAULT 0",
     origin_chat: "TEXT",
     origin_message: "INTEGER",
     revision: "INTEGER NOT NULL DEFAULT 1",
@@ -76,6 +81,7 @@ for (const [table, columns] of Object.entries({
   users: {
     preferences: "TEXT NOT NULL DEFAULT '{}'",
     instructions: "TEXT NOT NULL DEFAULT ''",
+    track_topics:"INTEGER NOT NULL DEFAULT 1",
   },
   chats: {
     deleted: "INTEGER DEFAULT 0",
@@ -126,6 +132,19 @@ db.exec(`
     PRIMARY KEY(exercise,revision),UNIQUE(exercise,request_id));
   CREATE UNIQUE INDEX IF NOT EXISTS manual_exercise_key ON exercises(user,import_key) WHERE import_key IS NOT NULL;
   CREATE TABLE IF NOT EXISTS study_choices(owner TEXT NOT NULL,choice TEXT NOT NULL,PRIMARY KEY(owner,choice));
+  CREATE TABLE IF NOT EXISTS memory_versions(
+    user TEXT NOT NULL, key TEXT NOT NULL, revision INTEGER NOT NULL,
+    value TEXT NOT NULL, updated INTEGER NOT NULL,
+    PRIMARY KEY(user,key,revision),
+    FOREIGN KEY(user,key) REFERENCES memories(user,key) ON DELETE CASCADE);
+  CREATE TRIGGER IF NOT EXISTS memory_value_history AFTER UPDATE OF value ON memories
+  WHEN NEW.value<>OLD.value AND (OLD.key='style' OR OLD.key LIKE 'style:%' OR OLD.key='note' OR OLD.key LIKE 'note:%' OR OLD.key LIKE 'goal:%' OR OLD.key LIKE 'guidance:%')
+  BEGIN
+    INSERT OR IGNORE INTO memory_versions(user,key,revision,value,updated)
+      VALUES(OLD.user,OLD.key,OLD.revision,OLD.value,OLD.updated);
+    DELETE FROM memory_versions WHERE user=OLD.user AND key=OLD.key AND revision NOT IN
+      (SELECT revision FROM memory_versions WHERE user=OLD.user AND key=OLD.key ORDER BY revision DESC LIMIT 5);
+  END;
   CREATE TABLE IF NOT EXISTS forgotten_memories(user TEXT NOT NULL,key TEXT NOT NULL,through_message INTEGER NOT NULL,PRIMARY KEY(user,key));
   CREATE TABLE IF NOT EXISTS exercise_attempts(
     exercise TEXT PRIMARY KEY REFERENCES exercises(id) ON DELETE CASCADE, owner TEXT NOT NULL,
@@ -236,11 +255,12 @@ export function remember(
   )
     return;
   const locked = row(
-    "SELECT project FROM memories WHERE user=? AND key=? AND scope_locked=1",
+    "SELECT project,scope_locked,paused,expires_at FROM memories WHERE user=? AND key=?",
     user,
     key,
   );
-  if (locked) {
+  if(locked?.paused || (locked?.expires_at && locked.expires_at<=Date.now()))return false;
+  if (locked?.scope_locked) {
     const originProject = origin.chat
       ? row(
           "SELECT project FROM chats WHERE id=? AND user=?",
@@ -263,12 +283,35 @@ export function remember(
     origin.chat ?? null,
     origin.message ?? null,
   );
+  return true;
 }
+export function activityKey(project,topic){
+  return "recent:"+(project||"personal")+":"+digest(topic.normalize("NFKC").toLowerCase().replace(/\s+/g,""));
+}
+
+// The same canvas tool can explain many unrelated subjects. Keep separate
+// entries per subject while respecting existing pin, pause and origin links.
+export function rememberActivity(user,topic,source,project,origin){
+  const canonical=activityKey(project,topic);
+  const existing=memories(user).find(m=>m.project===project&&m.key.startsWith("recent:")&&
+    activityKey(project,m.topic||m.value)===canonical);
+  const key=existing?.key??canonical;
+  if(!existing&&row("SELECT 1 FROM memories WHERE user=? AND key=?",user,key))return;
+  return remember(user,key,topic,source,topic,project,origin);
+}
+
 export function memories(id) {
   return rows(
-    "SELECT key,value,source,updated,topic,project,paused,origin_chat,origin_message,revision,expires_at FROM memories WHERE user=? AND NOT EXISTS (SELECT 1 FROM chats c WHERE c.id=memories.origin_chat AND c.deleted>0) AND NOT EXISTS (SELECT 1 FROM projects p WHERE p.id=memories.project AND p.deleted>0) ORDER BY updated DESC",
-    id,
-  );
+    `SELECT key,value,source,updated,topic,project,paused,pinned,origin_chat,origin_message,revision,expires_at,
+      (SELECT count(*) FROM memory_versions h WHERE h.user=m.user AND h.key=m.key) AS previous
+      FROM memories m WHERE user=? AND NOT EXISTS (SELECT 1 FROM chats c WHERE c.id=m.origin_chat AND c.deleted>0)
+      AND NOT EXISTS (SELECT 1 FROM projects p WHERE p.id=m.project AND p.deleted>0)
+      ORDER BY updated DESC,key`,id,
+  ).map(m=>{
+    if(!m.key.startsWith("recent:"))return m;
+    const topic=activityTopic(m.topic||m.value,m.source);
+    return topic&&topic!==m.topic?{...m,value:topic,topic}:m;
+  });
 }
 export function available(id) {
   const ids = rows("SELECT server FROM installed WHERE user=?", id).map(
@@ -322,14 +365,14 @@ export function reviewBook(id, filter, query, page) {
   return { items, count, page: current, pages: Math.ceil(count / size) };
 }
 export function dashboard(id) {
-  const u = row("SELECT name,auto,instructions FROM users WHERE id=?", id),
+  const u = row("SELECT name,auto,instructions,track_topics FROM users WHERE id=?", id),
     installed = new Set(available(id).map((s) => s.id));
   return {
     accountKey: id,
     today: studyToday(id),
     guidanceSuggestions: guidanceSuggestions(id),
     learningEvidence: skillEvidence(id),
-    user: { name: u.name, auto: !!u.auto, instructions: u.instructions },
+    user: { name: u.name, auto: !!u.auto, trackTopics:!!u.track_topics, instructions: u.instructions },
     preferences: prefs(id),
     storage: row(
       "SELECT coalesce(sum(size),0) bytes,count(*) files FROM materials WHERE user=?",

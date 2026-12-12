@@ -46,10 +46,13 @@ export async function invoke(
     ...(experiment && {
       experiment_parameters: {
         title: experiment.title,
+        ...(experiment.coaching && {coaching:experiment.coaching}),
+        ...(experiment.figure && {figure:experiment.figure}),
         ...(experiment.version && { sceneRef: experiment.id, version: experiment.version }),
         values: experiment.values,
         measurements: experiment.measurements,
-    ...(experiment.readings && {readings:experiment.readings}),...(experiment.quantities && {quantities:experiment.quantities}),
+        ...(experiment.readings && {readings:experiment.readings}),
+        ...(experiment.quantities && {quantities:experiment.quantities}),
       },
     }),
     instructions,

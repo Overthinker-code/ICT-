@@ -273,9 +273,28 @@ function makeGeometry(scene, draw) {
       : {}),
   };
 }
+// Model-generated calls sometimes put movable controls beside the formula.
+// Canonicalize once, before versioning. Never reinterpret a stored scene.
+function calculusControls(args) {
+  if (args.type !== "calculus" || args.scene !== undefined || !args.inputs ||
+      typeof args.inputs !== "object" || Array.isArray(args.inputs)) return args;
+  const keys = ["x0", "h", "a", "b", "n", "sample"].filter(k => Object.hasOwn(args.inputs, k));
+  if (!keys.length) return args;
+  const inputs = { ...args.inputs }, parameters = { ...args.parameters };
+  for (const key of keys) {
+    const value = inputs[key];
+    if (!Number.isFinite(value)) throw Error("微积分参数 " + key + " 需要有限数值。");
+    if (Object.hasOwn(parameters, key) && parameters[key] !== value)
+      throw Error("微积分参数 " + key + " 在两处取值不一致，请核对题设。");
+    parameters[key] = value;
+    delete inputs[key];
+  }
+  return { ...args, inputs, parameters };
+}
 export function evaluateMath(args) {
   let title = "数学实验";
   try {
+    args = calculusControls(args);
     const purpose = [args.question, args.source?.originalText].filter(Boolean).join(" ");
     if (!args.scene && args.type === "constructed_plot" && args.output === "canvas"
         && /微积分|黎曼和|定积分|积分上下限|新增.{0,4}面积|割线.{0,8}切线/.test(purpose)) {

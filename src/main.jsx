@@ -233,7 +233,7 @@ function SingleExercise({
     </form>
   );
 }
-function Recall({ refs, memories }) {
+function Recall({ refs, memories, manage }) {
   const records = (refs || []).flatMap((ref) => {
     const current = memories.find((m) => m.key === (ref.key || ref));
     return current
@@ -252,8 +252,9 @@ function Recall({ refs, memories }) {
       <summary>本次参考的学习记忆</summary>
       {records.map(({ current, used, newer }) => (
         <small key={current.key}>
-          {used}
-          {newer ? " · 此后已更新" : ""}
+          <button className="recall-source" onClick={()=>manage(current.key)}>
+            {used}{newer ? " · 此后已更新" : ""} ↗
+          </button>
         </small>
       ))}
     </details>
@@ -349,6 +350,8 @@ function App() {
   const draftNow = useRef(null);
   const epoch = useRef(0),
     identity = useRef(0),
+    instructionDraft = useRef(null),
+    focusMemory = useRef(null),
     input = useRef(null),
     timer = useRef(null);
   const focusExercise = useRef(null);
@@ -842,13 +845,14 @@ function App() {
         e.key === "Escape" &&
         !e.defaultPrevented
       ) {
-        navigate(previousView.current);
+        navigate(previousView.current,profileTab);
       }
     }
     window.addEventListener("keydown", shortcut);
     return () => window.removeEventListener("keydown", shortcut);
-  }, [view]);
-  function navigate(v,personalTab=3,tab="all") {
+  }, [view,profileTab]);
+  function navigate(v,personalTab=3,tab="all",record=null) {
+    if(v==="profile")focusMemory.current=record;
     if(v!=="home")setNextQuestion(null);
     if(v==="tools")setToolTab(prev=>({tab,visit:prev.visit+1}));
     if(v==="profile")setProfileTab(personalTab);
@@ -1086,6 +1090,7 @@ function App() {
           measurements: experiment.measurements,
           ...(experiment.view && {view:experiment.view}),
           ...(experiment.camera && {camera:experiment.camera}),
+          ...(experiment.trial && !experiment.readingIds && {trial:experiment.trial}),
           ...(experiment.step!=null && {step:experiment.step}),
           ...(experiment.readingIds && { readingIds: experiment.readingIds }),
         },
@@ -1138,15 +1143,16 @@ function App() {
       }
     }
   }
-  async function mutate(url, method, data) {
+  async function mutate(url, method, data, after, onError) {
     const who = identity.current;
     try {
       const s = await api(url, method, data);
       if (who !== identity.current) return false;
       setState(s);
+      after?.(s);
       return true;
     } catch (e) {
-      notify(e.message);
+      if(who===identity.current)(onError??notify)(e.message);
       return false;
     }
   }
@@ -1159,6 +1165,7 @@ function App() {
     }
     if (kind === "auth") {
       identity.current++;
+      instructionDraft.current = focusMemory.current = null;
       reset("profile");
     }
     if (kind === "move" && dialog.id === chat) setProject(target);
@@ -1168,6 +1175,7 @@ function App() {
     try {
       const s = await api("logout", "POST");
       identity.current++;
+      instructionDraft.current = focusMemory.current = null;
       reset();
       setState(s);
     } catch (e) {
@@ -1849,7 +1857,7 @@ function App() {
                               <Copy size={13} />
                             </button>
                           )}
-                          <Recall refs={m.recall} memories={state.memories} />
+                          <Recall refs={m.recall} memories={state.memories} manage={key=>navigate("profile",0,"all",key)} />
                           {!m.run && m.trace?.length > 0 && (
                             <TurnActivity
                               tools={m.trace}
@@ -2093,6 +2101,7 @@ function App() {
               ))}
             {view === "settings" && (
               <SettingsPage
+                key={state.accountKey}
                 {...{ state, mutate, notify }}
                 update={setState}
                 manageProject={(id) => {
@@ -2101,7 +2110,7 @@ function App() {
                 }}
                 trash={() => openBucket("trash")}
                 archive={() => openBucket("archive")}
-                back={() => navigate(previousView.current)}
+                back={() => navigate(previousView.current,profileTab)}
                 runtime={() => setDialog({ type: "runtime" })}
                 profile={(i) => navigate("profile",i)}
               />
@@ -2148,6 +2157,10 @@ function App() {
                 key={state.accountKey}
                 state={state}
                 initialTab={profileTab}
+                openSettings={(tab)=>{setProfileTab(tab);navigate("settings")}}
+                instructionDraft={instructionDraft}
+                focusMemory={focusMemory.current}
+                openLibrary={()=>browse("library")}
                 openGoal={(sample,project)=>{
                   const folder=state.projects.find(p=>p.id===project && !p.deleted && !p.archived);
                   reset("home",folder?.id??null);

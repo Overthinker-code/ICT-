@@ -3,6 +3,7 @@ import { ArrowUpRight, BookOpenText, ChevronDown, ChevronLeft, ChevronRight, Cir
 import Answer from "./AnswerView.jsx";
 import { plainLessonTitle } from "../shared/canvas-lesson.mjs";
 import "./canvas-lesson.css";
+import "./canvas-coach.css";
 
 export function LessonLinks({ lesson, select }) {
   if (!lesson?.length) return null;
@@ -49,7 +50,19 @@ export function useCanvasPopup() {
   return { root, open, id, toggle:() => setOpen(value => !value) };
 }
 
-export default function CanvasLesson({ adjusted, currentReading, steps, active, jump, unavailable, unavailableSteps, reason,
+function TrialExplanation({ note }) {
+  const label={
+    correct:"预测与读数一致",incorrect:"预测和读数不同",trying:"离目标还有多远",reached:"当前读数已达标",
+  }[note.verdict] || "这次调参改变了什么";
+  return <div className="trial-explanation" data-verdict={note.verdict}>
+    <strong>{label}</strong>
+    {note.goal&&<p className="trial-goal">{note.goal}</p>}
+    <p>{note.selected&&<>你选了「{note.selected}」。</>}{note.finding}</p>
+    <p className="trial-next"><b>{note.verdict==="trying"?"提示":"再试一步"}</b> {note.next}</p>
+  </div>;
+}
+
+export default function CanvasLesson({ adjusted, currentReading, feedback, steps, active, jump, unavailable, unavailableSteps, reason,
   preparing, playback, play, pause, following, changeMode, practicing, canFollow }) {
   const popup = useCanvasPopup();
   if (!steps?.length) return preparing ? <div className="canvas-lesson lesson-preparing" role="status">
@@ -66,8 +79,10 @@ export default function CanvasLesson({ adjusted, currentReading, steps, active, 
   const title = lesson && plainLessonTitle(lesson.title);
   const problem = reason || (unavailable ? "当前参数下无法定位这一步。可恢复题设后重试。" : "");
   const message = problem || (practicing ? "先试一试，再回看讲解" : checkpoint ? "试一试，再继续讲解" : "");
-  const tip = message || (adjusted ? currentReading.split(" · ")[0] || "已调参" : "") || title || "选择讲解步骤";
-  const statusLabel = problem ? "查看当前轨迹" : adjusted ? "查看当前读数" : "查看本步要点";
+  const note=!message&&feedback;
+  const tip = message || note?.summary || (adjusted ? currentReading.split(" · ")[0] || "已调参" : "") || title || "选择讲解步骤";
+  const statusLabel = problem ? "查看当前轨迹" : note ? "查看试调讲解" : adjusted ? "查看当前读数" : "查看本步要点";
+  const caption=note?.verdict==="incorrect"?"复核":note?.verdict==="trying"?"提示":"看变化";
   return <section className="canvas-lesson lesson-dock" aria-label="画布讲解" data-playback={playback}>
     <div className="lesson-toolbar">
       {canFollow && <div role="group" className="lesson-modes" aria-label="画布操作方式">
@@ -81,7 +96,7 @@ export default function CanvasLesson({ adjusted, currentReading, steps, active, 
       </div>}
       <div className="lesson-nav">
         <button type="button" aria-label="上一步" title="上一步" disabled={previous === -1} onClick={() => jump(previous)}><ChevronLeft size={16} /></button>
-        <label className="lesson-choice" title={message || (adjusted && currentReading) || title || "选择讲解步骤"}>
+        <label className="lesson-choice" title={message || note?.summary || (adjusted && currentReading) || title || "选择讲解步骤"}>
           <span className="step-count">{lesson ? active + 1 : "–"}/{steps.length}</span>
           <span className={message?"lesson-signal":adjusted?"live-lesson-reading":"lesson-name"}>{tip}</span>
           <ChevronDown size={13}/>
@@ -94,19 +109,21 @@ export default function CanvasLesson({ adjusted, currentReading, steps, active, 
         </label>
         <button type="button" aria-label="下一步" title="下一步" disabled={next === -1} onClick={() => jump(next)}><ChevronRight size={16} /></button>
       </div>
-      <div className="lesson-note" ref={popup.root}>
-        <button type="button" aria-label={statusLabel} title={message || statusLabel} aria-controls={popup.id} aria-expanded={popup.open} onClick={popup.toggle}>
+      <div className="lesson-note" ref={popup.root} data-response={note?note.verdict||"live":undefined}>
+        <button type="button" aria-label={statusLabel} title={message || note?.finding || statusLabel} aria-controls={popup.id} aria-expanded={popup.open} onClick={popup.toggle}>
           {message ? <CircleAlert size={16}/> : <BookOpenText size={16}/>}
+          {note&&<span>{caption}</span>}
         </button>
         {popup.open && <div className="canvas-popover lesson-copy" id={popup.id} tabIndex={0}>
-          <strong>{title || "自由操作"}</strong>
+          {note?<TrialExplanation note={note}/>:<strong>{title || "自由操作"}</strong>}
           {message && <p className="lesson-trajectory">{message}</p>}
-          {adjusted && !practicing && <p>{currentReading || "已调参，读数以画布为准。"}</p>}
-          {lesson && !practicing && !unavailable && <>
+          {!note && adjusted && !practicing && <p>{currentReading || "已调参，读数以画布为准。"}</p>}
+          {lesson && note && <details className="trial-original"><summary>对照原题 · {title}</summary><Answer text={lesson.text}/></details>}
+          {lesson && !note && !practicing && !unavailable && <>
             {adjusted && <small>以下讲解对应原题参数</small>}
             <Answer text={lesson.text}/>
           </>}
-          {!lesson && !message && <p>选择上方步骤可定位到对应画面。手动调节后，画布会停留在你的设置。</p>}
+          {!note && !lesson && !message && <p>选择上方步骤可定位到对应画面。手动调节后，画布会停留在你的设置。</p>}
         </div>}
       </div>
       <button type="button" className="lesson-start" aria-label={playerLabel} title={playerLabel} onClick={playing ? pause : play}>

@@ -95,8 +95,8 @@ function PlateFallback(){
     <path d="m12 33 16-16 10 9 11-11 11 12" stroke="#89aaa6" fill="none" strokeWidth="2"/>
   </svg>;
 }
-export function DiagramArt({id}){
-  return <React.Suspense fallback={<PlateFallback/>}><LazyArt id={id}/></React.Suspense>;
+export function DiagramArt({id,preview=false}){
+  return <React.Suspense fallback={<PlateFallback/>}><LazyArt id={id} preview={preview}/></React.Suspense>;
 }
 
 // Previously generated scenes can be reopened even if the current catalog
@@ -276,8 +276,8 @@ export function DiagramCatalog({ search=[], showAll, expand, choose, tools=[], l
           const action=needsSetup?"配置工具":"填入提问";
           return <button key={item.id} className="diagram-entry" data-subject={item.subject}
             disabled={loading} onClick={()=>choose(item,needsSetup?service:null)}
-            aria-label={action+" · "+item.title} aria-description={item.sample} title={item.sample}>
-            <span className="diagram-plate"><DiagramArt id={item.id}/></span>
+            aria-label={action+" · "+item.title} aria-description={item.sample+"。左右方向键预览。"}>
+            <span className="diagram-plate"><DiagramArt id={item.id} preview/></span>
             <span className="diagram-copy">
               <span className="diagram-title"><b>{item.title}</b><ArrowUpRight size={15}/></span>
               <span className="diagram-question">{search.length ? item.sample : actions[item.id]}</span>

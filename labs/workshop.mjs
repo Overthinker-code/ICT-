@@ -1,5 +1,6 @@
 // Declarations only. All user- and model-supplied text is rendered as text.
-import {anchor,interpolate} from "./joints.mjs";
+import {anchor,interpolate,railCoordinates} from "./joints.mjs";
+import {carriageReading,stationText,rockerReading,transferPhase,transferReading,transferChapter} from "./workshop-motion.mjs";
 import {clamp} from "./models.mjs";
 
 const TAU=2*Math.PI;
@@ -63,6 +64,61 @@ function handlePath(frames,id,kind,u,v){
   }
   return {...handle,points,span};
 }
+// On the return stroke the same slider position represents a different
+// crank angle. Keep a stroke until the finger reaches its turning point.
+function strokePath(frames,id,handle,angle){
+  const c=Math.cos(angle),s=Math.sin(angle);
+  const project=([x,y])=>c*x+s*y;
+  const at=p=>project(handlePoint(frameAt(frames,p).poses[id],handle));
+  const knots=[{p:0,q:at(0)}];
+  const {points}=handle;
+  let lastSign=0,prev=0;
+  for(let i=1;i<points.length;i++){
+    const step=project(points[i])-project(points[i-1]);
+    if(Math.abs(step)<1e-10){
+      // A dwell has no unique inverse. Leave it on the nearest-pose path.
+      if(i-prev>1)return handle;
+      continue;
+    }
+    const sign=Math.sign(step);
+    if(lastSign&&sign!==lastSign){
+      let lo=points[prev-1][2],hi=points[i][2];
+      for(let n=0;n<40;n++){
+        const a=mix(lo,hi,1/3),b=mix(lo,hi,2/3);
+        if(lastSign*(at(a)-at(b))>0)hi=b;else lo=a;
+      }
+      const p=(lo+hi)/2;
+      knots.push({p,q:at(p)});
+    }
+    lastSign=sign;prev=i;
+  }
+  knots.push({p:100,q:at(100)});
+  handle.travel={knots,at,project};
+  return handle;
+}
+function scrubSlider({knots,at,project},x,y,start,direction,snap){
+  let i=1;
+  while(i<knots.length-1 && (knots[i].p<start-1e-6||
+    Math.abs(start-knots[i].p)<1e-6&&direction>=0))i++;
+  const q=project([x,y]);
+  // An offset crank can begin a fraction of a pixel before a reversal.
+  // Crossing a subpixel stroke must not strand a touch on the first pose.
+  const tiny=knots[i].q-knots[i-1].q;
+  if(Math.abs(tiny)<snap){
+    if(i<knots.length-1 && direction>=0 && (q-knots[i-1].q)*tiny<0)i++;
+    else if(i>1 && direction<=0 && (q-knots[i].q)*tiny>0)i--;
+  }
+  const a=knots[i-1],b=knots[i],sign=Math.sign(b.q-a.q);
+  const edge=Math.min(snap,.08*Math.abs(b.q-a.q));
+  if((q-a.q)*sign<=(a.p===0?0:edge))return a.p;
+  if((b.q-q)*sign<=(b.p===100?0:edge))return b.p;
+  let lo=a.p,hi=b.p;
+  for(let n=0;n<33;n++){
+    const mid=(lo+hi)/2;
+    if((at(mid)-q)*sign<0)lo=mid;else hi=mid;
+  }
+  return (lo+hi)/2;
+}
 export function workshopHandle(frames,id,actor,progress=0,grab){
   const pose=frameAt(frames,progress).poses[id];
   if(!pose)return null;
@@ -70,7 +126,27 @@ export function workshopHandle(frames,id,actor,progress=0,grab){
   const changes=j=>frames.some(f=>Math.abs(f.poses[id][j]-frames[0].poses[id][j])>1e-6);
   const [u,v]=grab?relative(pose,...grab):[0,0];
   const trace=(kind,x=0,y=0)=>handlePath(frames,id,kind,x,y);
-  const resize=changes(2)||changes(3),turn=changes(4);
+  const slide=frames[0].joints?.find(j=>j.part===id&&j.kind==="slide");
+  if(slide){
+    const handle=trace("move",u,v);
+    return handle.span>.05?strokePath(frames,id,handle,frames[0].poses[slide.base][4]*Math.PI/180):null;
+  }
+  const rocker=frames[0].joints?.find(j=>j.part===id&&j.kind==="rocker");
+  if(rocker){
+    const [a,b]=rocker.at;
+    let handle=grab?trace("turn",u,v):null;
+    if(!handle||handle.span<.6)handle=trace("turn",-a,-b);
+    if(handle.span<.05)return null;
+    // On a short arc a projection along the tangent at the middle angle
+    // is strictly monotone in the rocker's angle. It has the same reversal
+    // points as the grabbed spot, even for a non-terminal grab.
+    const angles=motionTrack(frames).map(f=>f.poses[id][4]);
+    const low=Math.min(...angles),high=Math.max(...angles);
+    if(high-low>155)return handle;
+    const axis=Math.atan2((handle.v-b)*h,(handle.u-a)*w)+(low+high)*Math.PI/360;
+    return strokePath(frames,id,handle,axis+Math.PI/2);
+  }
+  const resize=changes(2)||changes(3),turn=changes(4)||frames[0].joints?.some(j=>j.kind==="bar"&&j.part===id);
   const action=turn?"turn":resize?"resize":"move";
   const {shape}=actor;
   if(changes(5)){
@@ -95,6 +171,11 @@ export function workshopHandle(frames,id,actor,progress=0,grab){
   // At a true pivot or a stationary centre there is no inverse. Choose a
   // visible edge whose travel best expresses this particular movement.
   if((shape==="wheel"||shape==="fan")&&turn){
+    const drive=frames[0].joints?.find(j=>j.kind==="bar"&&j.base===id);
+    if(drive){
+      const pin=trace("turn",...drive.on);
+      if(pin.span>.1)return pin;
+    }
     const rim=trace("turn",.8*Math.min(w,h)/w);
     if(rim.span>.1)return rim;
   }
@@ -106,40 +187,50 @@ export function workshopHandle(frames,id,actor,progress=0,grab){
   return best.span>.05?best:null;
 }
 
-export function projectHandle(frames,id,x,y,start,handle,direction=0){
+export function projectHandle(frames,id,x,y,start,handle,direction=0,snap=0){
   if(!frames[0]?.poses[id]||![x,y,start].every(Number.isFinite))return null;
   let target=handle??handlePath(frames,id,"move",0,0);
   if(target.span<.05)target=workshopHandle(frames,id,{},start);
   if(!target)return null;
+  if(target.travel)return scrubSlider(target.travel,x,y,start,direction,snap);
   const {points}=target;
-  let best=Infinity,progress=null,lo,hi;
+  const candidates=[];
   for(let i=1;i<points.length;i++){
     const [ax,ay,a]=points[i-1],[bx,by,b]=points[i];
     const dx=bx-ax,dy=by-ay,len=dx*dx+dy*dy;
     if(len<1e-15)continue;
     const t=clamp(((x-ax)*dx+(y-ay)*dy)/len,0,1);
     const p=mix(a,b,t),dist=(ax+t*dx-x)**2+(ay+t*dy-y)**2;
-    // Keep a grab on the nearest pass through a repeated arc. If two
-    // branches meet at a reversal, continue in the last time direction.
-    const reverse=direction && (p-start)*direction<0;
-    const score=dist+Math.abs(start-p)*.00005+(reverse ? .000005 : 0);
-    if(score<best){best=score;progress=p;lo=a;hi=b;}
+    candidates.push({p,lo:a,hi:b,dist});
   }
-  if(progress===null)return null;
-  // Refine on the analytic curve rather than snapping to sampled vertices.
+  // Chords of the outgoing and returning arcs generally have different
+  // lengths. Compare the true local minima before picking a stroke, or a
+  // subpixel touch offset can teleport a grab to the return journey.
+  const nearest=candidates.filter((c,i)=>c.dist<=(candidates[i-1]?.dist??Infinity)&&
+    c.dist<=(candidates[i+1]?.dist??Infinity));
+  let best=Infinity,result=null;
   const at=p=>handlePoint(frameAt(frames,p).poses[id],target);
-  for(let i=0;i<4;i++){
+  const rank=c=>c.dist+.00005*Math.abs(start-c.p);
+  nearest.sort((a,b)=>rank(a)-rank(b));
+  for(const {p,lo,hi} of nearest.slice(0,12)){
+    let progress=p;
+    for(let i=0;i<4;i++){
+      const [px,py]=at(progress);
+      if((px-x)**2+(py-y)**2<1e-16)break;
+      const a=Math.max(lo,progress-.0001),b=Math.min(hi,progress+.0001);
+      const [ax,ay]=at(a),[bx,by]=at(b);
+      const dx=bx-ax,dy=by-ay;
+      if(dx*dx+dy*dy<1e-20)break;
+      const next=clamp(progress+(b-a)*((x-px)*dx+(y-py)*dy)/(dx*dx+dy*dy),lo,hi);
+      if(Math.abs(next-progress)<1e-10)break;
+      progress=next;
+    }
     const [px,py]=at(progress);
-    if((px-x)**2+(py-y)**2<1e-16)break;
-    const a=Math.max(lo,progress-.0001),b=Math.min(hi,progress+.0001);
-    const [ax,ay]=at(a),[bx,by]=at(b);
-    const dx=bx-ax,dy=by-ay;
-    if(dx*dx+dy*dy<1e-20)break;
-    const next=clamp(progress+(b-a)*((x-px)*dx+(y-py)*dy)/(dx*dx+dy*dy),lo,hi);
-    if(Math.abs(next-progress)<1e-10)break;
-    progress=next;
+    const reverse=direction && (progress-start)*direction<0;
+    const score=(x-px)**2+(y-py)**2+Math.abs(start-progress)*.00005+(reverse ? .000005 : 0);
+    if(score<best){best=score;result=progress;}
   }
-  return progress;
+  return result;
 }
 function path(c,points,color,w,dashes=[]){
   c.beginPath();c.lineJoin="round";c.lineCap="round";c.setLineDash(dashes);
@@ -166,7 +257,7 @@ function steel(c,w,h,col){
   g.addColorStop(0,col+"8a");g.addColorStop(.4,"#fdfefe");g.addColorStop(1,col+"a6");
   return g;
 }
-function shape(c,actor,[x,y,w,h,angle,amount],col,selected,rim,open){
+function shape(c,actor,[x,y,w,h,angle,amount],col,selected,rim,open,drive){
   const r=Math.min(w,h)/2,f=amount/100,l=-w/2,t=-h/2,rr=w/2,b=h/2;
   c.save();c.translate(x,y);c.rotate(angle*Math.PI/180);
   if(selected){
@@ -276,13 +367,18 @@ function shape(c,actor,[x,y,w,h,angle,amount],col,selected,rim,open){
     }
     case "wheel":
     case "fan":{
-      ellipse(c,0,0,r,r,"#f9fcfd",col,.64);
+      const rim=c.createRadialGradient(-.25*r,-.36*r,.12*r,0,0,r);
+      rim.addColorStop(0,"#ffffff");rim.addColorStop(.84,"#f3f9f8");rim.addColorStop(1,col+"28");
+      ellipse(c,0,0,r,r,rim,col,.54);
+      if(actor.shape==="wheel"&&r>=4)ellipse(c,0,0,r-.85,r-.85,null,col+"80",.19);
       for(let j=0;j<6;j++){
         c.rotate(TAU/6);
         if(actor.shape==="wheel")path(c,[[0,0],[r-.4,0]],col+"80",.38);
         else {c.beginPath();c.moveTo(0,0);c.bezierCurveTo(1,-r,1,-r,r*.66,-r*.5);c.quadraticCurveTo(r*.46,0,0,0);finish(c,col+"99");}
       }
-      ellipse(c,0,0,r*.21,r*.21,col);ellipse(c,r*.8,0,.76,.76,actor.color??"#d26a26","#fff",.3);
+      ellipse(c,0,0,r*.21,r*.21,col,"#fff",.28);
+      if(actor.shape==="wheel"&&r>=4)ellipse(c,0,0,r*.086,r*.086,"#e7f0ef",col+"aa",.19);
+      if(!drive)ellipse(c,r*.8,0,.76,.76,actor.color??"#d26a26","#fff",.3);
       break;
     }
     case "heat":
@@ -377,12 +473,41 @@ function shape(c,actor,[x,y,w,h,angle,amount],col,selected,rim,open){
     case "arrow":
       path(c,[[l,0],[rr,0]],col,.38+f*.7);head(c,rr,0,0,col);break;
     case "piston":
-      box(c,l,t,w,h,.4,steel(c,w,h,"#67848b"),"#44606b");
+      box(c,l,t,w,h,.4,steel(c,w,h,col),col);
       path(c,[[l*.81,t],[l*.81,b]],"#395f61",.64);break;
     case "block":
+      if(/吊钩|挂钩|弯钩|钩子|^钩$|hook/i.test(actor.label)){
+        c.beginPath();c.moveTo(0,t);c.lineTo(0,t*.1);
+        c.bezierCurveTo(-w*.52,0,-w*.43,h*.44,0,h*.43);
+        c.quadraticCurveTo(w*.37,h*.4,w*.36,h*.03);
+        finish(c,null,col,.92);ellipse(c,0,t+.45,.62,.62,"white",col,.34);
+        break;
+      }
+      if(/小桶|水桶|吊桶|空桶|bucket/i.test(actor.label)){
+        c.beginPath();c.moveTo(l*.92,t*.46);c.quadraticCurveTo(0,t*1.57,rr*.92,t*.46);
+        finish(c,null,"#536c72",.4);
+        c.beginPath();c.moveTo(l,t*.48);c.lineTo(l*.74,b);c.lineTo(rr*.74,b);c.lineTo(rr,t*.48);c.closePath();
+        finish(c,steel(c,w,h,col),col,.32);
+        ellipse(c,0,t*.48,rr,h*.09,"#fafdfd",col,.34);
+        break;
+      }
+      if(/轿厢|升降机|电梯/.test(actor.label)){
+        box(c,l,t,w,h,.8,"#fff",col,.36);
+        box(c,l+w*.09,t+h*.25,w*.82,h*.75,.2,steel(c,w,h,col),col,.22);
+        path(c,[[0,t+h*.25],[0,b]],col,.2);
+        box(c,-w*.15,t+h*.08,w*.3,h*.09,.24,col);
+        break;
+      }
+      if(/对重|砝码|配重/.test(actor.label)){
+        path(c,[[0,t],[0,b]],col,.78);
+        for(let i=0;i<3;i++)box(c,l,t+h*(i+.13)/3,w,h*.28,.42,steel(c,w,h*.4,col),col,.25);
+        break;
+      }
+      box(c,l,t,w,h,.96,actor.color??steel(c,w,h,col),col);
+      break;
     case "screen":
       box(c,l,t,w,h,.96,actor.color??steel(c,w,h,col),col);
-      if(actor.shape==="screen")box(c,l+.64,t+.64,w-1.28,h-1.28,.6,"#264f60");
+      box(c,l+.64,t+.64,w-1.28,h-1.28,.6,"#264f60");
       break;
     case "pipe":case "surface":case "wall":case "rod":
       box(c,l,t,w,h,.35,steel(c,w,h,col),col);
@@ -464,6 +589,28 @@ export function labelPlacement(poses,id,width,height,shape){
   best.start=anchor(pose,u/k,v/k);
   return best;
 }
+function guideRail(c,rail,slider,col,scale){
+  const [x,y,w,h,angle]=rail;
+  const delta=(slider[4]-angle)*Math.PI/180;
+  const [q]=railCoordinates(rail,slider);
+  c.save();c.translate(x,y);c.rotate(angle*Math.PI/180);
+  const limit=w/2,t=clamp(h/2,2/scale,1.1);
+  const r=(slider[2]*Math.abs(Math.sin(delta))+slider[3]*Math.abs(Math.cos(delta)))/2+2/scale;
+  box(c,-limit,-r,w,2*r,.4,"#e8f0f4a0");
+  path(c,[[-limit,0],[limit,0]],"#7f9a9f",1/scale,[5/scale,3/scale]);
+  for(const sign of [-1,1]){
+    const y=sign*(r+t/2);
+    box(c,-limit,y-t/2,w,t,t/3,steel(c,w,t,"#748e93"),"#7d969b",1/scale);
+    for(const end of [-limit,limit])path(c,[[end,y-sign*t],[end,y+sign*t]],col,1.6/scale);
+  }
+  path(c,[[-limit,r+t/2],[q,r+t/2]],col,1.9/scale);
+  c.restore();
+}
+function hinge(c,x,y,col,scale){
+  const r=clamp(.9*scale,3.4,6.8)/scale;
+  ellipse(c,x,y,r,r,"#fff",col,1.4/scale);
+  ellipse(c,x,y,.48*r,.48*r,col);
+}
 export function workshop({stage,scene,state,status,canvasView,button,animate,set,control}){
   const {actors,links,frames}=scene.input,last=frames.length-1;
   const colors=actors.map((actor,i)=>actor.color??palette[i]);
@@ -474,8 +621,17 @@ export function workshop({stage,scene,state,status,canvasView,button,animate,set
   stage.classList.add("workshop");
   surface.setAttribute("aria-label","拖动标记调节物件，左右滑动空白处回看。也可用演示进度条。");
   const handles=actors.map((a,i)=>workshopHandle(frames,i,a));
+  const joints=frames[0].joints??[];
+  const slides=joints.filter(j=>j.kind==="slide");
+  const rails=new Set(slides.map(j=>j.base));
+  const bars=joints.filter(j=>j.kind==="bar");
+  const rods=new Set(bars.map(j=>j.part));
   const family=actors.map((_,i)=>i);
-  for(const {base,part} of frames[0].joints??[])family[part]=family[base];
+  for(const j of joints){
+    const other=family[j.part];
+    const connected=j.driver!==undefined?family[j.driver]:-1;
+    for(let i=0;i<family.length;i++)if(family[i]===other||family[i]===connected)family[i]=family[j.base];
+  }
   let metrics,grip;
   function factor(i,selected){
     return family[selected]===family[i]||links.some(({from,to})=>from-1===i&&to-1===selected||from-1===selected&&to-1===i);
@@ -505,7 +661,14 @@ export function workshop({stage,scene,state,status,canvasView,button,animate,set
   const rims=new Set(actors.flatMap(a=>Number.isInteger(a.rim)?[a.rim]:[]));
   const picked=s=>Number.isInteger(s.selected)&&s.selected>0&&s.selected<=actors.length;
   const draw=canvasView(surface,(c,w,h,s)=>{
-    const {poses,index}=frameAt(frames,s.progress);
+    const {poses,index:nearest}=frameAt(frames,s.progress);
+    const pump=scene.input.assembly==="transfer";
+    const index=pump?transferChapter(s.progress):nearest;
+    if(pump){
+      const phase=transferPhase(s.progress);
+      poses[1][5]=phase==="intake"?100:0;
+      poses[4][5]=phase==="outlet"?100:0;
+    }
     const scale=Math.min(w/104,h/64),x0=(w-100*scale)/2,y0=(h-60*scale)/2;
     const selected=picked(s)?s.selected-1:frames[index].focus;
     const active=grip?.id===selected?grip.handle:handles[selected];
@@ -544,17 +707,60 @@ export function workshop({stage,scene,state,status,canvasView,button,animate,set
       const emergence=actor.attached||actor.shape==="stem"||actor.shape==="root"?poses[i][5]/100:1;
       if(!emergence)return;
       c.globalAlpha=(!picked(s)||factor(i,selected)?1:.38)*emergence;
-      shape(c,actor,poses[i],colors[i],i===selected,poses[actor.rim],rims.has(i));c.globalAlpha=1;
+      shape(c,actor,poses[i],colors[i],i===selected,poses[actor.rim],rims.has(i),bars.some(j=>j.base===i));c.globalAlpha=1;
     };
-    order.filter(a=>a.base).forEach(paint);
+    for(const index of rails){
+      const travel=slides.find(j=>j.base===index&&j.part===selected)??slides.find(j=>j.base===index);
+      guideRail(c,poses[index],poses[travel.part],colors[index],scale);
+    }
+    order.filter(a=>a.base&&!rails.has(a.i)).forEach(paint);
     for(const [i,a] of actors.entries())if(a.inlet!==undefined){
       const [x,y,,h]=poses[a.inlet],[bx,by,,bh]=poses[i];
       const inlet=[[x,y-h/2-2],[x,y-h*.32],[bx,by-bh/2]];
       path(c,inlet,"#49777d",1.56);path(c,inlet,"#deedf1",.97);
     }
-    const connect=l=>connector(c,l,poses,s.progress,l.from===selected+1||l.to===selected+1,actors);
+    const connect=l=>{
+      if(pump&&l.kind==="pipe"){
+        const [a,b]=[l.from-1,l.to-1];
+        const start=poses[a],end=poses[b];
+        const valve=actors[a].shape==="valve"?start:end;
+        const y=valve[1],left=start[0]+start[2]/2,right=end[0]-end[2]/2;
+        const axis=[[left,y],[right,y]];
+        path(c,axis,"#58787e",1.75);path(c,axis,"#dfeff1",1.16);
+        if(valve[5]===100){
+          c.lineDashOffset=-s.progress*.47;
+          path(c,axis,"#2487a9",.73,[1.5,1.8]);c.lineDashOffset=0;
+          head(c,(left+right)/2,y,0,"#005878");
+        }
+        return;
+      }
+      connector(c,l,poses,s.progress,l.from===selected+1||l.to===selected+1,actors);
+    };
     links.filter(l=>l.kind!=="force").forEach(connect);
-    order.filter(a=>!a.base).forEach(paint);
+    const rope=scene.input.rope;
+    if(rope){
+      const [x,y,w]=poses[rope.wheel],r=w/2;
+      c.save();
+      c.lineWidth=clamp(2.6/scale,.38,.84);
+      c.strokeStyle="#526b75";
+      c.beginPath();
+      c.moveTo(x-r,poses[rope.left][1]-poses[rope.left][3]/2);
+      c.arc(x,y,r,Math.PI,2*Math.PI);
+      c.lineTo(x+r,poses[rope.right][1]-poses[rope.right][3]/2);
+      c.stroke();c.restore();
+    }
+    order.filter(a=>!a.base&&!rails.has(a.i)&&!rods.has(a.i)).forEach(paint);
+    for(const j of bars){
+      paint(order[j.part]);
+      const [x,y]=anchor(poses[j.base],...j.on);
+      hinge(c,x,y,colors[j.base],scale);
+      const [px,py]=j.targetAt?anchor(poses[j.target],...j.targetAt):poses[j.target];
+      hinge(c,px,py,colors[j.target],scale);
+    }
+    for(const j of joints)if(j.kind==="rocker"||!j.kind&&actors[j.part].shape==="rod"&&handles[j.part]?.kind==="turn"){
+      const [x,y]=anchor(poses[j.base],...j.on);
+      hinge(c,x,y,colors[j.base],scale);
+    }
     links.filter(l=>l.kind==="force").forEach(connect);
     // Keep names in the keyboard-accessible legend; the leaders never
     // obscure the apparatus or swap positions as an object moves.
@@ -588,18 +794,26 @@ export function workshop({stage,scene,state,status,canvasView,button,animate,set
   });
   function coords(e){
     const r=canvas.getBoundingClientRect();
-    return [(e.clientX-r.left-metrics.x0)/metrics.scale,(e.clientY-r.top-metrics.y0)/metrics.scale];
+    return [((e.clientX-r.left)*canvas.clientWidth/r.width-metrics.x0)/metrics.scale,
+      ((e.clientY-r.top)*canvas.clientHeight/r.height-metrics.y0)/metrics.scale];
   }
   function hit(x,y){
     const {marker,selected,poses,scale}=metrics;
     if(marker&&Math.hypot(x-marker[0],y-marker[1])*scale<=8)return selected;
+    for(const j of bars){
+      const [a,b]=anchor(poses[j.base],...j.on);
+      if(Math.hypot(x-a,y-b)*scale<=8)return j.base;
+      const [tx,ty]=j.targetAt?anchor(poses[j.target],...j.targetAt):poses[j.target];
+      if(Math.hypot(x-tx,y-ty)*scale<=8)return j.target;
+    }
     let id=-1,area=Infinity;
     poses.forEach((pose,i)=>{
       const [,,w,h,,amount]=pose;
       if(!amount&&(actors[i].attached||["root","stem"].includes(actors[i].shape)))return;
       const [u,v]=relative(pose,x,y);
       const pad=10/scale;
-      if(Math.abs(u)*w<=w+pad&&Math.abs(v)*h<=h+pad&&w*h<area){id=i;area=w*h;}
+      const weight=rails.has(i)?Infinity:w*h;
+      if(Math.abs(u)*w<=w+pad&&Math.abs(v)*h<=h+pad&&weight<area){id=i;area=weight;}
     });
     return id;
   }
@@ -623,9 +837,17 @@ export function workshop({stage,scene,state,status,canvasView,button,animate,set
     const {id,handle,origin,start,x0,direction}=grip;
     if(id<0){set({progress:start+(e.clientX-x0)*110/canvas.clientWidth});return;}
     if(!handle)return;
-    const p=projectHandle(frames,id,origin[0]+x-grip.x,origin[1]+y-grip.y,state.progress,handle,direction);
+    const p=projectHandle(frames,id,origin[0]+x-grip.x,origin[1]+y-grip.y,state.progress,handle,direction,1.15/metrics.scale);
     if(p===null||Math.abs(p-state.progress)<1e-6)return;
-    grip.direction=Math.sign(p-state.progress);
+    // Touch coordinates may alternate by a pixel at the same dead centre.
+    // Latch the incoming direction until the handle has clearly left it.
+    const travel=handle.travel;
+    if(travel){
+      const turn=travel.knots.find(k=>Math.abs(k.p-p)<1e-6);
+      if(grip.turn&&Math.abs(travel.at(p)-grip.turn.q)*metrics.scale>3)grip.turn=null;
+      if(!grip.turn||turn&&turn!==grip.turn)grip.direction=Math.sign(p-state.progress);
+      if(turn)grip.turn=turn;
+    }else grip.direction=Math.sign(p-state.progress);
     set({progress:p});
   };
   canvas.onlostpointercapture=()=>{grip=null;canvas.style.cursor="grab";draw(state);};
@@ -633,16 +855,51 @@ export function workshop({stage,scene,state,status,canvasView,button,animate,set
   const label=row("note",stage);
   const hints={level:"上下拖动液面",turn:"沿弧线拖动圆点",resize:"拖动边缘改变大小",needle:"沿弧线拖动表针",
     valve:"拖动阀口改变开度",core:"拖动内圈",glow:"拖动光晕",membrane:"左右拖动膜的中点",wave:"拖动波谷",move:"沿虚线拖动物件"};
-  const chapter=s=>frameAt(frames,s.progress).index;
+  const chapter=s=>scene.input.assembly==="transfer"?transferChapter(s.progress):frameAt(frames,s.progress).index;
   return {stop,chapter,cues:Object.fromEntries(frames.map((s,i)=>["scene"+i,()=>({progress:i*100/last,selected:0})])),
     render(s){
-      const k=chapter(s);
-      positions.forEach((b,i)=>b.setAttribute("aria-pressed",String(i===k)));
+      const k=chapter(s),part=s.progress*last/100;
+      const mid=Math.abs(part-k)>.001;
+      positions.forEach((b,i)=>{
+        b.setAttribute("aria-pressed",String(i===k&&!mid));
+        b.toggleAttribute("data-between",mid&&Math.abs(part-i)<1);
+        if(mid&&Math.abs(part-i)<1)b.style.setProperty("--weight",Math.round(100*(1-Math.abs(part-i)))+"%");
+      });
       tags.forEach((b,i)=>b.setAttribute("aria-pressed",String(picked(s)?s.selected===i+1:frames[k].focus===i)));
-      if(status.textContent!==frames[k].text)status.textContent=frames[k].text;
-      const action=handles[picked(s)?s.selected-1:frames[k].focus];
-      const hint=(action?hints[action.kind]:"左右滑动空白处回看")+" · 速度和尺寸仅作示意";
+      let caption=frames[k].text;
+      const id=picked(s)?s.selected-1:frames[k].focus;
+      const action=handles[id];
+      draw(s);
+      const slide=slides.find(j=>j.part===id||j.rod===id||j.driver===id||j.base===id)??slides[0];
+      let hint=(action?hints[action.kind]:"左右滑动空白处回看")+" · 速度和尺寸仅作示意";
+      if(slide){
+        const reading=carriageReading(actors,slide,metrics.poses);
+        if(mid){
+          caption=stationText(reading)+"当前处于「"+frames[Math.floor(part)].label+"」与「"+frames[Math.ceil(part)].label+"」之间。";
+        }
+        hint=(slide.rod===undefined?"沿导轨拖动":"拖动铰点或滑块")+" · "+reading.part+"位于导轨 "+reading.position.toFixed(1)+"% 处";
+      }
+      const rocker=joints.find(j=>j.kind==="rocker"&&[j.part,j.driver,j.rod,j.base].includes(id))??
+        (!slide&&joints.find(j=>j.kind==="rocker"));
+      if(rocker){
+        const {text}=rockerReading(actors,rocker,metrics.poses);
+        const angle=metrics.poses[rocker.driver][4]-frames[0].poses[rocker.driver][4];
+        hint="拖动铰点 · "+actors[rocker.driver].label+"相对起点"+(angle>=0?"顺时针":"逆时针")+" "+Math.abs(angle).toFixed(1)+"°";
+        if(mid)caption=text+"观察连杆两端，铰点之间的距离保持不变。";
+      }
+      if(scene.input.rope){
+        const {left,right}=scene.input.rope,dy=metrics.poses[left][1]-frames[0].poses[left][1];
+        const a=actors[left].label,b=actors[right].label;
+        hint="拖动任一端 · 两侧位移大小相同";
+        if(mid)caption=Math.abs(dy)<.01?"两端均在起始高度。":
+          "与起点相比，"+a+(dy<0?"升高":"下降")+"，"+b+(dy<0?"下降":"升高")+"。绳子绷紧，两段的长度之和不变。";
+      }
+      if(scene.input.assembly==="transfer"){
+        hint="拖动活塞 · 绿色表示阀门打开，棕色表示关闭";
+        if(mid)caption=transferReading(actors,s.progress);
+      }
+      if(status.textContent!==caption)status.textContent=caption;
       if(label.textContent!==hint)label.textContent=hint;
-      draw(s);clampView?.(s);return {};
+      clampView?.(s);return {};
     }};
 }

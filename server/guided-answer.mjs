@@ -149,6 +149,7 @@ export async function explainFigure({context,lab,steps=[],solved,signal,emit,mak
       "原版基础模型 d_model=512，每头 d_k=64。图中矩阵是另取的二维示例，不是实测语义对齐。问整体时要结合本次例子解释信息怎样跨模块传递，避免跑题讲梯度。":
       "本次只有"+(solved.variant==="decoder"?"因果解码器":"双向编码器")+"，无交叉注意力。"}) };
   if(solved?.demonstration)data.demonstration=solved.demonstration;
+  if(solved?.operation)data.checked_operation=solved.operation;
   if(solved?.verifiedTrial)data.checked_comparison=solved.verifiedTrial;
   if(solved?.sequence)data.presentation="当前是分步文字卡片，不含坐标轴、曲线、实体装置或滑杆。可以描述真实现象，不要指称画面中有这些物体。";
   const history=solved?.inspection?[]:context.history.slice(-4).map(({role,body})=>({role,body:stripCanvasCues(body).slice(0,1300)}));
@@ -173,7 +174,9 @@ export async function explainFigure({context,lab,steps=[],solved,signal,emit,mak
   // A completed lesson only needs the remaining explanation. Repeating the
   // whole design request here makes the model plan a second experiment.
   const extension=solved?.heading && !solved.inspection && !/详细|完整|推导|证明|逐[步问]|分别|每一|计算|举例|深入|derive|detail|step.by.step/i.test(context.q);
-  const query=extension && solved.verifiedTrial
+  const query=solved?.operation
+    ? "回答学生原问："+context.q+"\n画布已用当次设置复算，结果和引导已显示，详见 checked_operation。结合这个操作给出更深入的因果解释。预测不符时点出关键误区，调参还未达标时只给方向、不要直接公布目标设置，达标时说明依据和适用范围。不要猜测学生掌握程度或未发生的操作，不复述已经显示的文字。"
+    : extension && solved.verifiedTrial
     ? "学生原问："+context.q+"\n前面已按题设算完。checked_comparison 是当前装置已核算的一次可复验变化，供你选用。只说原问里一个还没讲透的原因，以及怎样从现象检验它。优先说清推理中容易错的那一步。无需重新推算数值、重述讲稿、另设题目或猜测学生选项。"
     : extension
     ? "图和分步讲解已经展示。请只补充一个因果解释，结合本图可观察的变化，用三到五句话说明为什么。"+

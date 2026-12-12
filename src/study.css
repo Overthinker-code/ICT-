@@ -1,6 +1,5 @@
 /* Study surfaces share the workspace type, spacing and interaction colors. */
 .study-mode,
-.memory-detail select,
 .import-mistake select {
   background: transparent;
   color: var(--muted);
@@ -47,7 +46,6 @@
 }
 .study-plan p,
 .study-plan details,
-.memory-detail,
 .schedule-date {
   font-size: 0.85rem;
   line-height: 1.6;
@@ -58,7 +56,6 @@
 }
 .study-plan summary,
 .study-evidence summary,
-.memory-detail summary,
 .grade-result summary {
   cursor: pointer;
 }
@@ -93,21 +90,12 @@
   gap: 10px;
   padding: 8px 3px;
 }
-.memory-detail {
-  margin-top: 5px;
-}
-.memory-detail > div,
 .project-resources {
   display: flex;
   align-items: center;
   gap: 10px;
   flex-wrap: wrap;
   margin-top: 6px;
-}
-.memory-detail label {
-  display: flex;
-  gap: 5px;
-  align-items: center;
 }
 .grade-result {
   display: grid !important;
@@ -123,8 +111,7 @@
 }
 .study-plan .answer,
 .study-evidence,
-.mistake-card,
-.memory-record > div:first-child {
+.mistake-card {
   min-width: 0;
   overflow-wrap: anywhere;
 }
@@ -229,34 +216,6 @@
   background: var(--surface);
 }
 .answer .formula-original { display:inline-block; max-width:100%; padding:.1em .35em; border-radius:4px; color:#66534a; background:#f3eee6; font-family:inherit; white-space:pre-wrap; overflow-wrap:anywhere; }
-.study-suggestion {
-  font-size: 0.87rem;
-  line-height: 1.55;
-  margin: 12px 0;
-  color: var(--muted);
-}
-.study-suggestion summary {
-  cursor: pointer;
-  color: var(--ink);
-}
-.study-suggestion button {
-  margin-right: 7px;
-}
-
-.first-practice {
-  display: flex;
-  gap: 12px;
-  align-items: center;
-  justify-content: space-between;
-  flex-wrap: wrap;
-  padding: 14px 0;
-  border-bottom: 1px solid #dbe3d9;
-}
-.first-practice p {
-  margin: 3px 0;
-  font-size: 0.85rem;
-  color: var(--muted);
-}
 
 .lab-readings {
   padding: 10px 14px;

@@ -9,9 +9,9 @@
 .study-profile .accountrow{display:flex;align-items:center;gap:14px;padding:0 0 10px}
 .study-profile .accountrow .big{width:52px;height:52px;flex-shrink:0;display:grid;place-items:center;background:#e3f2ed;color:#08675b;border-radius:50%;font:600 22px/1 system-ui}
 .study-profile .accountrow h1{font-size:24px;letter-spacing:.01em;font-weight:600;margin:0 0 3px;overflow-wrap:anywhere}
-.study-profile .accountrow small,.study-profile .accountrow>button{font-size:13px}
-.study-profile .accountrow>button,.study-profile .book-title .chip{border:1px solid var(--hair);border-radius:10px;padding:8px 13px;background:white;color:var(--pine);font-size:13px;white-space:nowrap}
-.study-profile .accountrow>button:hover,.study-profile .book-title .chip:hover{background:var(--paper)}
+.study-profile .accountrow small{font-size:13px}
+.study-profile .book-title .chip{border:1px solid var(--hair);border-radius:10px;padding:8px 13px;background:white;color:var(--pine);font-size:13px;white-space:nowrap}
+.study-profile .book-title .chip:hover{background:var(--paper)}
 .study-profile .study-tabs{display:flex;gap:24px;overflow:auto;margin:8px 0 25px;padding:0}
 .study-profile .study-tabs button{color:#58716b;white-space:nowrap;line-height:22px;font-size:14px;gap:7px;border-bottom:2px solid transparent;padding:10px 2px 12px}
 .study-profile .study-tabs button.selected{font-weight:650;color:#075f55;border-bottom-color:currentColor;background:none}
@@ -20,35 +20,35 @@
 .study-profile .primary:hover:not(:disabled){background:#00564b}
 .study-profile :is(h2,h3,header){overflow-wrap:anywhere}
 .study-profile button:focus-visible{outline-offset:2px}
-.study-home,.study-profile .instruction-sheet,.study-profile .personal-memory{
+.study-home,.study-profile .instruction-sheet{
   display:grid;grid-template-columns:minmax(0,1fr) minmax(278px,31%);gap:var(--desk-gap);
   align-items:start;max-width:none;
 }
 .study-home h2,.study-profile .instruction-sheet h3{font:600 16px/1.45 system-ui,sans-serif;color:#1b3632;margin:0}
 .study-home header,.study-home button,.desk-goal>div,.desk-goal header small,
-.instruction-sheet header,.study-profile .editor-nav,.study-profile .notebox footer,
-.memory-tools,.memory-scope,.study-profile .mistake-card header>div,.study-profile .mistake-card header>div small,
+.instruction-sheet header,.study-profile .editor-nav,
+.study-profile .mistake-card header>div,.study-profile .mistake-card header>div small,
 .mistake-inspect,.attempt-response,.attempt-row button{display:flex;align-items:center;gap:6px}
 .study-home header{justify-content:space-between}
-.study-home header button,.recent-figures footer button{color:#176e63;font-size:13px;padding:4px 0;flex-shrink:0}
+.study-home header button{color:#176e63;font-size:13px;padding:4px 0;flex-shrink:0}
 .study-home header button:hover,.study-home footer button:hover,.desk-goal button:not(.primary):hover,.editor-nav button:hover{text-decoration:underline;text-underline-offset:3px}
 .study-home .primary{border-radius:10px;gap:8px;justify-content:center;padding:9px 14px;font-size:14px;white-space:nowrap}
 .home-next,.study-desk{min-width:0;display:grid;gap:22px}
 .home-next>*,.study-desk>*{min-width:0}
-.study-desk,.study-profile .instruction-examples,.study-profile .memory-options{
+.study-desk,.study-profile .instruction-examples{
   min-width:0;border-left:1px solid var(--hair);padding-left:clamp(20px,2vw,32px)
 }
-.study-desk>section+section,.study-desk .home-tuning,.study-home .recent-figures,.home-next .more-starters{border-top:1px solid var(--hair);padding-top:18px}
-.study-desk small,.recent-figures small,.home-resume small,.desk-goal small,.study-desk time{color:var(--desk-secondary);line-height:1.5;font-size:12px}
+.study-desk>section+section,.study-desk .home-tuning,.home-next .more-starters{border-top:1px solid var(--hair);padding-top:18px}
+.study-desk small,.home-resume small,.desk-goal small,.study-desk time{color:var(--desk-secondary);line-height:1.5;font-size:12px}
 .study-desk p b{font-size:22px;font-weight:540;color:#155248}
 .study-desk .home-review p{margin:7px 0 2px}
 .home-review .home-practice{width:100%;padding:10px;justify-content:center;border-radius:10px;background:#e8f4f0;color:#106557;font-size:13px;margin-top:13px}
-.home-tuning button,.recent-figures .figure-jump,.practice-trail>button{width:100%;gap:9px;padding:10px 0;color:#2b4742;font-size:14px;min-width:0;text-align:left}
-.home-tuning button small,.recent-figures .figure-jump small,.practice-trail>button small{margin-left:auto;max-width:38%;flex-shrink:0}
-.home-tuning button+button,.recent-figures .figure-jump+.figure-jump,.practice-trail>button+button{border-top:1px solid #eff3f2}
-.recent-figures .figure-jump :is(span,small),.practice-trail>button span,.home-resume strong{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.home-tuning button,.practice-trail>button{width:100%;gap:9px;padding:10px 0;color:#2b4742;font-size:14px;min-width:0;text-align:left}
+.home-tuning button small,.practice-trail>button small{margin-left:auto;max-width:38%;flex-shrink:0}
+.home-tuning button+button,.practice-trail>button+button{border-top:1px solid #eff3f2}
+.practice-trail>button span,.home-resume strong{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .study-home button svg,.desk-goal small svg,.practice-trail time{flex-shrink:0}
-.study-home :is(.week-days,.home-tuning) button:hover,.recent-figures .figure-jump:hover,.practice-trail>button:hover,.home-resume:hover{background:#f5f9f7;color:#056257}
+.study-home :is(.week-days,.home-tuning) button:hover,.practice-trail>button:hover,.home-resume:hover{background:#f5f9f7;color:#056257}
 .home-review .home-practice:hover{background:#daeee7}
 .study-home .study-evidence{margin:0}
 .study-profile .study-desk .study-evidence>div{display:grid;gap:3px}
@@ -56,11 +56,7 @@
 .practice-trail time{min-width:38px;text-align:left}
 .practice-trail>button small[data-mark="0"]{color:#935e28}
 .practice-trail>button small[data-mark="1"]{color:#076b58}
-.recent-figures .figure-jump svg{color:#1d7368}
-.recent-figures .figure-jump i{flex:none;display:grid;place-items:center;border-radius:8px;padding:7px;background:#edf6f3}
-.recent-figures button[aria-pressed=true]{font-weight:600}
-.recent-figures footer{display:flex;justify-content:space-between}
-.recent-figures p,.more-starters>summary{font-size:14px;line-height:1.65;color:var(--desk-secondary)}
+.more-starters>summary{font-size:14px;line-height:1.65;color:var(--desk-secondary)}
 .more-starters>summary{color:var(--pine);cursor:pointer}
 .more-starters[open]>summary{margin-bottom:14px}
 .desk-goal{padding:20px 23px;background:linear-gradient(107deg,#eef7f3,#f5faf8);border-radius:16px}
@@ -110,41 +106,14 @@
 .week-choose{display:grid;gap:12px;padding:10px;background:var(--paper);font-size:13px;line-height:1.6;border-radius:10px}
 .week-choose select{border:1px solid #d7e4e1;border-radius:6px;color:var(--pine);background:white;padding:4px;margin-left:5px}
 
+.rule-editor textarea,.rule-preview{font:inherit;font-size:14px;padding:12px;width:100%;border:1px solid #d6e4e0;border-radius:11px;background:#fff;color:#172e2a;line-height:1.65;resize:vertical}
 
-/* Memory belongs to the current account. Keep the scope in view while editing. */
-.study-profile .memory-list{grid-row:1;grid-column:1;min-width:0}
-.study-profile .memory-options{grid-column:2;grid-row:1}
-.study-profile .memory-options .setting{align-items:flex-start;padding:0 0 20px;margin-bottom:19px;border-bottom:1px solid var(--hair)}
-.memory-options .setting small{display:block;margin-top:7px;font-size:13px}
-.memory-options .setting b,.memory-options .notebox label{font-size:15px;font-weight:600}
-.memory-options .notebox{border:0;margin:0;padding:0;min-width:0}
-.memory-options .notebox:focus-within{outline:0}
-.memory-options .preference-label{gap:5px}
-.memory-options .preference-label select{display:block;width:100%;padding:5px 0}
-.memory-options textarea,.rule-editor textarea,.rule-preview{font:inherit;font-size:14px;padding:12px;width:100%;border:1px solid #d6e4e0;border-radius:11px;background:#fff;color:#172e2a;line-height:1.65;resize:vertical}
-.memory-options textarea{min-height:118px}
-.memory-options .notebox footer{margin-top:12px;justify-content:space-between;font-size:14px}
-.memory-options .notebox small{color:var(--desk-secondary)}
-.study-profile .notebox .memory-starters{display:flex;flex-wrap:wrap;gap:6px;margin-top:9px}
-.study-profile .memory-starters button{display:inline-flex;gap:4px;align-items:center;font-size:12px;padding:6px 8px;background:#f0f6f4;color:#265c51;border:0;border-radius:8px}
-.study-profile .memory-starters button:hover:not(:disabled){background:#dfefe9}
-.memory-tools .book-search{flex:1;min-width:0}
-.memory-scope {color:#17655b;max-width:38%;padding:7px 4px}
-.memory-scope select{font:inherit;font-size:13px;color:inherit;background:white;border:0;min-width:0}
+/* The mistake book uses these filters for review status. */
 .study-profile .memory-filters{gap:4px;flex-wrap:wrap}
 .study-profile .memory-filters button{font-size:13px;padding:7px 9px;background:transparent}
 .study-profile .memory-filters button[aria-pressed=true]{background:#e6f4ef}
 .study-profile .memory-filters button span{font-size:12px;margin-left:3px}
-.study-profile .memory-record{gap:3px;padding:15px 0;border-color:var(--hair);align-items:flex-start}
-.study-profile .memory-record .icon{border:none;background:none}
-.study-profile .memory-record b{font-weight:500;line-height:1.65}
-.study-profile .memory-record .goal-jump{color:var(--pine);border:0;background:transparent;padding:6px 0}
-.study-profile .memory-record small,.study-profile .memory-detail summary{font-size:12px}
-.study-profile .memory-detail summary:hover{color:var(--pine)}
-.study-profile .memory-edit input{flex:1;min-width:120px}
-.study-profile .paused-record{background:none}
-.study-profile .paused-record b{color:#69807b}
-.memory-list .memory-empty{padding:30px 0;border-top:1px solid var(--hair);line-height:1.9}
+
 .study-profile .instruction-sheet{border:0;border-radius:0;padding:0;background:none}
 .rule-editor{min-width:0}
 .rule-editor header{color:#194c43;gap:10px}
@@ -203,25 +172,21 @@
 .attempt-response{align-items:baseline;flex-wrap:wrap}
 .attempt-response .answer{min-width:0}
 @container (max-width:830px){
-  .study-home,.study-profile .instruction-sheet,.study-profile .personal-memory{grid-template-columns:minmax(0,1fr);gap:22px}
-  .study-desk,.study-profile .instruction-examples,.study-profile .memory-options{grid-column:1;border:0;padding:0}
-  .study-desk,.study-profile .memory-options{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:20px}
-  .study-profile .memory-options .setting{border:0;margin:0}
+  .study-home,.study-profile .instruction-sheet{grid-template-columns:minmax(0,1fr);gap:22px}
+  .study-desk,.study-profile .instruction-examples{grid-column:1;border:0;padding:0}
+  .study-desk{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:20px}
   .study-desk>section{border-top:1px solid var(--hair);padding-top:18px}
-  .study-profile .memory-list{grid-row:2}
-  .memory-options textarea{min-height:80px}
   .study-desk .study-evidence{grid-row:3}
   .instruction-examples .rule-presets{grid-template-columns:repeat(2,minmax(0,1fr));column-gap:22px}
   .study-profile .study-plan article{gap:15px}
 }
 @container (max-width:610px){
-  .study-desk,.study-profile .memory-options,.instruction-examples .rule-presets,.study-home .starter-plot{grid-template-columns:minmax(0,1fr)}
+  .study-desk,.instruction-examples .rule-presets,.study-home .starter-plot{grid-template-columns:minmax(0,1fr)}
   .study-profile .study-tabs{gap:9px;flex-wrap:nowrap}
   .study-profile .study-tabs button{font-size:13px;padding:8px 0}
   .study-profile .accountrow .big{width:42px;height:42px;font-size:18px}
   .study-profile .accountrow h1{font-size:20px}
   .study-profile .accountrow{gap:10px}
-  .study-profile .accountrow>button{font-size:12px;padding:8px}
   .desk-goal{padding:16px}
   .desk-goal>div{gap:10px}
   .home-resume>span{display:grid;gap:3px}
@@ -238,28 +203,16 @@
   .study-profile .study-tabs{justify-content:space-between;gap:2px}
   .study-profile .study-tabs button{font-size:12px}
   .draft-goal input:not([type="range"]){width:100%;flex:1 0 100%}
-  .study-profile .memory-record{display:grid;grid-template-columns:repeat(3,1fr)}
-  .study-profile .memory-record>div:first-child{grid-column:1/-1}
 }
 @media(max-width:650px){.page.study-profile{padding:18px}}
 @media print{
   .study-profile .mistake-explained,.study-profile .book-count{display:none!important}
   .study-profile .mistake-book .mistake-card{padding:12px 0}
 }
-
-.memory-welcome h2{margin:0 0 8px;font:600 22px/1.5 "Songti SC",serif}
-.memory-welcome p,.memory-welcome small{margin:0 0 15px;font-size:14px;color:var(--desk-secondary);line-height:1.65}
-.memory-welcome button{display:flex;align-items:center;gap:14px;justify-content:space-between;width:100%;padding:18px 0;border-top:1px solid var(--hair);text-align:left;color:#15594e}
-.memory-welcome button:enabled:hover,.memory-welcome button[aria-pressed=true]{background:var(--paper)}
-.memory-welcome button svg{flex:none}
-.memory-welcome b{font-size:15px;font-weight:550}
-.memory-welcome small{display:block;margin:5px 0 0}
 .study-profile .mistake-book .empty{background:white;border:none;border-top:1px solid var(--hair);border-radius:0}
 @container (max-width:345px){
   .study-profile .book-title .chip{flex:1 1 42%;justify-content:center}
   .desk-goal>div{gap:5px 9px}
   .desk-goal>div button{font-size:12px;padding:7px 3px}
   .desk-goal>div button.primary{padding-inline:9px}
-  .recent-figures .figure-jump small{display:none}
-  .recent-figures .figure-jump span{margin-right:auto}
 }

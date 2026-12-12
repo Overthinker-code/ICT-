@@ -40,3 +40,23 @@ test("正方体三棱中点截面在直接 MCP 结果中带齐真实的三个操
   assert.deepEqual(scene.lessonTargets.map(s=>s.action.key),["section","vertices","area"]);
   assert.ok(Math.abs(scene.measurements.sectionArea-9*Math.sqrt(3)/8)<1e-8);
 });
+
+test("微积分构图先归位间隔与取样参数，再计算读数和场景版本",()=>{
+  const inputs={expression:"x^2",mode:"derivative",domain:[-3,3]};
+  const base={type:"calculus",inputs,parameters:{x0:1,h:.25}};
+  const expected=evaluateMath(base);
+  assert.equal(expected.status,"ok");
+  const raw={type:"calculus",inputs:{...inputs,x0:1,h:.25}};
+  const actual=evaluateMath(raw);
+  assert.deepEqual(actual.scene,expected.scene);
+  assert.deepEqual(actual.measurements,expected.measurements);
+  assert.equal(raw.inputs.h,.25);
+  assert.equal(Object.hasOwn(actual.scene.inputs,"h"),false);
+  const revised=evaluateMath({scene:actual.scene,changes:{h:.125}});
+  assert.equal(revised.status,"ok");
+  assert.equal(revised.scene.parameters.h,.125);
+  const area=evaluateMath({type:"calculus",inputs:{...inputs,mode:"integral",a:-1,b:1,sample:1,n:12}});
+  assert.ok(Math.abs(area.measurements.integral-2/3)<1e-8);
+  for(const extra of [{h:.5},{h:"1"},{h:Number.NaN},{h:.25,unknown:1},{n:12}])
+    assert.notEqual(evaluateMath({...base,inputs:{...inputs,...extra}}).status,"ok");
+});

@@ -15,9 +15,18 @@ export function StudyPlan({
   begin,
   later,
   source,
+  notify,
   compact = false,
 }) {
   const [expanded, setExpanded] = React.useState(false);
+  const [pending,setPending]=React.useState(null);
+  async function postpone(item) {
+    if(pending)return;
+    setPending(item.id);
+    try{
+      if(await later(item))notify?.("「"+item.topic+"」已移到明天提醒");
+    }finally{setPending(null);}
+  }
   if (!items.length) return null;
   return (
     <section
@@ -36,7 +45,8 @@ export function StudyPlan({
       {items.slice(0, !compact && expanded ? items.length : 1).map((item) => (
         <article key={item.id}>
           <div>
-            {compact ? <><small>{item.topic}</small><h3>{item.title}</h3></> : <h3>{item.topic}</h3>}
+            {compact ? <><small>{item.topic}</small><h3>{item.title}</h3></> :
+              <div className="plan-item-title"><h3>{item.topic}</h3><small>{item.title}</small></div>}
             <p>{item.reason}</p>
             <details>
               <summary>为什么推荐</summary>
@@ -51,10 +61,10 @@ export function StudyPlan({
             <small>
               <Clock3 size={12} />约 {item.minutes} 分钟
             </small>
-            <button className="primary" onClick={() => begin(item)}>
+            <button className="primary" disabled={pending===item.id} onClick={() => begin(item)}>
               {item.unfinished ? "继续作答" : compact ? "开始" : item.action==="transfer" ? "换个情境验证" : "练一道变式"} <ArrowUpRight size={13} />
             </button>
-            <button onClick={() => later(item)}>明天再提醒</button>
+            <button disabled={!!pending} onClick={() => postpone(item)}>{pending===item.id?"正在调整…":"明天再提醒"}</button>
           </div>
         </article>
       ))}

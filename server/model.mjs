@@ -155,6 +155,7 @@ export function maasTurn(
   const experimentParameters = experiment && {
     title: experiment.title,
     ...(experiment.figure && {figure:experiment.figure}),
+    ...(experiment.coaching && {coaching:experiment.coaching}),
     ...(experiment.version && { sceneRef: experiment.id, version: experiment.version }),
     values: experiment.values,
     measurements: experiment.measurements,

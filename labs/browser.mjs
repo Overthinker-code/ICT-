@@ -45,7 +45,8 @@ import { accumulation } from "./accumulation.mjs";
 import { slice } from "./slice.mjs";
 import { pivot } from "./pivot.mjs";
 import {predictionPanel} from "./prediction.mjs";
-import { liquid } from "./liquid.mjs";
+import {explainState,explainTrial} from "./coach.mjs";
+import { liquid,columnReadings } from "./liquid.mjs";
 import { opticalBench } from "./optical-bench.mjs";
 import { rollingRace } from "./rolling-race.mjs";
 import { freeSurface } from "./free-surface.mjs";
@@ -1168,7 +1169,9 @@ function render(send=true){
     if(text.textContent!==output)text.textContent=output;
   }
   if(send){
-    parent.postMessage({type:"learning:config",values:{...state},measurements:readings},"*");
+    const trial=prediction?.trial;
+    parent.postMessage({type:"learning:config",values:{...state},measurements:readings,...(trial&&{trial})},"*");
+    if(prediction)queueExplanation(readings);
     const chapter=widget.chapter?.(state);
     if(Number.isInteger(chapter)&&chapter!==lastChapter){
       const locate=lastChapter>=0;
@@ -1282,6 +1285,51 @@ function animate(label,key,max,speed,{min=0,once=false,discrete=false}={}){
 }
 const widget=makers[scene.kind]({scene,stage,status,state,set,button,control,choice,animate,canvasView});
 const prediction=predictionPanel({scene,state,widget,set,button,toolbar});
+// Keep the live readings immediate. Wait for a pause in the gesture or
+// animation before computing a narrative, and don't reveal an answer early.
+let coachTimer,coachReadings,fitAfterDrag,dragging=false;
+function coachSummary(note,m){
+  if(note.kind==="target")return note.finding.split("。")[0];
+  if(note.kind!=="prediction")return "";
+  if(scene.kind==="liquid"&&scene.input.mode!=="oil")
+    return "右侧水位 "+Number(columnReadings(state).right.toPrecision(5))+" cm";
+  const key={
+    liquid:"freeGap",sampling:"standardError",pivot:"tension",
+    slice:"area",opticalBench:"focal2" in state?"imageDistance":"transmission",capillary:"rise",
+    freeSurface:"leftDepth",rollingRace:"raceTime",balance:"margin"
+  }[scene.kind];
+  const field=scene.quantities[key];
+  if(!field||!Number.isFinite(m[key]))return "";
+  return field.label+" "+Number(m[key].toPrecision(5))+(field.unit?" "+field.unit:"");
+}
+function queueExplanation(readings){
+  clearTimeout(coachTimer);
+  coachReadings=readings;
+  if(!readings||dragging||parent===window||prediction.active&&!prediction.trial)return;
+  const trial=prediction.trial,values={...state};
+  coachTimer=setTimeout(()=>{
+    if(trial!==prediction.trial||prediction.active&&!trial||Object.keys(values).some(k=>values[k]!==state[k]))return;
+    const feedback=trial?explainTrial(scene,values,readings,trial):explainState(scene,values,readings);
+    if(feedback){
+      prediction.settled(feedback);
+      parent.postMessage({type:"learning:coach",values,feedback:{...feedback,summary:coachSummary(feedback,readings)}},"*");
+    }
+  },trial?.kind==="prediction"?0:340);
+}
+if(prediction){
+  addEventListener("pointerdown",event=>{
+    if(!event.target.closest?.("canvas,svg,input[type=range]"))return;
+    clearTimeout(coachTimer);dragging=true;
+    prediction.hold();
+  },true);
+  for(const type of ["pointerup","pointercancel","blur","lostpointercapture"])addEventListener(type,event=>{
+    if(!dragging||(type==="blur"&&event.target!==window))return;
+    dragging=false;
+    prediction.release();
+    fitAfterDrag?.();fitAfterDrag=undefined;
+    queueExplanation(coachReadings);
+  },true);
+}
 const challenge=challengeFor(scene);
 const challengeText=element("p",undefined,"challenge");
 if (challenge) {
@@ -1309,6 +1357,7 @@ if (stage.hasAttribute("data-canvas")) {
   const canvas=stage.querySelector("canvas");
   // Leave room for the live controls below the figure as annotations wrap.
   const fit=()=>{
+    if(dragging){fitAfterDrag=schedule;return;}
     const fixed=main.offsetHeight-canvas.offsetHeight;
     const height=Math.floor(innerHeight-fixed-28);
     const minimum=Number(canvas.dataset.minHeight)||(scene.kind==="pendulum"?214:180);

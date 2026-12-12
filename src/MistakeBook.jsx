@@ -13,18 +13,35 @@ import {
   History,
   NotebookPen,
   FolderOpen,
+  Paperclip,
+  Printer,
+  Plus,
+  Layers,
+  Undo2,
 } from "lucide-react";
-import { Sheet, upload, accept } from "./Materials.jsx";
+import { Sheet, upload, accept, sizeLabel } from "./Materials.jsx";
 import { api } from "./api.js";
 import Answer from "./AnswerView.jsx";
 import "./recall.css";
+import "./review-book.css";
 
 function ImportMistake({ projects, save, close, done }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [file, setFile] = useState(null);
+  const [dragging, setDragging] = useState(false);
   const uploaded = React.useRef(null);
   const request = React.useRef(null);
+  function attach(files) {
+    if (busy || !files.length) return;
+    if (files.length !== 1) return setError("每道错题只能附一个文件");
+    const next = files[0];
+    if (!next.size || next.size > 20 * 1048576) return setError("请选择 20 MB 以内的非空文件");
+    if (!/\.(pdf|txt|md|markdown|png|jpe?g|webp|avif|heic|heif)$/i.test(next.name))
+      return setError("请选择图片、PDF、Markdown 或文本文件");
+    setFile(next);
+    setError("");
+  }
   async function submit(e) {
     e.preventDefault();
     if (busy) return;
@@ -59,6 +76,7 @@ function ImportMistake({ projects, save, close, done }) {
     >
       <form className="import-mistake" onSubmit={submit}>
         <fieldset disabled={busy}>
+          <p>填写题干和核对过的答案，方便以后重做。附件会保存在这道题的原对话里。</p>
           <label>
             知识点
             <input
@@ -70,8 +88,9 @@ function ImportMistake({ projects, save, close, done }) {
           </label>
           <label>
             题目
-            <textarea name="prompt" required rows={3} maxLength={700} />
+            <textarea name="prompt" required rows={3} maxLength={700} placeholder="写出题设条件和问题，公式可用 LaTeX。" />
           </label>
+          <div className="book-pair">
           <label>
             我的作答
             <input name="submitted" required maxLength={200} />
@@ -80,6 +99,7 @@ function ImportMistake({ projects, save, close, done }) {
             核对后的参考答案
             <input name="reference" required maxLength={200} />
           </label>
+          </div>
           <label>
             所属课题
             <select name="project">
@@ -93,16 +113,20 @@ function ImportMistake({ projects, save, close, done }) {
                 ))}
             </select>
           </label>
-          <label>
-            原题附件（可选）
-            <input
-              type="file"
-              accept={accept}
-              onChange={(e) => setFile(e.target.files?.[0] ?? null)}
-            />
-          </label>
+          <div className="book-drop" data-dragging={dragging}
+            onDragOver={e=>{e.preventDefault(); e.stopPropagation(); if(!busy)setDragging(true);}}
+            onDragLeave={e=>{if(!e.currentTarget.contains(e.relatedTarget))setDragging(false);}}
+            onDrop={e=>{e.preventDefault(); e.stopPropagation(); setDragging(false); attach(e.dataTransfer.files);}}>
+            <label>
+              <Paperclip size={16}/>
+              <span>{file ? file.name+" · "+sizeLabel(file.size) : "上传或拖入原题附件（可选）"}</span>
+              <input type="file" aria-label="原题附件（可选）" accept={accept}
+                onChange={e=>{attach(e.target.files); e.target.value="";}}/>
+            </label>
+            {file && <button type="button" aria-label="移除原题附件" onClick={()=>{setFile(null);setError("");}}><X size={17}/></button>}
+          </div>
           {error && <p role="alert">{error}</p>}
-          <button className="primary">{busy ? "正在收录…" : "确认收录"}</button>
+          <footer><button type="button" onClick={close}>取消</button><button className="primary">{busy ? "正在收录…" : "确认收录"}</button></footer>
         </fieldset>
       </form>
     </Sheet>
@@ -160,7 +184,14 @@ function RecallSheet({ items, close, repeat }) {
   }
   return (
     <Sheet title="逐题回想" close={close}>
-      <div className="recall-session">
+      <div className="recall-session" onKeyDown={e=>{
+        if (summary || e.defaultPrevented || e.metaKey || e.altKey || e.ctrlKey || e.shiftKey || e.nativeEvent.isComposing ||
+            e.target.closest("input,textarea,select,[contenteditable=true],a")) return;
+        const next = e.key === "ArrowRight" ? index+1 : e.key === "ArrowLeft" ? index-1 : null;
+        if(next === null || next<0 || next>=questions.length)return;
+        e.preventDefault();
+        move(next);
+      }}>
         <small className="recall-hint">自评不影响判分和复习安排，关闭后清空。</small>
         {summary ? (
           <section className="recall-result" ref={anchor} tabIndex={-1} aria-label="本次自评">
@@ -222,9 +253,9 @@ function RecallSheet({ items, close, repeat }) {
           <footer className="recall-nav">
             {round ? <button className="recall-secondary" onClick={() => move(items.indexOf(item), null)}>回到全部</button>
               : retry.length > 0 && <button className="recall-secondary" onClick={() => startRound(retry, "再练")}>只看再练题</button>}
-            <button disabled={!index} onClick={() => move(index - 1)}>上一题</button>
+            <button aria-keyshortcuts="ArrowLeft" title="上一题（←）" disabled={!index} onClick={() => move(index - 1)}>上一题</button>
             {index + 1 < questions.length
-              ? <button className="recall-primary" onClick={() => move(index + 1)}>下一题</button>
+              ? <button aria-keyshortcuts="ArrowRight" title="下一题（→）" className="recall-primary" onClick={() => move(index + 1)}>下一题</button>
               : <button className="recall-primary" onClick={() => setSummary(true)}>查看自评</button>}
           </footer>
         </>}
@@ -233,10 +264,34 @@ function RecallSheet({ items, close, repeat }) {
   );
 }
 
-function MistakeCard({ item, onReview, onOriginal, onSaved, repeat, attemptIndex }) {
-  const [note, setNote] = useState(item.note),
+const causes = [
+  ["漏看条件", "漏看条件："],
+  ["思路偏差", "思路偏差："],
+  ["符号或单位", "符号或单位："],
+  ["计算失误", "计算失误："],
+  ["下次检查", "下次检查："]
+];
+function MistakeCard({ item, onReview, onOriginal, onSaved, repeat, attemptIndex, drafts }) {
+  const [note, setNote] = useState(() => drafts.current.get(item.id) ?? item.note ?? ""),
     [status, setStatus] = useState(""),
     [saving, setSaving] = useState(false);
+  const editor = React.useRef(null);
+  const dirty = note !== (item.note ?? "");
+  function edit(text) {
+    if (text === (item.note ?? "")) drafts.current.delete(item.id);
+    else drafts.current.set(item.id, text);
+    setNote(text);
+    setStatus("");
+  }
+  function addCause(prefix) {
+    const updated = (note.trim() ? note.trimEnd()+"\n" : "") + prefix;
+    if(updated.length>500)return;
+    edit(updated);
+    requestAnimationFrame(()=>{
+      editor.current?.focus();
+      editor.current?.setSelectionRange(updated.length,updated.length);
+    });
+  }
   const [attempts, setAttempts] = useState(null);
   const [panel, setPanel] = useState(null);
   const [failure, setFailure] = useState("");
@@ -252,10 +307,16 @@ function MistakeCard({ item, onReview, onOriginal, onSaved, repeat, attemptIndex
     return () => { current = false; };
   }, [item.id, panel, attempts, retry]);
   return (
-    <article className="mistake-card">
+    <article className="mistake-card" data-panel={panel} aria-label={item.topic}>
       <header>
         <div>
           <b>{item.topic}</b>
+          <time dateTime={new Date(item.created).toISOString()} title="首次作答或手动收录">
+            {new Date(item.created).toLocaleDateString("zh-CN", {month:"short", day:"numeric",
+              ...(new Date().getFullYear()!==new Date(item.created).getFullYear()?{year:"numeric"}:{})})}
+          </time>
+          {item.repeats > 0 && <small>重做 {item.repeats} 次</small>}
+          {item.tries > 0 && <small>变式 {item.tries} 次</small>}
           {item.project_name && <small><FolderOpen size={13}/> {item.project_name}</small>}
         </div>
         <span className={"review-state" + (item.last_correct ? " passed" : "")}>
@@ -272,7 +333,7 @@ function MistakeCard({ item, onReview, onOriginal, onSaved, repeat, attemptIndex
         <Answer text={item.prompt} />
       </React.Suspense>
       <div className="print-only">
-        <p>我的作答 · {item.submitted}</p>
+        <Answer text={"我的作答 · " + String(item.submitted)} />
         <Answer text={"参考答案 · " + String(item.reference)} />
         {item.note && <p>错因笔记 · {item.note}</p>}
       </div>
@@ -282,7 +343,7 @@ function MistakeCard({ item, onReview, onOriginal, onSaved, repeat, attemptIndex
             className="retry-mistake"
             onClick={() => onOriginal(item.unfinished)}
           >
-            继续未完成的变式
+            继续上次练习
           </button>
         )}
         <button className="retry-mistake" onClick={() => onReview(item)}>
@@ -302,14 +363,12 @@ function MistakeCard({ item, onReview, onOriginal, onSaved, repeat, attemptIndex
             换个情境验证
           </button>
         )}
-        {item.repeats > 0 && <small>重做原题 {item.repeats} 次</small>}
-        {item.tries > 0 && <small>已完成 {item.tries} 次变式</small>}
         <div className="mistake-inspect">
           <button aria-expanded={panel==="history"} aria-controls={detailId} onClick={()=>setPanel(panel==="history"?null:"history")}>
             <History size={14}/>学习记录
           </button>
-          <button aria-expanded={panel==="note"} aria-controls={detailId} onClick={()=>setPanel(panel==="note"?null:"note")}>
-            <NotebookPen size={14}/>查看作答与错因笔记{item.note?" · 已记录":""}
+          <button aria-expanded={panel==="note"} aria-controls={detailId} aria-label="查看作答与错因笔记" onClick={()=>setPanel(panel==="note"?null:"note")}>
+            <NotebookPen size={14}/>答案与笔记{dirty ? " · 未保存" : item.note ? " · 已记录" : ""}
           </button>
         </div>
       </div>
@@ -371,12 +430,14 @@ function MistakeCard({ item, onReview, onOriginal, onSaved, repeat, attemptIndex
         <form
           onSubmit={async (e) => {
             e.preventDefault();
+            if (saving || !dirty) return;
             setSaving(true);
             try {
               const r = await api("mistakes/" + item.id + "/note", "PUT", {
                 text: note,
               });
               setNote(r.note);
+              drafts.current.delete(item.id);
               onSaved(item.id, r.note);
               setStatus("已保存错因笔记");
             } catch (err) {
@@ -386,23 +447,33 @@ function MistakeCard({ item, onReview, onOriginal, onSaved, repeat, attemptIndex
             }
           }}
         >
-          <label htmlFor={"note-" + item.id}>错因笔记</label>
+          <div className="book-note-tools">
+            <label htmlFor={"note-" + item.id}>错因笔记</label>
+            <div role="group" aria-label="添加错因提示">
+              {causes.map(([label,prefix])=><button key={label} type="button"
+                disabled={saving || note.includes(prefix) || note.trimEnd().length+prefix.length+(note.trim()?1:0)>500}
+                onClick={()=>addCause(prefix)}><Plus size={12}/>{label}</button>)}
+            </div>
+          </div>
           <textarea
             id={"note-" + item.id}
+            ref={editor}
             maxLength={500}
             value={note}
             disabled={saving}
-            onChange={(e) => {
-              setNote(e.target.value);
-              setStatus("");
+            onChange={e=>edit(e.target.value)}
+            onKeyDown={e=>{
+              if((e.metaKey||e.ctrlKey)&&e.key==="Enter"&&!e.nativeEvent.isComposing){
+                e.preventDefault();e.currentTarget.form.requestSubmit();
+              }
             }}
             placeholder="哪一步想错了？下次怎样检查？"
           />
           <div className="note-footer">
-            <small role="status">{status}</small>
-            <button disabled={saving || note.trim() === item.note}>
-              保存笔记
-            </button>
+            <small role="status">{status || (dirty ? "仅在当前错题本页面保留草稿" : "")}</small>
+            <small>{note.length} / 500</small>
+            {dirty&&<button type="button" disabled={saving} onClick={()=>edit(item.note??"")}><Undo2 size={13}/>撤销</button>}
+            <button title="⌘ / Ctrl + Enter" disabled={saving || !dirty}>{saving?"保存中…":"保存笔记"}</button>
           </div>
         </form>
       </section>}
@@ -430,11 +501,17 @@ function AccountMistakes({
   projects,
 }) {
   const bookRef = React.useRef(null),
-    restored = React.useRef(false);
+    drafts = React.useRef(new Map()),
+    userMoved = React.useRef(false);
   const stateKey = "whatif:review:" + accountKey;
   const [stored] = useState(() => {
     try {
-      return openRecall ? {filter:"pending"} : JSON.parse(sessionStorage.getItem(stateKey)) || {};
+      if(openRecall) return {filter:"pending"};
+      const saved = JSON.parse(sessionStorage.getItem(stateKey));
+      if(!saved || !["pending","done","all"].includes(saved.filter))return {};
+      return {...saved,
+        query:typeof saved.query==="string" ? saved.query.slice(0,100) : "",
+        page:Number.isInteger(saved.page)&&saved.page>0&&saved.page<100000000 ? saved.page : 1};
     } catch {
       return {};
     }
@@ -479,26 +556,38 @@ function AccountMistakes({
     };
   }, [request, reload]);
   const data = packet?.request === request ? packet.data : null;
-  useEffect(() => {
-    if (!data || restored.current || !bookRef.current) return;
-    restored.current = true;
-    const pane = bookRef.current.closest(".content");
-    if (!pane) return;
+  // Restore the scroll position only on entry. Searching, filtering and
+  // pagination can temporarily clear the list while another request is in flight.
+  const entered = React.useRef(false);
+  React.useLayoutEffect(() => {
+    if (!data || entered.current) return;
+    entered.current=true;
+    const pane = bookRef.current?.closest(".content");
+    if(!pane || openRecall || userMoved.current || !counts.total)return;
     try {
       const top = Number(sessionStorage.getItem(stateKey + ":scroll"));
-      if (!openRecall && top > 0) pane.scrollTop = top;
-    } catch {}
+      if(top>0)pane.scrollTop=top;
+    }catch{}
+  }, [!!data, stateKey]);
+  useEffect(() => {
+    const pane = bookRef.current?.closest(".content");
+    if (!pane) return;
     const save = () => {
+      if(!entered.current)return;
       try {
         sessionStorage.setItem(stateKey + ":scroll", String(pane.scrollTop));
       } catch {}
     };
     pane.addEventListener("scroll", save, { passive: true });
-    return () => {
-      pane.removeEventListener("scroll", save);
-      restored.current = false;
-    };
-  }, [!!data, stateKey]);
+    return () => pane.removeEventListener("scroll", save);
+  }, [stateKey]);
+  function changePage(n) {
+    userMoved.current=true;
+    setPage(n);
+    const target=bookRef.current;
+    target?.querySelector(".book-title h2")?.focus({preventScroll:true});
+    target?.scrollIntoView({block:"start"});
+  }
   function saved(id, note) {
     setPacket(
       (prev) =>
@@ -514,24 +603,23 @@ function AccountMistakes({
     );
   }
   return (
-    <section ref={bookRef} className="mistake-book" aria-label="个人错题本">
+    <section ref={bookRef} className="mistake-book review-book" aria-label="个人错题本">
       <div className="book-title">
-        <BookOpen size={20} />
-        <h2>我的错题本</h2>
-        {data?.items.length > 0 && (
-          <button className="chip recall-start" onClick={() => setRecall(true)}>逐题回想</button>
-        )}
-        {counts.total>0 && <button className="chip" onClick={startPractice}>选择自测主题</button>}
-        <button className="chip" onClick={() => setAdding(true)}>
-          收录错题
-        </button>
-        {counts.total>0 && <button
-          className="chip"
-          onClick={() => window.print()}
-          disabled={!data?.items.length}
-        >
-          打印本页复习单
-        </button>}
+        <div>
+          <h2 tabIndex={-1}>我的错题本</h2>
+          <small>{counts.total ? (counts.pending ? "还有 "+counts.pending+" 道题的变式待练" : "已答对全部错题的变式") : "把遇到的难题留在这里，方便下次练习。"}</small>
+        </div>
+        <div className="book-actions">
+          {counts.total>0 && <button className="chip print-book" title="打印本页复习单" aria-label="打印本页复习单"
+            onClick={()=>window.print()} disabled={!data?.items.length}><Printer size={16}/></button>}
+          <button className="chip" onClick={() => setAdding(true)}><Plus size={15}/>收录错题</button>
+          {counts.total>0 && <>
+            <button className="chip book-practice" aria-label="选择自测主题" onClick={startPractice}><span>选择</span>自测<span>主题</span></button>
+            <button className="chip recall-start" disabled={!data?.items.length} onClick={()=>setRecall(true)}>
+              <Layers size={15}/>逐题回想
+            </button>
+          </>}
+        </div>
       </div>
       {recall && data?.items.length > 0 && (
         <RecallSheet key={JSON.stringify(data.items.map(row => row.id))} items={data.items}
@@ -552,7 +640,7 @@ function AccountMistakes({
         />
       )}
       {counts.total>0 && <div className="book-controls">
-        <div className="memory-filters">
+        <div className="memory-filters" role="group" aria-label="按复习进度筛选">
           {[
             ["pending", "待复习", counts.pending],
             ["done", "变式已答对", counts.total - counts.pending],
@@ -562,6 +650,7 @@ function AccountMistakes({
               key={v}
               aria-pressed={filter === v}
               onClick={() => {
+                userMoved.current=true;
                 setFilter(v);
                 setPage(1);
               }}
@@ -578,11 +667,12 @@ function AccountMistakes({
             maxLength={100}
             value={query}
             onChange={(e) => {
+              userMoved.current=true;
               setQuery(e.target.value);
               setPage(1);
             }}
             onKeyDown={e => {
-              if (e.key === "Escape") { setQuery(""); setPage(1); }
+              if (e.key === "Escape" && query) { e.preventDefault(); setQuery(""); setPage(1); }
             }}
           />
           {query && <button aria-label="清空错题搜索" onClick={() => { setQuery(""); setPage(1); }}><X size={15} /></button>}
@@ -603,6 +693,7 @@ function AccountMistakes({
             <MistakeCard
               key={a.id}
               item={a}
+              drafts={drafts}
               attemptIndex={attemptIndex}
               onReview={review}
               repeat={repeat}
@@ -616,7 +707,7 @@ function AccountMistakes({
               <button
                 aria-label="上一页"
                 disabled={data.page <= 1}
-                onClick={() => setPage(data.page - 1)}
+                onClick={() => changePage(data.page - 1)}
               >
                 <ChevronLeft size={15} />
               </button>
@@ -624,7 +715,7 @@ function AccountMistakes({
               <button
                 aria-label="下一页"
                 disabled={data.page >= data.pages}
-                onClick={() => setPage(data.page + 1)}
+                onClick={() => changePage(data.page + 1)}
               >
                 <ChevronRight size={15} />
               </button>
@@ -633,7 +724,7 @@ function AccountMistakes({
         </>
       ) : (
         <div className="empty">
-          <BookOpen />
+          <span className="empty-book-icon"><BookOpen size={28} strokeWidth={1.5}/></span>
           <h3>
             {query
               ? "没有匹配的错题"
@@ -647,8 +738,8 @@ function AccountMistakes({
             {query
               ? "可以换一个知识点或关键词。"
               : !counts.total
-                ? "提交随堂练习后，答错的原题会出现在这里。"
-                : "完成一道关联变式后，这里会显示最新结果。"}
+                ? "随堂练习和自测里答错的题会自动收录。也可以手动添加纸上的错题，记下当时的想法。"
+                : filter==="pending" ? "可以查看全部错题，换个情境检验自己的理解。" : "完成一道关联变式后，这里会显示最新结果。"}
           </p>
           {query || counts.total ? (
             <button className="chip" onClick={() => { setQuery(""); setFilter("all"); setPage(1); }}>

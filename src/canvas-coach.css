@@ -1,0 +1,54 @@
+.canvas-workbench .lesson-dock .lesson-toolbar .lesson-note[data-response] > button {
+  gap: 4px;
+  color: #076a5d;
+  font-size: 12.5px;
+  font-weight: 560;
+  background: #ecf6f3;
+}
+.canvas-workbench .lesson-dock .lesson-toolbar .lesson-note[data-response="incorrect"] > button {
+  background: #fff4e6;
+  color: #814516;
+}
+.canvas-workbench .trial-explanation {
+  font-variant-numeric: tabular-nums;
+  line-height: 1.72;
+  color: #24413e;
+}
+.canvas-workbench .trial-explanation[data-verdict="incorrect"] strong {
+  color: #874a20;
+}
+.canvas-workbench .trial-explanation .trial-goal {
+  color: #59706b;
+}
+.canvas-workbench .trial-explanation .trial-next {
+  padding: 8px 11px;
+  background: #eef7f4;
+  border-radius: 8px;
+}
+.canvas-workbench .trial-explanation .trial-next b {
+  color: #03655a;
+  margin-inline-end: 4px;
+}
+.canvas-workbench .trial-original {
+  border-top: 1px solid #e6eeec;
+  padding-top: 9px;
+  margin-top: 12px;
+}
+.canvas-workbench .trial-original summary {
+  cursor: pointer;
+  color: #456861;
+  font-weight: 550;
+}
+@container (max-width:530px) {
+  .canvas-workbench .lesson-note[data-response] > button svg {
+    display: none;
+  }
+}
+@container (max-width:435px) {
+  .canvas-workbench .lesson-note[data-response] > button svg {
+    display: block;
+  }
+  .canvas-workbench .lesson-note[data-response] > button span {
+    display: none;
+  }
+}

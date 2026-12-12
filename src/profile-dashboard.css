@@ -1,0 +1,837 @@
+/* Personal space and its four equal destinations. The content width, not
+   the browser width, determines when adjacent columns wrap. */
+.page.study-profile.profile-dashboard {
+  --profile-ink: #162f30;
+  --profile-sub: #526a69;
+  --profile-tint: #ebf5f1;
+  --profile-faint: #f5f8f7;
+  --profile-border: #dfe9e6;
+  --profile-accent: #076c60;
+  --paper: var(--profile-faint);
+  --hair: var(--profile-border);
+  --desk-secondary: var(--profile-sub);
+  --desk-gap: clamp(26px, 3.6vw, 48px);
+  max-width: 1160px;
+  width: 100%;
+  padding: clamp(23px, 4vh, 42px) clamp(16px, 3.6vw, 52px) 60px;
+  container-type: inline-size;
+  color: var(--profile-ink);
+}
+.study-profile.profile-dashboard .account-banner {
+  display: flex;
+  align-items: center;
+  gap: 15px;
+  padding: 0 0 20px;
+  margin: 0;
+  border: none;
+}
+.profile-dashboard .account-banner .avatar.big {
+  width: 56px;
+  height: 56px;
+  color: #0b695f;
+  font:
+    600 25px system-ui,
+    sans-serif;
+  background: linear-gradient(145deg, #eaf7f1, #d7eee8);
+  border: 1px solid #d2eae2;
+}
+.profile-dashboard .account-banner .account-name {
+  min-width: 0;
+  flex: 1;
+}
+.profile-dashboard .account-banner h1 {
+  font:
+    650 24px/1.38 system-ui,
+    sans-serif;
+  margin: 0 0 4px;
+  letter-spacing: -0.02em;
+  color: var(--profile-ink);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.profile-dashboard .account-banner small {
+  color: var(--profile-sub);
+  font-size: 13px;
+  line-height: 1.6;
+}
+.profile-dashboard .account-banner .account-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: none;
+}
+.profile-dashboard .account-actions button,
+.profile-instructions :is(.rule-editor button, .rule-presets b) {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+}
+.profile-dashboard .account-actions button {
+  min-height: 35px;
+  padding: 7px 11px;
+  font-size: 13px;
+  border-radius: 10px;
+  border: 1px solid var(--profile-border);
+  color: #274d4b;
+}
+.profile-dashboard .account-actions .account-config {
+  width: 36px;
+  padding: 0;
+}
+.profile-dashboard .account-actions button:hover {
+  background: var(--paper);
+  color: var(--profile-accent);
+}
+.profile-dashboard .account-actions .account-in {
+  background: #edf6f2;
+  border-color: transparent;
+  color: #065f57;
+  font-weight: 550;
+}
+.profile-dashboard .account-actions .account-in:hover {
+  background: #e1f0ea;
+}
+.study-profile.profile-dashboard .study-tabs.profile-nav {
+  display: flex;
+  gap: 28px;
+  padding: 0;
+  margin: 0 0 24px;
+  overflow: visible;
+  border-bottom: 1px solid var(--profile-border);
+  justify-content: flex-start;
+}
+.study-profile.profile-dashboard .study-tabs.profile-nav button {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  position: relative;
+  min-height: 43px;
+  background: none;
+  border: 0;
+  padding: 8px 1px 12px;
+  color: var(--profile-sub);
+  font:
+    500 14px/1.5 system-ui,
+    sans-serif;
+}
+.study-profile .profile-nav button b {
+  font: inherit;
+}
+.study-profile.profile-dashboard .study-tabs.profile-nav button:is(:hover, .selected) {
+  color: #075f55;
+}
+.study-profile.profile-dashboard .study-tabs.profile-nav .selected {
+  font-weight: 650;
+}
+.profile-dashboard .profile-nav button:after {
+  position: absolute;
+  bottom: -1px;
+  left: 0;
+  right: 0;
+  height: 2.5px;
+  border-radius: 3px;
+  content: "";
+  background: var(--profile-accent);
+  transform: scaleX(0);
+  transition: transform 0.16s ease;
+}
+.profile-dashboard .profile-nav button.selected:after {
+  transform: scaleX(1);
+}
+.profile-dashboard .profile-nav button span {
+  border-radius: 20px;
+  font-size: 11.5px;
+  min-width: 21px;
+  color: var(--profile-accent);
+  background: var(--profile-tint);
+}
+.profile-dashboard .profile-nav button i {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #b57423;
+}
+
+/* Overview */
+.profile-dashboard .study-home,
+.profile-dashboard.study-profile .profile-instructions {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(282px, 31%);
+  gap: var(--desk-gap);
+  align-items: start;
+}
+.profile-dashboard .home-next,
+.profile-dashboard .study-desk {
+  display: grid;
+  min-width: 0;
+  gap: 26px;
+}
+.profile-dashboard .study-desk,
+.profile-dashboard.study-profile .profile-instructions .instruction-examples {
+  border: 0;
+  padding: 0;
+  grid-template-columns: 1fr;
+}
+.profile-dashboard .study-desk {
+  gap: 22px;
+}
+.profile-dashboard .study-desk > section {
+  border: 0;
+  padding: 0;
+}
+.profile-dashboard .study-desk > section + section,
+.profile-dashboard .study-desk .home-tuning {
+  border-top: 1px solid var(--hair);
+  padding-top: 17px;
+}
+.profile-dashboard .study-home h2,
+.profile-dashboard .profile-instructions h3 {
+  font:
+    610 17px/1.45 system-ui,
+    sans-serif;
+  color: var(--profile-ink);
+  margin: 0;
+}
+.profile-dashboard .study-home header button {
+  font-size: 13px;
+  color: var(--profile-accent);
+}
+.profile-dashboard .study-home .desk-goal {
+  background: transparent;
+  padding: 0;
+  border-radius: 0;
+}
+.profile-dashboard .study-home .desk-goal header :is(small, label) {
+  font:
+    620 18px/1.45 system-ui,
+    sans-serif;
+  color: var(--profile-ink);
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.profile-dashboard .study-home .desk-goal header button {
+  flex: none;
+}
+.profile-dashboard .desk-goal :is(label, small) svg {
+  color: var(--profile-accent);
+}
+.profile-dashboard .desk-goal > small {
+  font-size: 12px;
+  color: #647875;
+  line-height: 1.65;
+}
+.profile-dashboard .desk-goal:not(.draft-goal) h2 {
+  font:
+    610 clamp(20px, 2vw, 26px)/1.47 "Songti SC",
+    serif;
+  margin: 8px 0;
+}
+.profile-dashboard .study-home .desk-goal.draft-goal > div {
+  background: #fff;
+  border: 1px solid #ccdcd8;
+  box-shadow: 0 3px 9px #213c3508;
+  border-radius: 15px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px;
+  margin: 12px 0 7px;
+  transition:
+    box-shadow 0.16s,
+    border-color 0.16s;
+}
+.profile-dashboard .desk-goal.draft-goal > div:focus-within {
+  border-color: #61a497;
+  box-shadow: 0 0 0 3px #1684710e;
+}
+.profile-dashboard .study-home .draft-goal input:not([type="range"]) {
+  flex: 1 1 90px;
+  min-width: 0;
+  margin: 0;
+  border: 0;
+  box-shadow: none;
+  background: none;
+  outline: none;
+  padding: 9px 6px 9px 9px;
+  font:
+    400 14px/1.5 system-ui,
+    sans-serif;
+}
+.profile-dashboard .desk-goal button.primary {
+  padding: 9px 13px;
+  font-size: 13px;
+  border-radius: 10px;
+  min-height: 38px;
+}
+.profile-dashboard .desk-goal button.primary:disabled {
+  background: #eff4f2;
+  color: #5b726b;
+  opacity: 1;
+}
+.profile-dashboard .study-home .home-resume {
+  background: #f6f9f8;
+  gap: 12px;
+  align-items: center;
+  min-height: 55px;
+  padding: 12px 14px;
+  border-radius: 13px;
+  transition: background 0.15s;
+}
+.profile-dashboard .study-home .home-resume:hover {
+  background: var(--profile-tint);
+}
+.profile-dashboard .home-resume strong {
+  color: var(--profile-ink);
+  font-weight: 550;
+}
+.profile-dashboard .home-resume > span {
+  padding: 0;
+}
+.profile-dashboard .study-home .practice-preview {
+  background: linear-gradient(121deg, #eff7f3 10%, #eef6f7 95%);
+  border: 1px solid #e2eeeb;
+  padding: clamp(16px, 2vw, 23px);
+  border-radius: 19px;
+  display: grid;
+  grid-template-columns: minmax(165px, 0.85fr) minmax(0, 1.25fr);
+  gap: 14px;
+}
+.profile-dashboard .practice-preview .starter-topic h2 {
+  font:
+    620 clamp(20px, 1.52vw, 24px)/1.55 "Songti SC",
+    serif;
+}
+.profile-dashboard .practice-preview .starter-topic p {
+  margin: 8px 0 16px;
+  font-size: 13px;
+}
+.profile-dashboard .practice-preview .starter-switch {
+  margin-bottom: 15px;
+  background: #daebe6;
+}
+.profile-dashboard .practice-preview .starter-graphic {
+  min-width: 0;
+}
+.profile-dashboard .practice-preview .starter-graphic > svg {
+  display: block;
+  touch-action: none;
+  cursor: grab;
+  user-select: none;
+  outline-offset: 4px;
+}
+.profile-dashboard .practice-preview .starter-graphic > svg:active {
+  cursor: grabbing;
+}
+.profile-dashboard .practice-preview .starter-graphic text {
+  font-size: 15px;
+}
+.profile-dashboard .starter-graphic label {
+  border-radius: 12px;
+  font-weight: 550;
+  gap: 8px;
+  margin-top: 14px;
+  padding: 10px 12px;
+  border: 1px solid #fff;
+  background: #ffffffcb;
+}
+.profile-dashboard .starter-graphic input[type="range"] {
+  height: 19px;
+  accent-color: var(--profile-accent);
+  margin: 0;
+}
+.profile-dashboard .activity-window {
+  border-radius: 16px;
+  background: var(--profile-faint);
+}
+.profile-dashboard .study-desk > section.activity-window {
+  padding: 17px 18px;
+}
+.profile-dashboard .study-desk .activity-window p {
+  margin: 6px 0 13px;
+  font-size: 13px;
+}
+.profile-dashboard .week-days {
+  margin: 0 -4px 10px;
+  gap: 2px;
+}
+.profile-dashboard .week-days button {
+  padding: 3px;
+  gap: 5px;
+  min-width: 0;
+  border-radius: 10px;
+}
+.profile-dashboard .week-days button:is(:hover, [aria-pressed="true"]) {
+  background: #e5f0ec;
+}
+.profile-dashboard .week-days button > i {
+  height: 42px;
+  display: flex;
+  align-items: flex-end;
+  width: 8px;
+  border-radius: 6px;
+  background: #dfeae6;
+  overflow: hidden;
+}
+.profile-dashboard .week-days button > i > i {
+  display: block;
+  width: 100%;
+  border-radius: 6px;
+  background: #258678;
+}
+.profile-dashboard .week-days button span {
+  width: 25px;
+  height: 25px;
+  background: white;
+  color: #455d5b;
+}
+.profile-dashboard .week-days button[aria-pressed="true"] span {
+  outline: none;
+  color: #075f55;
+  font-weight: 700;
+}
+.profile-dashboard .week-days button.studied span {
+  background: var(--profile-accent);
+  color: white;
+}
+.profile-dashboard .week-choose {
+  background: white;
+  padding: 10px;
+  margin: 0 0 9px;
+}
+.profile-dashboard .week-choose label {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.profile-dashboard .activity-window small[role="status"] {
+  color: #46645f;
+}
+.profile-dashboard .study-desk .home-review {
+  border: 0;
+  padding: 0;
+}
+.profile-dashboard .review-meter {
+  height: 5px;
+  border-radius: 8px;
+  background: #e5eeec;
+  margin: 9px 0 6px;
+  overflow: hidden;
+}
+.profile-dashboard .review-meter i {
+  display: block;
+  height: 100%;
+  background: #238879;
+  border-radius: 8px;
+}
+.profile-dashboard .study-desk .home-practice {
+  font-size: 13px;
+  margin-top: 11px;
+  border-radius: 10px;
+  min-height: 38px;
+}
+.profile-dashboard .home-tuning h2,
+.profile-dashboard .practice-trail h2 {
+  margin-bottom: 5px;
+}
+.profile-dashboard .home-tuning button > svg:first-child {
+  color: #57736f;
+}
+.profile-dashboard .study-home .home-next .study-plan:not(.compact-plan) {
+  background: none;
+  padding: 0;
+  margin: 0;
+  border: 0;
+}
+.profile-dashboard .study-home .study-plan header {
+  font-size: 17px;
+  padding: 0 0 10px;
+  font-weight: 610;
+  color: var(--profile-ink);
+}
+.profile-dashboard .study-plan .plan-expand {
+  margin-left: auto;
+}
+.profile-dashboard .study-home .study-plan article {
+  padding: 14px 0;
+  gap: 17px;
+  display: flex;
+  align-items: start;
+  justify-content: space-between;
+  border-top: 1px solid var(--hair);
+}
+.profile-dashboard .study-plan .plan-item-title {
+  display: flex;
+  gap: 8px;
+  align-items: baseline;
+  flex-wrap: wrap;
+}
+.profile-dashboard .study-plan .plan-item-title h3 {
+  font-size: 15px;
+  color: var(--profile-ink);
+}
+.profile-dashboard .study-plan .plan-item-title small {
+  font-size: 12px;
+  color: var(--profile-sub);
+}
+.profile-dashboard .study-plan .study-actions {
+  gap: 8px;
+  align-items: flex-end;
+  flex: none;
+}
+.profile-dashboard .study-home .study-plan article details {
+  margin-top: 8px;
+}
+.profile-dashboard .study-home .study-plan .primary {
+  background: var(--profile-tint);
+  color: #065e55;
+}
+.profile-dashboard .more-starters summary::marker {
+  font-size: 12px;
+}
+
+/* Profile instruction editing */
+.profile-dashboard .profile-instructions .rule-editor > header {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  justify-content: space-between;
+}
+.profile-dashboard .profile-instructions .rule-editor > header h2 {
+  font:
+    610 19px/1.4 system-ui,
+    sans-serif;
+  color: var(--profile-ink);
+}
+.profile-dashboard .profile-instructions .rule-editor > header button {
+  font-size: 13px;
+  color: var(--profile-accent);
+  min-height: 33px;
+}
+.profile-dashboard .profile-instructions .rule-editor > p {
+  margin: 5px 0 16px;
+  color: var(--profile-sub);
+  font-size: 14px;
+  line-height: 1.7;
+}
+.profile-dashboard .profile-instructions .rule-paper {
+  border: 1px solid #d4e1dd;
+  background: white;
+  border-radius: 15px;
+  overflow: hidden;
+  box-shadow: 0 3px 14px #193e3607;
+}
+.profile-dashboard .profile-instructions .rule-paper:focus-within {
+  border-color: #75ab9f;
+  box-shadow: 0 0 0 3px #1684710c;
+}
+.profile-dashboard .profile-instructions .editor-nav {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 9px 14px;
+  border-bottom: 1px solid #eaf0ee;
+  background: #f8faf9;
+}
+.profile-dashboard .profile-instructions .editor-nav label {
+  font-weight: 550;
+  margin: 0 auto 0 0;
+  color: #264c47;
+}
+.profile-dashboard .profile-instructions .editor-nav button {
+  padding: 4px 0;
+  font-size: 13px;
+  color: var(--profile-accent);
+}
+.profile-dashboard .profile-instructions .editor-nav button:disabled {
+  color: #60746d;
+  opacity: 0.7;
+}
+.profile-dashboard.study-profile .profile-instructions :is(textarea, .rule-preview) {
+  border: none;
+  border-radius: 0;
+  box-shadow: none;
+  margin: 0;
+  outline: 0;
+  min-height: 220px;
+  padding: 15px 17px;
+  width: 100%;
+  font:
+    400 15px/1.75 system-ui,
+    sans-serif;
+}
+.profile-dashboard .profile-instructions .instruction-foot {
+  padding: 8px;
+  gap: 4px;
+  margin: 0;
+  border-top: 1px solid #eaf0ee;
+}
+.profile-dashboard .profile-instructions .instruction-foot small {
+  margin-left: auto;
+  white-space: nowrap;
+  padding: 0 7px;
+  color: var(--desk-secondary);
+}
+.profile-dashboard .profile-instructions .instruction-foot button,
+.profile-dashboard .profile-instructions .rule-save button:not(.primary) {
+  background: none;
+  border: 0;
+  color: #40635e;
+  padding: 7px 8px;
+  font-size: 13px;
+  min-height: 33px;
+  border-radius: 8px;
+}
+.profile-dashboard .profile-instructions :is(.instruction-foot, .rule-save) button:enabled:not(.primary):hover {
+  background: var(--profile-faint);
+}
+.profile-instructions .rule-save,
+.profile-instructions .rule-background footer,
+.profile-instructions .rule-file > div {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 9px;
+  margin-top: 13px;
+  flex-wrap: wrap;
+}
+.profile-instructions .rule-save small,
+.rule-background footer small {
+  margin-right: auto;
+  font-size: 12px;
+  line-height: 1.65;
+  color: var(--desk-secondary);
+}
+.profile-dashboard .profile-instructions .primary {
+  padding: 9px 14px;
+  min-height: 37px;
+  border-radius: 10px;
+  font-size: 14px;
+}
+.profile-dashboard .profile-instructions .instruction-examples > small {
+  font-size: 13px;
+  margin-top: 7px;
+}
+.profile-dashboard .profile-instructions .rule-presets button {
+  padding: 14px 2px;
+  gap: 6px;
+}
+.profile-dashboard .profile-instructions .rule-presets button b {
+  display: flex;
+  justify-content: space-between;
+  color: #14584e;
+  font-weight: 600;
+}
+.profile-dashboard .profile-instructions .rule-presets button small {
+  line-height: 1.65;
+}
+.profile-dashboard .profile-instructions .rule-background,
+.profile-dashboard .profile-instructions .rule-file {
+  margin: 0 0 15px;
+  border-radius: 13px;
+  padding: 16px;
+  background: #f4f8f7;
+}
+.profile-dashboard .profile-instructions .rule-file {
+  margin: 13px 0 0;
+}
+.profile-dashboard .profile-instructions .rule-background header {
+  display: flex;
+  justify-content: space-between;
+  margin-bottom: 12px;
+}
+.profile-dashboard .profile-instructions .rule-background header h3 {
+  font-size: 15px;
+}
+.profile-dashboard .profile-instructions .rule-background > div {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+.profile-dashboard .profile-instructions .rule-background > div label {
+  min-width: 0;
+  display: grid;
+  gap: 6px;
+  font-size: 13px;
+}
+.profile-dashboard .profile-instructions .rule-background label:last-child {
+  grid-column: 1/-1;
+}
+.profile-dashboard .profile-instructions .rule-background label :is(input:not([type="range"]), select) {
+  width: 100%;
+  min-width: 0;
+  margin: 0;
+  background: white;
+  padding: 8px 10px;
+  border: 1px solid #cfddda;
+  border-radius: 9px;
+  color: #183e3c;
+  font:
+    400 14px/1.4 system-ui,
+    sans-serif;
+  height: 38px;
+}
+.profile-dashboard .profile-instructions .rule-file p {
+  font-size: 14px;
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.profile-dashboard .profile-instructions .rule-file button {
+  font-size: 13px;
+  background: white;
+  border: 1px solid var(--hair);
+  padding: 8px 11px;
+  border-radius: 8px;
+}
+
+@container (max-width:812px) {
+  .profile-dashboard .study-home,
+  .profile-dashboard.study-profile .profile-instructions {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 24px;
+  }
+  .profile-dashboard .study-desk {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 24px;
+  }
+  .profile-dashboard .study-desk .home-review {
+    padding: 14px 0;
+  }
+  .profile-dashboard .profile-instructions .rule-presets {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 0 20px;
+  }
+}
+@container (max-width:605px) {
+  .study-profile.profile-dashboard .account-banner {
+    gap: 10px;
+    padding-bottom: 14px;
+  }
+  .profile-dashboard .account-banner .avatar.big {
+    width: 43px;
+    height: 43px;
+    font-size: 18px;
+  }
+  .profile-dashboard .account-banner h1 {
+    font-size: 20px;
+  }
+  .profile-dashboard .account-actions .account-background {
+    display: none;
+  }
+  .profile-dashboard .account-banner .account-name small {
+    font-size: 12px;
+  }
+  .study-profile.profile-dashboard .study-tabs.profile-nav {
+    gap: 0;
+    justify-content: space-between;
+    margin-bottom: 19px;
+  }
+  .study-profile.profile-dashboard .study-tabs.profile-nav button {
+    font-size: 13px;
+    gap: 4px;
+    padding: 7px 0 10px;
+  }
+  .study-profile.profile-dashboard .study-tabs.profile-nav button svg {
+    display: none;
+  }
+  .profile-dashboard .study-home .practice-preview {
+    display: grid;
+    grid-template-columns: 1fr;
+  }
+  .profile-dashboard .study-home .practice-preview .starter-switch {
+    margin-bottom: 10px;
+  }
+  .profile-dashboard .study-home .starter-graphic > svg {
+    max-height: 172px;
+  }
+  .profile-dashboard .study-desk,
+  .profile-dashboard .profile-instructions .rule-presets {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .profile-dashboard .study-desk .study-evidence {
+    grid-row: auto;
+  }
+  .profile-dashboard .study-desk .home-review {
+    padding: 0;
+  }
+  .profile-dashboard .study-home .study-plan article {
+    display: grid;
+  }
+  .profile-dashboard .study-home .study-plan article .study-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    flex-direction: row;
+  }
+  .profile-dashboard .profile-instructions .rule-save small {
+    flex: 1 0 100%;
+  }
+}
+@container (max-width:410px) {
+  .profile-dashboard .account-banner .account-name small {
+    display: none;
+  }
+  .profile-dashboard .account-actions button {
+    font-size: 12px;
+    padding: 6px 8px;
+  }
+  .profile-dashboard .account-actions button:not(.account-config) svg {
+    display: none;
+  }
+  .profile-dashboard .profile-nav button span {
+    display: none;
+  }
+  .profile-dashboard .profile-nav button {
+    font-size: 12px;
+  }
+  .profile-dashboard .desk-goal button.primary {
+    padding-inline: 8px;
+    font-size: 12px;
+  }
+  .profile-dashboard .profile-instructions .rule-background > div {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .profile-dashboard .profile-instructions .instruction-foot button {
+    font-size: 12px;
+    padding: 6px 4px;
+  }
+  .profile-dashboard .profile-instructions .instruction-foot small {
+    padding: 0;
+    font-size: 11px;
+  }
+}
+@media (max-width: 650px) {
+  .page.study-profile.profile-dashboard {
+    padding: 18px 14px 42px;
+  }
+}
+@container (max-width:290px) {
+  .profile-dashboard .account-banner .avatar.big {
+    width: 34px;
+    height: 34px;
+  }
+  .study-profile.profile-dashboard .account-banner {
+    gap: 6px;
+  }
+  .profile-dashboard .account-banner h1 {
+    font-size: 18px;
+  }
+  .profile-dashboard .account-banner .account-actions {
+    gap: 4px;
+  }
+  .study-profile.profile-dashboard .study-tabs.profile-nav button {
+    font-size: 12px;
+  }
+  .profile-dashboard .profile-nav button i {
+    display: none;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .profile-dashboard .profile-nav button:after {
+    transition: none;
+  }
+}

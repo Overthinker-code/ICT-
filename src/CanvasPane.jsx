@@ -35,6 +35,17 @@ function savedPreference(key) {
 function savePreference(key, value) {
   try { localStorage.setItem(key, value); } catch {}
 }
+// Carry the choice and initial controls to a follow-up, never the sandbox's
+// prose or score. The server independently reconstructs the observation.
+function trialSnapshot(data, trial) {
+  if(data.server!=="visual"||!trial?.before||typeof trial.before!=="object")return null;
+  const keys=data.parameterKeys??[];
+  if(!keys.length||!keys.every(k=>Number.isFinite(trial.before[k])))return null;
+  const before=Object.fromEntries(keys.map(k=>[k,trial.before[k]]));
+  const {kind,choice}=trial;
+  if(kind==="target")return {kind,before};
+  return kind==="prediction"&&Number.isInteger(choice)&&choice>=0&&choice<32?{kind,before,choice}:null;
+}
 function CanvasDivider({ wide, onResize }) {
   const handle = useRef(null);
   const drag = useRef(null);
@@ -240,6 +251,12 @@ export default function CanvasPane({
   const held=useRef(false);
   const gestureUntil=useRef(0);
   const [currentReading, setCurrentReading] = useState("");
+  const trial=useRef(null);
+  const [feedback,setFeedback]=useState(null);
+  function clearTrial(){
+    trial.current=null;
+    setFeedback(null);
+  }
   function syncCurrentReading(measured,quantities){
     if (manualTimeline) return;
     // A narrow step bar often fits only one value. Prefer the one that
@@ -292,6 +309,7 @@ export default function CanvasPane({
   }
   function jump(index, play = false, automatic = false) {
     held.current=false;
+    clearTrial();
     setAdjusted(false);
     setCurrentReading("");
     if(!automatic && index>=0)locateScene();
@@ -412,7 +430,7 @@ export default function CanvasPane({
     "let followNarration=false;addEventListener('message',event=>{if(event.source!==parent)return;const d=event.data;if(d?.type==='learning:follow')followNarration=d.enabled===true;if(d?.type==='learning:cue'&&d.automatic&&!followNarration){event.stopImmediatePropagation();parent.postMessage({type:'learning:cue-result',ticket:d.ticket,applied:false},'*')}},{capture:true});" +
     "(" + watchViewport.toString() + ")();" +
     "let touching=false;addEventListener('pointerdown',event=>{if(event.isTrusted&&event.target.closest?.('canvas,svg,input[type=range]')){touching=true;parent.postMessage({type:'learning:manipulate',held:true},'*')}},{capture:true,passive:true});" +
-    "for(const type of ['pointerup','pointercancel','lostpointercapture','blur'])addEventListener(type,()=>{if(touching){touching=false;parent.postMessage({type:'learning:manipulate',held:false},'*')}},{capture:true,passive:true});" +
+    "for(const type of ['pointerup','pointercancel','lostpointercapture','blur'])addEventListener(type,e=>{if(touching&&(type!=='blur'||e.target===window)){touching=false;parent.postMessage({type:'learning:manipulate',held:false},'*')}},{capture:true,passive:true});" +
     "let lastInteraction=-Infinity;for(const kind of ['pointerdown','keydown','wheel','input'])addEventListener(kind,event=>{if(!event.isTrusted)return;followNarration=false;if(Date.now()-lastInteraction<120)return;lastInteraction=Date.now();parent.postMessage({type:'learning:user-control'},'*')},{capture:true,passive:true});" +
     "addEventListener('load',()=>setTimeout(()=>{if(!document.body?.innerText.trim()&&!document.body?.querySelector('canvas,svg,img,video,button,input,table'))reportFrameFailure()},5000));</script>" +
     data.html, [data?.html]);
@@ -431,6 +449,7 @@ export default function CanvasPane({
     (sample ? Promise.resolve(sample) : api("artifacts/" + id))
       .then((a) => {
         if (active) {
+          clearTrial();
           setError("");
           setCompareSource(false);
           setRegion(0);
@@ -497,6 +516,21 @@ export default function CanvasPane({
     function receive(e) {
       // A restored frame can be replaced while old messages are in flight.
       if (!frame.current || e.source !== frame.current.contentWindow) return;
+      if (e.data?.type==="learning:trial-clear" && data.server==="visual"){
+        if(trial.current)setEdited(true);
+        clearTrial();
+        return;
+      }
+      if (e.data?.type==="learning:coach" && data.server==="visual"){
+        const {feedback:note,values:v}=e.data;
+        if(!valid.current||(!held.current&&!trial.current)||!v||!note||note.kind!==trial.current?.kind||
+          !(data.parameterKeys??[]).every(k=>v[k]===values.current[k])||
+          ![note.finding,note.next].every(s=>typeof s==="string"&&s.length<450))return;
+        const text=v=>typeof v==="string"?v.slice(0,250):"";
+        setFeedback({finding:note.finding,next:note.next,goal:text(note.goal),selected:text(note.selected),
+          summary:text(note.summary),verdict:text(note.verdict)});
+        return;
+      }
       if (e.data?.type==="learning:manipulate") {
         gestureUntil.current=e.data.held ? Infinity : performance.now()+120;
         if(e.data.held){held.current=true;pause(false);manualControl();}
@@ -524,8 +558,10 @@ export default function CanvasPane({
         if (geometry || widget || light) {
           if (!manualTimeline) manualControl();
           clearClock();
-          held.current=false;
-          setAdjusted(false);
+          // An internal chapter change can be a consequence of a trial
+          // (e.g. switching to the measured area of a new cross-section).
+          held.current=!!trial.current;
+          setAdjusted(!!trial.current);
           setPlayback("manual");
           setCue({ index, ticket: ++nextTicket.current, local: true, applied: true, locate:locate!==false && performance.now()>gestureUntil.current });
         }
@@ -544,6 +580,7 @@ export default function CanvasPane({
         return;
       }
       if (e.data?.type === "learning:render-error") {
+        clearTrial();
         pause();
         setFrameFailed(true);
         setAvailable(false);
@@ -551,7 +588,12 @@ export default function CanvasPane({
         return;
       }
       if (e.data?.type !== "learning:config") return;
+      const lastTrial=trial.current;
+      trial.current=trialSnapshot(data,e.data.trial);
+      if(trial.current||lastTrial)setEdited(true);
+      if(data.server==="visual")setFeedback(null);
       if (e.data.valid === false) {
+        clearTrial();
         valid.current = false;
         measurements.current = {};
         setAvailable(false);
@@ -591,7 +633,8 @@ export default function CanvasPane({
       if (camera && ["plot", "spatial"].includes(camera.kind)) cameraView.current = camera;
       if (view && Number.isFinite(view.time) && view.time >= 0) trackView.current = view;
       if (changed.length || missing.length || view || camera || (held.current&&readings.length)) {
-        if(held.current && !manualTimeline && (changed.length||missing.length||view))setAdjusted(true);
+        if(held.current && !manualTimeline && (changed.length||missing.length||view||trial.current))
+          setAdjusted(data.server!=="visual"||!!trial.current||Object.keys(data.defaults).some(k=>data.defaults[k]!==values.current[k]));
         pendingEpoch=restoreEpoch.current;
         pendingState={values:values.current,view:trackView.current,camera:cameraView.current};
         stateTimer ??= setTimeout(savePosition,180);
@@ -679,6 +722,7 @@ export default function CanvasPane({
       position.view={time:reading.measurements.t};
     // A previous animation can still report stale readings after a pause.
     // Recreate just the sandbox, starting it at the chosen snapshot.
+    clearTrial();
     restoreEpoch.current++;
     held.current=true;
     setAdjusted(true);
@@ -754,7 +798,7 @@ export default function CanvasPane({
       quantities: data.quantities,
       ...(readings.length
         ? { values: {}, measurements: {}, readingIds: picked, readings }
-        : current),
+        : {...current,...(trial.current&&{trial:trial.current})}),
     });
     setEdited(false);
   }
@@ -781,6 +825,7 @@ export default function CanvasPane({
           className="icon"
           onClick={() => {
             pause();
+            clearTrial();
             setLoaded(0);
             setFrameFailed(false);
             measurements.current = edited
@@ -809,7 +854,7 @@ export default function CanvasPane({
       </header>
       {data ? (
         <>
-          {!manualTimeline && <CanvasLesson adjusted={adjusted} currentReading={currentReading} steps={steps} active={activeIndex} jump={manualJump} following={following} changeMode={changeMode} unavailable={unavailable}
+          {!manualTimeline && <CanvasLesson adjusted={adjusted} currentReading={currentReading} feedback={adjusted&&!following?feedback:null} steps={steps} active={activeIndex} jump={manualJump} following={following} changeMode={changeMode} unavailable={unavailable}
             canFollow={!!onReadStep}
             unavailableSteps={unavailableSteps} reason={trajectory?.reason} practicing={practicing}
             preparing={preparingLesson} playback={playback} play={play} pause={pause} />}

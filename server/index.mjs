@@ -1,5 +1,8 @@
+import {mountLearningRecords} from "./learning-records.mjs";
+import {mountFigureLibrary} from "./figure-library.mjs";
 import { gzip } from "node:zlib";
 import {workshopIntent,workshopSnapshot} from "./workshop.mjs";
+import { explainState,explainTrial } from "../labs/coach.mjs";
 import { prediction } from "../labs/prediction.mjs";
 import { deriveObservation } from "./scene-observation.mjs";
 import { buildConceptArtifact, conceptSource, conceptLab, conceptLesson, diagramCandidate, planDiagram, readConceptScene, refreshConceptView } from "./concept-lab.mjs";
@@ -9,6 +12,7 @@ import { bindQuestions, ownedQuestions } from "./question-selections.mjs";
 import { checkPart, finishParts, progress } from "./steps.mjs";
 import { assessAnswer, practiceHint, gradingKey } from "./grading.mjs";
 import {
+  activityTopic,
   explicitGuidance,
   preferredStyle,
   contextFor,
@@ -62,6 +66,7 @@ import {
   password,
   matches,
   remember,
+  rememberActivity,
   available,
   memories,
   db,
@@ -178,8 +183,11 @@ app.post("/api/logout", (req, res) => {
   res.json(dashboard(guest(res)));
 });
 app.put("/api/settings", (req, res) => {
-  if (typeof req.body.auto !== "boolean") throw bad(400, "设置无效");
-  run("UPDATE users SET auto=? WHERE id=?", Number(req.body.auto), req.user.id);
+  const {auto,trackTopics}=req.body??{};
+  if((auto===undefined&&trackTopics===undefined)||[auto,trackTopics].some(value=>value!==undefined&&typeof value!=="boolean"))
+    throw bad(400,"设置无效");
+  run("UPDATE users SET auto=coalesce(?,auto),track_topics=coalesce(?,track_topics) WHERE id=?",
+    auto===undefined?null:+auto,trackTopics===undefined?null:+trackTopics,req.user.id);
   res.json(dashboard(req.user.id));
 });
 app.put("/api/instructions", (req, res) => {
@@ -189,111 +197,7 @@ app.put("/api/instructions", (req, res) => {
   run("UPDATE users SET instructions=? WHERE id=?", text.trim(), req.user.id);
   res.json(dashboard(req.user.id));
 });
-app.post("/api/memory", (req, res) => {
-  const text = str(req.body.text, 200);
-  const scope = ownedProject(req.user.id, req.body.project ?? null);
-  remember(
-    req.user.id,
-    "note:" + randomUUID(),
-    text,
-    "本人添加",
-    null,
-    scope?.id ?? null,
-  );
-  res.json(dashboard(req.user.id));
-});
-app.patch("/api/memory/:key", (req, res) => {
-  const key = req.params.key;
-  if (
-    Object.hasOwn(req.body, "project") ||
-    Object.hasOwn(req.body, "ttlDays")
-  ) {
-    const existing = row(
-      "SELECT * FROM memories WHERE user=? AND key=?",
-      req.user.id,
-      key,
-    );
-    if (!existing) throw bad(404, "记忆不存在");
-    const days = req.body.ttlDays;
-    if (days !== undefined && ![0, 7, 30].includes(days))
-      throw bad(400, "请选择有效期限");
-    const project = Object.hasOwn(req.body, "project")
-      ? (ownedProject(req.user.id, req.body.project)?.id ?? null)
-      : existing.project;
-    if (!/^(note:|guidance:|goal:|style$)/.test(key))
-      throw bad(400, "此记录的来源范围由实际活动决定");
-    run(
-      "UPDATE memories SET scope_locked=1,project=?, expires_at=?, revision=revision+1, updated=? WHERE user=? AND key=?",
-      project,
-      days === undefined
-        ? existing.expires_at
-        : days
-          ? Date.now() + days * 86400000
-          : null,
-      Date.now(),
-      req.user.id,
-      key,
-    );
-    return res.json(dashboard(req.user.id));
-  }
-  if (Object.hasOwn(req.body, "paused")) {
-    if (typeof req.body.paused !== "boolean" || Object.hasOwn(req.body, "text"))
-      throw bad(400, "无效的记忆设置");
-    if (
-      !run(
-        "UPDATE memories SET paused=? WHERE user=? AND key=?",
-        +req.body.paused,
-        req.user.id,
-        key,
-      ).changes
-    )
-      throw bad(404, "记忆不存在");
-    return res.json(dashboard(req.user.id));
-  }
-  if (!/^(note(:|$)|style$|goal:|guidance:)/.test(key))
-    throw bad(400, "这条记录由实际活动生成");
-  const changed = run(
-    "UPDATE memories SET value=?,source=?,updated=?,revision=revision+1 WHERE user=? AND key=?",
-    str(req.body.text, 200),
-    "本人纠正",
-    Date.now(),
-    req.user.id,
-    key,
-  );
-  if (!changed.changes) throw bad(404, "记忆不存在");
-  res.json(dashboard(req.user.id));
-});
-app.delete("/api/memory/:key", (req, res) => {
-  atomic(() => {
-    // Remove historical snapshots as well, including those from earlier generations of this key.
-    const records = rows(
-      "SELECT id,recall FROM messages WHERE chat IN(SELECT id FROM chats WHERE user=?) AND recall IS NOT NULL",
-      req.user.id,
-    );
-    for (const record of records) {
-      const refs = JSON.parse(record.recall);
-      if (!Array.isArray(refs)) continue;
-      const kept = refs.filter((x) => (x?.key ?? x) !== req.params.key);
-      if (kept.length !== refs.length)
-        run(
-          "UPDATE messages SET recall=? WHERE id=?",
-          JSON.stringify(kept),
-          record.id,
-        );
-    }
-    run(
-      "INSERT INTO forgotten_memories(user,key,through_message) VALUES(?,?,(SELECT coalesce(max(id),0) FROM messages)) ON CONFLICT(user,key) DO UPDATE SET through_message=max(through_message,excluded.through_message)",
-      req.user.id,
-      req.params.key,
-    );
-    run(
-      "DELETE FROM memories WHERE user=? AND key=?",
-      req.user.id,
-      req.params.key,
-    );
-  });
-  res.json(dashboard(req.user.id));
-});
+mountLearningRecords(app,{bad,str,ownedProject});
 app.put("/api/tools/:id", (req, res) => {
   const id = req.params.id;
   if (
@@ -523,7 +427,19 @@ function currentObservation(item, body) {
     let derived;
     try{derived=deriveObservation(lab,values);}
     catch{throw bad(400,"这组实验参数无法计算，请重置后再试。");}
-    if(derived)return {values,measurements:derived,...labViewSnapshot(body)};
+    if(derived){
+      const snapshot={values,measurements:derived,...labViewSnapshot(body)};
+      // Only carry an attempted prediction when the recomputed transition
+      // matches this exact scene. Historical measurements stand on their own.
+      if(body.trial&&typeof body.trial==="object"&&!Array.isArray(body.trial)){
+        const {kind,choice}=body.trial;
+        const before=experimentValues(item,body.trial.before);
+        snapshot.coaching=explainTrial(lab,values,derived,{kind,before,...(choice!==undefined&&{choice})});
+      }
+      snapshot.coaching??=explainState(lab,values,derived);
+      if(!snapshot.coaching)delete snapshot.coaching;
+      return snapshot;
+    }
   }
   return { values, measurements, ...labViewSnapshot(body) };
 }
@@ -535,6 +451,7 @@ app.post("/api/artifacts/:id/readings", (req, res) => {
   const id = str(req.body.id, 80);
   if (!/^[a-zA-Z0-9_-]{16,80}$/.test(id)) throw bad(400, "记录编号无效");
   const observation = currentObservation(item, req.body);
+  delete observation.coaching;
   const snapshot = JSON.stringify(observation);
   const result = atomic(() => {
     run(
@@ -606,37 +523,13 @@ function currentCanvasView(artifact) {
   } catch { return html; } // Old scenes can predate the current solver's schema.
 }
 
-// Only project the metadata here. Fetching the HTML for a full account can
-// otherwise transfer hundreds of bundled teaching widgets for one list.
-app.get("/api/figures", (req,res)=>{
-  const filters=["c.user=?","c.deleted=0","c.archived=0","COALESCE(p.deleted,0)=0",
-    "COALESCE(p.archived,0)=0","a.html IS NOT NULL"];
-  const args=[req.user.id];
-  const saved=req.query.saved==="1";
-  if(saved)filters.push("a.bookmarked_at>0");
-  const query=String(req.query.q??"").trim().slice(0,150);
-  for(const word of query.split(/\s+/).filter(Boolean).slice(0,8)){
-    filters.push("instr(lower(a.title || ' ' || coalesce(c.title,'') || ' ' || coalesce(p.name,'') || ' ' || coalesce(q.body,'')),lower(?))>0");
-    args.push(word);
-  }
-  const offset=Math.max(0,Math.min(1000000,parseInt(req.query.offset,10)||0));
-  const items=rows(`SELECT a.id,a.title,a.server,a.tool,a.bookmarked_at AS saved,a.message,
-    CASE WHEN json_valid(a.scene) THEN json_extract(a.scene,'$.type') END AS sceneType,
-    c.id AS chat,c.title AS chatTitle,p.name AS project,substr(q.body,1,200) AS question,
-    coalesce(r.created,c.created) AS created,
-    (SELECT count(*) FROM experiment_readings er WHERE er.artifact=a.id) AS readings
-    FROM chats c JOIN messages m ON m.chat=c.id JOIN artifacts a ON a.message=m.id
-    LEFT JOIN projects p ON c.project=p.id LEFT JOIN chat_runs r ON r.reply=m.id AND r.owner=c.user
-    LEFT JOIN messages q ON q.id=r.question AND q.chat=c.id
-    WHERE ${filters.join(" AND ")}
-    ORDER BY ${saved?"a.bookmarked_at DESC,":""} m.id DESC,a.rowid DESC LIMIT 25 OFFSET ?`,...args,offset);
-  res.json({items:items.slice(0,24),more:items.length>24});
-});
+mountFigureLibrary(app,{rows,row,run,atomic,bad});
 app.put("/api/artifacts/:id/bookmark",(req,res)=>{
   const a=artifact(req.user.id,req.params.id);
   if(typeof req.body?.saved!=="boolean" || !a.html)throw bad(400,"无法更新图解收藏");
   const saved=req.body.saved ? a.bookmarked_at || Date.now() : 0;
-  run("UPDATE artifacts SET bookmarked_at=? WHERE id=?",saved,a.id);
+  if(saved)run("UPDATE artifacts SET bookmarked_at=?,library_removed_at=0,library_purged=0 WHERE id=?",saved,a.id);
+  else run("UPDATE artifacts SET bookmarked_at=0 WHERE id=?",a.id);
   res.json({id:a.id,saved});
 });
 app.get("/api/artifacts/:id", (req, res) => {
@@ -652,7 +545,7 @@ app.get("/api/artifacts/:id", (req, res) => {
       defaults[k] = saved[k];
   const payload={
     id: a.id,
-    saved: a.bookmarked_at,
+    saved: a.library_removed_at||a.library_purged?0:a.bookmarked_at,
     ...(a.lesson && { lesson: JSON.parse(a.lesson) }),
     ...sceneDetails(req.user.id, a),
     title: a.title,
@@ -1439,7 +1332,7 @@ function prepareTurn(user, body, continued) {
   if (!["auto", "text", "canvas"].includes(display)) throw bad(400, "实验展示选项无效");
   // A figure cited from a canvas-first lesson is already on screen. Only
   // build another one if this follow-up asks for it.
-  const readingFigure=experiment?.figure && display==="canvas" && mode==="explain" &&
+  const readingFigure=(experiment?.figure||experiment?.coaching) && display==="canvas" && mode==="explain" &&
     !body.image && !body.files?.length && body.tools==null;
   const labDisplay = presentationMode(q,readingFigure?"auto":display);
   const reviewKind = origin ? (body.reviewKind ?? "variant") : "original";
@@ -1889,9 +1782,14 @@ async function writeAnswer(context, entry, { signal, emit, checkpoint }, continu
     lab = planned.lab;
     suggestedBench=planned.bench;
     const summary = suggestedBench ? "已匹配物理装置，接下来核算实验参数" :
-      lab?.kind==="workshop"?lab.input.actors.length+" 个物件 · "+lab.steps.length+" 个演示阶段"+(lab.input.frames[0].joints?.length?" · "+lab.input.frames[0].joints.length+" 处铰接约束":"")
+      lab?.kind==="workshop"?lab.input.actors.length+" 个物件 · "+lab.steps.length+" 个演示阶段"+
+        (lab.input.frames[0].joints?.length?" · "+lab.input.frames[0].joints.length+" 处运动约束":"")+
+        (lab.input.audit?.adjustments?.length?" · 已校准示意装配":"")+
+        (lab.input.audit?.frames?" · 已核验 "+lab.input.audit.frames+" 帧":"")
       : lab?.kind==="network" ? lab.input.nodes.length+" 个模块 · "+lab.input.edges.length+" 条连接，已检查连通性"
-      : lab ? lab.title+" · "+lab.steps.length+" 个观察步骤" : "未得到可验证的图解，改用文字讲解。";
+      : lab ? lab.title+" · "+lab.steps.length+" 个观察步骤" :
+        planned.issue ? "图解未通过核验，改用文字讲解。"+planned.issue.replace(/^平行悬挂装配。/,"").split(/[。\n]/)[0]+"。" :
+        "未得到可验证的图解，改用文字讲解。";
     const designed={...design,status:lab||suggestedBench?"done":"skipped",duration:Date.now()-design.started,details:{summary}};
     trace.push(designed);
     emit({type:"tool-end",...designed});
@@ -1909,7 +1807,24 @@ async function writeAnswer(context, entry, { signal, emit, checkpoint }, continu
     context.mode==="explain" && !studentTest && !lookup && !files.length && !image && !evidence.selected.length &&
     context.labDisplay!=="canvas" && /核对|核实|复算|验算|检查.{0,5}(?:这|数值|图|权重)|读数.{0,5}(?:对吗|正确)/.test(q) &&
     !shortAnswerRequested(q) && independentExplanation(q);
-  if (verifyMatrix) {
+  const checkTrial=experiment?.coaching && !continued && !origin && !files.length && !image && !evidence.selected.length &&
+    !lookup && !studentTest && context.mode==="explain" && context.labDisplay!=="canvas" &&
+    /这组|当前|读数|为什么|刚才|这样|下一步|预测|验证|选错|我的判断|哪里错|我错|达标|还差/.test(q) &&
+    !shortAnswerRequested(q) && independentExplanation(q) && !/另画|再做一个|换个实验|换一道/.test(q);
+  if (checkTrial && (provider==="maas"||provider==="offline")){
+    const coach=experiment.coaching;
+    const statement=coach.verdict==="incorrect"?"你的预测是「"+coach.selected+"」。":
+      coach.verdict==="correct"?"你选的「"+coach.selected+"」与读数一致。":"";
+    text=statement+coach.finding+"\n\n"+coach.next;
+    emit({type:"text",text});
+    reportedTopic=experiment.title;
+    if(provider==="maas"){
+      const heading="结合这次操作";
+      const more=await liveFigure({solved:{heading,title:experiment.title,explanation:text,operation:coach,
+        example:{values:experiment.values,readings:experiment.measurements,fields:experiment.quantities}}});
+      if(more)text+="\n\n**"+heading+"**\n\n"+more;
+    }
+  } else if (verifyMatrix) {
     const task={id:"check-attention",server:"visual",name:"check_attention",label:"复算所选注意力行",started:Date.now()};
     emit({...task,type:"tool-start"});
     const a=artifact(user.id,experiment.id);
@@ -2121,6 +2036,7 @@ async function writeAnswer(context, entry, { signal, emit, checkpoint }, continu
         learnerInstructions: user.instructions,
         instructions: [
           user.instructions,
+          experiment?.coaching ? "experiment_parameters.coaching 由画布当前参数复算。针对所选读数回答，解释与原题不同的原因。若预测选错，先点明学生选了什么及哪个观测与预测不符。若正在挑战，先给一个能验证的方向，勿直接给出设置答案。目标已经达到时说明满足的条件，给出一个可迁移的问题。不得推断未提供的选择或声称已掌握。用户要求另做、简答或推导时按其要求。" : "",
           experiment?.figure ? "用户带入了某一步图解。请以 experiment_parameters.figure 中的具体模块、词元、教学向量和已核对的读数说明原因。行号、头号从 1 开始。仅用提供的数据，不得说这是大模型的真实权重。" : "",
           translationRequest(q) ?
             "这是翻译请求。直接按用户指定的目标语言给出译文。要求一句时只输出那一句，不能把中文原句改写成中文。" : "",
@@ -2467,20 +2383,19 @@ async function writeAnswer(context, entry, { signal, emit, checkpoint }, continu
   atomic(() => {
     if ((ownedChat(user.id, id).project ?? null) !== (project?.id ?? null))
       throw bad(409, "对话归属已变更，请重试");
-    const auto =
-      finish !== "length" &&
-      useMemory &&
-      row("SELECT auto FROM users WHERE id=?", user.id)?.auto;
+    const policy=row("SELECT auto,track_topics FROM users WHERE id=?",user.id);
+    const auto=finish!=="length"&&useMemory&&user.auto&&policy?.auto;
+    const topics=auto&&user.track_topics&&policy.track_topics;
     const focus = studyTopic(q, reportedTopic);
     const guidance = explicitGuidance(q);
     if (auto && guidance)
       remember(
         user.id,
-        guidance.key,
+        guidance.key+(project?":"+project.id:""),
         guidance.value,
         "来自你明确提出的长期要求",
         null,
-        null,
+        project?.id??null,
         { chat: id, message: entry.question },
       );
 
@@ -2497,27 +2412,19 @@ async function writeAnswer(context, entry, { signal, emit, checkpoint }, continu
         project?.id ?? null,
         { chat: id, message: entry.question },
       );
-    if (focus && auto)
-      remember(
-        user.id,
-        "recent:question:" + (project?.id || "personal") + ":" + focus,
-        "最近问过「" + focus + "」",
-        q.slice(0, 120),
-        focus,
-        project?.id ?? null,
-        { chat: id, message: entry.question },
-      );
+    if (focus && topics&&!results.some(a=>a.topic&&activityTopic(a.topic,"实际调用 · "+a.title)===focus))
+      rememberActivity(user.id,focus,q.slice(0,120),project?.id??null,{chat:id,message:entry.question});
     if (style && auto) {
-      remember(
+      const saved=remember(
         user.id,
-        "style",
+        project?"style:"+project.id:"style",
         style,
         "来自这次对话中的明确偏好",
         null,
-        null,
+        project?.id??null,
         { chat: id, message: entry.question },
       );
-      text += "\n已记住讲解偏好：" + style + "。";
+      if(saved)text += "\n已记住"+(project?"本课题的":"")+"讲解偏好：" + style + "。";
     }
     if (warnings.length)
       text += "\n暂未连通的工具：" + warnings.join("、") + "。";
@@ -2533,9 +2440,10 @@ async function writeAnswer(context, entry, { signal, emit, checkpoint }, continu
           : memory
               .filter((m) =>
                 row(
-                  "SELECT 1 FROM memories WHERE user=? AND key=? AND NOT EXISTS(SELECT 1 FROM forgotten_memories WHERE user=? AND key=? AND through_message>=?)",
+                  "SELECT 1 FROM memories WHERE user=? AND key=? AND revision=? AND paused=0 AND NOT EXISTS(SELECT 1 FROM forgotten_memories WHERE user=? AND key=? AND through_message>=?)",
                   user.id,
                   m.key,
+                  m.revision,
                   user.id,
                   m.key,
                   entry.question,
@@ -2568,21 +2476,11 @@ async function writeAnswer(context, entry, { signal, emit, checkpoint }, continu
       "citation",
     );
     for (const a of results) {
-      if (a.topic && auto)
-        remember(
-          user.id,
-          "recent:" +
-            (project?.id || "personal") +
-            ":" +
-            a.server +
-            "/" +
-            a.tool,
-          a.topic,
-          "实际调用 · " + a.title,
-          a.topic,
-          project?.id ?? null,
-          { chat: id, message: msg },
-        );
+      if (!topics||!a.topic||!a.artifactId)continue;
+      const source="实际调用 · "+a.title;
+      const topic=activityTopic(a.topic,source);
+      if(!topic)continue;
+      rememberActivity(user.id,topic,source,project?.id??null,{chat:id,message:msg});
     }
     for (const ex of exercises) {
       const key = gradingKey(ex.answer, ex.answerPolicy ?? "auto", ex.prompt);

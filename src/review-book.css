@@ -1,0 +1,518 @@
+/* Review the question before looking at any answers. */
+.profile-dashboard .review-book {
+  scroll-margin: 14px;
+}
+.profile-dashboard .review-book .book-title {
+  justify-content: space-between;
+  margin: 0;
+  gap: 14px 20px;
+}
+.profile-dashboard .review-book .book-title h2 {
+  font:
+    630 19px/1.5 system-ui,
+    sans-serif;
+  margin: 0 0 3px;
+}
+.profile-dashboard .review-book .book-title h2:focus {
+  outline: none;
+}
+.review-book .book-title small {
+  color: var(--profile-sub);
+  font-size: 13px;
+}
+.review-book .book-actions,
+.review-book .book-note-tools,
+.review-book .book-note-tools > div {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.profile-dashboard .review-book .book-actions .chip {
+  display: inline-flex;
+  justify-content: center;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+  padding: 8px 12px;
+  min-height: 36px;
+  font-size: 13px;
+}
+.profile-dashboard .review-book .book-actions .chip:disabled {
+  opacity: 0.55;
+}
+.profile-dashboard .review-book .book-actions .book-practice {
+  gap: 0;
+}
+.profile-dashboard .review-book .book-actions .print-book {
+  width: 34px;
+  padding: 0;
+  min-height: 34px;
+  border: 0;
+  color: var(--profile-sub);
+}
+.profile-dashboard .review-book .book-controls {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  background: white;
+  padding: 14px 0;
+  margin: 6px 0 0;
+  border-bottom: 1px solid var(--hair);
+  gap: 10px;
+}
+.review-book .book-controls .memory-filters {
+  display: flex;
+  gap: 4px;
+  flex-wrap: wrap;
+}
+.review-book .book-controls .memory-filters button {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  background: none;
+  border: 0;
+  padding: 7px 10px;
+  color: var(--profile-sub);
+  font-size: 13px;
+  border-radius: 9px;
+  white-space: nowrap;
+}
+.review-book .book-controls .memory-filters button span {
+  font-size: 12px;
+  color: inherit;
+}
+.review-book .book-controls .memory-filters button[aria-pressed="true"] {
+  background: var(--profile-tint);
+  color: #096459;
+  font-weight: 610;
+}
+.review-book .book-controls .memory-filters button:hover {
+  color: #096459;
+  background: var(--profile-faint);
+}
+.review-book .book-controls .book-search {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  border: 1px solid var(--hair);
+  background: var(--profile-faint);
+  padding: 0 10px;
+  min-height: 36px;
+  min-width: 0;
+}
+.review-book .book-controls .book-search input:not([type="range"]) {
+  margin: 0;
+  padding: 7px 0;
+  outline: none;
+  box-shadow: none;
+}
+.review-book .book-controls .book-search:focus-within {
+  background: white;
+  outline: 2px solid #50988d;
+  outline-offset: 1px;
+}
+.review-book .book-search button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 26px;
+  min-height: 26px;
+  border-radius: 8px;
+}
+.review-book .book-search button:hover {
+  background: #e9f0ed;
+}
+.profile-dashboard .mistake-book.review-book .mistake-card {
+  padding: 21px 2px;
+  scroll-margin: 84px;
+  border: 0;
+  border-bottom: 1px solid var(--hair);
+  margin: 0;
+  border-radius: 0;
+}
+.profile-dashboard .review-book .mistake-card header {
+  align-items: baseline;
+}
+.profile-dashboard .review-book .mistake-card header > div {
+  flex: 1;
+}
+.profile-dashboard .review-book .mistake-card header > div {
+  gap: 8px 14px;
+}
+.profile-dashboard .review-book .mistake-card header b {
+  color: #096459;
+  font-size: 14px;
+}
+.review-book .mistake-card time,
+.review-book .mistake-card small {
+  font-size: 12px;
+  color: var(--profile-sub);
+}
+.review-book .mistake-card header :is(small, time) {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.review-book .mistake-card .review-state {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+  font-weight: 500;
+  color: #85531b;
+  background: none;
+  padding: 1px 0;
+}
+.review-book .review-state:before {
+  content: "";
+  height: 6px;
+  width: 6px;
+  border-radius: 50%;
+  background: #cc9146;
+}
+.review-book .mistake-card .review-state.passed {
+  color: #066b60;
+}
+.review-book .passed:before {
+  background: #288a7e;
+}
+.profile-dashboard .review-book .mistake-card > .answer {
+  margin: 9px 0 13px;
+  line-height: 1.78;
+}
+.profile-dashboard .review-book .mistake-links button {
+  min-height: 32px;
+}
+.profile-dashboard .review-book .mistake-inspect {
+  gap: 5px;
+}
+.profile-dashboard .review-book .mistake-inspect button svg {
+  opacity: 0.9;
+}
+.profile-dashboard .review-book .mistake-inspect button[aria-expanded="true"] {
+  font-weight: 560;
+}
+.review-book .mistake-card .schedule-date {
+  display: block;
+  text-align: right;
+  margin-top: 7px;
+}
+.review-book .mistake-explained:not([hidden]) {
+  background: var(--profile-faint);
+  padding: 19px;
+  border-radius: 14px;
+}
+.review-book .mistake-explained .study-answer-pair {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+  padding: 0;
+  margin: 0 0 14px;
+}
+.review-book .mistake-explained .study-answer-pair > div {
+  padding: 12px 14px;
+  border-radius: 10px;
+  min-width: 0;
+  background: white;
+}
+.review-book .mistake-explained .study-answer-pair > div:last-child {
+  background: #e5f1ec;
+}
+.review-book .mistake-card .book-note-tools {
+  justify-content: space-between;
+}
+.review-book .book-note-tools label {
+  font-weight: 600;
+  color: var(--profile-ink);
+}
+.review-book .book-note-tools > div {
+  gap: 3px;
+}
+.profile-dashboard .review-book .book-note-tools button {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 6px;
+  border-radius: 6px;
+  font-size: 12px;
+  color: #17665e;
+}
+.review-book .book-note-tools button:hover {
+  background: #e3efeb;
+}
+.review-book .mistake-card textarea {
+  margin: 6px 0;
+  min-height: 76px;
+  resize: vertical;
+  background: white;
+  border: 1px solid #cededb;
+  border-radius: 10px;
+  padding: 11px 12px;
+  font-size: 14px;
+  line-height: 1.65;
+}
+.review-book .mistake-card textarea:focus-visible {
+  outline: 2px solid #50988d;
+  outline-offset: 1px;
+}
+.review-book .note-footer {
+  flex-wrap: wrap;
+  gap: 6px 12px;
+}
+.review-book .note-footer small:first-child {
+  margin-right: auto;
+}
+.review-book .note-footer button {
+  background: none;
+  border: 0;
+  color: var(--profile-sub);
+}
+.review-book .note-footer button:last-child {
+  background: #076a5e;
+  padding: 8px 13px;
+  color: white;
+}
+.review-book .note-footer button:disabled {
+  background: #e1ebe6;
+  color: var(--profile-sub);
+  opacity: 1;
+}
+.review-book .book-pages {
+  justify-content: center;
+  margin: 20px auto;
+  gap: 16px;
+}
+.review-book .book-pages button {
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  border-color: var(--hair);
+  border-radius: 9px;
+}
+.profile-dashboard .mistake-book.review-book .empty {
+  max-width: 440px;
+  background: none;
+  margin: clamp(24px, 7vh, 80px) auto 0;
+  padding: 20px 8px;
+  gap: 9px;
+  border: 0;
+  color: var(--profile-ink);
+}
+.review-book .empty-book-icon {
+  display: grid;
+  place-items: center;
+  width: 58px;
+  height: 58px;
+  background: var(--profile-tint);
+  color: var(--profile-accent);
+  border-radius: 17px;
+  margin: 0 0 10px;
+}
+.profile-dashboard .review-book .empty h3 {
+  font:
+    640 18px/1.5 system-ui,
+    sans-serif;
+  margin: 0;
+}
+.profile-dashboard .review-book .empty p {
+  font-size: 14px;
+  line-height: 1.8;
+  color: var(--profile-sub);
+  margin: 0;
+}
+.profile-dashboard .review-book .empty .chip {
+  padding: 9px 16px;
+  font-size: 13px;
+  border-radius: 10px;
+}
+
+.sheet:has(.import-mistake) {
+  width: min(94vw, 520px);
+  border: 1px solid var(--hair);
+  border-radius: 18px;
+  overscroll-behavior: contain;
+}
+.review-book .sheet .import-mistake fieldset {
+  min-width: 0;
+  gap: 14px;
+}
+.import-mistake .book-pair {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+.review-book .import-mistake fieldset > p {
+  font-size: 13px;
+  line-height: 1.7;
+  margin: 0;
+  color: var(--profile-sub);
+}
+.review-book .import-mistake fieldset > p[role="alert"] {
+  color: #9c411b;
+}
+.review-book .import-mistake label {
+  display: grid;
+  align-items: stretch;
+  min-width: 0;
+  padding: 0;
+  font-size: 13px;
+  gap: 6px;
+  color: #294542;
+}
+.review-book .import-mistake :is(input, select, textarea) {
+  margin: 0;
+  min-width: 0;
+  width: 100%;
+  padding: 8px 10px;
+  border-radius: 9px;
+  border: 1px solid #cfddda;
+  background: #fff;
+  color: var(--profile-ink);
+  font:
+    400 14px/1.55 system-ui,
+    sans-serif;
+}
+.review-book .import-mistake select {
+  min-height: 38px;
+}
+.review-book .import-mistake .book-drop {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  justify-content: space-between;
+  border: 1px dashed #accac3;
+  background: var(--profile-faint);
+  border-radius: 10px;
+  padding: 0 10px;
+}
+.review-book .import-mistake .book-drop:is(:hover, [data-dragging="true"], :focus-within) {
+  background: #e2f2ec;
+  border-color: #308d7f;
+}
+.review-book .import-mistake .book-drop label {
+  cursor: pointer;
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  overflow-wrap: anywhere;
+  flex: 1;
+  padding: 13px 0;
+  color: #19695d;
+}
+.book-drop svg {
+  flex: none;
+}
+.book-drop button {
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  flex: none;
+}
+.review-book .book-drop label input[type="file"] {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  height: 100%;
+  cursor: pointer;
+}
+.review-book .import-mistake footer {
+  display: flex;
+  justify-content: flex-end;
+  gap: 9px;
+  align-items: center;
+  margin: 0;
+}
+.review-book .import-mistake footer button {
+  font-size: 13px;
+  padding: 8px 14px;
+  border-radius: 9px;
+}
+@container (max-width:650px) {
+  .profile-dashboard .review-book .book-actions {
+    width: 100%;
+    gap: 6px;
+  }
+  .profile-dashboard .review-book .book-actions .chip {
+    padding: 7px 9px;
+    font-size: 12px;
+  }
+  .profile-dashboard .review-book .book-actions .chip.print-book {
+    width: 28px;
+    padding-inline: 0;
+  }
+  .review-book .book-actions .recall-start {
+    margin-left: auto;
+  }
+  .profile-dashboard .review-book .book-title {
+    gap: 9px;
+  }
+  .profile-dashboard .review-book .book-controls {
+    padding: 10px 0;
+    gap: 8px;
+  }
+  .profile-dashboard .review-book .book-controls .book-search {
+    width: 100%;
+  }
+  .profile-dashboard .review-book .book-controls .memory-filters button {
+    padding: 7px 8px;
+  }
+  .profile-dashboard .mistake-book.review-book .mistake-card {
+    padding: 17px 0;
+    scroll-margin: 115px;
+  }
+  .profile-dashboard .review-book .mistake-links {
+    gap: 5px;
+  }
+  .profile-dashboard .review-book .mistake-links button {
+    padding: 6px 7px;
+  }
+  .profile-dashboard .review-book .mistake-inspect {
+    margin: 0;
+    width: 100%;
+  }
+  .review-book .mistake-explained:not([hidden]) {
+    padding: 11px;
+  }
+  .review-book .note-footer small:first-child:not(:empty) {
+    width: 100%;
+  }
+}
+@container (max-width:340px) {
+  .profile-dashboard .review-book .book-actions .chip {
+    padding-inline: 7px;
+  }
+  .review-book .book-actions .recall-start svg {
+    display: none;
+  }
+  .review-book .mistake-explained .study-answer-pair {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+@container (max-width:290px) {
+  .profile-dashboard .review-book .book-actions .chip.book-practice span {
+    display: none;
+  }
+  .review-book .book-actions .chip svg:not(.lucide-printer) {
+    display: none;
+  }
+}
+@media (max-height: 610px) {
+  .profile-dashboard .review-book .book-controls {
+    position: static;
+  }
+}
+@media print {
+  .review-book :is(.mistake-explained, .book-title small, .book-count) {
+    display: none !important;
+  }
+  .profile-dashboard .mistake-book.review-book .mistake-card {
+    padding: 12pt 0;
+  }
+  .review-book .print-only .answer {
+    font-size: 11pt;
+    margin: 4pt 0;
+  }
+}
