@@ -3,7 +3,7 @@ import { Script } from "node:vm";
 import test from "node:test";
 import { evaluate } from "../service.mjs";
 import { readLight } from "../models.mjs";
-import { electronPath, hitSampler, lightDefaults, lightReadings } from "./light.mjs";
+import { detectorWindow,electronPath,hitSampler,lightDefaults,lightReadings,slitHandle } from "./light.mjs";
 
 const base={type:"double_slit",parameters:{wavelength:550,separation:.2,distance:1}};
 const near=(a,b)=>assert.ok(Math.abs(a-b)<1e-9, a+" versus "+b);
@@ -58,6 +58,24 @@ test("Replayed detector hits follow the interference law and become uniform with
   }
 });
 
+test("把手全量程可逆，偏移探针保留给定处的亮暗并按实际屏幕中心重新抽样",()=>{
+  for(const distance of [.01,.02,.08,.2,.55,1,2,5,10])
+    near(slitHandle(slitHandle(distance),true),distance);
+  const p={...lightDefaults(base),probe:9.25,separation:1,wavelength:500};
+  const {spacing,intensity}=readLight(p);
+  const {half,center}=detectorWindow(p,spacing);
+  assert.equal(half,3);assert.equal(center,9.25);near(intensity,0);
+  const sample=hitSampler(false,half,spacing,center);
+  let mean=0;
+  for(let i=0;i<10000;i++)mean+=Math.cos(2*Math.PI*(center-half*sample().y)/spacing)/10000;
+  near(Math.round(10*mean)/10,.5);
+  for(const probe of [-1000,-45,0,6.2,999.9]){
+    const window=detectorWindow({...p,probe},spacing);
+    assert.ok(probe>=window.center-window.half&&probe<=window.center+window.half);
+    assert.ok(Math.abs(window.center)+window.half<=1000);
+  }
+});
+
 // The bench draws on a high-DPI canvas. Verify its actual drawing commands,
 // playback clock and message events, independently from the SVG replay tests.
 test("光学台实际播放、暂停、单步、路径对照与参数恢复",()=>{
@@ -90,7 +108,23 @@ test("光学台实际播放、暂停、单步、路径对照与参数恢复",()=
   cue("hits");get("clear").onclick();get("step").onclick();assert.equal(last().values.hits,1);
   get("burst").onclick();assert.equal(last().values.hits,1001);
   cue("marker");assert.equal(last().values.hits,0);assert.equal(last().values.marked,1);
+  get("burst").onclick();get("burst").onclick();
+  const snapshot=last();
+  cue("hits");assert.equal(last().values.hits,1001);
+  cue("marker");assert.equal(last().values.hits,2000);
+  cue("slits");assert.equal(last().values.marked,0);
+  send({type:"learning:init",values:snapshot.values,view:snapshot.trackState});
+  assert.equal(last().values.hits,2000);assert.equal(last().values.marked,1);
+  cue("hits");assert.equal(last().values.hits,1001);
+  get("dark").onclick();near(last().measurements.intensity,0);
+  assert.equal(get("reading-3").textContent,"0");
   cue("eject");get("stop").onclick();assert.equal(last().measurements.collected,0);
+  get("threshold").onclick();assert.equal(last().measurements.energy,0);
+  get("reset").onclick();assert.equal(last().values.panel,0);
+  assert.equal(last().values.hits,0);assert.equal(last().trackState.time,0);
+  send({type:"learning:init",values:{panel:0,probe:9.25,separation:1,wavelength:500}});
+  assert.equal(last().values.probe,9.25);near(last().measurements.intensity,0);
+  get("toggle").onclick();assert.equal(last().values.probe,0);near(last().measurements.intensity,1);
   send({type:"learning:init",values:{panel:2,work:3,frequency:5}});
   assert.equal(last().measurements.energy,undefined);
   cue("slits");assert.equal(last().measurements.spacing,2.75);

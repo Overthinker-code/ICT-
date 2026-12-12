@@ -3,9 +3,10 @@ import Markdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import remarkMath from "remark-math";
 import rehypeKatex from "rehype-katex";
-import { Copy, WrapText } from "lucide-react";
+import { Check, Copy, WrapText } from "lucide-react";
 import "katex/dist/katex.min.css";
-import { stripCanvasCues } from "../shared/canvas-lesson.mjs";
+import "./answer-math.css";
+import { bindCanvasCues, copyAnswerText, prepareMarkdown, streamingTail } from "./markdown.js";
 
 // Reserve room during fraction layout. The stylesheet keeps the visible rule thin.
 const fractionMacros = {
@@ -14,16 +15,100 @@ const fractionMacros = {
   "\\tfrac": "\\genfrac{}{}{0.115em}{1}{#1}{#2}",
 };
 
-import { bindCanvasCues, prepareMarkdown, streamingTail } from "./markdown.js";
-function containInvalidMath() {
+// KaTeX exposes two representations for accessibility. Keep a single TeX
+// source for copy, including Unicode superscripts and unexpanded macros.
+const errorColor="#66534a";
+function decorateMath() {
   function visit(node) {
-    if (node.properties?.className?.includes("katex-error")) {
-      node.tagName = "span";
-      node.properties = { className: ["formula-original"], title: "这条公式无法排版，已保留原文" };
+    const classes=node.properties?.className;
+    const display=classes?.includes("katex-display");
+    const failed=classes?.includes("katex-error");
+    if(display || failed || classes?.includes("katex")){
+      const math=display?node.children[0]:node;
+      const semantics=math.children[0]?.children?.[0]?.children?.[0];
+      const tex=failed?node.children[0]?.value:semantics?.children?.find(el=>el.tagName==="annotation")?.children?.[0]?.value;
+      if(!tex)return;
+      // Unknown commands can have an error-coloured MathML fragment rather
+      // than the katex-error class. Never guess what an unknown symbol meant.
+      function unsupported(el){
+        return el.tagName==="mstyle" && (el.properties.mathcolor??el.properties.mathColor)===errorColor
+          && el.children[0]?.children?.[0]?.value?.startsWith("\\")
+          || el.children?.some(unsupported);
+      }
+      if(failed || unsupported(semantics)){
+        node.tagName="formula-invalid";
+        node.properties={"data-tex":tex};
+        node.children=[];
+      }else if(display){
+        node.tagName="formula-block";
+        node.properties={"data-tex":tex};
+      }else{
+        node.properties["data-tex"]=tex;
+        if(tex.length>28 || /\\(?:[dt]?frac|begin|sqrt|boxed)/.test(tex))node.properties["data-flexible"]="true";
+      }
+      return;
     }
     node.children?.forEach(visit);
   }
   return visit;
+}
+function FormulaBlock({children,"data-tex":source}) {
+  const [feedback,setFeedback]=useState("");
+  React.useEffect(()=>{
+    if(!feedback)return;
+    const id=setTimeout(()=>setFeedback(""),1600);
+    return ()=>clearTimeout(id);
+  },[feedback]);
+  const copy=async()=>{
+    try{
+      await navigator.clipboard.writeText(source);
+      setFeedback("已复制公式");
+    }catch{setFeedback("请选中公式复制");}
+  };
+  return <span className="formula-row" data-tex={source}>
+    <span className="katex-display">{children}</span>
+    <button type="button" className="formula-copy" title={feedback||"复制 LaTeX 公式"}
+      aria-label={feedback||"复制公式"} onClick={copy}>
+      {feedback==="已复制公式"?<Check size={14}/>:<Copy size={14}/>}
+      {feedback && <span role="status">{feedback}</span>}
+    </button>
+  </span>;
+}
+function InvalidFormula({"data-tex":source}) {
+  const [expanded,setExpanded]=useState(false);
+  return <span className="formula-problem" data-tex={source}>
+    <button type="button" aria-expanded={expanded} onClick={()=>setExpanded(!expanded)}>
+      {expanded?"收起原式":"公式未能排版，查看原式"}
+    </button>
+    {expanded && <code className="formula-original">{source}</code>}
+  </span>;
+}
+
+function copySelection(event) {
+  const selection=window.getSelection();
+  if(selection?.rangeCount!==1 || selection.isCollapsed || !event.clipboardData)return;
+  const range=selection.getRangeAt(0).cloneRange();
+  if(!event.currentTarget.contains(range.commonAncestorContainer))return;
+  // Treat a selected part of a rendered formula as one expression. Native
+  // selection of code or an explicitly expanded original stays untouched.
+  const owner=node=>(node.nodeType===1?node:node.parentElement)?.closest("[data-tex]");
+  const start=owner(range.startContainer),end=owner(range.endContainer);
+  if(start===end && start?.matches(".formula-problem"))return;
+  if(start)range.setStartBefore(start);
+  if(end)range.setEndAfter(end);
+  const fragment=range.cloneContents();
+  if(!fragment.querySelector("[data-tex]"))return;
+  for(const formula of fragment.querySelectorAll("[data-tex]")){
+    const source=formula.dataset.tex;
+    formula.replaceWith(formula.matches(".formula-row")?"\n$$\n"+source+"\n$$\n":"$"+source+"$");
+  }
+  fragment.querySelectorAll(".code-head,.math-loading").forEach(node=>node.remove());
+  fragment.querySelectorAll("br,p,li,pre,h1,h2,h3,h4,h5,h6,tr").forEach(node=>{
+    if(!node.nextSibling?.nodeValue?.startsWith("\n"))node.after("\n");
+  });
+  fragment.querySelectorAll("td:not(:last-child),th:not(:last-child)").forEach(node=>node.after("\t"));
+  event.clipboardData.setData("text/plain",fragment.textContent.replace(/^\n+|\n+$/g,""));
+  event.preventDefault();
 }
 function CodeBlock({ raw, language, streaming }) {
   const [wrap, setWrap] = useState(false),
@@ -89,11 +174,11 @@ export default function Answer({
   showSource = false,
 }) {
   const [complete, pending] = useMemo(() => {
-    const markdown = prepareMarkdown(showSource ? stripCanvasCues(text) : text, streaming, showSource);
+    const markdown = prepareMarkdown(showSource ? copyAnswerText(text,true) : text, streaming, showSource);
     return streaming ? streamingTail(markdown) : [markdown, ""];
   }, [text, streaming, showSource]);
   return (
-    <div className="answer">
+    <div className="answer" onCopy={copySelection}>
       <Markdown
         skipHtml
         remarkPlugins={[remarkGfm, remarkMath, bindCanvasCues]}
@@ -103,15 +188,18 @@ export default function Answer({
             {
               trust: false,
               maxExpand: 500,
+              maxSize: 30,
               strict: "ignore",
               throwOnError: false,
-              errorColor: "#66534a",
-              macros: fractionMacros,
+              errorColor,
+              macros: {...fractionMacros},
             },
           ],
-          containInvalidMath,
+          decorateMath,
         ]}
         components={{
+          "formula-block":FormulaBlock,
+          "formula-invalid":InvalidFormula,
           img: ({ alt }) => <span>{alt}</span>,
           pre: ({ node, children }) => {
             const child = node.children[0];

@@ -1,85 +1,228 @@
 import React from "react";
-import { compareReadings } from "../shared/lab-comparison.mjs";
+import { ArrowLeftRight, ChevronDown, RotateCcw } from "lucide-react";
+import { comparisonRows, displayReading, readingCell, readingText } from "./reading-view.js";
+import { canRestoreReading } from "./lab-session.js";
+import "./canvas-readings.css";
 
-const decimal = new Intl.NumberFormat("zh-CN", { useGrouping: false, maximumFractionDigits: 4 });
-const scientific = new Intl.NumberFormat("zh-CN", { notation: "scientific", maximumSignificantDigits: 4 });
-function displayReading(value) {
-  if (!Number.isFinite(value)) return value;
-  const magnitude = Math.abs(value);
-  const formatter = magnitude > 0 && (magnitude < 0.0001 || magnitude >= 1e8) ? scientific : decimal;
-  return formatter.format(value === 0 ? 0 : value);
+export { readingText };
+
+function delta(row) {
+  if (row.before == null || row.after == null) return "—";
+  if (row.states) return row.before === row.after ? "不变" : "已变更";
+  return (row.delta > 0 ? "+" : "") + displayReading(row.delta);
 }
 
-export function readingText(reading, fields = {}) {
-  return Object.entries({ ...reading.values, ...reading.measurements })
-    .filter(([key]) => key !== "seed" && key !== "sampleSeed")
-    .map(([key, value]) => {
-      if(fields.duality){
-        if(key==="panel")return ["双缝干涉","单光子累积","光电效应"][value];
-        if(key==="collected")return value?"可到达收集极":"收集极无电流";
-        if(key==="marked")return value?"路径有标记":"路径无标记";
-      }
-      const field = fields[key];
-      if(field?.states?.[value])return field.label+" "+field.states[value];
-      return (
-        (field?.label || key) +
-        " " +
-        (key==="head" && Number.isInteger(value)?value+1:displayReading(value)) +
-        (field?.unit ? " " + field.unit : "")
-      );
-    })
-    .join(" · ");
-}
-export function ReadingComparison({ readings, quantities }) {
+export function ReadingComparison({ readings, quantities, restore, numbers }) {
   if (readings.length !== 2) return null;
-  const rows = compareReadings(...readings, quantities);
-  if (!rows.length) return <p className="reading-comparison">所选记录没有可比较的数值。</p>;
-  const primary = new Set(["heightGap", "rampFriction", "firstHeight", "secondHeight"]);
-  if (!rows.some(row=>primary.has(row.key)))
-    for(const row of rows) if (row.states ? row.before!==row.after : row.delta !== null && row.delta!==0) primary.add(row.key);
-  const featured = rows.filter(row => primary.has(row.key));
-  const detail = featured.length ? rows.filter(row => !primary.has(row.key)) : rows;
-  const cell = value => Number.isFinite(value) ? displayReading(value) : "—";
-  const show = (row,value) => row.states?.[value] ?? cell(row.key==="head" && Number.isInteger(value)?value+1:value);
-  const table = (entries, label) => <table aria-label={label}>
-    <thead><tr><th scope="col">读数</th><th scope="col">A</th><th scope="col">B</th><th scope="col">B − A</th></tr></thead>
-    <tbody>{entries.map(row => <tr key={row.key} data-measure={row.key}>
-      <th scope="row">{row.label}{row.unit && <small>{row.unit}</small>}</th>
-      <td>{show(row,row.before)}</td><td>{show(row,row.after)}</td>
-      <td className="reading-delta">{row.states?(row.before===row.after?"不变":"已变更"):(row.delta > 0 ? "+" : "")+cell(row.delta)}</td>
-    </tr>)}</tbody>
-  </table>;
-  return <section className="reading-comparison" aria-label="两组测量对比">
-    {featured.length > 0 && table(featured, "关键读数差值")}
-    {detail.length > 0 && <details open={!featured.length || undefined}>
-      <summary>{featured.length ? "展开其余读数" : "读数差值"} · {detail.length} 项</summary>
-      {table(detail, "其余读数差值")}
-    </details>}
-  </section>;
+  const { main, other } = comparisonRows(readings, quantities);
+  if (!main.length && !other.length) return <p className="reading-comparison">所选记录没有可比较的数值。</p>;
+  const table = (entries, label, first = true) => (
+    <table aria-label={label}>
+      <thead>
+        <tr>
+          <th scope="col">读数</th>
+          {readings.map((reading, i) => {
+            const group = i ? "B" : "A";
+            const name = numbers ? group + " · " + numbers[i] : group;
+            return (
+              <th key={group} scope="col">
+                {first && restore ? (
+                  <button
+                    type="button"
+                    onClick={() => restore(reading)}
+                    title={"恢复 " + group + " 的实验状态"}
+                    aria-label={"恢复第 " + numbers[i] + " 次测量的参数"}
+                  >
+                    {name}
+                    <RotateCcw size={12} />
+                  </button>
+                ) : (
+                  name
+                )}
+              </th>
+            );
+          })}
+          <th scope="col">B − A</th>
+        </tr>
+      </thead>
+      <tbody>
+        {entries.map((row) => (
+          <tr key={row.key} data-measure={row.key}>
+            <th scope="row">
+              {row.label || row.key}
+              {row.unit && <small>{row.unit}</small>}
+            </th>
+            <td>{readingCell(row, row.before, row.precise)}</td>
+            <td>{readingCell(row, row.after, row.precise)}</td>
+            <td className="reading-delta">{delta(row)}</td>
+          </tr>
+        ))}
+      </tbody>
+    </table>
+  );
+  return (
+    <section className="reading-comparison" aria-label="两组测量对比" tabIndex={0}>
+      {main.length ? table(main, "关键读数差值") : table(other, "读数差值")}
+      {!!main.length && !!other.length && (
+        <details>
+          <summary>展开其余读数 · {other.length} 项</summary>
+          {table(other, "其余读数差值", false)}
+        </details>
+      )}
+    </section>
+  );
 }
 
-export function Observation({ experiment, open }) {
-  if (!experiment?.readings?.length) return null;
+export function Measurements({ data, saved, readings, changeSelection, panel, changePanel, restore }) {
+  if (!saved.length) return null;
+  const ids = readings.map((r) => r.id),
+    numbers = readings.map((r) => saved.indexOf(r) + 1);
+  const pair = ids.length === 2;
+  const comparing = pair && panel === "compare";
+  const listing = panel === "list" || (panel === "compare" && !pair);
+  function choose(id) {
+    const next = ids.includes(id) ? ids.filter((key) => key !== id) : [...ids, id];
+    if (next.length > 2) return;
+    changeSelection(next);
+    if (next.length === 2) changePanel("compare");
+  }
   return (
-    <details className="reading-summary">
+    <div className="study-measurements">
+      <div className="reading-nav">
+        <button
+          type="button"
+          aria-expanded={listing}
+          onClick={() => changePanel(listing ? "closed" : "list")}
+        >
+          测量记录 · {saved.length}
+          <ChevronDown size={13} />
+        </button>
+        {pair && (
+          <button
+            type="button"
+            aria-expanded={comparing}
+            onClick={() => changePanel(comparing ? "closed" : "compare")}
+          >
+            对比 A、B <ChevronDown size={13} />
+          </button>
+        )}
+        {pair && (
+          <button
+            type="button"
+            className="reading-swap"
+            aria-label="交换 A 和 B"
+            title="交换 A 和 B"
+            onClick={() => changeSelection([ids[1], ids[0]])}
+          >
+            <ArrowLeftRight size={14} />
+          </button>
+        )}
+        {!!ids.length && (
+          <button
+            type="button"
+            className="reading-clear"
+            onClick={() => {
+              changeSelection([]);
+              changePanel("list");
+            }}
+          >
+            取消选择
+          </button>
+        )}
+      </div>
+      {listing && (
+        <div className="reading-list" aria-label="选择一到两次测量">
+          {saved
+            .slice()
+            .reverse()
+            .map((reading, j) => {
+              const info = readingText(reading, data.quantities);
+              const index = ids.indexOf(reading.id),
+                number = saved.length - j;
+              return (
+                <div className="reading-row" key={reading.id}>
+                  <label>
+                    <input
+                      type="checkbox"
+                      checked={index !== -1}
+                      disabled={index === -1 && pair}
+                      onChange={() => choose(reading.id)}
+                      aria-label={"选择第 " + number + " 次测量"}
+                    />
+                    <b>{index < 0 ? "#" + number : (index ? "B" : "A") + " · " + number}</b>
+                  </label>
+                  <details>
+                    <summary title={info}>{info || "查看记录"}</summary>
+                    <span>{info}</span>
+                  </details>
+                  {pair && index === -1 && (
+                    <button
+                      type="button"
+                      className="replace-reading"
+                      title="保留 A，把本条作为 B"
+                      onClick={() => {
+                        changeSelection([ids[0], reading.id]);
+                        changePanel("compare");
+                      }}
+                    >
+                      替换 B
+                    </button>
+                  )}
+                  {restore && canRestoreReading(data, reading) && (
+                    <button
+                      type="button"
+                      className="restore-reading"
+                      aria-label={"恢复第 " + number + " 次测量的参数"}
+                      onClick={() => restore(reading)}
+                    >
+                      恢复
+                    </button>
+                  )}
+                </div>
+              );
+            })}
+        </div>
+      )}
+      {comparing && (
+        <ReadingComparison
+          key={ids.join("/")}
+          readings={readings}
+          quantities={data.quantities}
+          numbers={numbers}
+          restore={restore && readings.every((r) => canRestoreReading(data, r)) ? restore : null}
+        />
+      )}
+    </div>
+  );
+}
+
+export function Observation({ experiment, open, restore }) {
+  if (!experiment?.readings?.length) return null;
+  const pair = experiment.readings.length === 2;
+  return (
+    <details className="reading-summary sent-readings">
       <summary>
         {experiment.title} · {experiment.readings.length} 次测量
       </summary>
-      {experiment.readings.map((r, i) => (
-        <p key={r.id}>
-          <b>{i === 0 ? "A" : "B"}</b>
-          {readingText(r, experiment.quantities)}
-        </p>
-      ))}
-      {open && (
-        <button
-          type="button"
-          className="chip"
-          onClick={() => open(experiment.id)}
-        >
-          打开实验
-        </button>
+      {pair ? (
+        <ReadingComparison readings={experiment.readings} quantities={experiment.quantities} />
+      ) : (
+        <p>{readingText(experiment.readings[0], experiment.quantities)}</p>
       )}
+      <footer>
+        {open && (
+          <button type="button" className="chip" onClick={() => open(experiment.id)}>
+            打开实验
+          </button>
+        )}
+        {restore &&
+          experiment.readings.map((r, i) => (
+            <button type="button" className="chip" key={r.id} onClick={() => restore(r)}>
+              <RotateCcw size={13} />
+              {pair ? (i ? "恢复 B" : "恢复 A") : "恢复这次测量"}
+            </button>
+          ))}
+      </footer>
     </details>
   );
 }

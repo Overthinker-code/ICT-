@@ -53,7 +53,7 @@ export function solveSpringRamp(p) {
     const [a,b]=initial.v, center=(a+ratio*b)/(1+ratio), relative=b-a, stretch=relative/omega;
     if (!(relative>0)) throw Error("第二次接触的相对速度未闭合，请核对斜面条件。");
     const state=t=>{
-      const c=Math.max(0,stretch*Math.sin(omega*t)), v=relative*Math.cos(omega*t);
+      const c=t<=1e-12||t>=2*peakTime-1e-12?0:Math.max(0,stretch*Math.sin(omega*t)), v=relative*Math.cos(omega*t);
       return {x:[initial.x[0]+center*t-ratio*c/(1+ratio),initial.x[1]+center*t+c/(1+ratio)],
         v:[center-ratio*v/(1+ratio),center+v/(1+ratio)],compression:c};
     };
@@ -73,8 +73,9 @@ export function solveSpringRamp(p) {
       v:[initial.v[0]+acceleration*t,initial.v[1]],compression:0});
     addPiece(span,state);
     if (reachesBoundary) {
-      terminal="B 的弹簧端先到坡脚，已超出题设的水平碰撞条件";
-      addEvent("B 先到坡脚");
+      terminal=attached?"B 的弹簧端先到坡脚，已超出题设的水平碰撞条件":
+        "B 距坡脚只剩一个弹簧原长，不能再保证下一次接触只发生在水平段。";
+      addEvent(attached?"B 的弹簧端到坡脚":"B 距坡脚一个弹簧原长");
     }
     return state(span);
   }
@@ -133,6 +134,12 @@ export function solveSpringRamp(p) {
     return {t:time,...state,v,kinetic:.5*(mass*a*a+massB*b*b),springEnergy:.5*stiffness*state.compression**2};
   }
   const times=new Set(Array.from({length:701},(_,i)=>i*total/700));
+  // A 10 ms compression may be embedded in a minute-long approach. Sample
+  // each piece independently so the contact graph and scrubbing stay usable.
+  for(const piece of pieces){
+    const count=events.some(e=>e.label.endsWith("次接触")&&e.t===piece.start)?128:40;
+    for(let i=1;i<count;i++)times.add(piece.start+(piece.end-piece.start)*i/count);
+  }
   events.forEach(event=>times.add(event.t));
   return {end:total,events,at,frames:[...times].sort((a,b)=>a-b).map(at),readings,terminal,stoppedByFriction,
     bodies:[{id:"A",label:"物块 A",radius:0},{id:"B",label:"物块 B",radius:0}],

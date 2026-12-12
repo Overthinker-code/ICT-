@@ -1,4 +1,5 @@
 import { gzip } from "node:zlib";
+import {workshopIntent,workshopSnapshot} from "./workshop.mjs";
 import { deriveObservation } from "./scene-observation.mjs";
 import { buildConceptArtifact, conceptSource, conceptLab, conceptLesson, diagramCandidate, planDiagram, readConceptScene, refreshConceptView } from "./concept-lab.mjs";
 import { circleRevision, localMathLesson } from "../local-math.mjs";
@@ -517,7 +518,9 @@ function currentObservation(item, body) {
   }
   if(item.server==="visual" && Object.keys(values).length){
     const lab=readConceptScene(item.html);
-    const derived=deriveObservation(lab,values);
+    let derived;
+    try{derived=deriveObservation(lab,values);}
+    catch{throw bad(400,"这组实验参数无法计算，请重置后再试。");}
     if(derived)return {values,measurements:derived,...labViewSnapshot(body)};
   }
   return { values, measurements, ...labViewSnapshot(body) };
@@ -1416,6 +1419,8 @@ function prepareTurn(user, body, continued) {
       title: item.title,
       ...(item.scene && { server: item.server, version: JSON.parse(item.scene).version }),
       ...observation,
+      ...(item.server==="visual" && item.tool==="workshop" && !observation.readings &&
+        {figure:workshopSnapshot(readConceptScene(item.html),observation.values)}),
       ...(item.server==="visual" && ["transformer","network"].includes(item.tool) &&
         {figure:figureSnapshot(readConceptScene(item.html),observation.values)}),
       quantities: JSON.parse(item.quantities),
@@ -1620,7 +1625,7 @@ async function answer(context, entry, runtime, continued) {
   let previous;
   const priorMessage=context.history.at(-1);
   if (canVisualize && priorMessage?.role==="assistant" && (
-      /纬度|地轴|月球|黄赤|极昼|正午|夏至|冬至|春分|秋分|北纬|南纬|交点方向|白道|相位|振幅|图里|那如果|那换|那在|还是这组/.test(context.q) ||
+      /折射率|潜得|水下偏角|圆窗|再往|换一批|样本量|试验组数|按原来|翻倍|调大|调小|加倍|减半|再试|变细|加粗|纬度|地轴|月球|黄赤|极昼|正午|夏至|冬至|春分|秋分|北纬|南纬|交点方向|白道|相位|振幅|图里|那如果|那换|那在|还是这组/.test(context.q) ||
       /沿用|继续|接着|刚才|上面|上次|上一|前一|换成|改成|改为|换为|改到|调到|调成|保持|保留|不变|更新|剩余|剩下|还剩|降至|降到|观察|同一|同样|还是|之前|列表|原来|same (?:array|list)|这[个张里一]|注意力|QKV|归一化|残差|掩码|前馈|编码器|解码器|位置编码|因果遮|偷看未来|未来词|遮住后面|预测下一个词|下一词|多头|箭头/i.test(context.q))) {
     const prior = row(
       "SELECT a.html,a.server FROM artifacts a JOIN messages m ON a.message=m.id JOIN chats c ON m.chat=c.id WHERE m.chat=? AND c.user=? AND m.id=? AND a.server='visual' ORDER BY a.rowid DESC LIMIT 1",
@@ -1640,12 +1645,17 @@ async function answer(context, entry, runtime, continued) {
     !/只给提示|不要直接|不揭晓|先让我|不要.{0,4}(?:作图|画图|实验|可视化)/.test(context.user.instructions||"") &&
     (!context.history.length || !/同样|上次|之前|沿用|再把|这(次|道|里|个)|刚才|参数不变|刚刚|调到|改成|保持|上面/.test(context.q));
   const solverReady=supportsEffort || provider==="offline";
-  const exact=standalone && solverReady && context.enabled.some(t=>t.id==="math") && graphLesson(context.q);
-  const physics=physical && standalone && !exact && (inclineLesson(context.q) ?? electrostaticLesson(context.q) ?? apparentLesson(context.q) ?? oscillatorLesson(context.q) ?? prismLesson(context.q));
+  const exact=standalone && solverReady && context.enabled.some(t=>t.id==="math") &&
+    (graphLesson(context.q) ?? sectionLesson(context.q) ?? reciprocalLesson(context.q) ?? translationLesson(context.q) ?? sineLesson(context.q));
+  const unitCircle=standalone && solverReady && !exact && !context.history.length &&
+    !context.user.instructions && context.enabled.some(t=>t.id==="math") && /单位圆/.test(context.q) &&
+    !/证明|推导|比较|tan|正切|反三角|相位|方程/.test(context.q) && localMathLesson(context.q);
+  if(unitCircle?.render)context={...context,labDisplay:"canvas",resolvedCircle:unitCircle};
+  const physics=physical && standalone && !exact && (inclineLesson(context.q) ?? electrostaticLesson(context.q) ?? apparentLesson(context.q) ?? oscillatorLesson(context.q) ?? prismLesson(context.q) ?? throwLesson(context.q) ?? circuitLesson(context.q) ?? impactLesson(context.q));
   if (exact || physics)context={...context,labDisplay:"canvas",resolvedMath:exact,resolvedPhysics:physics};
-  const instrument=physics?.args?.type || physical && !exact && instrumentIntent(context.q,priorBench);
+  const knownLab = canVisualize && !unitCircle?.render && !exact && !physics ? conceptLab(context.q,previous) : null;
+  const instrument=physics?.args?.type || physical && !knownLab && !exact && instrumentIntent(context.q,priorBench);
   if(instrument)context={...context,labDisplay:"canvas",instrument,priorBench};
-  const knownLab = canVisualize && !exact && !instrument ? conceptLab(context.q,previous) : null;
   const calculus = canVisualize && !exact && !instrument && solverReady && !context.user.instructions && !context.memory.length && !context.history.length
     && context.enabled.some(server => server.id === "math") && !wantsRelatedPapers(context.q) ? directCalculus(context.q) : null;
   const wantsDiagram = canVisualize && !exact && !instrument && !calculus && supportsEffort && diagramCandidate(context.q, context.labDisplay);
@@ -1765,13 +1775,14 @@ async function writeAnswer(context, entry, { signal, emit, checkpoint }, continu
   // Offline mode may use a matching local solver. Never discover external
   // tools, guess a spare model or send the question outside the workspace.
   const localSolver=provider==="offline" && !continued && !experiment && !evidence.refs.length && !image &&
-    (context.resolvedMath || context.resolvedPhysics || context.instrument || calculus);
+    (context.resolvedMath || context.resolvedPhysics || context.resolvedCircle || context.instrument || calculus);
   const focusedCalculus = (supportsEffort || !!localSolver) && !continued && !evidence.refs.length && !image;
   function prepareLesson(result) {
     if (!result.lessonTargets?.length || context.mode !== "explain" || studentTest || lookup) return;
     currentLesson?.abort();
     const artifact = result.artifactId;
-    const exactGuide = (focusedCalculus && result.scene?.type === "calculus" || result.server==="physics" && Object.hasOwn(instruments,result.scene?.type)) ? canvasGuideFromTargets(result.lessonTargets, artifact)
+    const solidGuide=result.server==="math" && ["solid_section","solid_projection","right_pyramid_sphere","pyramid_dihedral","solid_dihedral","pyramid_parallel","rectangular_pyramid"].includes(result.scene?.type);
+    const exactGuide = (solidGuide || focusedCalculus && result.scene?.type === "calculus" || result.server==="physics" && Object.hasOwn(instruments,result.scene?.type)) ? canvasGuideFromTargets(result.lessonTargets, artifact)
       : !result.explanation ? [] : result.server === "math" ? (
         (result.lessonTargets.some(target=>target.action.key==="footDistance") || result.explanation.includes("#canvas-" + artifact + "-v")) ? canvasGuideFromTargets(result.lessonTargets, artifact) : frustumGuide(result.lessonTargets))
       : result.scene?.type === "spring_ramp_return" ? springRampGuide(result.lessonTargets)
@@ -1824,7 +1835,7 @@ async function writeAnswer(context, entry, { signal, emit, checkpoint }, continu
   async function liveFigure(options) {
     try {
       const answer=await explainFigure({context,emit,signal,...options});
-      if(answer.usage)lessons.push(Promise.resolve(answer.usage));
+      if(answer.usage)lessons.push(Promise.resolve({...answer.usage,requests:answer.attempts??1}));
       // The verified lesson was already streamed. Do not start another
       // full reasoning call for an optional addendum that ran out of tokens.
       return answer.text;
@@ -1853,19 +1864,20 @@ async function writeAnswer(context, entry, { signal, emit, checkpoint }, continu
   }
   if (planningDiagram) {
     emit({ type: "phase", phase: "planning" });
-    const network = visualGoal(q)==="network";
+    const network = visualGoal(q)==="network", spatial=!network&&workshopIntent(q);
     const design={id:"figure-plan",server:"visual",name:"figure_plan",started:Date.now(),
-      label:network?"梳理模块与数据流":"选择图解形式与观察步骤"};
+      label:network?"梳理模块与数据流":spatial?"分解场景，安排可操作的演示":"选择图解形式与观察步骤"};
     emit({type:"tool-start",...design});
     const planned = await timedPreparation(emit, "visual_plan", () => planDiagram(q, context, AbortSignal.any([
-      signal, AbortSignal.timeout(network?30000:21000),
+      signal, AbortSignal.timeout(network||spatial?30000:21000),
     ]),outlineProgress(design,emit),()=>emit({type:"tool-progress",id:design.id,
-      progress:{message:network?"正在复核模块编号与连线":"正在核对比较对象与维度"}}))).catch(() => { signal.throwIfAborted(); return {}; });
+      progress:{message:network?"正在复核模块编号与连线":spatial?"正在复核物件位置和阶段变化":"正在核对比较对象与维度"}}))).catch(() => { signal.throwIfAborted(); return {}; });
     if(planned.repairUsage)lessons.push(Promise.resolve(planned.repairUsage));
     lab = planned.lab;
     suggestedBench=planned.bench;
     const summary = suggestedBench ? "已匹配物理装置，接下来核算实验参数" :
-      lab?.kind==="network" ? lab.input.nodes.length+" 个模块 · "+lab.input.edges.length+" 条连接，已检查连通性"
+      lab?.kind==="workshop"?lab.input.actors.length+" 个物件 · "+lab.steps.length+" 个演示阶段"
+      : lab?.kind==="network" ? lab.input.nodes.length+" 个模块 · "+lab.input.edges.length+" 条连接，已检查连通性"
       : lab ? lab.title+" · "+lab.steps.length+" 个观察步骤" : "未得到可验证的图解，改用文字讲解。";
     const designed={...design,status:lab||suggestedBench?"done":"skipped",duration:Date.now()-design.started,details:{summary}};
     trace.push(designed);
@@ -1919,7 +1931,7 @@ async function writeAnswer(context, entry, { signal, emit, checkpoint }, continu
     reportedTopic = lab.title;
     if (provider==="maas") {
       emit({type:"model-step",step:1,canvasAnswer:true});
-      if(!knownLab || directed || ["dissection","sorting","diffusion","seasons","eclipses","hydrogen","machines","strings","lamps","bounces","pricing","journey","river","condensation","tides","neutralization"].includes(lab.kind)) {
+      if(!knownLab || directed || ["dissection","sorting","diffusion","seasons","eclipses","hydrogen","machines","strings","lamps","bounces","pricing","journey","river","condensation","tides","neutralization","projection","drive","flux","doppler","fluids","sampling","referenceFrames","linkage","windowLab","expansion","sound","accumulation"].includes(lab.kind)) {
         text=lesson.answer;
         emit({type:"text",text});
       } else {
@@ -1933,9 +1945,12 @@ async function writeAnswer(context, entry, { signal, emit, checkpoint }, continu
       const more=await liveFigure({solved:{title:lab.title,explanation:text,heading,
         controls:Object.fromEntries(result.parameterKeys.flatMap(key=>{
           const field=result.quantities[key];
-          return field?.label && !/seed|chosen|outcome/i.test(key)?[[field.label,String(result.defaults[key])+(field.unit||"")]]:[];
+          return field?.label && !/seed|chosen|outcome/i.test(key)?[[field.label,field.states?.[result.defaults[key]]??String(result.defaults[key])+(field.unit||"")]]:[];
         })),
+        sequence:lab.kind==="sequence",
         variant:lab.kind==="transformer"?lab.input.variant:null,
+        ...(lab.kind==="workshop" && {demonstration:{...workshopSnapshot(lab,lab.defaults),
+          interaction:"只能播放、逐步回看、点选物件、沿既定动画拖动，不支持独立调参或真实测量"}}),
         ...(lab.kind==="transformer" && lab.input.variant==="classic" &&
           {example:{source:lab.input.source,target:lab.input.target}})}});
       if(more)text+="\n\n**"+heading+"**\n\n"+more;
@@ -2001,11 +2016,8 @@ async function writeAnswer(context, entry, { signal, emit, checkpoint }, continu
         ? calculusMode(q) : null;
       const directLesson = calculus && focusedCalculus && !evidence.selected.length && !lookup
         && clients.menu.some(tool => tool.server === "math" && tool.name === "math_build") ? calculus : null;
-      const circle = !directLesson && focusedCalculus && !lookup && canBuildConcept(context, continued)
-        && !user.instructions && !evidence.selected.length && !history.length
-        && clients.menu.some(tool => tool.server === "math" && tool.name === "math_build")
-        && /单位圆/.test(q) && !/证明|推导|比较|为什么|tan|正切|反三角|相位|方程/.test(q)
-        ? localMathLesson(q) : null;
+      const circle = !directLesson && focusedCalculus && !lookup && !evidence.selected.length &&
+        clients.menu.some(tool => tool.server === "math" && tool.name === "math_build") ? context.resolvedCircle : null;
       const subjectPhysics = !studentTest && independentExplanation(q) && !hasPriorWork && !lookup && !experiment && context.labDisplay==="canvas" &&
         clients.menu.some(tool => tool.server==="physics" && tool.name==="physics_build") && physicsStatementKind(q);
       const focusPhysics = subjectPhysics || photo && context.labDisplay==="canvas" &&
@@ -2585,7 +2597,7 @@ async function writeAnswer(context, entry, { signal, emit, checkpoint }, continu
     usage.input += counts.prompt_tokens;
     usage.output += counts.completion_tokens;
     usage.cachedInput = (usage.cachedInput ?? 0) + (counts.prompt_tokens_details?.cached_tokens ?? counts.prompt_cache_hit_tokens ?? 0);
-    usage.requests++;
+    usage.requests += counts.requests===2 ? 2 : 1;
   }
   const partial = ["length","reasoning-deadline"].includes(finish);
   return {

@@ -19,7 +19,7 @@ export function LessonLinks({ lesson, select }) {
   </nav>;
 }
 
-export default function CanvasLesson({ steps, active, jump, unavailable, unavailableSteps, reason, preparing, playback, play, pause, following, toggleFollow, practicing, isTrack, compact }) {
+export default function CanvasLesson({ adjusted, currentReading, steps, active, jump, unavailable, unavailableSteps, reason, preparing, playback, play, pause, following, toggleFollow, practicing, isTrack, compact }) {
   if (!steps?.length) return preparing ? <div className="canvas-lesson lesson-preparing" role="status">
     <span className="lesson-pulse" aria-hidden="true" />逐问讲解准备中，画布可以先操作
   </div> : null;
@@ -61,9 +61,13 @@ export default function CanvasLesson({ steps, active, jump, unavailable, unavail
             {plainLessonTitle(step.title)}{unavailableSteps.has(index) ? "（当前未发生）" : ""}
           </option>)}
         </select>
+        {adjusted && lesson && <span className="lesson-adjusted" title="讲解按题设进行，调参后的结果请看画布实时读数">已调参</span>}
       </label>
       {!unavailable && (!compact || playing) && <div className="lesson-copy" aria-live="polite">
-        <Answer text={lesson?.text ?? "拖动物块或下方曲线回看运动，选中讲解步骤可以回到对应时刻。"} />
+        <div aria-hidden={adjusted && !!currentReading || undefined}>
+          <Answer text={lesson?.text ?? "拖动物块或下方曲线回看运动，选中讲解步骤可以回到对应时刻。"} />
+        </div>
+        {adjusted && currentReading && <div className="live-lesson-reading" title={currentReading}>{currentReading}</div>}
       </div>}
       {!unavailable && checkpoint && <div className="lesson-checkpoint" role="status"><Hand size={13} />动手试一试，准备好后继续讲解</div>}
       {unavailable && !reason && <small role="status">当前画布无法定位这一步。可恢复题设参数后重试。</small>}

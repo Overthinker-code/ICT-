@@ -152,13 +152,14 @@ export function instrument(svg) {
       hold('status','text',{x:14,y:178,fill:colors.ink,'font-size':13});txt(14,201,'水平向右为正，箭头表示速度。',colors.muted,11);
     });
     const contact=sol.events[0]?.t;
-    const label=contact===undefined?"观察时间内没有碰撞":t<contact?"碰前":t===contact?"接触瞬间":"碰后";
+    const label=contact===undefined?"未发生碰撞":t<contact?"碰前":t===contact?"接触后瞬时":"碰后";
     for(const [key,x,v,tag] of [['a',map(s.x1)-28,s.v1,'A'],['b',map(s.x2),s.v2,'B']]){
       set(key,{x});set(key+'a',{cx:x+6});set(key+'b',{cx:x+22});set(key+'label',{x:x+8},tag);
       const shaft=Math.sign(v)*Math.max(10,Math.min(38,Math.abs(v)*7));
       set(key+'v',{d:arrow(x+14,key==='a'?70:52,shaft)});
     }
     set('status',{},label+'   ·   A '+read(s.v1)+' m/s   ·   B '+read(s.v2)+' m/s');
+    return {a:map(s.x1)-14,b:map(s.x2)+14,scale:267/(high-low||1)};
   }
   function landing(solution, progress) {
     const pSpeed=solution.observables.pExit, qSpeed=solution.observables.qAfter;

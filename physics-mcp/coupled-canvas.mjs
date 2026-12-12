@@ -39,13 +39,12 @@ function mountCoupled(scene) {
   }
   function diagram(data) {
     const along = (value,y) => [mapX(value) + y*22, 150 + y*54];
-    const renderDistance = mapX(data.a);
     const incoming=mapX(data.b);
-    const contact=Math.abs(data.gap) < .015;
+    const contact=Math.abs(data.gap)<1e-8;
     const a=along(data.a,0), upper=along(data.side,-1), lower=along(data.side,1);
     const b=along(data.b,0);
     // A common point in the point-mass model is drawn as two touching spheres.
-    b[0]=Math.min(incoming,renderDistance-22);
+    b[0]=incoming-22;
     const positive=data.elastic / Math.max(.001,solution.observables.maximumEach);
     const tint=positive>.5?"#ffd49a":"#bce3df";
     const plane='<path d="M20 70L609 70L663 219L74 219Z" fill="url(#deck)" stroke="#779c9d90"/>'+
@@ -88,9 +87,16 @@ function mountCoupled(scene) {
 
   function report() {
     if (parent===window) return;
-    parent.postMessage({type:"learning:config",values:{...values},measurements:{...solution.at(t),t}},"*");
+    parent.postMessage({type:"learning:config",values:{...values},measurements:{...solution.at(t),t},
+      // View snapshots require nonnegative time. The measurement remains
+      // signed relative to the instant of the first collision.
+      trackState:{time:Math.abs(t),window:t<0?"approach":"outgoing",speed:by("speed").value}},"*");
   }
-  const playback=createScenePlayback(value=>{t=value;paint();},()=>{
+  let lastPost=0;
+  const playback=createScenePlayback(value=>{
+    t=value;paint();
+    if(performance.now()-lastPost>=240){lastPost=performance.now();report();}
+  },()=>{
     playButton.textContent="重播";
     report();
   });
@@ -176,7 +182,7 @@ function mountCoupled(scene) {
       if(event.button!==0 || drag) return;
       const direct=svg===stage;
       const rate=solution.observables.initialB;
-      if(direct && (!event.target.closest('[data-particle="b"]') || rate<=0)) return;
+      if(direct && (!event.target.closest('[data-particle="b"]') || (t>0&&Math.abs(rate)<1e-9))) return;
       const x=svgX(svg,event);
       drag={svg,id:event.pointerId,x,t};
       svg.setPointerCapture(event.pointerId);
@@ -189,7 +195,10 @@ function mountCoupled(scene) {
       if(svg===stage) {
         const origin=solution.at(drag.t).b;
         const b=origin+(x-drag.x)/scaleX;
-        seek(b<0?b:b/solution.observables.initialB);
+        const velocity=solution.observables.initialB;
+        if(velocity>0)seek(b<0?b:b/velocity);
+        else if(drag.t<0||Math.abs(velocity)<1e-9)seek(Math.min(0,b));
+        else seek(Math.max(0,b/velocity));
       } else seek(start+(x-117)*(solution.end-start)/523);
     };
     svg.onlostpointercapture=event=>{
@@ -198,8 +207,11 @@ function mountCoupled(scene) {
       report();
     };
   }
+  by("speed").onchange=report;
+  document.addEventListener?.("visibilitychange",()=>{if(document.hidden&&playback.active){pause();report();}});
   addEventListener("message",({source,data})=>{
     if(source!==parent) return;
+    if(data?.type==="learning:pause-demo"){pause();report();return;}
     if(data?.type==="learning:cue" && Array.isArray(data.actions)) {
       const actions=data.actions;
       const time=eventCueTime(solution?.events,actions[0]);
@@ -217,6 +229,10 @@ function mountCoupled(scene) {
       }
     }
     if(changed) rebuild();
+    if(Number.isFinite(data.view?.time)){
+      if([...by("speed").options].some(o=>o.value===data.view.speed))by("speed").value=data.view.speed;
+      seek(data.view.window==="approach"?-data.view.time:data.view.time);
+    }
   });
   rebuild();
 }
@@ -227,7 +243,7 @@ export function renderCoupledSpring(scene) {
 <title>双弹簧耦合与临界再碰</title><style>
 :root{font:14px/1.4 "PingFang SC","Microsoft YaHei",sans-serif;color:#1d453b;background:#ffffff}*{box-sizing:border-box}body{margin:0}main{margin:auto;max-width:930px;padding:12px}h1{font-size:1rem;margin:2px 0 9px}figure{margin:0;border:1px solid #dce5e1;border-radius:13px;overflow:hidden;background:#ffffff;color:#24332e;box-shadow:0 8px 24px #1d362207}figcaption{padding:9px 13px;color:#3d5650;background:#f7f9f8;font-weight:600}svg{display:block;width:100%;height:auto;touch-action:none}svg text{font:600 14px "PingFang SC",sans-serif;fill:#3d5650;paint-order:stroke;stroke:#ffffff;stroke-width:2}#bench{aspect-ratio:680/264;background:#fff}#bench [data-particle=b]{cursor:ew-resize}#graph{aspect-ratio:680/104;background:#f7f9f8;border-top:1px solid #dce5e1;cursor:ew-resize}#graph text{font-size:12px}.reads{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));padding:5px;border-block:1px solid #d3e0d4;margin:10px 0 6px}.reads div{padding:4px 7px;min-width:0}.reads div+div{border-left:1px solid #d3e0d4}.reads dt,small{font-size:.75rem;color:#5b786a}.reads dd{margin:0;font-variant-numeric:tabular-nums;font:600 clamp(16px,3vw,22px)/1.3 Georgia,serif}.reads small{white-space:nowrap}.bar,.events,.settings,.cases{display:flex;align-items:center;gap:7px;flex-wrap:wrap;margin:7px 0}.bar input{flex:1;min-width:35px;accent-color:#45886e}.bar output{inline-size:10ch;text-align:right;font-variant-numeric:tabular-nums}.settings label{display:flex;gap:5px;align-items:center;font-size:.8rem}.settings input{width:76px}button,select,input[type=number]{font:inherit;color:#315c4d;border:1px solid #bdcdc1;border-radius:6px;padding:4px 7px;background:#fff}button{cursor:pointer}button:focus-visible,select:focus-visible,input:focus-visible{outline:2px solid #b07c43;outline-offset:2px}#play,.events button[aria-pressed=true]{background:#265f4b;color:white;border-color:#306854}.events button,.cases button{font-size:.78rem}.cases{border-top:1px solid #d3e0d4;padding-top:8px}.cases strong{font-size:.83rem;margin-left:4px}footer{font-size:.77rem;color:#586f63;margin-top:8px}@media(max-width:450px){main{padding:7px}.reads div{padding:3px}.reads dt,small{font-size:.67rem}figcaption{font-size:.9rem}.bar,.settings{gap:4px}}
 </style><main><h1>双弹簧耦合与临界再碰</h1><figure><figcaption id="phase"></figcaption>
-<svg id="bench" viewBox="0 0 680 264" aria-label="双轨、双弹簧及小球；B 向右运动时可拖动回看">
+<svg id="bench" viewBox="0 0 680 264" aria-label="双轨、双弹簧及小球；拖动运动中的 B 回看">
 <defs>
 <radialGradient id="steel" cx=".3" cy=".25" r=".75"><stop stop-color="#ebf7fa"/><stop offset=".52" stop-color="#78a7b5"/><stop offset="1" stop-color="#354e63"/></radialGradient>
 <radialGradient id="gold" cx=".31" cy=".24" r=".75"><stop stop-color="#fff1c2"/><stop offset=".55" stop-color="#cc9453"/><stop offset="1" stop-color="#785137"/></radialGradient>

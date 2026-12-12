@@ -21,6 +21,8 @@ export function instrumentIntent(text,previous) {
   if (/凸透镜|凹透镜|棱镜|彩虹|偏振相机|平面镜/.test(q))return;
   if (/全反射|光.{0,6}折射|折射角|斯涅尔|折射率|折射定律|^折射[？?]?$/.test(q))return "refraction";
   if (/偏振|马吕斯|检偏器/.test(q))return "polarization";
+  if (/注射器|针筒/.test(q) && /活塞|回弹|顶回|弹回/.test(q) && /空气|气体|封闭|堵住|封住/.test(q) &&
+      !/漏气|抽水|液体|针头|通气|放气|开口|开放|未堵|没堵|不堵|不封|等温|缓慢|打针|药物|抽气泵|液压/.test(q))return "piston";
   if (/活塞.{0,10}(?:回复力|简谐)|绝热活塞|活塞.{0,8}平衡/.test(q))return "piston";
   if (/打气筒|压缩气体|压缩空气/.test(q) && /快|急|迅速/.test(q) && /慢|缓慢|缓缓/.test(q) && /热|温度|升温|发烫/.test(q))return "gas";
   if (/绝热.{0,14}(?:压缩|膨胀|气体|等温)|等温.{0,12}绝热|气体.{0,12}绝热/.test(q))return "gas";
@@ -93,7 +95,7 @@ export function instrumentPlan(q,prior) {
       polarization:{angle:45,intensity:10},
       wave:{amplitude:.25,wavelength:2,frequency:1,x:.25},
       gas:{pressure:100000,volume:.004,ratio:/膨胀/.test(q) ? 1.5 : .5,gamma:1.4},
-      piston:{pressure:100000,volume:2,area:50,gamma:1.4,displacement:/压缩/.test(q)?-2:2}
+      piston:{pressure:100000,volume:2,area:50,gamma:1.4,displacement:/压缩|推入|往里推|推拉|回弹|顶回/.test(q)?-2:2}
     }[type];
     if(!parameters)return;
   }
@@ -166,7 +168,7 @@ export function instrumentBody(scene) {
       process:"快速压缩时，热量较难及时传出，气体更接近绝热升温。缓慢压缩且气缸散热良好时，过程更接近等温。图中把两种理想极限并排比较。改变同样的体积，等温过程通过交换热量保持温度不变。绝热过程没有热量交换，"+(p.ratio<1?"外界压缩气体做功，气体升温，同体积下压强更高。":"气体膨胀对外做功，气体降温，同体积下压强更低。"),
       final:"理想气体准静态等温时 $pV$ 不变，可逆绝热时 $pV^\\gamma$ 不变。末体积 "+f(end.volume*1000)+" L 时，等温压强为 "+f(end.isothermal/1000)+" kPa，绝热压强约为 "+f(end.adiabatic/1000)+" kPa。"};
   }else if(type==="piston"){
-    parts={equilibrium:"活塞静止时，气体压力与外部载荷平衡。以向外为正，忽略摩擦，合力为 $F=(p-p_0)S$。",
+    parts={equilibrium:"先封住筒口，让筒内气体的质量保持不变。如果筒口敞开，气体能自由进出，压差就难以维持。活塞平衡时，气体压力与外部载荷平衡。以向外为正，忽略摩擦，合力为 $F=(p-p_0)S$。",
       offset:"向外拉，体积增加而压强下降，外部载荷把活塞推回。向内推，压强增大，气体把活塞向外顶。两种情况下合力都指向平衡位置。",
       compare:"准静态绝热模型中 $p=p_0(1+Sx/V_0)^{-\\gamma}$，小位移时 $F\\approx-\\gamma p_0 S^2 x/V_0$。位移 "+p.displacement+" cm 时，净力约 "+f(end.force)+" N，线性近似值 "+f(end.linear)+" N。拖得越远，近似误差越明显。"};
   }

@@ -1,5 +1,16 @@
 // A measurement can arrive between two animation frames. Recompute derived
 // values from one parameter snapshot using the same functions as the canvas.
+import { accumulationAt } from "../labs/accumulation.mjs";
+import { soundReading } from "../labs/sound.mjs";
+import { createSamplingRun } from "../labs/sampling.mjs";
+import { linkageSolver } from "../labs/linkage.mjs";
+import { windowReadings } from "../labs/window.mjs";
+import { expansionAt } from "../labs/expansion.mjs";
+import { driveReading } from "../labs/drive.mjs";
+import { dopplerAt } from "../labs/doppler.mjs";
+import { frameValues } from "../labs/reference-frames.mjs";
+import { fluidState } from "../labs/fluids.mjs";
+import { projectionReadings } from "../labs/projection.mjs";
 import { bounceAt } from "../labs/bounces.mjs";
 import { circuitReadings } from "../labs/lamps.mjs";
 import { crossing } from "../labs/river.mjs";
@@ -14,6 +25,13 @@ import { transition,spectralNumber } from "../labs/hydrogen.mjs";
 import { eclipseReading } from "../labs/eclipses.mjs";
 
 const solvers={
+  accumulation:accumulationAt,sound:soundReading,windowLab:windowReadings,expansion:expansionAt,
+  sampling:(s,input)=>createSamplingRun(input.probability)(s),
+  linkage:(s,input)=>linkageSolver(input,s)?.at(s.angle).readings,
+  drive:(s,input)=>driveReading(input,s),doppler:dopplerAt,
+  referenceFrames:(s,input)=>frameValues(input,s),
+  fluids:(s,input)=>fluidState(input,s),
+  projection:(s,input)=>projectionReadings(input.mode,s),
   lamps:circuitReadings,strings:stringModes,bounces:bounceAt,river:crossing,pricing:sales,
   machines:(s,input)=>machineReading(input,s),
   journey:(s,input)=>input.profile?parcelAt(s):{},
@@ -38,5 +56,6 @@ export function deriveObservation(lab,values){
   const s={...lab.defaults,...values};
   if(Object.values(s).some(n=>!Number.isFinite(n)))return null;
   const result=solvers[lab.kind](s,lab.input);
+  if(!result)return null;
   return Object.fromEntries(Object.keys(lab.quantities).filter(key=>Number.isFinite(result[key])).map(key=>[key,Math.abs(result[key])<1e-12?0:Number(result[key].toPrecision(12))]));
 }

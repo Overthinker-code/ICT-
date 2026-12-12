@@ -185,11 +185,14 @@ function mountSpatial(spec, original) {
   const params={...original}, controls=new Map();
   let model, yaw=.60, pitch=.48, zoom=1, drag=null, hit=[], project, focused=null, lessonFocus=[];
   const fmt=n=>Number(n.toFixed(5));
+  // Preserve the construction names used by the solver and typeset point indices in the diagram.
+  const pointNames=text=>String(text).replace(/([A-Za-z])_?\{?(\d+)\}?/g,(_,base,index)=>
+    base+[...index].map(i=>"₀₁₂₃₄₅₆₇₈₉"[i]).join(""));
   function reportState() {
     if(parent===window)return;
     parent.postMessage({type:"learning:config",values:{...params},
       camera:{kind:"spatial",yaw,pitch,zoom,aux:by("aux").checked,focused,lessonFocus},
-      measurements:Object.fromEntries(model.values.map(({key,value})=>[key,value]))},"*");
+      valid:!!model,measurements:Object.fromEntries((model?.values??[]).map(({key,value})=>[key,value]))},"*");
   }
   function focus(key) {
     lessonFocus=[];
@@ -204,12 +207,17 @@ function mountSpatial(spec, original) {
       model=solveSpatial(spec,params);by("error").textContent="";render();
       by("measurements").replaceChildren(...model.values.map(({key,label,value,unit})=>{
         const box=document.createElement("button"), name=document.createElement("small"), number=document.createElement("b");
-        name.textContent=label;number.textContent=fmt(value)+unit;number.dataset.measure=key;
+        name.textContent=pointNames(label);number.textContent=fmt(value)+unit;number.dataset.measure=key;
         box.dataset.focus=key;box.setAttribute("aria-pressed",String(key===focused));box.onclick=()=>focus(key);
         box.append(name,number);return box;
       }));
       if(report)reportState();
-    } catch(error) {by("error").textContent=error.message;}
+    } catch(error) {
+      model=null;hit=[];drag=null;focused=null;lessonFocus=[];
+      by("error").textContent=error.message;by("measurements").replaceChildren();
+      by("focus-description").textContent="";canvas.dataset.focus="";render();
+      if(report)reportState();
+    }
   }
   const frame=Object.values(solveSpatial(spec,params).points);
   const center=[0,1,2].map(i=>(Math.max(...frame.map(p=>p[i]))+Math.min(...frame.map(p=>p[i])))/2);
@@ -315,6 +323,7 @@ function mountSpatial(spec, original) {
     const cw=Math.round(w*dpr),ch=Math.round(h*dpr);
     if(canvas.width!==cw||canvas.height!==ch){canvas.width=cw;canvas.height=ch;}
     ctx.setTransform(dpr,0,0,dpr,0,0);ctx.clearRect(0,0,w,h);hit=[];
+    if(!model)return;
     const cy=Math.cos(yaw),sy=Math.sin(yaw),cp=Math.cos(pitch),sp=Math.sin(pitch);
     const rotate=([a,b,c])=>{
       const x=a-center[0], y=b-center[1], z=c-center[2], near=sy*x+cy*y;
@@ -441,7 +450,7 @@ function mountSpatial(spec, original) {
       :(action.kind==="face"?"平面 ":"线段 ")+(action.kind==="face"?model.faces:model.edges)[action.index].join("–"));
     if (!lessonFocus.length && captions.has(focused)) focusedObjects.push(captions.get(focused));
     description.hidden=!focusedObjects.length;
-    const text=focusedObjects.join(" · ");
+    const text=pointNames(focusedObjects.join(" · "));
     if (description.textContent!==text) description.textContent=text;
 
     dots.sort((a,b)=>Number(!!b.foot)-Number(!!a.foot));
@@ -453,7 +462,7 @@ function mountSpatial(spec, original) {
       ctx.fillStyle=draggable?"#c87a00":foot?"#fff":"#17554f";ctx.fill();
       ctx.strokeStyle=foot?"#aa440d":"white";ctx.lineWidth=foot?2.1:1.2;ctx.stroke();
     }
-    drawLabels(dots,segments,w,h);
+    drawLabels(dots.map(dot=>({...dot,name:pointNames(dot.name)})),segments,w,h);
   }
 
   const set=(key,value,report=true)=>{
@@ -474,6 +483,7 @@ function mountSpatial(spec, original) {
     controls.set(key,{range,box,low:min,high:max});by("params").append(row);
   }
   canvas.onpointerdown=e=>{
+    if(!model)return;
     const box=canvas.getBoundingClientRect(),x=e.clientX-box.left,y=e.clientY-box.top;
     const h=hit.find(p=>Math.hypot(p.x-x,p.y-y)<17);
     drag={handle:h,x:e.clientX,y:e.clientY};canvas.setPointerCapture(e.pointerId);
@@ -501,7 +511,7 @@ function mountSpatial(spec, original) {
   addEventListener("message",e=>{
     if(e.source!==parent)return;
     if(e.data?.type==="learning:cue" && Array.isArray(e.data.actions)){
-      const allowed=e.data.actions.slice(0,6).filter(action=>
+      const allowed=(model?e.data.actions:[]).slice(0,6).filter(action=>
         action?.kind==="edge" && Number.isInteger(action.index) && model.edges[action.index] ||
         action?.kind==="face" && Number.isInteger(action.index) && model.faces[action.index] ||
         action?.kind==="measure" && model.values.some(value=>value.key===action.key));
@@ -516,7 +526,7 @@ function mountSpatial(spec, original) {
     }
     if(e.data?.type!=="learning:init")return;
     const camera=e.data.camera;
-    if(camera?.kind==="spatial"&&[camera.yaw,camera.pitch,camera.zoom].every(Number.isFinite)){
+    if(model&&camera?.kind==="spatial"&&[camera.yaw,camera.pitch,camera.zoom].every(Number.isFinite)){
       yaw=camera.yaw;pitch=Math.max(-1.4,Math.min(1.4,camera.pitch));zoom=Math.max(.5,Math.min(2.3,camera.zoom));
       by("aux").checked=camera.aux!==false;
       focused=model.values.some(item=>item.key===camera.focused)?camera.focused:null;

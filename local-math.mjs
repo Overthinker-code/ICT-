@@ -18,6 +18,14 @@ export function localMathLesson(question) {
   const q=normalizeAngle(question);
   const render = !/不要.{0,3}(图|演示)|不用.{0,3}(图|演示)|只(讲解|用文字|要文字|推公式)|别画/.test(q);
   const angles = [...q.matchAll(anglePattern)];
+  if(render && /单位圆/.test(q) && /坐标|投影|正弦|余弦|sin|cos/i.test(q) &&
+    /看|拖|画|展示|演示|图解|投影|说明|动点|动起来/.test(q) &&
+    !/\d|[＝=π°]|pi|[一二三四五六七八九十百半]+度|弧度|锐角|钝角|象限|负角|角度为|设角|求|相位|倍角|和差|平方|弦长|三角形|证明|推导|比较|tan|正切|反三角|方程|函数图像|相交|对称|旋转矩阵|极坐标|复数|弧长|面积|距离|代码/i.test(q)){
+    return {kind:"circle",render:true,value:30,text:
+      "沿单位圆拖动点 $P$。从正 $x$ 轴逆时针转过角 $\\theta$，半径始终为 1。先看示例角 $30^\\circ$，慢慢转到第二象限。"+
+      "\n\n从 $P$ 分别向两条坐标轴作垂线。两处垂足的有向坐标给出 $P=(\\cos\\theta,\\sin\\theta)$。比如 $30^\\circ$ 对应 $(\\sqrt{3}/2,1/2)$。过了 $90^\\circ$，横坐标先变负，纵坐标仍为正。线段的长度只给出绝对值。"+
+      "\n\n把角度当作横轴，分别记录这两个坐标，就得到余弦和正弦曲线。转一整圈，点回到原处，所以两个坐标每隔 $360^\\circ$ 重复一次。"};
+  }
   if (angles.length === 1 && /单位圆|正弦|余弦|sin|cos/i.test(q)
       && !/弧度|半径|三角形|方程|不等式|二倍角|二次|平方/.test(q)
       && !/\d/.test(q.replace(angles[0][0], ""))) {

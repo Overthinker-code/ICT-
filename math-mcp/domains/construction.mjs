@@ -24,7 +24,9 @@ export function constructionDomain(h, inputs, lessonTargets) {
   }
 
   if (inputs.translation !== undefined) {
-    h.assertKeys(inputs.translation,["x","y"]);
+    h.assertKeys(inputs.translation,["x","y","first"]);
+    if(inputs.translation.first!==undefined&&!["horizontal","vertical"].includes(inputs.translation.first))
+      throw Error("平移先后顺序应为横向或竖向。");
     for(const [key,value] of [["h",inputs.translation.x],["k",inputs.translation.y]]) {
       if(!fields[key]||!bounded(value)||value<fields[key].min||value>fields[key].max)
         throw Error("平移起点必须位于 h 与 k 的可调范围内。");

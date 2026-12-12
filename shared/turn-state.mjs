@@ -1,12 +1,61 @@
 export function emptyTurn(created = Date.now()) {
-  return { parts: [], step: 0, phase: "preparing", since: created };
+  return { parts: [], step: 0, phase: "preparing", since: created, lastEventAt: created };
+}
+
+// A model step can cover several lesson steps, or skip some entirely. Locate
+// the narrated step by its binding in the current paragraph, never by count.
+export function turnActivity(turn) {
+  const parts = turn?.parts ?? [];
+  const last = parts.at(-1);
+  let running, figure, hasText = false;
+  for (const part of parts) {
+    if (part.kind === "text" && part.text?.trim()) hasText = true;
+    for (const tool of part.tools ?? []) {
+      if (tool.status === "running") running = tool;
+      if (tool.details?.artifact) figure = tool.details.artifact;
+    }
+  }
+  const guide = turn?.canvasGuides?.[figure];
+  let phase = turn?.phase ?? "preparing";
+  let step;
+  if (turn?.outcome) {
+    phase = turn.outcome;
+    running = undefined;
+  } else if (running) {
+    phase = "tool";
+  } else if (phase === "writing") {
+    if (last?.complete) phase = guide?.pending ? "linking" : "finishing";
+    else if (turn.figurePhase === "interpreting" || turn.figurePhase==="supplementRetry") phase = "supplement";
+    else if (last?.text && guide?.steps?.length) {
+      const boundary = last.text.lastIndexOf("\n\n");
+      const paragraph = boundary < 0 ? last.text : last.text.slice(boundary + 2);
+      const cue = paragraph.match(/^\s*\[看图\]\(#canvas-([a-z0-9-]{1,75})\)/i)?.[1];
+      const index = cue && guide.steps.findIndex(s=>s.bindings?.includes(cue));
+      if (index >= 0) step = index + 1;
+    }
+  } else {
+    const context = turn?.modelPhase || turn?.figurePhase;
+    if (context === "recovering" ||
+        (phase === "reasoning" && context && !["waiting","preparing"].includes(context)))
+      phase = context;
+  }
+  return { phase, step, running, figure, guide, hasText };
 }
 
 export function applyTurnEvent(turn, event) {
+  if (turn.outcome) return turn;
+  const next = reduceEvent(turn,event);
+  // Heartbeats and diagnostic timings do not advance visible work. A token,
+  // an outline or a model progress signal does, even within the same phase.
+  if (next !== turn && Number.isFinite(event.at)) next.lastEventAt = event.at;
+  return next;
+}
+
+function reduceEvent(turn, event) {
   switch (event.type) {
     case "phase":
-      return { ...turn, phase: event.phase, since: event.at,
-        figurePhase:["guiding","interpreting"].includes(event.phase)?event.phase:undefined };
+      return { ...turn, phase: event.phase, modelPhase:event.phase, since: event.at, progress:0,
+        figurePhase:["guiding","interpreting","supplementRetry"].includes(event.phase)?event.phase:undefined };
     case "coverage":
       return {
         ...turn,
@@ -18,16 +67,19 @@ export function applyTurnEvent(turn, event) {
       };
     case "source-index":
       return { ...turn, sources: event.items };
-    case "model-step":
+    case "model-step": {
+      const phase = event.repair ? "repairing" : event.planCanvas ? "building" : event.canvasAnswer ? "explaining"
+        : event.final ? "synthesizing" : "waiting";
       return {
         ...turn,
         step: event.step,
         figurePhase:undefined,
-        phase: event.repair ? "repairing" : event.planCanvas ? "building" : event.canvasAnswer ? "explaining"
-          : event.final ? "synthesizing" : "waiting",
+        phase,
+        modelPhase: phase === "synthesizing" && turn.phase === "recovering" ? "recovering" : phase,
         since: event.at,
         progress: 0,
       };
+    }
     case "model-progress":
       return { ...turn, progress: event.at };
     case "canvas-lesson":
@@ -49,7 +101,7 @@ export function applyTurnEvent(turn, event) {
         prev?.id === id
           ? [...turn.parts.slice(0, -1), part]
           : [...turn.parts, part];
-      return { ...turn, parts, phase: "writing" };
+      return { ...turn, parts, phase: "writing", modelPhase:undefined };
     }
     case "tool-start":
     case "tool-progress":
@@ -99,7 +151,10 @@ export function applyTurnEvent(turn, event) {
         ...turn,
         parts,
         sources,
-        phase: event.type === "tool-end" ? "working" : "tool",
+        phase: parts.some(p=>p.tools?.some(t=>t.status==="running")) ? "tool" : "working",
+        modelPhase:undefined,
+        figurePhase:undefined,
+        progress:0,
         since: event.at,
       };
     }

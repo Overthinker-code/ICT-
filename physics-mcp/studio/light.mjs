@@ -9,6 +9,7 @@ export function lightDefaults(scene) {
     const n=scene.parameters?.[k];
     if(Number.isFinite(n) && n>=min && n<=max && (!integer||Number.isInteger(n)))p[k]=n;
   }
+  if(p.marked&&p.panel===0)p.panel=1;
   return p;
 }
 
@@ -33,14 +34,30 @@ export function lightMetadata(scene) {
 
 // Rebuild the same sampled screen at the same count. Do not assign trajectories
 // through individual slits. No interference term for orthogonal path labels.
-export function hitSampler(marked,extent,spacing) {
+export function hitSampler(marked,extent,spacing,center=0) {
   let seed=0x3602a0cd;
   const random=()=>((seed=(Math.imul(seed,1664525)+1013904223)>>>0)/4294967296);
   return ()=>{
     let y;
-    do {y=2*random()-1;} while(!marked && random()>Math.cos(Math.PI*y*extent/spacing)**2);
+    do {y=2*random()-1;} while(!marked && random()>Math.cos(Math.PI*(center-y*extent)/spacing)**2);
     return {x:random(),y};
   };
+}
+
+// The diagram uses a log scale for the three orders of magnitude in d. Keep
+// the forward and inverse maps together so a stationary grab never edits d.
+export function slitHandle(value,fromGrip=false){
+  return fromGrip?10**((Math.max(16,Math.min(76,value))-16)/20-2):
+    16+20*(Math.log10(value)+2);
+}
+
+// Move the detector window to the requested position, never move the probe
+// onto a different fringe to fit the initial drawing.
+export function detectorWindow(p,spacing,center=0){
+  const half=Math.min(50*p.distance,12*4**Math.round(Math.log(spacing/2.75)/Math.log(4)));
+  if(!Number.isFinite(center)||Math.abs(p.probe-center)>half+half*1e-10)center=Math.abs(p.probe)<=half?0:p.probe;
+  center=Math.min(1000-half,Math.max(-1000+half,center));
+  return {center,half};
 }
 
 // Uniform retarding field across a unit gap. The fastest electron at 1 eV
@@ -60,6 +77,10 @@ function mountLight(initial,bounds) {
   const systemReduced=matchMedia("(prefers-reduced-motion: reduce)").matches;
   let reduce=systemReduced;
   let p={...initial}, r=readLight(p), playing=!reduce, tick=0, prev=0, frame=0, focus="", dragging=false;
+  let center=0,firstInit=true,markerChoice=p.marked,grab=null,speed=1,chartRange;
+  const savedCounts=[0,0],histogram=new Uint16Array(64);
+  savedCounts[p.marked]=p.hits;
+  const live=parent!==window;
   let sample, reference, count=0, sampleKey="", lastHit, lastHitTime=-1, nextHit=.1, lastReport=0;
   const dots=document.createElement("canvas");dots.width=190;dots.height=378;
   const ink=dots.getContext("2d");
@@ -67,7 +88,13 @@ function mountLight(initial,bounds) {
   const refInk=control.getContext("2d");
   const photo=()=>p.panel===2;
   // Calibrated screen scale remains fixed for nearby values.
-  const extent=()=>Math.min(50*p.distance,12*4**Math.round(Math.log(r.spacing/2.75)/Math.log(4)));
+  const extent=()=>detectorWindow(p,r.spacing,center).half;
+  const top=()=>center+extent(),bottom=()=>center-extent();
+  const screenY=()=>146-94*(p.probe-center)/extent();
+  const compact=()=>canvas.clientWidth<485;
+  const offsetY=()=>compact()?36:0;
+  const worldHeight=()=>294+2*offsetY();
+  const voltageMax=()=>grab?.max??Math.max(4,(r.energy??0)+.2,p.reverse);
   function hue(nm){
     if(nm<380)return "#b4a1ff";
     if(nm>780)return "#ff9274";
@@ -76,20 +103,24 @@ function mountLight(initial,bounds) {
   }
   const nm=()=>photo()?2997.92458/p.frequency:p.wavelength;
   function report(){
-    if(parent!==window)parent.postMessage({type:"learning:config",values:{...p},measurements:lightReadings(p)},"*");
+    savedCounts[p.marked]=p.hits;
+    if(live)parent.postMessage({type:"learning:config",values:{...p},measurements:lightReadings(p),
+      trackState:{time:tick,graph:playing?"play":"pause",speed:String(speed),overlay:!!markerChoice,
+        metric:$("theory").open?"curve":"bench",window:JSON.stringify([center,...savedCounts])}},"*");
     lastReport=performance.now();
   }
   function sampleDetector(){
-    const key=[p.wavelength,p.separation,p.distance,p.marked].join("/");
+    const key=[p.wavelength,p.separation,p.distance,p.marked,center].join("/");
     if(sampleKey!==key || count>p.hits){
       ink.clearRect(0,0,dots.width,dots.height);sampleKey=key;count=0;
-      sample=hitSampler(p.marked,extent(),r.spacing);lastHit=null;
+      sample=hitSampler(p.marked,extent(),r.spacing,center);lastHit=null;histogram.fill(0);
       refInk.clearRect(0,0,control.width,control.height);
-      reference=hitSampler(false,extent(),r.spacing);
+      reference=hitSampler(false,extent(),r.spacing,center);
     }
     refInk.fillStyle=ink.fillStyle=hue(p.wavelength);
     while(count<p.hits){
       const point=sample();
+      histogram[Math.floor((point.y+1)*histogram.length/2)]++;
       lastHit=point;lastHitTime=tick;
       ink.fillRect(point.x*186,187*(point.y+1),3,3);
       if(p.marked){
@@ -121,34 +152,47 @@ function mountLight(initial,bounds) {
     num.onkeydown=e=>{if(e.key==="Enter")num.blur()};
   }
   function controls(){
+    $("experiment").setAttribute("data-focus",focus);
     for(const [key,[label,unit,min,max]] of Object.entries(fields)){
       const el=$(key),shown=(["wavelength","separation","distance"].includes(key))!==photo();
       $("field-"+key).hidden=!shown;
       $("field-"+key).classList.toggle("focus",focus===key);
-      el.min=Math.min(min,p[key]);el.max=Math.max(max,p[key],key==="reverse"?(r.energy||0)+.2:0);
-      el.value=p[key];$("edit-"+key).value=fmt(p[key],6);
+      el.min=Math.min(min,p[key]);el.max=Math.max(max,p[key],key==="reverse"?voltageMax():0);
+      el.value=p[key];
+      if(document.activeElement!==$("edit-"+key))$("edit-"+key).value=fmt(p[key],6);
+      el.style?.setProperty("--pct",100*(p[key]-el.min)/(el.max-el.min)+"%");
       el.setAttribute("aria-valuetext",fmt(p[key],6)+" "+unit);
     }
     $("params").classList.toggle("tube",photo());
     for(const el of document.querySelectorAll("[data-panel]"))el.setAttribute("aria-pressed",+el.dataset.panel===p.panel);
     $("play").textContent=playing?"暂停":"播放";
+    $("play").disabled=$("step").disabled=p.panel===1&&p.hits>=12000;
     $("step").textContent=p.panel===1?"发射 1 个":"单步";
     $("statistics").hidden=p.panel!==1;
-    $("stop").hidden=!photo();$("stop").disabled=!(r.energy>0);
+    $("stop").hidden=!photo();$("stop").disabled=!(r.energy>0&&p.brightness>0);
     $("mark").hidden=p.panel!==1;
     $("mark").setAttribute("aria-pressed",!!p.marked);
     $("mark").textContent=p.marked?"移除路径标记":"标记路径";
     $("toggle").hidden=photo();
+    $("dark").hidden=photo()||!!p.marked;
+    $("dark").disabled=r.spacing/2>1000;
+    $("threshold").hidden=!photo();
     $("clear").disabled=!p.hits;
     $("burst").disabled=p.hits>=12000;
     $("space").hidden=photo();
-    $("space").min=-extent();$("space").max=extent();$("space").step=extent()/1000;
+    $("space").min=bottom();$("space").max=top();$("space").step="any";
     $("space").value=p.probe;
+    $("speed").value=String(speed);
+    $("bench").style?.setProperty("aspect-ratio","640 / "+worldHeight());
     canvas.setAttribute("aria-label",photo()?"光源照射金属阴极，光电子在真空管内运动。横向拖动电压旋钮调节反向电压。":
       "光源、双缝和探测屏。拖动缝口改变间距，在屏上拖动测量位置。");
     $("chart-caption").textContent=photo()?"最大初动能与频率":"屏上相对光强";
+    $("chart").setAttribute("aria-label",photo()?"在曲线上拖动光频率":"在光强曲线上拖动探针");
+    $("chart").setAttribute("aria-valuemin",String(photo()?0:bottom()));
+    $("chart").setAttribute("aria-valuemax",String(photo()?maxFrequency():top()));
+    $("chart").setAttribute("aria-valuenow",String(photo()?p.frequency:p.probe));
     $("note").textContent=photo()?
-      "演示采用单光子吸收模型，忽略接触电势与空间电荷。蓝点代表沿板间法线以最大初动能射出的电子。光子通量只控制发射节奏，动画时间已放慢。":
+      "蓝点表示沿板间法线以最大初动能逸出的电子。光子通量只改变发射节奏。动画时间随初动能缩放，不代表实际飞行时间。":
       "两缝等强、窄缝，采用近轴近似，略去单缝衍射包络。缝距与波前作示意放大。探测屏刻度以毫米计，超出视野时自动换档。";
   }
   function readout(){
@@ -159,33 +203,50 @@ function mountLight(initial,bounds) {
       message=(!p.frequency || !p.brightness)?"光源关闭。这里显示的是按频率计算的单光子能量条件，当前没有入射光子。":
         r.energy===null?"光子还差 "+fmt(p.work-r.photon)+" eV 才能克服逸出功。增加通量会让更多光子打在金属上，仍然没有电子飞出。":
         r.energy===0?"光子能量刚好抵消逸出功。最大初动能为零，电子无法自行飞到收集极。":
-        !r.arrival?"有电子逸出，但反向电场使它减速。"+(Math.abs(r.energy-p.reverse)<1e-12?"最快的电子恰好在收集极前停下。":"最快的电子只走过板间距的 "+fmt(100*r.energy/p.reverse,2)+"% 就折返。"):
+        !r.arrival?"有电子逸出，但反向电场使它减速。"+(Math.abs(r.energy-p.reverse)<1e-12?"最快的电子恰好在收集极处速度降为零，没有持续光电流。":"最快的电子只走过板间距的 "+fmt(100*r.energy/p.reverse,2)+"% 就折返。"):
         "一个光子交出 "+fmt(r.photon)+" eV，先用掉 "+fmt(p.work)+" eV 克服逸出功。最快的电子到达收集极时还剩 "+fmt(r.energy-p.reverse)+" eV。";
     } else {
-      row=[[p.panel===1?"累计落点":"中央到第一暗纹",p.panel===1?p.hits+" 次":fmt(r.spacing/2)+" mm"],
-        ["相邻亮纹",p.marked?"无条纹":fmt(r.spacing)+" mm"],["探针位置",fmt(p.probe)+" mm"],["相对光强",fmt(r.intensity)]];
+      row=[[p.panel===1?"累计落点":"中央到第一暗纹",p.panel===1?p.hits+" 次":fmt(r.spacing/2,6)+" mm"],
+        ["相邻亮纹",p.marked?"无条纹":fmt(r.spacing,5)+" mm"],["探针位置",fmt(p.probe,6)+" mm"],["相对光强",r.intensity<1e-15?"0":fmt(r.intensity,5)]];
       message=p.marked?"两屏按相同数量分别模拟。中间保留无标记的对照，右边两条路径可区分，干涉项消失。增加落点，比较两屏上亮带的变化。":
-        p.panel===1?"一次探测只留下一个亮点。"+(p.hits<100?"再累积一批，比较各处的落点密度。":"亮带里落点更密，暗带几乎没有落点。试试标记路径后重新累积。"):
+        p.panel===1?"一次探测只留下一个亮点。"+(p.hits<100?"按「累积 1,000 个」，看中间的落点统计怎样变化。":"中间各横条表示相应高度的落点数。试试标记路径后重新累积。"):
         "上下拖动屏上的白色探针，光程差约为 "+fmt(Math.abs(p.probe)/r.spacing)+" 个波长。"+(r.intensity>.97?"这里两列波几乎同相，形成亮纹。":r.intensity<.03?"这里两列波几乎反相，形成暗纹。":"继续向相邻的暗纹移动，观察两列波如何抵消。");
+      if(center!==0)message="当前屏幕中心位于 "+fmt(center,6)+" mm。"+message;
+      if(Math.abs(p.probe)>50*p.distance)message="探针已超出本演示的近轴范围，数值仅为公式外推。请点「探针归中」。";
     }
-    $("readings").innerHTML=row.map(([k,v])=>"<div><dt>"+k+"</dt><dd>"+v+"</dd></div>").join("");
-    $("feedback").textContent=message;
+    row.forEach(([k,v],i)=>{
+      const title=$("metric-"+i),value=$("reading-"+i);
+      if(title.textContent!==k)title.textContent=k;
+      if(value.textContent!==v)value.textContent=v;
+    });
+    if($("feedback").textContent!==message)$("feedback").textContent=message;
     $("clear").disabled=!p.hits;$("burst").disabled=p.hits>=12000;
+    $("play").disabled=$("step").disabled=p.panel===1&&p.hits>=12000;
     if($("theory").open)plot();
   }
   function refresh(send=true) {
     r=readLight(p);
-    if(!photo()){p.probe=clamp(p.probe,-extent(),extent());r=readLight(p);sampleDetector();}
+    if(!photo()){center=detectorWindow(p,r.spacing,center).center;sampleDetector();}
     controls();readout();draw();
     if(send)report();
   }
   function edit(k,v){
-    if(p[k]!==v && ["wavelength","separation","distance","marked"].includes(k))p.hits=0;
+    if(!Number.isFinite(v)||!bounds[k]||v<bounds[k].min||v>bounds[k].max)return;
+    if(p[k]!==v && ["wavelength","separation","distance"].includes(k)){
+      p.hits=0;savedCounts.fill(0);center=0;
+    }
+    if(k==="marked"){
+      savedCounts[p.marked]=p.hits;markerChoice=v;p.hits=savedCounts[v];
+    }
+    if(k==="probe"&&v===0)center=0;
     p[k]=v;focus=k;refresh();
   }
-  function mode(panel){
+  function mode(panel,marked){
+    savedCounts[p.marked]=p.hits;
+    if(panel===1&&marked!==undefined)markerChoice=marked;
     p.panel=panel;
-    if(panel===0 && p.marked){p.marked=0;p.hits=0;}
+    if(panel!==2){p.marked=panel===1?markerChoice:0;p.hits=savedCounts[p.marked];}
+    if(panel===1&&p.hits>=12000)pause(false);
     nextHit=tick+.1;focus="";refresh();
   }
   function line(x,y,a,b,color,width=1,dash=[]){
@@ -196,7 +257,8 @@ function mountLight(initial,bounds) {
     g.fillStyle=c;g.beginPath();g.roundRect(x,y,w,h,d);g.fill();
   }
   function label(s,x,y,color="#e4edf9",size=14,align="center"){
-    g.fillStyle=color;g.font="500 "+size+"px system-ui, sans-serif";g.textAlign=align;g.fillText(s,x,y);
+    g.fillStyle=color;g.font="550 "+Math.max(size,Math.min(23,11*640/canvas.clientWidth))+"px system-ui, sans-serif";
+    g.textAlign=align;g.fillText(s,x,compact()&&y===30?12:y);
   }
   function orb(x,y,r,color){
     g.fillStyle=color;g.beginPath();g.arc(x,y,r,0,tau);g.fill();
@@ -217,12 +279,13 @@ function mountLight(initial,bounds) {
     if(color!=="#506074")glow(x+3,y,3,color);
   }
   function grip(x,y){
-    orb(x,y,8,"#c4e2ff3d");orb(x,y,5,"#16263a");g.strokeStyle="#f6fcff";g.lineWidth=2;g.stroke();
+    orb(x,y,compact()?17:11,"#c4e2ff38");orb(x,y,compact()?9:6,"#16263a");g.strokeStyle="#f6fcff";g.lineWidth=2;g.stroke();
   }
-  const gap=()=>clamp(30+14*Math.log2(p.separation/.2),12,76);
+  const gap=()=>slitHandle(p.separation);
   function slits(){
     const color=hue(p.wavelength),dy=gap(), single=p.panel===1;
-    label("单色光源",67,30);label(p.marked?"路径标记":"双缝",198,30);label(single?"探测屏 · "+p.hits+" 次":"探测屏",529,30);
+    label("单色光源",67,30);label(p.marked?"路径标记":"双缝",198,30);label(single?"探测屏 · "+p.hits+" 次":"探测屏",516,30);
+    if(focus==="separation")box(149,44,68,204,"#ffffff0c",12);
     source(78,146,color);
     if(!single){
       g.save();g.globalAlpha=.25;
@@ -240,17 +303,30 @@ function mountLight(initial,bounds) {
         }
       }
       g.restore();
-      for(const sign of [-1,1])line(204,146+dy*sign,480,146-94*p.probe/extent(),"#d8f7ed97",1,[4,5]);
+      for(const sign of [-1,1])line(204,146+dy*sign,480,screenY(),"#d8f7edc5",1.35,[4,5]);
     } else {
       if(lastHit && tick-lastHitTime<.13)glow(85,146,4,color);
+      if(playing&&count<12000){
+        const pulse=1-clamp((nextHit-tick)/.16,0,1);
+        line(82,146,170,146,"#c1ccdb55",1,[4,5]);
+        glow(85+76*pulse,146,compact()?6:4,color);
+      }
       if(p.marked){
         label("对照 · 不标记",345,30,"#c8e2ed");
         box(293,49,103,194,"#6a8496",6);box(295,51,99,190,"#070f19",5);
         g.drawImage(control,297,52,95,188);
         if(!count)label("等待光子",345,150,"#91b2c7",13);
       }else{
-        label("不测量经过哪条缝",339,137,"#d5e1ed",15);
-        label("每次只记录一个位置",339,161,"#93afc8",13);
+        label("落点统计",344,30,"#ccdfeb");
+        box(274,50,142,192,"#041727a8",6);
+        const peak=Math.max(1,...histogram);
+        for(let i=0;i<histogram.length;i++){
+          const bar=histogram[i]*128/peak;
+          if(bar)box(280,52+i*188/histogram.length,bar,2.6,color);
+        }
+        line(280,52,280,240,"#8099a6");
+        if(!count)label("等待光子",345,153,"#bccfde");
+        else line(277,screenY(),415,screenY(),"#ffe8be99",1,[3,4]);
       }
     }
     metal(192,44,12,97-dy);metal(192,151-dy,12,2*dy-10);metal(192,151+dy,12,97-dy);
@@ -260,12 +336,12 @@ function mountLight(initial,bounds) {
       else if(!single)glow(201,y,2.8,color);
     }
     line(171,146-dy,171,146+dy,"#d9e5f7");grip(171,146-dy);grip(171,146+dy);
-    label("d = "+fmt(p.separation)+" mm",186,270);
-    if(!p.marked){
+    label("d = "+fmt(p.separation,4)+" mm",compact()?133:182,compact()?290:270);
+    if(!single){
       line(236,236,455,236,"#90a6bb");for(const x of [236,455])line(x,231,x,241,"#90a6bb");
-      box(284,212,122,21,"#0817289e",6);
+      box(266,compact()?198:209,158,compact()?35:23,"#081728be",6);
     }
-    label("L = "+fmt(p.distance)+" m",345,p.marked?270:228);
+    label("L = "+fmt(p.distance)+" m",345,single?(compact()?290:270):225);
     const e=extent();
     box(477,49,103,194,"#8a9db1",6);box(479,51,99,190,"#070f19",5);
     if(single){
@@ -274,7 +350,7 @@ function mountLight(initial,bounds) {
     }else{
       g.save();g.fillStyle=color;
       for(let i=0;i<376;i++){
-        g.globalAlpha=.025+.95*Math.cos(Math.PI*(1-i/188)*e/r.spacing)**2;
+        g.globalAlpha=.025+.95*Math.cos(Math.PI*(center+(1-i/188)*e)/r.spacing)**2;
         g.fillRect(481,52+i/2,95,.65);
       }
       g.restore();
@@ -282,22 +358,28 @@ function mountLight(initial,bounds) {
     for(const i of [-1,0,1]){
       const y=146-i*94;
       line(580,y,588,y,"#b8cbd8",1);
-      label(fmt(i*e),593,y+4,"#c0d3e3",12,"left");
+      const value=fmt(center+i*e,5);
+      const width=Math.min(96,Math.max(48,value.length*(compact()?13:9)+8));
+      if(width>48)box(636-width,y-16,width,26,"#0d2137e6",5);
+      label(value,632,y+5,"#d8e7f8",12,"right");
     }
-    const y=146-p.probe/e*94;
-    if(!single || dragging==="screen")line(475,y,583,y,"#ffffffc0",1);
+    const y=screenY();
+    line(475,y,583,y,"#ffffffc0",1);
     grip(478,y);
-    label("位置 / mm",557,270,"#bfd3e2",13);
+    label("位置 / mm",542,compact()?290:270,"#bfd3e2",13);
     label(fmt(p.wavelength)+" nm",65,192,color,14);
   }
-  const knob=()=>281+140*Math.min(1,p.reverse/Math.max(4,(r.energy||0)+.2));
+  const knob=()=>281+140*Math.min(1,p.reverse/voltageMax());
   function tube(){
     const on=!!(p.frequency&&p.brightness), light=on?hue(nm()):"#506074", emit=r.energy>0&&on;
     const speed=1.45,delay=1/speed,interval=3/Math.max(1,p.brightness)**.72;
+    // Under very small excess energies, 60 recent emitted electrons would
+    // disappear before reaching either plate. Compress only the display clock.
+    const flightRate=emit?Math.max(.6,.66/Math.sqrt(r.energy)):1;
     const phase=tick+delay+.35;
     const beam="光子 · "+(nm()<380?"紫外":nm()>780?"红外":fmt(nm(),0)+" nm");
-    label(on?beam:"光源关闭",78,30,"#d8e9fd",14);
-    label("金属薄膜阴极  K",242,30);label("收集极  A",516,30);
+    label(on?beam:"光源关闭",compact()?93:78,30,"#d8e9fd",14);
+    label(compact()?"阴极 K":"金属薄膜阴极  K",compact()?266:242,30);label("收集极  A",516,30);
     line(242,38,242,90,"#9eafbf",1,[4,4]);line(516,38,516,90,"#9eafbf",1,[4,4]);
     // Wire, retarding supply and qualitative collection indicator.
     const wire="#92a8bb";
@@ -320,18 +402,18 @@ function mountLight(initial,bounds) {
       for(const x of [337,394,451]){
         line(x,91,x-28,91,"#d5e5f073",1.2);line(x-22,87,x-28,91,"#d5e5f073");line(x-22,95,x-28,91,"#d5e5f073");
       }
-      label("电子受力",378,83,"#c4d7eb",12);
+      label("电子受力",378,compact()?79:83,"#c4d7eb",12);
     }
     let impact=false,collect=false;
     if(on)for(let i=0;i<60;i++){
-      const age=(phase%interval)+i*interval, t=(age-delay)*1.18;
+      const age=(phase%interval)+i*interval, t=(age-delay)*flightRate;
       const y=127+18*Math.sin((Math.floor(phase/interval)-i)*2.4);
       if(t<0){glow(84+150*age*speed,92+(y-92)*age*speed,4,light);continue;}
-      if(t<.1)impact=true;
+      if(age-delay<.08)impact=true;
       if(!emit)continue;
       const e=electronPath(r.energy,p.reverse,t);
       if(e.done){
-        if(e.done==="collected"&&t-2/(Math.sqrt(r.energy)+Math.sqrt(r.energy-p.reverse))<.12)collect=true;
+        if(e.done==="collected"&&t-2/(Math.sqrt(r.energy)+Math.sqrt(r.energy-p.reverse))<.12*flightRate)collect=true;
         break;
       }
       const x=254+249*e.x;
@@ -339,14 +421,15 @@ function mountLight(initial,bounds) {
     }
     if(impact)glow(246,128,6,light);
     if(collect)glow(511,129,5,"#84e0ff");
-    label(!on?"无入射光":!emit?"无飞出电子":r.arrival?"电子到达收集极":"电子受阻，返回阴极",379,178,r.arrival?"#a0e4ff":"#ffd5a2",15);
+    const stopping=emit&&Math.abs(p.reverse-r.energy)<1e-12;
+    label(!on?"无入射光":!emit?"无飞出电子":r.arrival?"电子到达收集极":stopping?"临界遏止":"电子受阻，返回阴极",379,compact()?185:178,r.arrival?"#a0e4ff":"#ffd5a2",15);
     box(274,222,154,36,"#142538",12);line(281,240,421,240,"#94aabe",2);
     line(281,240,knob(),240,"#f1be74",3);grip(knob(),240);
     label("+",259,230,"#f5c278",18);label("−",445,230,"#d1e6fa",18);
-    label("反向电压  "+fmt(p.reverse,5)+" V",351,274,"#e2e9f1",14);
+    label("反向电压 "+fmt(p.reverse,5)+" V",351,compact()?296:274,"#e2e9f1",14);
     orb(516,239,19,"#7d90a8");orb(516,239,17,"#0d2236");label("A",516,244,r.arrival?"#88e3fc":"#b3bfd4",15);
     orb(542,239,3,r.arrival?"#7ef1cb":"#8397a7");
-    label(r.arrival?"有光电流":"无光电流",523,276,r.arrival?"#8de2cd":"#b6c7d7",13);
+    label(r.arrival?"有光电流":"无光电流",compact()?549:523,compact()?296:276,r.arrival?"#8de2cd":"#b6c7d7",13);
     label("逸出功  "+fmt(p.work)+" eV",100,233,"#edc58f");
     label("光子通量  "+fmt(p.brightness)+"%",100,258,"#b2c8d9",13);
   }
@@ -354,22 +437,32 @@ function mountLight(initial,bounds) {
     const scale=canvas.width/640;
     g.setTransform(scale,0,0,scale,0,0);
     const bg=g.createRadialGradient(265,92,4,303,208,426);bg.addColorStop(0,"#1a334b");bg.addColorStop(1,"#09131f");
-    box(0,0,641,295,bg);
-    for(let x=14;x<640;x+=20)for(let y=13;y<292;y+=20)orb(x,y,.8,"#a7c2dc18");
+    box(0,0,641,worldHeight()+1,bg);
+    for(let x=14;x<640;x+=20)for(let y=13;y<worldHeight();y+=20)orb(x,y,.8,"#a7c2dc18");
+    g.translate(0,offsetY());
     if(photo())tube();else slits();
+  }
+  function maxFrequency(){
+    return Math.min(bounds.frequency.max,Math.max(1.25*r.threshold/1e14,p.frequency*1.1));
   }
   function plot(){
     const c=$("chart"),ctx=c.getContext("2d");
-    const e=extent(), lower=photo()?0:-e,upper=photo()?Math.max(1.25*r.threshold/1e14,p.frequency*1.1):e;
+    const lower=photo()?0:bottom(),upper=photo()?chartRange??maxFrequency():top();
     const at=x=>photo()?readLight({...p,frequency:x}).energy:readLight({...p,probe:x}).intensity;
     const high=photo()?at(upper):1;
     const X=x=>46+536*(x-lower)/(upper-lower),Y=y=>99-78*y/high;
-    ctx.setTransform(2,0,0,2,0,0);ctx.clearRect(0,0,640,136);ctx.textAlign="center";ctx.font="13px system-ui";
+    ctx.setTransform(2,0,0,2,0,0);ctx.clearRect(0,0,640,136);ctx.textAlign="center";ctx.font=(compact()?20:14)+"px system-ui";
     ctx.fillStyle="#425666";ctx.strokeStyle="#bacacb";ctx.lineWidth=1;ctx.beginPath();ctx.moveTo(46,14);ctx.lineTo(46,99);ctx.lineTo(582,99);ctx.stroke();
-    ctx.fillText(fmt(high,2),22,25);ctx.fillText(fmt(lower),46,119);ctx.fillText(fmt(upper),582,119);
+    ctx.fillText(fmt(high,2),22,25,44);ctx.fillText(fmt(lower),54,123,104);ctx.fillText(fmt(upper),582,123,108);
     ctx.fillText(photo()?"光频率 / 10¹⁴ Hz":"探测位置 / mm",319,124);
     if(photo()){ctx.fillText("eV",21,62);ctx.fillText("截止",X(r.threshold/1e14),87);}
-    ctx.strokeStyle="#087768";ctx.lineWidth=2.2;ctx.beginPath();
+    if(photo()){
+      const threshold=X(r.threshold/1e14);
+      ctx.setLineDash([5,4]);ctx.beginPath();ctx.moveTo(threshold,14);ctx.lineTo(threshold,99);
+      ctx.strokeStyle="#ac6733";ctx.stroke();ctx.setLineDash([]);
+    }
+    ctx.strokeStyle="#087768";ctx.lineWidth=2.7;ctx.beginPath();
+    if(photo())ctx.moveTo(X(r.threshold/1e14),Y(0));
     for(let i=0;i<=500;i++){
       const x=lower+(upper-lower)*i/500,y=at(x);
       if(y!==null)ctx.lineTo(X(x),Y(y));
@@ -377,21 +470,23 @@ function mountLight(initial,bounds) {
     ctx.stroke();
     const x=photo()?p.frequency:p.probe;
     ctx.fillStyle="#b25c22";
-    if(at(x)===null)ctx.fillText("未逸出",Math.max(64,X(x)),60);
-    else {ctx.beginPath();ctx.arc(X(x),Y(at(x)),4,0,tau);ctx.fill();}
+    if(at(x)===null)ctx.fillText("未逸出",Math.max(91,X(x)),60);
+    else {ctx.beginPath();ctx.arc(X(x),Y(at(x)),compact()?7:5,0,tau);ctx.fill();}
   }
   function resize(){
     const w=canvas.clientWidth;
     if(!w)return;
     canvas.width=Math.round(Math.max(640,w*clamp(devicePixelRatio,1,2)));
-    canvas.height=Math.round(canvas.width*294/640);draw();
+    canvas.style?.setProperty("aspect-ratio","640 / "+worldHeight());
+    canvas.height=Math.round(canvas.width*worldHeight()/640);draw();
+    if($("theory").open)plot();
   }
   function animate(now){
     frame=0;
     if(!playing || document.hidden)return;
     const elapsed=prev?now-prev:0;
     if(!prev||elapsed>=32){
-      tick+=Math.max(0,Math.min(.08,elapsed/1000));prev=now;
+      tick+=Math.max(0,Math.min(.08,elapsed/1000))*speed;prev=now;
       if(p.panel===1 && tick>=nextHit){
         p.hits=Math.min(12000,p.hits+1);sampleDetector();nextHit=tick+.16;
         readout();
@@ -405,64 +500,128 @@ function mountLight(initial,bounds) {
   function schedule(){
     if(playing&&!frame&&!document.hidden)frame=requestAnimationFrame(animate);
   }
-  function pause(){
+  function pause(send=true){
     playing=false;prev=0;cancelAnimationFrame(frame);frame=0;$("play").textContent="播放";
-    report();
+    if(send)report();
   }
   function play(){
-    playing=true;prev=0;$("play").textContent="暂停";schedule();
+    if(p.panel===1&&p.hits>=12000)return;
+    playing=true;prev=0;$("play").textContent="暂停";schedule();report();
   }
   $("play").onclick=()=>playing?pause():play();
-  $("step").onclick=()=>{pause();tick+=.15;if(p.panel===1)p.hits=Math.min(12000,p.hits+1);refresh();};
-  $("clear").onclick=()=>{pause();p.hits=0;refresh();};
-  $("burst").onclick=()=>{pause();p.hits=Math.min(12000,p.hits+1000);refresh();};
+  $("speed").onchange=()=>{speed=Number($("speed").value);report();};
+  $("step").onclick=()=>{pause(false);tick+=.15;if(p.panel===1)p.hits=Math.min(12000,p.hits+1);refresh();};
+  $("clear").onclick=()=>{pause(false);p.hits=0;refresh();};
+  $("burst").onclick=()=>{pause(false);p.hits=Math.min(12000,p.hits+1000);refresh();};
   $("mark").onclick=()=>{edit("marked",1-p.marked);};
   $("stop").onclick=()=>edit("reverse",r.energy);
+  $("threshold").onclick=()=>edit("frequency",r.threshold/1e14);
   $("toggle").onclick=()=>edit("probe",0);
-  $("reset").onclick=()=>{p={...initial};focus="";tick=nextHit=0;refresh();};
+  $("dark").onclick=()=>{center=0;edit("probe",r.spacing/2);};
+  $("reset").onclick=()=>{
+    pause(false);p={...initial};focus="";tick=0;nextHit=.1;
+    savedCounts.fill(0);markerChoice=p.marked;center=0;speed=1;refresh();
+  };
   $("space").oninput=()=>edit("probe",+$("space").value);
-  $("theory").ontoggle=()=>{if($("theory").open)plot();};
+  $("theory").ontoggle=()=>{if($("theory").open)plot();if(!firstInit)report();};
   for(const el of document.querySelectorAll("[data-panel]"))el.onclick=()=>mode(+el.dataset.panel);
   function drag(e){
-    const rect=canvas.getBoundingClientRect(),x=(e.clientX-rect.left)*640/rect.width,y=(e.clientY-rect.top)*294/rect.height;
+    if(e.isPrimary===false||e.type==="pointerdown"&&e.button!==0)return;
+    const rect=canvas.getBoundingClientRect(),x=(e.clientX-rect.left)*640/rect.width,y=(e.clientY-rect.top)*worldHeight()/rect.height-offsetY();
     if(e.type==="pointerdown"){
-      dragging=photo()?(y>203&&x>250&&x<454?"voltage":false):x>448?"screen":x>125&&x<252?"gap":false;
-      if(dragging)canvas.setPointerCapture(e.pointerId);
+      dragging=photo()?(y>203&&x>250&&x<454?"voltage":false):x>438?"screen":x>115&&x<252?"gap":false;
+      if(!dragging)return;
+      canvas.setPointerCapture(e.pointerId);
+      const current=dragging==="voltage"?knob():dragging==="screen"?screenY():146+(y<146?-1:1)*gap();
+      const pointer=dragging==="voltage"?x:y;
+      const hold=Math.abs(pointer-current)<(compact()?18:11);
+      grab={hold,diff:hold?current-pointer:0,first:pointer,max:voltageMax(),sign:y<146?-1:1};
+      if(hold)return;
     }
-    if(dragging==="voltage")edit("reverse",+(clamp((x-281)/140,0,1)*Math.max(4,(r.energy??0)+.2)).toFixed(3));
-    if(dragging==="screen")edit("probe",clamp((146-y)/94,-1,1)*extent());
-    if(dragging==="gap")edit("separation",+clamp(.2*2**((Math.abs(146-y)-30)/14),.01,10).toFixed(3));
+    if(!grab)return;
+    if(grab.hold&&Math.abs(grab.first-(dragging==="voltage"?x:y))<1.5)return;
+    grab.hold=false;
+    if(dragging==="voltage"){
+      const raw=clamp((x+grab.diff-281)/140,0,1)*grab.max;
+      edit("reverse",r.energy>0&&Math.abs(r.energy-raw)<grab.max/120?r.energy:+raw.toFixed(4));
+    }
+    if(dragging==="screen"){
+      const raw=center+clamp((146-y-grab.diff)/94,-1,1)*extent();
+      const nearby=Math.round(2*raw/r.spacing)*r.spacing/2;
+      edit("probe",!p.marked&&nearby>=bottom()&&nearby<=top()&&Math.abs(raw-nearby)<extent()*.024?nearby:raw);
+    }
+    if(dragging==="gap")edit("separation",+slitHandle((y+grab.diff-146)*grab.sign,true).toPrecision(5));
   }
   canvas.onpointerdown=drag;canvas.onpointermove=e=>{if(dragging)drag(e);};
-  canvas.onlostpointercapture=canvas.onpointerup=canvas.onpointercancel=()=>{dragging=false;};
+  canvas.onlostpointercapture=canvas.onpointerup=canvas.onpointercancel=()=>{dragging=false;grab=null;};
+  const curve=$("chart");
+  function seek(e){
+    const rect=curve.getBoundingClientRect();
+    const t=clamp(((e.clientX-rect.left)*640/rect.width-46)/536,0,1);
+    if(photo()){
+      const raw=chartRange*t,threshold=r.threshold/1e14;
+      edit("frequency",Math.abs(raw-threshold)<chartRange*.01?threshold:+raw.toFixed(5));
+    }else{
+      const raw=bottom()+2*t*extent(),station=Math.round(2*raw/r.spacing)*r.spacing/2;
+      edit("probe",!p.marked&&station>=bottom()&&station<=top()&&Math.abs(raw-station)<extent()*.018?station:raw);
+    }
+  }
+  curve.onpointerdown=e=>{
+    if(e.isPrimary===false||e.button!==0)return;
+    chartRange=maxFrequency();curve.setPointerCapture(e.pointerId);seek(e);
+  };
+  curve.onpointermove=e=>{if(curve.hasPointerCapture(e.pointerId))seek(e);};
+  curve.onlostpointercapture=()=>{chartRange=undefined;controls();plot();};
+  curve.onkeydown=e=>{
+    const delta=photo() ? .05:r.spacing/20;
+    const value=photo()?p.frequency:p.probe,min=photo()?0:bottom(),max=photo()?maxFrequency():top();
+    const steps={ArrowLeft:value-delta,ArrowRight:value+delta,Home:min,End:max};
+    if(Object.hasOwn(steps,e.key)){e.preventDefault();edit(photo()?"frequency":"probe",clamp(steps[e.key],min,max));}
+  };
   addEventListener("message",e=>{
     if(e.source!==parent)return;
     const d=e.data;
     if(d?.type==="learning:init"){
+      const virgin=firstInit;
+      firstInit=false;
       reduce=systemReduced||d.reduceMotion===true;
+      pause(false);p={...initial};focus="";center=0;
       for(const [k,s] of Object.entries(bounds)){
         const v=d.values?.[k];
         if(Number.isFinite(v)&&v>=s.min&&v<=s.max&&(!s.integer||Number.isInteger(v)))p[k]=v;
       }
-      if(reduce || p.hits>0 && p.panel===1)pause();
+      if(p.panel===0&&p.marked)p.panel=1;
+      tick=Number.isFinite(d.view?.time)&&d.view.time>=0?d.view.time:0;nextHit=tick+.1;
+      speed=[.5,1,2].includes(+d.view?.speed)?+d.view.speed:1;
+      markerChoice=p.panel===1?p.marked:typeof d.view?.overlay==="boolean"?+d.view.overlay:p.marked;
+      savedCounts.fill(0);
+      if(typeof d.view?.window==="string"&&d.view.window.length<80){
+        try{
+          const saved=JSON.parse(d.view.window);
+          if(Array.isArray(saved)&&saved.length===3&&Number.isFinite(saved[0])&&saved.slice(1).every(n=>Number.isInteger(n)&&n>=0&&n<=12000)){
+            center=saved[0];savedCounts[0]=saved[1];savedCounts[1]=saved[2];
+          }
+        }catch{}
+      }
+      savedCounts[p.marked]=p.hits;
+      $("theory").open=d.view?.metric==="curve";
       refresh();
+      if(virgin&&!reduce&&d.view?.graph!=="pause"&&!(p.hits&&p.panel===1))play();
     }
     if(d?.type==="learning:pause-demo")pause();
     if(d?.type==="learning:cue"){
       const key=d.actions?.find(a=>a.kind==="plot")?.key;
-      const rule={slits:[0,"separation"],hits:[1,""],marker:[1,"marked"],eject:[2,"frequency"],flux:[2,"brightness"],stop:[2,"reverse"]}[key];
+      const rule={slits:[0,"separation"],hits:[1,"hits"],marker:[1,"marked"],eject:[2,"frequency"],flux:[2,"brightness"],stop:[2,"reverse"]}[key];
       if(Array.isArray(rule)){
-        if(key==="marker" && !p.marked){p.marked=1;p.hits=0;}
-        if(key==="hits" && p.marked){p.marked=0;p.hits=0;}
-        mode(rule[0]);focus=rule[1];controls();
+        mode(rule[0],key==="marker"?1:0);focus=rule[1];controls();
         if(d.playing && !reduce)play();
       }
       parent.postMessage({type:"learning:cue-result",ticket:d.ticket,applied:Array.isArray(rule)},"*");
     }
   });
-  document.addEventListener("visibilitychange",()=>{prev=0;schedule();});
+  document.addEventListener("visibilitychange",()=>{prev=0;if(document.hidden)pause();});
   new ResizeObserver(resize).observe(canvas);
-  resize();refresh(false);schedule();
+  resize();refresh(false);if(!live)schedule();
 }
 export function renderLight(scene) {
   const initial=lightDefaults(scene);
@@ -474,7 +633,8 @@ body{background:white;color:#192f39;margin:0;font:14px/1.5 system-ui,"PingFang S
 main{max-width:960px;padding:8px 12px 14px;margin:auto}
 nav,section,#statistics{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
 nav{background:#f0f5f5;border-radius:11px;padding:4px;margin:0 0 10px}
-button,input{font:inherit;color:inherit}
+button,input,select{font:inherit;color:inherit}
+select{font-size:13px;min-height:31px;padding:4px;border-radius:8px;background:white;border:1px solid #dae3e5}
 button{border:1px solid #dae3e5;background:white;border-radius:8px;padding:5px 10px;cursor:pointer;font-size:13px;line-height:1.45;transition:background .15s}
 button:hover{background:#edf6f4}
 button[aria-pressed=true],#play{background:#086c62;border-color:#086c62;color:white}
@@ -483,7 +643,10 @@ button:focus-visible,input:focus-visible,summary:focus-visible{outline:2px solid
 nav button{flex:1;background:none;border:0;font-size:14px;font-weight:540;color:#536872}
 nav button[aria-pressed=true]{background:#fff;color:#006359;box-shadow:0 1px 5px #1539381c}
 canvas{display:block;width:100%}
-#bench{touch-action:none;cursor:crosshair;border-radius:14px;aspect-ratio:640/294}
+#bench{touch-action:none;cursor:grab;border-radius:14px;aspect-ratio:640/294}
+#bench:active{cursor:grabbing}
+#chart{cursor:ew-resize;touch-action:none}
+#chart:focus-visible{outline:2px solid #177b73;border-radius:8px}
 section{margin-top:10px}#reset{margin-left:auto;background:transparent;border-color:transparent;color:#366360}
 dl{display:grid;grid-template-columns:repeat(4,1fr);gap:4px;margin:10px 0 6px}
 dl div{padding:3px 6px}
@@ -492,30 +655,49 @@ dt{font-size:12px;color:#556b72}dd{margin:3px 0 0;font-weight:600;font-size:clam
 p{margin:0}#feedback{background:#edf6f5;padding:9px 12px;line-height:1.65;border-radius:9px;color:#20483f;font-size:13px}
 #params{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:3px;margin:8px 0}
 #params.tube{grid-template-columns:repeat(2,minmax(0,1fr))}
-.field{padding:5px 7px 2px;border-radius:7px;display:flex;flex-wrap:wrap;align-items:center;gap:4px}
-.field.focus{background:#f0f7f7}.field span{margin-left:auto;font-size:12px;color:#415b66;white-space:nowrap}
+.field{padding:6px 8px 3px;border-radius:9px;display:flex;flex-wrap:wrap;align-items:center;gap:4px;background:#f7f9f9;min-width:0}
+.field.focus,[data-focus=hits] #readings div:first-child,[data-focus=marked] #readings div:nth-child(2){background:#e6f5ee;box-shadow:inset 0 0 0 1px #b6dad0;border-radius:9px}
+.field span{margin-left:auto;font-size:12px;color:#415b66;white-space:nowrap}
+dd{font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
 label{font-weight:520;font-size:13px}
-input[type=number]{background:#f7f9fa;border:1px solid #d6e0e3;width:5.8em;padding:3px 2px;border-radius:6px;font-size:13px;color:#173e41}
-input[type=range]{width:100%;height:18px;margin:1px 0 3px;accent-color:#08776d;cursor:grab}
-#space{height:12px}
+input[type=number]{background:white;border:1px solid #d6e0e3;width:6.4em;padding:3px 4px;border-radius:6px;font-size:13px;color:#173e41}
+input[type=range]{width:100%;height:22px;margin:0;accent-color:#08776d;cursor:grab}
+.field input[type=range]{appearance:none;background:none}
+.field input[type=range]::-webkit-slider-runnable-track{height:5px;border-radius:8px;background:linear-gradient(to right,#0e806e var(--pct),#dbe7e5 var(--pct))}
+.field input[type=range]::-webkit-slider-thumb{appearance:none;width:16px;height:16px;margin-top:-5.5px;border-radius:50%;background:white;border:1px solid #b9d0ca;box-shadow:0 1px 3px #254e4426}
+.field input[type=range]::-moz-range-track{height:5px;background:#dbe7e5}
+.field input[type=range]::-moz-range-progress{height:5px;background:#0e806e}
+.field input[type=range]::-moz-range-thumb{border-radius:50%;background:white;border:1px solid #b9d0ca}
 details{border-block-start:1px solid #dae5e4;padding:8px 0}summary{cursor:pointer;font-size:13px;color:#275e59}
 #note{font-size:12px;color:#5d717a;line-height:1.65}
 [hidden]{display:none!important}
-@media(max-width:500px){#params,dl{grid-template-columns:1fr 1fr}button{padding:4px 6px}main{padding-inline:6px}}
+@media(max-width:500px){#params,dl{grid-template-columns:1fr 1fr}button{padding:4px 6px}main{padding-inline:6px}
+  #params:not(.tube){grid-template-columns:1fr}#params:not(.tube) .field{display:grid;grid-template-columns:2.1rem minmax(38px,1fr) 8em;gap:6px;padding:4px 8px}
+  #params:not(.tube) .field span{grid-column:3;grid-row:1;margin:0;text-align:right}
+  #params:not(.tube) .field input[type=range]{grid-column:2;grid-row:1}
+  .field span{margin-left:0}#speed{min-height:29px}
+  .tube .field{display:grid;align-content:end;gap:2px;padding:4px 6px}
+  .tube .field span{font-size:11px}#edit-frequency{width:5.8em}
+  #readings div:nth-child(3){border-left:0}
+  #readings div{padding:1px 5px}
+}
+@media(max-width:440px){section button,section select{padding-inline:5px;font-size:12px}section,#statistics{gap:4px}#reset{margin-left:0}}
+@media(max-width:345px){nav button{font-size:13px}.tube .field span{font-size:10px}input[type=number]{font-size:12px}}
 </style>
-<main>
+<main id="experiment">
 <nav aria-label="选择实验"><button data-panel="0">双缝干涉</button><button data-panel="1">单光子累积</button><button data-panel="2">光电效应</button></nav>
 <canvas id="bench" width="1280" height="588" role="img"></canvas>
 <section aria-label="实验操作">
 <button id="play">播放</button><button id="step">单步</button>
+<select id="speed" aria-label="演示速度"><option value="0.5">0.5×</option><option value="1" selected>1×</option><option value="2">2×</option></select>
 <div id="statistics"><button id="burst">累积 1,000 个</button><button id="clear">清屏</button></div>
-<button id="mark">标记路径</button><button id="stop">调到遏止电压</button><button id="toggle">探针归中</button>
+<button id="mark">标记路径</button><button id="threshold">截止频率</button><button id="stop">调到遏止电压</button><button id="toggle">探针归中</button><button id="dark">第一暗纹</button>
 <button id="reset">恢复题设</button>
 </section>
-<dl id="readings"></dl>
+<dl id="readings">${[0,1,2,3].map(i=>`<div><dt id="metric-${i}"></dt><dd id="reading-${i}"></dd></div>`).join("")}</dl>
 <p id="feedback"></p>
 <div id="params"></div>
-<details id="theory"><summary id="chart-caption">辅助图</summary><canvas width="1280" height="272" id="chart"></canvas>
+<details id="theory"><summary id="chart-caption">辅助图</summary><canvas width="1280" height="272" id="chart" role="slider" tabindex="0"></canvas>
 <input id="space" type="range" aria-label="探测位置"></details>
 <p id="note"></p></main>
 <script>
@@ -523,6 +705,8 @@ ${readLight}
 ${lightReadings}
 ${hitSampler}
 ${electronPath}
+${detectorWindow}
+${slitHandle}
 (${mountLight})(${JSON.stringify(initial)},${JSON.stringify(opticalFields)});
 </script></html>`;
 }

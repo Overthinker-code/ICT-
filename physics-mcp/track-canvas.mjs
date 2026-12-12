@@ -4,11 +4,74 @@ import { createScenePlayback } from "../shared/scene-playback.mjs";
 import { captureRig, solveTrack, trackReadings } from "./track-rig.mjs";
 import { solveSpringRamp } from "./spring-ramp.mjs";
 
+// Keep a drag on one continuous leg of a trajectory. A point on a ramp may
+// have the same position at four different times; changing branch requires a
+// new gesture or the time graph. At a turning point follow the outgoing leg.
+export function dragInterval(frames,index,time){
+  const last=frames.length-1;
+  if(last<1)return null;
+  const sign=j=>Math.sign(frames[j+1].x[index]-frames[j].x[index]);
+  let k=frames.findLastIndex(f=>f.t<=time);
+  k=Math.min(last-1,Math.max(0,k));
+  let pivot=k;
+  while(pivot<last&&!sign(pivot))pivot++;
+  if(pivot===last){pivot=k;while(pivot>=0&&!sign(pivot))pivot--;}
+  if(pivot<0)return null;
+  const direction=sign(pivot);
+  let from=pivot,to=pivot;
+  while(from>0&&sign(from-1)===direction)from--;
+  while(to<last-1&&sign(to+1)===direction)to++;
+  return {start:frames[from].t,end:frames[to+1].t,direction};
+}
+
+export function timeOnLeg(result,index,leg,target,fallback){
+  if(!leg)return fallback;
+  let {start,end,direction}=leg;
+  const x=t=>direction*result.at(t).x[index];
+  const value=target*direction;
+  if(Math.abs(x(fallback)-value)<1e-11)return fallback;
+  if(value<=x(start))return start;
+  if(value>=x(end))return end;
+  for(let i=0;i<36;i++){
+    const mid=(start+end)/2;
+    if(x(mid)<value)start=mid;else end=mid;
+  }
+  return (start+end)/2;
+}
+
+export function compressionWindow(events,t){
+  const begin=events.findLast(e=>e.label.endsWith("次接触") && e.t<=t+1e-10);
+  if(!begin)return null;
+  const finish=events.find(e=>e.t>begin.t && e.label.endsWith("次分离"));
+  if(!finish||t>finish.t+1e-10)return null;
+  return {from:begin.t,to:finish.t,second:begin.label.startsWith("第二")};
+}
+
+// The two blocks move symmetrically about their centre in the enlarged
+// contact view. Use the half-cycle of the grab to resolve the two equal
+// compressions, and invert the harmonic compression law on that half only.
+export function timeAtCompression(fraction,interval,releasing){
+  const phase=Math.asin(Math.max(0,Math.min(1,fraction)))/Math.PI;
+  return interval.from+(interval.to-interval.from)*(releasing?1-phase:phase);
+}
+
+export function springEndpoints(spring,positions){
+  const first=positions[spring.a],peer=spring.b===null?spring.anchor:positions[spring.b];
+  const moving=spring.mode==="compression"||spring.oneSided;
+  const detached=moving&&Math.abs(peer-first)>spring.rest+1e-10;
+  // When the other end is fixed to a wall, that end stays fixed even while
+  // the block is out of contact; a block-mounted spring moves with its owner.
+  const base=spring.b===null?peer:first,other=spring.b===null?first:peer;
+  return {base,tip:detached?base+Math.sign(other-base)*spring.rest:other,detached,
+    compression:Math.max(0,spring.rest-Math.abs(peer-first))};
+}
+
 function mountTrack(spec, initial, initialTime, captureFields, springRamp) {
   const by = id => document.getElementById(id);
   const layout = by("track"), graph = by("trace");
+  by("reading-toggle").before(by("play").parentElement);
   if (springRamp) {
-    by("reading-toggle").before(by("play").parentElement,by("settings"));
+    by("reading-toggle").before(by("settings"));
     by("contact-steps").hidden=false;
     by("phase").hidden=by("events").hidden=true;
     layout.title="拖动物块或弹簧可回看碰撞，大小按示意比例绘制";
@@ -25,10 +88,11 @@ function mountTrack(spec, initial, initialTime, captureFields, springRamp) {
   const inputs = new Map();
   let result, t, lo, hi, drag, focus = null;
   let allReadings = false, lastPositionPost = 0;
-  let traceRange, contactLens, handles=[];
+  let traceRange, contactLens, contactBar, handles=[], replay=null,manualWindow=false;
   if(springRamp) layout.classList.add("contact-track");
   let metrics = new Map();
-  const format = n => Number.isFinite(n) ? Number(n.toFixed(4)).toString() : "—";
+  const format = n => Number.isFinite(n) ? Math.abs(n)<1e-11 ? "0" :
+    String(Math.abs(n)<.01||Math.abs(n)>9999?Number(n.toPrecision(4)):Number(n.toFixed(4))) : "—";
   by("title").textContent = spec.title;
   if (parent !== window) by("title").hidden = true;
   if (spec.scale==="slope") {
@@ -129,6 +193,38 @@ function mountTrack(spec, initial, initialTime, captureFields, springRamp) {
     ctx.lineCap="round";ctx.strokeStyle=wire;ctx.lineWidth=Math.min(2.6,Math.max(1.35,pitch*.29));ctx.stroke();
     ctx.restore();
   }
+  function lens(ctx,w,interval,beam,frame){
+    const left=12,top=6,width=Math.min(254,Math.max(175,w*.56));
+    const middle=top+36,lower=top+63;
+    const fraction=Math.min(1,Math.max(0,(t-interval.from)/(interval.to-interval.from)));
+    const original=width-72,remaining=original*Math.max(.08,1-frame.compression/beam.rest);
+    const center=left+width/2,first=center-remaining/2,last=center+remaining/2;
+    ctx.save();
+    ctx.fillStyle="#f4f8f8";ctx.strokeStyle="#dbe6e5";ctx.lineWidth=1;
+    ctx.beginPath();ctx.roundRect(left,top,width,71,10);ctx.fill();ctx.stroke();
+    ctx.textBaseline="middle";ctx.textAlign="left";ctx.font="600 11px system-ui";ctx.fillStyle="#224d4b";
+    ctx.fillText(interval.second?"二次碰撞 · 放大":"首次碰撞 · 放大",left+9,top+12,width*.42);
+    ctx.textAlign="right";ctx.fillStyle="#9c521f";
+    ctx.fillText("Δx "+format(frame.compression)+" "+units.position,left+width-9,top+12,width*.52);
+    ctx.setLineDash([3,3]);
+    for(const x of [center-original/2,center+original/2])stroke(ctx,[[x,middle-13],[x,middle+13]],"#97acb1",1);
+    ctx.setLineDash([]);
+    drawCoil(ctx,first,middle,last,8,6.6);
+    for(const [x,name,color] of [[first-11,"B",palette[1]],[last+11,"A",palette[0]]]){
+      ctx.fillStyle=color;ctx.beginPath();ctx.roundRect(x-11,middle-10,22,20,4);ctx.fill();
+      ctx.textAlign="center";ctx.fillStyle="#fff";ctx.fillText(name,x,middle);
+    }
+    const start=left+13,end=left+width-13,tick=start+(end-start)*fraction;
+    stroke(ctx,[[start,lower],[end,lower]],"#c6d9d5",3);
+    stroke(ctx,[[start,lower],[tick,lower]],palette[0],3);
+    stroke(ctx,[[center,lower-3],[center,lower+3]],"#829f9d",1);
+    ctx.fillStyle=palette[0];ctx.beginPath();ctx.arc(tick,lower,4,0,Math.PI*2);ctx.fill();
+    ctx.restore();
+    const peak=result.at((interval.from+interval.to)/2).compression;
+    return {...interval,left:start,width:end-start,top,bottom:top+71,lower,tick,
+      middle,a:last+11,b:first-11,phase:frame.compression/peak,releasing:fraction>=.5-1e-9,
+      stroke:original*peak/(2*beam.rest)};
+  }
   function drawRamp(ctx,w,h,frame,p) {
     const {foot,sin,cos}=result.ramp, hinge=p.X(foot), rail=p.floor;
     const theta=Math.atan2(sin,cos), r=p.half;
@@ -153,7 +249,7 @@ function mountTrack(spec, initial, initialTime, captureFields, springRamp) {
     ctx.fillStyle="#576d6a";ctx.font="11px system-ui";
     ctx.fillText("光滑水平面",xs,rail+25);
     ctx.fillStyle="#956638";ctx.textAlign="right";ctx.fillText("粗糙斜面",xe,rail+25);
-    if(hinge-xs>138 && xe-hinge>56) {
+    if(hinge-xs>138 && xe-hinge>70) {
       ctx.textAlign="center";ctx.fillStyle="#637b76";ctx.fillText("坡脚",hinge,rail+25);
       stroke(ctx,[[hinge,rail+3],[hinge,rail+11]],"#96aaa5",1.1);
     }
@@ -173,13 +269,20 @@ function mountTrack(spec, initial, initialTime, captureFields, springRamp) {
       }
       stroke(ctx,path,"#425e67",1.6);
     }
-    const begin=result.events.findLast(e=>e.label.endsWith("次接触") && e.t<=t+1e-8);
-    const finish=begin && result.events.find(e=>e.t>begin.t && e.label.endsWith("次分离"));
-    const touching=finish && t<=finish.t+1e-8;
-    contactLens=touching?{from:begin.t,to:finish.t,left:points[1][0]+r,width:length,y:rail-r}:null;
+    const touching=compressionWindow(result.events,t);
+    contactLens=touching?{...touching,left:points[1][0]+r,width:length,y:rail-r}:null;
+    contactBar=touching?lens(ctx,w,touching,beam,frame):null;
     if(!touching){
       const free=attached===1?[start+length,rail-r]:center(pos-r-length);
       stroke(ctx,[[free[0],free[1]-4],[free[0],free[1]+4]],"#415c65",2);
+    }
+    if(!touching&&pos*sin>5){
+      const y=rail-pos*sin,x=hinge-7;
+      ctx.setLineDash([3,3]);stroke(ctx,[[x,y],[points[0][0],y]],"#b08459",1.1);ctx.setLineDash([]);
+      stroke(ctx,[[x,rail],[x,y]],"#b08459",1.4);
+      for(const u of [rail,y])stroke(ctx,[[x-4,u],[x+4,u]],"#b08459",1.3);
+      ctx.textAlign="right";ctx.fillStyle="#895122";ctx.font="600 11px system-ui";
+      ctx.fillText("h = "+format(pos/p.scale*sin)+" "+units.position,x-8,Math.min(y-5,rail-44),Math.max(5,x-20));
     }
     handles=[];
     for(const [i,[x,y]] of points.entries()){
@@ -257,22 +360,24 @@ function mountTrack(spec, initial, initialTime, captureFields, springRamp) {
       const lit=focus?.label.includes(x===result.left?"左边界":"右边界");
       stroke(ctx,[[X(x),rail(x)-44],[X(x),rail(x)]],lit?"#a45d25":"#809b9b",lit?7:5);
     }
-    const center=level-15;
     for (const spring of result.springs) {
-      const first=frame.x[spring.a], peer=spring.b===null?spring.anchor:frame.x[spring.b];
-      const second=spring.oneSided ? first+Math.sign(peer-first)*Math.min(spring.rest,Math.abs(peer-first)) : peer;
-      const [a,b]=[X(first),X(second)], start=spring.oneSided?rail(first)-15:center, end=spring.oneSided?rail(second)-15:center;
+      const {base:first,tip:second,detached}=springEndpoints(spring,frame.x);
+      const [a,b]=[X(first),X(second)], start=rail(first)-12, end=rail(second)-12;
+      if (spring.b===null) stroke(ctx,[[a,start-22],[a,start+12]],"#819691",4);
+      if (detached) stroke(ctx,[[b,end-6],[b,end+6]],"#7c513c",2);
       if(Math.abs(b-a)<48){
-        stroke(ctx,[[a,start],[a,start-18]],"#82999a");
-        stroke(ctx,[[b,end],[b,end-18]],"#82999a");
-        const width=Math.max(38,Math.abs(b-a));
-        drawCoil(ctx,(a+b-width)/2,start-18,(a+b+width)/2,5,6);
+        const y=Math.max(10,Math.min(start,end)-54);
+        const width=Math.max(38,Math.abs(b-a)),l=(a+b-width)/2,r=l+width;
+        ctx.setLineDash([3,2]);
+        stroke(ctx,[[Math.min(a,b),a<b?start:end],[l,y]],"#82999a");
+        stroke(ctx,[[Math.max(a,b),a<b?end:start],[r,y]],"#82999a");
+        ctx.setLineDash([]);
+        drawCoil(ctx,l,y,r,5,6);
         continue;
       }
       const points=[[a,start]];
       for (let i=1;i<21;i++) points.push([a+(b-a)*i/22,start+(end-start)*i/22+(i%2?5:-5)]);
       points.push([b,end]);
-      if (spring.b===null) stroke(ctx,[[b,level-39],[b,level]],"#819691",4);
       if (focusKind()==="contact") stroke(ctx,points,"#d9ac7560",6);
       stroke(ctx,points,"#986036",1.7);
     }
@@ -283,11 +388,12 @@ function mountTrack(spec, initial, initialTime, captureFields, springRamp) {
     handles=[];
     for (const [i,body] of result.bodies.entries()) {
       const x=positions[i], nominal=Math.max(8,Math.min(19,body.radius*(w-52)/(hi-lo)));
-      const radius=paired ? Math.min(nominal,Math.max(2,(pairGap-3)/2)) : nominal;
+      const radius=paired ? Math.min(nominal,Math.max(3,(pairGap-3)/2)) : nominal;
       const color=palette[i];
       const previous=frame.x.slice(0,i).filter(other=>Math.abs(X(other)-x)<radius+9).length;
       const lift=paired?(pairGap<7?i*7:0):Math.min(previous,3)*17, base=rail(frame.x[i]);
       const center=Y(frame.height?.[i]??0)+base-level-radius-lift;
+      handles.push({index:i,x,y:center,r:Math.max(7,radius)});
       if (lift) stroke(ctx,[[x,center],[x,base]],color+"66");
       if (!paired && bodyFocused(body,i)) {
         ctx.beginPath();ctx.arc(x,center,radius+6,0,2*Math.PI);
@@ -296,7 +402,8 @@ function mountTrack(spec, initial, initialTime, captureFields, springRamp) {
       }
       if (paired) {
         // Preserve the actual positions on the scale. Separate callouts, never the data.
-        const side=(positions[0]>=positions[1] ? 1:-1)*(i===0 ? 1:-1);
+        const side=(Math.abs(positions[0]-positions[1])<1e-7?
+          (result.frames[0].x[0]>result.frames[0].x[1]?1:-1):Math.sign(positions[0]-positions[1]))*(i===0 ? 1:-1);
         const anchor=midpoint+side*30;
         const y=Math.max(14,Math.min(rail(frame.x[0]),rail(frame.x[1]))-39);
         handles.push({index:i,x:anchor,y});
@@ -307,9 +414,11 @@ function mountTrack(spec, initial, initialTime, captureFields, springRamp) {
         const speed=frame.v[i], sign=Math.sign(speed);
         ctx.fillText(body.id,anchor-(Math.abs(speed)>.025?14:0),y+4,Math.abs(speed)>.025?17:44);
         if (Math.abs(speed)>.025) {
-          const end=anchor+8+sign*Math.min(11,4+2.5*Math.sqrt(Math.abs(speed)));
-          stroke(ctx,[[anchor+8-sign*11,y],[end,y],[end-sign*4,y-3.5]],"#fff",1.7);
-          stroke(ctx,[[end,y],[end-sign*4,y+3.5]],"#fff",1.7);
+          const end=sign*Math.min(11,4+2.5*Math.sqrt(Math.abs(speed)));
+          ctx.translate(anchor+8,y);
+          if(result.incline)ctx.rotate(Math.atan2(rail(hi)-rail(lo),X(hi)-X(lo)));
+          stroke(ctx,[[-sign*10,0],[end,0],[end-sign*4,-3.5]],"#fff",1.7);
+          stroke(ctx,[[end,0],[end-sign*4,3.5]],"#fff",1.7);
         }
         ctx.restore();
         ctx.fillStyle=color;
@@ -336,8 +445,14 @@ function mountTrack(spec, initial, initialTime, captureFields, springRamp) {
         ctx.restore();
       }
       ctx.fillStyle=color;ctx.font="bold 12px system-ui";
-      const before=x+radius+17>w;
-      ctx.fillText(body.id,x+(before?-radius-13:radius+4),center+4,40);
+      if(result.entry || positions.length>2){
+        ctx.textAlign="center";ctx.fillStyle="#fff";
+        ctx.beginPath();ctx.arc(x,center,radius-.8,0,Math.PI*2);ctx.fill();
+        ctx.fillStyle=color;ctx.fillText(body.id,x,center+4,radius*1.7);ctx.textAlign="left";
+      }else{
+        const before=x+radius+17>w;
+        ctx.fillText(body.id,x+(before?-radius-13:radius+4),center+4,40);
+      }
     }
   }
   function drawGraph() {
@@ -350,9 +465,9 @@ function mountTrack(spec, initial, initialTime, captureFields, springRamp) {
       ? [edge("第二次接触"),edge("第二次分离")] : [0,result.end];
     const zoomed=bounds.every(Number.isFinite) && bounds[0]<bounds[1] && t>=bounds[0]-1e-8 && t<=bounds[1]+1e-8;
     traceRange=zoomed?bounds:[0,result.end];
-    if (!zoomed && springRamp) window.value="all";
+    if (!zoomed && springRamp) {window.value="all";manualWindow=false;}
     const [from,to]=traceRange;
-    const X=s=>35+(w-52)*(s-from)/(to-from);
+    const X=s=>44+(w-65)*(s-from)/(to-from);
     const view=by("graph-view").value;
     const frames=springRamp ? result.frames.filter(frame=>frame.t>=from-1e-9 && frame.t<=to+1e-9) : result.frames;
     const series=view==="energy"
@@ -360,22 +475,23 @@ function mountTrack(spec, initial, initialTime, captureFields, springRamp) {
       : result.bodies.map((_,i)=>frames.map(f=>view==="velocity"?f.v[i]:f.x[i]));
     const extents=series.flat();
     const low=view==="position"?lo:Math.min(0,...extents), high=view==="position"?hi:Math.max(.01,...extents);
-    const Y=x=>h-12-(h-30)*(x-low)/(high-low);
-    ctx.font="9px system-ui";
+    const Y=x=>h-19-(h-41)*(x-low)/(high-low);
+    ctx.font="10px system-ui";
     for (const ratio of [0,.5,1]) {
       const reading=low+(high-low)*ratio,y=Y(reading);
-      stroke(ctx,[[35,y],[w-17,y]],ratio===.5?"#e7eeea":"#edf1ef");
+      stroke(ctx,[[44,y],[w-21,y]],ratio===.5?"#e7eeea":"#edf1ef");
       ctx.fillStyle="#526860";
       const label=String(Number(reading.toPrecision(2)));
-      if (ctx.measureText(label).width<27) ctx.fillText(label,31-ctx.measureText(label).width,y-2);
+      ctx.textAlign="right";ctx.fillText(label,37,y+3,35);ctx.textAlign="left";
     }
+    if(low<0 && high>0) stroke(ctx,[[44,Y(0)],[w-21,Y(0)]],"#a8bfbb");
     for (let i=0;i<=4;i++) {
       const tick=from+(to-from)*i/4;
-      stroke(ctx,[[X(tick),15],[X(tick),h-14]],"#e4eae7");
-      if ((springRamp || spec.banded) && i%2===0) {
-        ctx.fillStyle="#526860";ctx.font="9px system-ui";
+      stroke(ctx,[[X(tick),21],[X(tick),h-18]],"#e4eae7");
+      if (i%2===0) {
+        ctx.fillStyle="#526860";ctx.font="10px system-ui";
         const label=format(tick);
-        ctx.fillText(label,Math.min(X(tick)-6,w-6-ctx.measureText(label).width),h-3);
+        ctx.fillText(label,Math.min(X(tick)-ctx.measureText(label).width/2,w-5-ctx.measureText(label).width),h-5);
       }
     }
     for (const [i,values] of series.entries()) {
@@ -384,43 +500,51 @@ function mountTrack(spec, initial, initialTime, captureFields, springRamp) {
     }
     for (const event of result.events) {
       if (event.t>=from && event.t<=to) {
-        ctx.fillStyle="#b19072";ctx.fillRect(X(event.t)-1,11,2,5);
+        ctx.fillStyle="#b19072";ctx.fillRect(X(event.t)-1,16,2,4);
       }
     }
-    if (focus) {
+    if (focus || t>0) {
       const state=result.at(t);
       const readings=view==="energy" ? [state.kinetic,state.springEnergy] : view==="velocity" ? state.v : state.x;
-      ctx.fillStyle="#227d6513";ctx.fillRect(X(t)-7,4,14,h-13);
+      ctx.fillStyle="#227d6513";ctx.fillRect(X(t)-7,19,14,h-36);
       for (const [i,value] of readings.entries()) {
         ctx.beginPath();ctx.arc(X(t),Y(value),view!=="energy" && !bodyFocused(result.bodies[i],i)?2.8:4.5,0,2*Math.PI);
         ctx.fillStyle=palette[i];ctx.fill();
         ctx.strokeStyle="#ffffff";ctx.lineWidth=1.3;ctx.stroke();
       }
     }
-    stroke(ctx,[[X(t),11],[X(t),h-9]],"#6d827b",1.25);
+    stroke(ctx,[[X(t),18],[X(t),h-17]],"#6d827b",1.25);
     ctx.fillStyle="#526860";ctx.font="10px system-ui";ctx.fillText(units[view],4,11);
     ctx.fillText(units.time, w-7-ctx.measureText(units.time).width, 13);
     if (view==="energy") {
-      ctx.fillStyle=palette[0];ctx.fillText("动能",40,12);
-      ctx.fillStyle=palette[1];ctx.fillText("弹簧势能",79,12);
+      ctx.fillStyle=palette[0];ctx.fillText("动能",56,12);
+      ctx.fillStyle=palette[1];ctx.fillText("弹簧势能",93,12);
+    } else {
+      const slot=Math.max(12,Math.min(60,(w-126)/result.bodies.length));
+      result.bodies.forEach((body,i)=>{
+        const x=55+slot*i;stroke(ctx,[[x,8],[x+7,8]],palette[i],2);
+        ctx.fillStyle=palette[i];ctx.fillText(body.id,x+10,11,Math.max(4,slot-12));
+      });
     }
   }
   function paint() {
     const frame=result.at(t), readings={...trackReadings(frame,result.bodies),...modelReadings()};
     time.value=t;by("clock").textContent=format(t)+" "+units.time;
-    const kind=focusKind();
+    const contact=springRamp && compressionWindow(result.events,t);
+    const kind=focusKind()||(contact?"contact":springRamp?"slope":"");
+    const compact=!!focus||springRamp;
     const important=spec.banded ? (kind==="contact" ? ["collisionLoss","outgoingQ"] : ["stopTimeP","stopPositionP"])
       : kind==="contact"
-      ? ["v_A","v_B","compression","springEnergy","firstSpringEnergy","exactCompression"]
+      ? ["v_A","v_B","compression","springEnergy",...(contact?.second?["maxCompression2"]:["firstSpringEnergy","exactCompression"])]
       : kind==="slope"
         ? ["v_A","firstHeight","secondHeight","speedReturn","secondOutgoing"]
         : ["kinetic","springEnergy"];
     for (const [key,output] of metrics) {
       output.textContent=format(readings[key]);
-      output.parentElement.classList.toggle("featured",!!focus && (important.includes(key) || /^v_/.test(key)));
+      output.parentElement.classList.toggle("featured",compact && (important.includes(key) || /^v_/.test(key))&&Number.isFinite(readings[key]));
     }
-    by("readings").classList.toggle("focused",!!focus && !allReadings);
-    by("reading-toggle").hidden=!focus;
+    by("readings").classList.toggle("focused",compact && !allReadings);
+    by("reading-toggle").hidden=!compact;
     by("reading-toggle").setAttribute("aria-expanded",String(allReadings));
     by("reading-toggle").textContent=allReadings?"收起其余读数":"显示全部读数";
     const featured = by("featured");
@@ -438,7 +562,8 @@ function mountTrack(spec, initial, initialTime, captureFields, springRamp) {
     graph.dataset.focus=layout.dataset.focus;
     for (const button of by("events").children)
       button.setAttribute("aria-current", String(Number(button.dataset.time)===t));
-    const cue=result.events.find(event=>Math.abs(t-event.t)<.012);
+    const cue=result.events.find(event=>Math.abs(t-event.t)<1e-8&&event.label===focus?.label)
+      ??result.events.find(event=>Math.abs(t-event.t)<1e-8);
     by("phase").textContent=cue?.label ?? (t===0?"题设初态":t===result.end?result.terminal || "观察结束":"沿轨道运动");
     if (springRamp) {
       const list=by("keyframe");
@@ -470,11 +595,12 @@ function mountTrack(spec, initial, initialTime, captureFields, springRamp) {
     t=value;paint();
     const now=performance.now();
     if (now-lastPositionPost>=250) {lastPositionPost=now;post();}
-  },()=>{play.textContent=t>=result.end?"重播":"播放";post();});
+  },()=>{replay=null;play.textContent=t>=result.end?"重播":"播放";post();});
   function pause() { playback.stop();play.textContent="播放"; }
   function seek(target, action=null) {
-    pause();focus=action;t=Math.max(0,Math.min(result.end,target));
+    pause();replay=null;focus=action;t=Math.max(0,Math.min(result.end,target));
     if(springRamp && action?.kind==="event"){
+      manualWindow=false;
       by("graph-window").value=!/接触|分离|压缩/.test(action.label)?"all":
         action.label.startsWith("第二次")?"second":"first";
     }
@@ -482,7 +608,7 @@ function mountTrack(spec, initial, initialTime, captureFields, springRamp) {
   }
   function rebuild(next, clock=0, action=null) {
     const solved=springRamp ? solveSpringRamp(next) : spec.banded ? solveBandedTrack(next) : solveTrack(captureFields?captureRig(next,captureFields):spec,next);
-    pause();result=solved;Object.assign(values,next);
+    pause();replay=null;result=solved;Object.assign(values,next);
     const anchored=eventCueTime(result.events,action);
     focus=anchored===null ? null : action;
     t=Math.max(0,Math.min(result.end,anchored ?? clock));time.max=result.end;
@@ -495,6 +621,8 @@ function mountTrack(spec, initial, initialTime, captureFields, springRamp) {
     }
     const reads=[["kinetic","总动能",units.energy],["springEnergy","弹簧总势能",units.energy]];
     if (springRamp) reads.push(...Object.entries(spec.metrics).map(([key,{label,unit}])=>[key,label,unit]));
+    if (springRamp && Number.isFinite(result.readings.maxCompression2)&&!spec.metrics.maxCompression2)
+      reads.push(["maxCompression2","第二次最大压缩量",units.position]);
     if(spec.banded) reads.push(["collisionLoss","碰撞机械能损失","J"],["stopTimeP","P 停止时间","s"],
       ["stopPositionP","P 停止位置","m"],["outgoingQ","Q 碰后速度","m/s"]);
     if(result.entry)reads.push(["entrySpeed","圆弧出口速率","m/s"],["entrySupport","圆弧出口支持力","N"]);
@@ -527,7 +655,7 @@ function mountTrack(spec, initial, initialTime, captureFields, springRamp) {
         layout.closest(".stage").scrollIntoView({block:"nearest"});
       };return button;
     }));
-    by("error").textContent=parent===window ? trackReason() : "";paint();
+    by("error").textContent=trackReason();paint();
   }
   for (const [key,control] of Object.entries(controls)) {
     const label=document.createElement("label"), input=document.createElement("input"), range=document.createElement("input");
@@ -555,15 +683,16 @@ function mountTrack(spec, initial, initialTime, captureFields, springRamp) {
   by("reading-toggle").onclick=()=>{allReadings=!allReadings;paint();};
   by("graph-window").onchange=()=>{
     const event=by("graph-window").value==="second" && result.events.find(event=>event.label==="第二次接触");
-    if (by("graph-window").value==="first" || event) seek(event?.t ?? 0);
-    else drawGraph();
+    manualWindow=by("graph-window").value==="first" || !!event;
+    if (manualWindow) seek(event?.t ?? 0);
+    else {pause();replay=null;drawGraph();}
     post();
   };
   by("reset").onclick=()=>{
     if (springRamp) by("graph-window").value="first";
     by("graph-view").value=springRamp || spec.banded || spec.scale==="slope"?"velocity":"position";
     by("speed").value="1";
-    allReadings=false;
+    allReadings=false;manualWindow=false;
     rebuild(initial,initialTime);post();
     layout.closest(".stage").scrollIntoView({block:"nearest"});
   };
@@ -588,15 +717,21 @@ function mountTrack(spec, initial, initialTime, captureFields, springRamp) {
       seek(begin.t,{kind:"event",label:begin.label,occurrence:0});
       focus=null;
       play.textContent="暂停";
+      replay=segments;
       playback.start(t,segments,()=>Number(by("speed").value));
     };
   }
   play.onclick=()=>{
     if (playback.active) { pause();post();return; }
+    if (replay && t<replay.at(-1).to) {
+      play.textContent="暂停";playback.start(t,replay,()=>Number(by("speed").value));return;
+    }
     if (t>=result.end) t=0;
     focus=null;
-    const marks=[...new Set(result.events.map(event=>event.t).concat(result.end))];
-    let from=0;
+    const [start,stop]=manualWindow && traceRange?traceRange:[0,result.end];
+    if(t>=stop||t<start){t=start;paint();}
+    const marks=[...new Set(result.events.map(event=>event.t).concat(stop))].filter(to=>to>start&&to<=stop);
+    let from=start;
     const cues=marks.map(to=>{
       const cue={from,to,duration:springRamp?Math.min(2700,Math.max(540,(to-from)*1050/(values.peakTime??1))):Math.max(260,(to-from)*1350),hold:to===result.end?0:680};
       from=to;return cue;
@@ -609,17 +744,28 @@ function mountTrack(spec, initial, initialTime, captureFields, springRamp) {
   function moveGraph(event) {
     const rect=graph.getBoundingClientRect();
     const [from,to]=traceRange??[0,result.end];
-    const portion=Math.max(0,Math.min(1,(event.clientX-rect.left-35)/(rect.width-52)));
+    const portion=Math.max(0,Math.min(1,(event.clientX-rect.left-44)/(rect.width-65)));
     seek(from+portion*(to-from));
   }
   layout.onpointerdown=event=>{
     const rect=layout.getBoundingClientRect(),x=event.clientX-rect.left;
     const y=event.clientY-rect.top;
+    if(contactBar && y>=contactBar.top && y<=contactBar.bottom && x>=contactBar.left-10 && x<=contactBar.left+contactBar.width+10){
+      pause();
+      const {a,b,middle,stroke}=contactBar;
+      const block=Math.abs(y-middle)<=12&&Math.min(Math.abs(a-x),Math.abs(b-x))<=12;
+      const grab=block || Math.abs(x-contactBar.tick)<9 || y<contactBar.lower-12;
+      drag={lens:contactBar,offset:grab?x-contactBar.tick:0,
+        ...(block&&{grip:x,rate:(Math.abs(a-x)<Math.abs(b-x)?-1:1)/stroke})};
+      layout.setPointerCapture(event.pointerId);
+      if (!grab) moveContact(x);
+      return;
+    }
     const marker=handles.find(handle=>Math.abs(x-handle.x)<=(handle.r??26) && Math.abs(y-handle.y)<=(handle.r??12));
     if (marker) {
       pause();
       const position=result.ramp?rampProjection(rect.width,rect.height).X:u=>trackX(u,rect.width);
-      drag={index:marker.index,time:t,offset:x-position(result.at(t).x[marker.index])};
+      drag={index:marker.index,leg:dragInterval(result.frames,marker.index,t),offset:x-position(result.at(t).x[marker.index])};
       layout.setPointerCapture(event.pointerId);
       return;
     }
@@ -634,10 +780,15 @@ function mountTrack(spec, initial, initialTime, captureFields, springRamp) {
     const position=result.ramp?rampProjection(rect.width,rect.height).X:u=>trackX(u,rect.width);
     const index=current.x.map((u,i)=>[Math.abs(position(u)-x),i]).sort((a,b)=>a[0]-b[0])[0];
     if (index[0]>24) return;
-    pause();drag={ index:index[1],time:t };layout.setPointerCapture(event.pointerId);
+    pause();drag={index:index[1],leg:dragInterval(result.frames,index[1],t),offset:x-position(current.x[index[1]])};layout.setPointerCapture(event.pointerId);
   };
   function moveContact(x) {
     const {left,width,from,to}=drag.lens;
+    if(drag.rate){
+      const ratio=drag.lens.phase+(x-drag.grip)*drag.rate;
+      seek(timeAtCompression(ratio,drag.lens,drag.lens.releasing));
+      return;
+    }
     const portion=Math.max(0,Math.min(1,(x-left-drag.offset)/width));
     seek(from+(to-from)*portion);
   }
@@ -646,16 +797,13 @@ function mountTrack(spec, initial, initialTime, captureFields, springRamp) {
     if (drag.lens) return moveContact(event.clientX-layout.getBoundingClientRect().left);
     const rect=layout.getBoundingClientRect(),x=event.clientX-rect.left-(drag.offset??0);
     const p=result.ramp ? rampProjection(rect.width,rect.height).railAt(x) : lo+(hi-lo)*(x-26)/(rect.width-52);
-    let best=Infinity,target=t;
-    for (const frame of result.frames) {
-      const cost=Math.abs(frame.x[drag.index]-p)+Math.abs(frame.t-drag.time)*(hi-lo)*.014/result.end;
-      if (cost<best) {best=cost;target=frame.t;}
-    }
-    seek(target);drag.time=target;
+    seek(timeOnLeg(result,drag.index,drag.leg,p,t));
   };
   layout.onlostpointercapture=()=>{drag=undefined;post();};
+  document.addEventListener?.("visibilitychange",()=>{if(document.hidden&&playback.active){pause();post();}});
   addEventListener("message",event=>{
     if(event.source!==parent) return;
+    if(event.data?.type==="learning:pause-demo"){pause();post();return;}
     if(event.data?.type==="learning:cue" && Array.isArray(event.data.actions)) {
       const actions=event.data.actions;
       const time=eventCueTime(result?.events,actions[0]);
@@ -677,8 +825,10 @@ function mountTrack(spec, initial, initialTime, captureFields, springRamp) {
         const select=by(id);
         if ([...select.options].some(option=>option.value===saved?.[key])) select.value=saved[key];
       }
-      if (saved || Object.keys(controls).some(key=>next[key]!==values[key]))
+      if (saved || Object.keys(controls).some(key=>next[key]!==values[key])) {
+        manualWindow=false;
         rebuild(next,Number.isFinite(saved?.time)?saved.time:initialTime,saved?.focus);
+      }
     } catch {
       rebuild(initial,initialTime);
     }
@@ -700,8 +850,10 @@ main{max-width:940px;margin:auto;padding:12px}h1{font-size:1.05rem;margin:0 0 8p
 @media(max-height:550px){.stage{position:sticky;top:0;z-index:1}#track{height:clamp(79px,28vh,148px)}#trace{height:clamp(55px,17vh,88px)}#phase{padding:5px 9px}html{scroll-padding-top:clamp(192px,54vh,270px)}}
 #readings{display:grid;grid-template-columns:repeat(auto-fit,minmax(108px,1fr));gap:1px;background:#e1e7e4;border-block:1px solid #e1e7e4;margin:10px 0}#readings.focused div:not(.featured){display:none}#readings .featured{background:#edf6f2}#events [aria-current=true]{border-color:#508c70;background:#e0f1e6;font-weight:650}#reading-toggle{margin-top:7px;font-size:.8rem}#readings div{display:grid;gap:4px;background:#fff;padding:6px}small{font-size:.75rem;color:#56736b}b{font:650 1.15rem system-ui,sans-serif;font-variant-numeric:tabular-nums}
 .bar,#events,#settings{display:flex;align-items:center;flex-wrap:wrap;gap:6px;margin:8px 0}button,select,input[type=number]{font:inherit;color:#2c5648;background:white;border:1px solid #b9ccc0;padding:4px 7px;border-radius:6px}button{cursor:pointer}#play{background:#245844;color:white}#timeline{flex:1;min-width:45px}input[type=range]{accent-color:#41816b}#clock{font-variant-numeric:tabular-nums}#events button,#settings label{font-size:.8rem}#settings label{display:flex;align-items:center;flex-wrap:wrap;gap:5px}input[type=number]{width:82px}#settings input[type=range]{width:min(122px,24vw)}#error{color:#9a492e}footer{font-size:.77rem;color:#5d7267}
-#track.contact-track{height:clamp(128px,22vw,192px)}
-@media(max-height:420px){.stage:has(.contact-track){position:relative}#track.contact-track{height:116px}}
+#track.contact-track{height:clamp(165px,30vw,226px)}
+#track:not(.contact-track){min-height:129px}
+#trace{min-height:80px}
+@media(max-height:420px){.stage:has(.contact-track){position:relative}}
 #contact-steps{display:flex;align-items:center;gap:4px;padding:7px 9px;background:#f6f9f9}
 #contact-steps[hidden],#events[hidden]{display:none}
 #contact-steps button,#keyframe{border:none;background:transparent;min-height:30px;color:#254b47;font-weight:600;font-size:13px}
@@ -725,5 +877,5 @@ button:hover{background:#f4f8f8}#play{background:#006a62}input[type=range]{accen
 <button type="button" id="reading-toggle" hidden aria-controls="readings">显示全部读数</button><section id="readings"></section><div class="bar"><button id="play">播放</button><input id="timeline" type="range" min="0" step="any" aria-label="实验时间"><output id="clock"></output><select id="speed" aria-label="演示速度"><option value=".5">0.5×</option><option value="1" selected>1×</option><option value="1.5">1.5×</option></select><select id="graph-view" aria-label="曲线读数"><option value="position">位置</option><option value="velocity">速度</option><option value="energy">能量</option></select><select id="graph-window" aria-label="曲线范围" hidden><option value="all">全程</option><option value="first">第一次碰撞</option><option value="second">第二次碰撞</option></select></div>
 <div id="events"></div><div id="settings"></div><button id="reset">恢复题设</button><p id="error" role="status"></p>
 <footer id="track-notes">数值模拟 · 轨道按米刻度，物体图标按可读性缩放。可拖动物体或时间曲线查看过程。</footer></main>
-<script>${eventCueTime}\n${captureRig}\n${solveTrack}\n${springRamp?solveSpringRamp:""}\n${spec.banded?solveBandedTrack:""}\n${trackReadings}\n${createScenePlayback}\n(${mountTrack})(...${data});</script></html>`;
+<script>${timeAtCompression}\n${dragInterval}\n${timeOnLeg}\n${compressionWindow}\n${springEndpoints}\n${eventCueTime}\n${captureRig}\n${solveTrack}\n${springRamp?solveSpringRamp:""}\n${spec.banded?solveBandedTrack:""}\n${trackReadings}\n${createScenePlayback}\n(${mountTrack})(...${data});</script></html>`;
 }

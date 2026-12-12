@@ -98,6 +98,7 @@ export function maasTurn(
     learnerInstructions = "",
     resuming = false,
     standaloneText = false,
+    supplement = false,
     onStructuredText,
     lesson = false,
     lessonGuide = "",
@@ -406,13 +407,15 @@ export function maasTurn(
       emittedProse = true;
     }
     let firstReasoningMs, firstTextMs, firstTextDeadline, retryTimer;
-    let attempts = 0;
+    let attempts = 0, stallTimer, stallWatch, recoveredStall=false;
+    const stallMs=supplement?timeoutConfig("MAAS_SUPPLEMENT_IDLE_RETRY_MS",18000):0;
     const reasoningWait = boundedThinking ? timeoutConfig("MAAS_CALCULUS_FIRST_TEXT_MS", 35000) : 0;
     const reasoningDeadline = new Error("verified-canvas reasoning deadline");
     function timing() {
       return {
         effort: body.thinking.type === "enabled" ? effort : "none",
         ...(attempts > 1 && { attempts }),
+        ...(recoveredStall && {retryReason:"supplement-idle"}),
         ...(firstReasoningMs !== undefined && { firstReasoningMs }),
         ...(firstTextMs !== undefined && { firstTextMs }),
       };
@@ -427,6 +430,7 @@ export function maasTurn(
       if (closed || active.aborted) return;
       clearTimeout(retryTimer);
       clearTimeout(idle);
+      stallWatch?.();
       idle = setTimeout(() => expire("模型暂时没有返回新数据"), idleMs);
       const now = Date.now();
       if (!lastNotice || now - lastNotice >= 6000) {
@@ -507,9 +511,11 @@ export function maasTurn(
                 clearTimeout(retryTimer);
                 if (event.type === "reasoning" && firstReasoningMs === undefined) {
                   firstReasoningMs = Date.now() - started;
+                  stallWatch?.();
                   if (reasoningWait && firstTextMs === undefined)
                     firstTextDeadline = setTimeout(() => request.abort(reasoningDeadline), reasoningWait);
                 }
+                if(event.type==="text"){stallWatch=null;clearTimeout(stallTimer);}
                 if (event.type === "text" && event.text.trim() && firstTextMs === undefined) {
                   firstTextMs = Date.now() - started;
                   clearTimeout(firstTextDeadline);
@@ -533,10 +539,20 @@ export function maasTurn(
       const silent = new AbortController();
       const windowMs = planning ? timeoutConfig("MAAS_PLAN_RETRY_MS", 5000) : timeoutConfig("MAAS_TEXT_RETRY_MS", 12000);
       retryTimer = setTimeout(() => silent.abort(), windowMs);
+      // A supplementary answer sometimes starts reasoning and then stops
+      // sending bytes entirely. Restart this stateless call only once, while
+      // no prose has appeared. Tokens keep resetting the inactivity timer.
+      if(stallMs&&stallMs<idleMs)stallWatch=()=>{
+        clearTimeout(stallTimer);
+        if(attempts===1&&firstReasoningMs!==undefined&&firstTextMs===undefined)
+          stallTimer=setTimeout(()=>{recoveredStall=true;silent.abort();},stallMs);
+      };
       try {
         return await receive(AbortSignal.any([active, silent.signal]));
       } catch (error) {
-        if (active.aborted || !silent.signal.aborted || attempts !== 1) throw error;
+        if (active.aborted || !silent.signal.aborted || attempts !== 1 || firstTextMs!==undefined) throw error;
+        stallWatch=null;clearTimeout(stallTimer);
+        if(supplement)emit({type:"phase",phase:"supplementRetry"});
         return receive(active);
       }
     }
@@ -553,6 +569,7 @@ export function maasTurn(
       clearTimeout(retryTimer);
       clearTimeout(idle);
       clearTimeout(deadline);
+      clearTimeout(stallTimer);
       clearTimeout(firstTextDeadline);
       active.removeEventListener("abort", onAbort);
     }

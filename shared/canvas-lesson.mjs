@@ -11,7 +11,33 @@ export function lessonTargets(scene, events) {
   function add(label, action, detail) {
     targets.push({ id: "v" + (targets.length + 1), label, action, ...(detail && { detail }) });
   }
+  const dihedral=[
+    ["solid","定位两个面","转动几何体，找出构成二面角的两个面。"],
+    ["edge","找到公共棱","确定交线，在两面内分别作公共棱的垂线。"],
+    ["dihedral","观察平面角","从公共棱方向观察两条射线形成的角。"]
+  ];
   const steps=instrumentSteps(scene)??{
+    right_pyramid_sphere:[
+      ["planes","辨认底面与侧面","找出底面和侧面内的垂直关系。"],
+      ["sphere","定位球心","比较球心到各球面点的距离。"],
+      ["angle","比较两条直线","将异面直线的方向放在同一平面上比较。"]
+    ],
+    pyramid_dihedral:dihedral,solid_dihedral:dihedral,
+    pyramid_parallel:[
+      ["projection","找到辅助线","转动几何体，看清直线与平面的相对位置。"],
+      ["parallel","比较平行关系","找到平面内与目标直线平行的直线。"],
+      ["plane","核对线面平行","确认目标直线不在该平面内。"]
+    ],
+    rectangular_pyramid:[
+      ["edges","查看棱长","辨认已知棱和题中所求的量。"],
+      ["foot","找到垂足","确定对应点在目标平面上的正投影。"],
+      ["height","观察高度","比较垂距和斜线段的长度。"]
+    ],
+    solid_projection:[
+      ["base","确定底面","确认用于计算的底面。"],
+      ["foot","连接垂足","观察对应于底面的高度。"],
+      ["volume","核对体积","将底面积和对应的高代入体积公式。"]
+    ],
     apparent_depth:[
       ["actual","确定水下的位置","沿筷子找到真实端点，读出水深。"],
       ["rays","沿光线找到眼睛","比较水中与空气中光线相对法线的夹角。"],
@@ -76,8 +102,10 @@ export function lessonTargets(scene, events) {
   }
   if(scene?.type==="constructed_plot" && scene.inputs?.translation) {
     add("比较两个顶点",{kind:"plot",key:"compare"},{guidance:"先看橙色原曲线与绿色移动曲线。虚线连接两个顶点，拖动 P 可以改变位移。"});
-    add("横向平移",{kind:"plot",key:"horizontal"},{guidance:"先让两个顶点等高，比较括号内符号与移动方向。"});
-    add("竖向平移",{kind:"plot",key:"vertical"},{guidance:"横坐标保持不变，再观察纵坐标与括号外常数的关系。"});
+    const horizontal=()=>add("横向平移",{kind:"plot",key:"horizontal"},{guidance:"比较顶点的横坐标，观察括号内符号与移动方向。"});
+    const vertical=()=>add("竖向平移",{kind:"plot",key:"vertical"},{guidance:"比较顶点的纵坐标，观察括号外常数与移动方向。"});
+    if(scene.inputs.translation.first==="vertical"){vertical();horizontal();}
+    else {horizontal();vertical();}
     return targets;
   }
   if (scene?.type === "calculus") {

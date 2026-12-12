@@ -6,6 +6,9 @@ export function mountDomain(config,family,h) {
   const camera={scale:1,x:0,y:0};
   const cuboid=config.type==="cuboid_surface_path";
   let foldYaw=0,foldPitch=0,foldHit,foldGesture;
+  const unitCircle=config.type==="unit_circle";
+  let pinnedWaveStart=null;
+  if(unitCircle)get("plots").dataset.unitCircle="";
   const pointers=new Map();
   let current,activePlot,secondaryPlot,drag=null,animation=0,shouldSend=false,focus=null;
   let timeline=null,groupReveal=null;
@@ -40,7 +43,6 @@ export function mountDomain(config,family,h) {
       if((config.type==="polynomial_monotonicity"&&k==="probe")||(config.type==="stopping_distance"&&k==="time")||(config.type==="parabola_line"&&k==="b")||p[k]<Number(range.min)||p[k]>Number(range.max)||range.min===""){
         range.min=lo;range.max=hi;
       }
-      if(cuboid&&["side","length","width","height"].includes(k))range.step=String(Math.max(Number.MIN_VALUE,(hi-lo)/180));
       range.value=p[k];
       const fraction=(Number(range.value)-Number(range.min))/(Number(range.max)-Number(range.min)||1);
       range.style.setProperty("--progress",fraction*100+"%");
@@ -56,9 +58,18 @@ export function mountDomain(config,family,h) {
       for(let i=0;i<s.choices.length;i++)num.add(new Option(s.choices[i],String(s.min+i)));
     }else{
       num.type="number";num.min=s.min;num.max=s.max;num.step=s.integer?"1":"any";
-      range=document.createElement("input");range.type="range";range.step=s.step;range.setAttribute("aria-label",label+" 滑杆");
+      range=document.createElement("input");range.type="range";range.step=s.integer?"1":"any";range.setAttribute("aria-label",label+" 滑杆");
       const [lo,hi]=fitRange(s,p[key],key);range.min=lo;range.max=hi;
       range.oninput=()=>{stopPlayback();p[key]=Number(range.value);updateControl(key);schedule(true);};
+      if(!s.integer)range.onkeydown=event=>{
+        const keys={ArrowLeft:-1,ArrowDown:-1,ArrowRight:1,ArrowUp:1,PageDown:-10,PageUp:10};
+        if(!Object.hasOwn(keys,event.key) && event.key!=="Home" && event.key!=="End")return;
+        event.preventDefault();stopPlayback();
+        const low=Number(range.min),high=Number(range.max);
+        const step=cuboid&&["side","length","width","height"].includes(key)?(high-low)/180:s.step;
+        const next=event.key==="Home"?low:event.key==="End"?high:p[key]+keys[event.key]*step;
+        p[key]=Math.max(low,Math.min(high,Number(next.toPrecision(13))));updateControl(key);schedule(true);
+      };
     }
     num.onchange=()=>{
       stopPlayback();
@@ -186,9 +197,10 @@ export function mountDomain(config,family,h) {
     const markers=[], paths=[[[left,Y(0)],[right,Y(0)]],[[X(0),top],[X(0),bottom]]];
     ctx.save();ctx.beginPath();ctx.rect(left,top,right-left,bottom-top);ctx.clip();
     for(const [lo,hi] of d.shades||[]){if(hi>lo){ctx.fillStyle=color("mint")+"14";ctx.fillRect(X(lo),top,(hi-lo)*sx,bottom-top);}}
-    const unitCircle=config.type==="unit_circle";
+
     let tx=tickSize(x1-x0,right-left),ty=tickSize(y1-y0,bottom-top);
-    if(unitCircle && canvas===primary && sx>=26 && sx<=75)tx=ty=1;
+    if(unitCircle && canvas===primary && sx>=26 && sx<=155)tx=ty=1;
+    if(unitCircle && canvas===secondary){tx=w>=465?45:90;ty=1;}
     let piDen=0;
     if(d.piTicks){
       // Use π-fractions only in a readable range; very long periods retain ordinary numeric ticks.
@@ -214,10 +226,15 @@ export function mountDomain(config,family,h) {
       const pts=ln.points.map(v=>v?.every(Number.isFinite)?[X(v[0]),Y(v[1])]:null);
       paths.push(pts);
       if(ln.fill&&pts.every(Boolean)&&pts.length){ctx.beginPath();for(const [i,pt] of pts.entries()){if(i===0)ctx.moveTo(...pt);else ctx.lineTo(...pt);}ctx.closePath();ctx.fillStyle=color(ln.color)+"15";ctx.fill();}
-      stroke(ctx,pts,ln.color,ln.dash?1.6:2.35,ln.dash?[5,4]:[]);
+      stroke(ctx,pts,ln.color,ln.width??(ln.dash?1.6:2.35),ln.dash?[5,4]:[]);
       if(ln.arrow && pts.at(-1)&&pts.at(-2)){
-        const [end,prev]=[pts.at(-1),pts.at(-2)];const angle=Math.atan2(end[1]-prev[1],end[0]-prev[0]);
-        const sides=[-.5,.5].map(a=>[end[0]-11*Math.cos(angle+a),end[1]-11*Math.sin(angle+a)]);
+        const [end,prev]=[pts.at(-1),pts.at(-2)];
+        const component=ln.role==="cosine-component"||ln.role==="sine-component";
+        const length=Math.hypot(end[0]-prev[0],end[1]-prev[1]);
+        if(component&&length<7)continue;
+        const head=component?Math.min(9,length*.42):11;
+        const angle=Math.atan2(end[1]-prev[1],end[0]-prev[0]);
+        const sides=[-.5,.5].map(a=>[end[0]-head*Math.cos(angle+a),end[1]-head*Math.sin(angle+a)]);
         stroke(ctx,[sides[0],end,sides[1]],ln.color,2);
       }
     }
@@ -243,17 +260,31 @@ export function mountDomain(config,family,h) {
       ctx.fillStyle=color("paper");ctx.fillRect(x,y,width,height);
       text(ctx,x+4,y+12,g.label,g.color,"left","600 11px system-ui");
     }
-    for(const pt of d.markers||[]){
+    for(const originalPoint of d.markers||[]){
+      let pt=originalPoint;
+      if(unitCircle && canvas===primary && pt.role==="point" && (pt.x===0||pt.y===0))
+        pt={...pt,label:pt.label+" · "+(pt.x===0?"sin θ":"cos θ")};
       const x=X(pt.x),y=Y(pt.y);if(!Number.isFinite(x+y)||x<left-1||x>right+1||y<top-1||y>bottom+1)continue;
       const handle=!!(pt.dragX||pt.dragY||pt.dragAngle);
-      markers.push({x,y,pt,handle,r:handle?5:3.6});
+      if(unitCircle&&canvas===primary&&pt.role?.endsWith("-foot")){
+        const P=d.markers[0];
+        // Do not paint over P or pile two foot labels onto the origin at an axial angle.
+        // Their signed coordinates remain available in the matching colored readings.
+        if(Math.hypot(X(P.x)-x,Y(P.y)-y)<14 || Math.hypot(X(0)-x,Y(0)-y)<11)continue;
+      }
+      const r=handle?5:3.6;
+      markers.push({x,y,pt,handle,r});
+    }
+    if(unitCircle&&canvas===secondary&&markers.length===2 && Math.hypot(markers[1].x-markers[0].x,markers[1].y-markers[0].y)<8) {
+      markers[0].r=6.8;markers[1].r=3.2;
     }
     ctx.restore();
     markPoints(ctx,markers,{left,right,top:2,bottom:bottom+3},paths);
     const handles=markers.filter(m=>m.handle);
     ctx.font="10px system-ui";
-    const tickRight=d.xlabel ? right-ctx.measureText(d.xlabel).width-7 : w-3;
-    let lastTick=left-12;
+    const waveAxis=unitCircle&&canvas===secondary;
+    const tickRight=d.xlabel&&!waveAxis ? right-ctx.measureText(d.xlabel).width-7 : w-3;
+    let lastTick=waveAxis?left-30:left-12;
     for(let i=Math.ceil(x0/tx);i<=Math.floor(x1/tx);i++){
       let label=h.format(i*tx);
       if(piDen&&i){
@@ -278,10 +309,10 @@ export function mountDomain(config,family,h) {
       ctx.fillText(label,left-5,Y(value)+3,left-7);
     }
     ctx.textAlign="left";
-    if(d.xlabel)text(ctx,right,hh-6,d.xlabel,"dim","right");
+    if(d.xlabel)text(ctx,right,waveAxis?10:hh-6,d.xlabel,"dim","right");
     if(d.ylabel)text(ctx,left,top-6,d.ylabel,"dim","left","10px system-ui");
-    if(canvas===secondary)secondaryPlot={x:value=>x0+(value-left)/sx};
-    if(canvas===primary)activePlot={handles,bounds:[x0,x1,y0,y1],sx,sy,
+    if(canvas===secondary)secondaryPlot={x:value=>x0+(value-left)/sx,start:x0};
+    if(canvas===primary)activePlot={handles,circle:unitCircle?{x:X(0),y:Y(0),radius:sx}:null,bounds:[x0,x1,y0,y1],sx,sy,
       world:(x,y)=>[x0+(x-left)/sx,y0+(bottom-y)/sy]};
   }
   function drawBars(d){
@@ -411,6 +442,26 @@ export function mountDomain(config,family,h) {
       set(linkedKey,at);schedule(true);
     };
   }
+  if(unitCircle){
+    primary.setAttribute("aria-label","单位圆。拖动圆周设置角度，左右方向键旋转一度。");
+    secondary.tabIndex=0;secondary.classList.add("plot-surface");
+    secondary.setAttribute("aria-label","正弦与余弦曲线。水平拖动或按左右方向键改变角度。");
+    let wavePointer,readX;
+    const scrub=e=>{set("angle",readX(e.clientX-secondary.getBoundingClientRect().left));schedule(true);};
+    secondary.onpointerdown=e=>{
+      if(e.button!==0 || wavePointer!==undefined || !secondaryPlot)return;
+      stopPlayback();wavePointer=e.pointerId;readX=secondaryPlot.x;pinnedWaveStart=secondaryPlot.start;
+      secondary.setPointerCapture(e.pointerId);scrub(e);
+    };
+    secondary.onpointermove=e=>{if(e.pointerId===wavePointer)scrub(e);};
+    secondary.onpointerup=secondary.onpointercancel=secondary.onlostpointercapture=()=>{
+      wavePointer=undefined;pinnedWaveStart=null;schedule(true);
+    };
+    secondary.onkeydown=e=>{
+      if(e.key!=="ArrowLeft"&&e.key!=="ArrowRight")return;
+      e.preventDefault();stopPlayback();set("angle",p.angle+(e.key==="ArrowLeft"?-1:1)*(e.shiftKey?15:1));schedule(true);
+    };
+  }
   function updateSigns(chips){
     if(!signTable)return;
     const signature=chips.map(c=>c.text+"@"+c.probe).join("|");
@@ -429,7 +480,7 @@ export function mountDomain(config,family,h) {
   function draw(){
     animation=0;const transmit=shouldSend;shouldSend=false;
     const pixels=Math.max(300,primary.clientWidth);
-    const key=JSON.stringify([p,focus,pixels,document.documentElement.dataset.theme,...(signTable||areaTime?[camera.scale,camera.x]:[])]);
+    const key=JSON.stringify([p,focus,pinnedWaveStart,pixels,document.documentElement.dataset.theme,...(signTable||areaTime?[camera.scale,camera.x]:[])]);
     // Panning and wheel zoom only change the camera, not the solution or the controls.
     if(current && key===solutionKey && current.diagram.kind==="plot"){
       drawPlot(primary,current.diagram);
@@ -440,7 +491,7 @@ export function mountDomain(config,family,h) {
       return;
     }
     try{
-      current=model.solve(h.readParams(model.fields,p),config.inputs,{focus,pixels,viewport:camera});
+      current=model.solve(h.readParams(model.fields,p),config.inputs,{focus,pixels,viewport:camera,waveStart:pinnedWaveStart});
       solutionKey=key;
     }catch(e){
       current=null;activePlot=null;secondaryPlot=null;stopPlayback();
@@ -496,7 +547,7 @@ export function mountDomain(config,family,h) {
       measurements:Object.fromEntries(reads.map(r=>[r.key,r.value]))},"*");
   }
   function schedule(send=false){shouldSend||=send;if(!animation)animation=requestAnimationFrame(draw);}
-  function set(k,v){const f=model.fields[k];v=Math.max(f.min,Math.min(f.max,f.integer?Math.round(v):v));p[k]=config.type==="polynomial_monotonicity"||config.type==="parabola_line"||(config.type==="stopping_distance"&&k==="time"&&v===p.reaction+p.v/p.decel)?v:Number(v.toPrecision(9));updateControl(k);}
+  function set(k,v){const f=model.fields[k];v=Math.max(f.min,Math.min(f.max,f.integer?Math.round(v):v));p[k]=unitCircle||config.type==="polynomial_monotonicity"||config.type==="parabola_line"||(config.type==="stopping_distance"&&k==="time"&&v===p.reaction+p.v/p.decel)?v:Number(v.toPrecision(9));updateControl(k);}
   const local=e=>{const r=primary.getBoundingClientRect();return [e.clientX-r.left,e.clientY-r.top];};
   function adjustZoom(factor,x=primary.clientWidth/2,y=primary.clientHeight/2){
     if(!activePlot)return;
@@ -529,6 +580,14 @@ export function mountDomain(config,family,h) {
       }
       if(target<best){point=candidate.pt;best=target;}
     }
+    if(!point&&activePlot.circle){
+      const center=activePlot.circle,nearRim=Math.abs(Math.hypot(at[0]-center.x,at[1]-center.y)-center.radius)<15;
+      if(nearRim){
+        point={dragAngle:"angle"};const [x,y]=activePlot.world(...at);
+        const direction=Math.atan2(y,x)*180/Math.PI;
+        set("angle",direction+360*Math.round((p.angle-direction)/360));schedule(true);
+      }
+    }
     drag=point;
   };
   primary.onpointermove=e=>{
@@ -545,6 +604,7 @@ export function mountDomain(config,family,h) {
     if(!drag){pan(at[0]-before[0],at[1]-before[1]);return;}
     const [x,y]=activePlot.world(at[0]-(drag.offsetX??0),at[1]-(drag.offsetY??0));
     if(drag.dragAngle){
+      if(unitCircle&&Math.hypot(x*activePlot.sx,y*activePlot.sy)<10)return;
       const [rx,ry]=drag.radii??[1,1];
       let next=Math.atan2(y/ry,x/rx)*180/Math.PI;
       if(drag.radii)next=(next+360)%360;
@@ -567,7 +627,9 @@ export function mountDomain(config,family,h) {
   primary.onkeydown=e=>{
     const arrows={ArrowLeft:[24,0],ArrowRight:[-24,0],ArrowUp:[0,24],ArrowDown:[0,-24]};
     if(!activePlot)return;
-    if(Object.hasOwn(arrows,e.key))pan(...arrows[e.key]);
+    if(unitCircle && ["ArrowLeft","ArrowRight"].includes(e.key)){
+      set("angle",p.angle+(e.key==="ArrowRight"?1:-1)*(e.shiftKey?15:1));schedule(true);
+    }else if(Object.hasOwn(arrows,e.key))pan(...arrows[e.key]);
     else if(e.key==="+"||e.key==="=")adjustZoom(1.3);
     else if(e.key==="-")adjustZoom(1/1.3);
     else if(e.key==="0")fit();
@@ -659,14 +721,16 @@ export function mountDomain(config,family,h) {
         if(animateCue&&focus!=="distance"&&stop>start)startMotion({key:"time",label:"回看阶段",from:start,to:stop},2300);
       }
       if(allowed && config.type==="constructed_plot" && config.inputs.translation) {
-        const {x,y}=config.inputs.translation;
+        const {x,y,first="horizontal"}=config.inputs.translation;
         const horizontal=focus==="horizontal", vertical=focus==="vertical";
-        if(animateCue && (horizontal||vertical)) {
-          set("h",horizontal?x:config.initial.h);set("k",y);
-          startMotion(horizontal
-            ?{key:"h",from:x,to:config.initial.h}
-            :{key:"k",from:y,to:config.initial.k},1800);
-        } else { set("h",config.initial.h);set("k",horizontal?y:config.initial.k); }
+        if(horizontal||vertical){
+          const firstStage=focus===first;
+          set("h",horizontal?x:firstStage?x:config.initial.h);
+          set("k",vertical?y:firstStage?y:config.initial.k);
+          const key=horizontal?"h":"k",from=horizontal?x:y;
+          if(animateCue)startMotion({key,from,to:config.initial[key]},1800);
+          else set(key,config.initial[key]);
+        }else{set("h",config.initial.h);set("k",config.initial.k);}
       }
       if(animateCue&&(!areaTime||data.playing)&&["rectangles","tangent","strip","radii","count","distance","wave","probe"].includes(focus)){
         const plan=motionPlan();
@@ -709,7 +773,14 @@ export function mountDomain(config,family,h) {
     if(config.type==="log_ratio")return {label:"移动切点",key:"probe",from:.035*p.width,to:.965*p.width};
     if(config.type==="reciprocal"||config.type==="piecewise_linear")return {label:"移动探针",key:"probe",from:current.diagram.bounds[0],to:current.diagram.bounds[1]};
     if(config.type==="sine_wave"&&p.omega)return {label:"扫过一周期",key:"probe",from:0,to:Math.min(100,2*Math.PI/Math.abs(p.omega))};
-    if(config.type==="unit_circle"||config.type==="vector_complex")return {label:"转动一周",key:"angle",from:0,to:360};
+    if(unitCircle){
+      const {min,max}=model.fields.angle;
+      const direction=p.angle<0?-1:1;
+      const candidate=p.angle+direction*360;
+      const to=candidate>=min&&candidate<=max?candidate:p.angle-direction*360;
+      return {label:"转动一周",key:"angle",from:p.angle,to};
+    }
+    if(config.type==="vector_complex")return {label:"转动一周",key:"angle",from:0,to:360};
     if(config.type==="triangle_construction")return {label:"揭示辅助线",key:"stage",from:0,to:2};
     if(config.type==="card_match"||config.type==="urn_sample")return {label:"逐次抽样",key:"trials",from:1,to:Math.max(100,config.initial.trials)};
     if(config.type==="ap_partition"&&current.diagram.groups.length)return {label:"逐组揭示",from:0,to:current.diagram.groups.length};
@@ -738,7 +809,8 @@ export function mountDomain(config,family,h) {
           const {x,y}=plan.origin;
           const ease=t=>t*t*(3-2*t);
           const both=x!==config.initial.h&&y!==config.initial.k;
-          const dx=ease(both?Math.min(1,v/.47):v),dy=ease(both?Math.max(0,(v-.53)/.47):v);
+          const first=ease(both?Math.min(1,v/.47):v),second=ease(both?Math.max(0,(v-.53)/.47):v);
+          const [dx,dy]=plan.origin.first==="vertical"?[second,first]:[first,second];
           set("h",x+(config.initial.h-x)*dx);set("k",y+(config.initial.k-y)*dy);
         } else if(plan.key)set(plan.key,v);else groupReveal=Math.round(v);
         const reportRoad=config.type==="stopping_distance"&&now-timeline.lastReport>160;

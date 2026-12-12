@@ -13,7 +13,7 @@ const movableApex = sphereModel || (scene.type === "pyramid_dihedral" &&
 const stages = sphereModel
   ? ["两平面垂直", "构造外接球", "量异面角"]
   : cut
-  ? ["看原几何体", "交点与顺序", "测量截面"]
+  ? ["定位截平面", "交点与顺序", "测量截面"]
   : parallel
     ? ["正投影 AB", "比较 AD 与 BC", "选择平面 PBC"]
     : heightModel
@@ -113,6 +113,7 @@ function updateModel(report = false) {
     sol = null;
     net = null;
     byId("issue").textContent = e.message;
+    byId("scope").textContent = "";
     byId("readings").replaceChildren();
     if (report)
       parent.postMessage(
@@ -127,7 +128,7 @@ function updateModel(report = false) {
   }
   byId("net-view").hidden = !net;
   if (!net && showingNet) setView(false);
-  if (!showingNet) byId("explain").textContent = sol?.steps[active] || "";
+  if (!showingNet) showExplanation();
   schedule();
 }
 function schedule() {
@@ -155,6 +156,8 @@ function path(points, color, lw = 1, dash = [], fill) {
     ctx.setLineDash([]);
   }
 }
+let pendingAnnotations = null;
+const lastLabelSide = new Map();
 function label(
   pos,
   text,
@@ -162,6 +165,8 @@ function label(
   offset = [7, -8],
   font = "italic 16px Georgia,serif",
 ) {
+  if (pendingAnnotations) { pendingAnnotations.push({pt:pos,text,color,font}); return; }
+  text = text.replace(/_\{?(\d+)\}?/g, (_,digits) => [...digits].map(n => "₀₁₂₃₄₅₆₇₈₉"[n]).join(""));
   ctx.font = font;
   ctx.lineJoin = "round";
   ctx.strokeStyle = lightMode?"#fffffff5":"#14271ee5";
@@ -192,7 +197,7 @@ function drawApexHandle(apex, base, center, pixelsPerUnit, project) {
   const side = apex[0] < center[0] ? -1 : 1;
   label(apex, "拖动 P", mint, [side < 0 ? -46 : 13, 4], "11px sans-serif");
   label([(apex[0] + base[0]) / 2, (apex[1] + base[1]) / 2],
-    "PA " + short(p.PA), mint, [9, 0], "11px sans-serif");
+    "PA " + Number(p.PA.toPrecision(4)), mint, [9, 0], "11px sans-serif");
   apexHandle = { at: apex, pixelsPerUnit, project };
 }
 function sphereSurface(project, units, camera) {
@@ -401,6 +406,7 @@ function paint() {
         visible ? [] : [4, 4],
       );
   }
+  pendingAnnotations = [];
   hitEdge = null;
   if (!cut && sol.common) {
     const [s, e] = sol.common;
@@ -493,7 +499,7 @@ function paint() {
     const w=Math.ceil(ctx.measureText(text).width)+4,h=17;
     const sx=x<right/2?-1:1,sy=y<height/2?-1:1;
     let best;
-    for(const gap of [5,14,24]) for(const [dx,dy] of [[sx,sy],[sx,-sy],[-sx,sy],[-sx,-sy],[0,sy],[sx,0],[0,-sy],[-sx,0]]){
+    for(const gap of [5,14,25,40,62]) for(const [dx,dy] of [[sx,sy],[sx,-sy],[-sx,sy],[-sx,-sy],[0,sy],[sx,0],[0,-sy],[-sx,0]]){
       const cx=x+dx*(gap+w/2),cy=y+dy*(gap+h/2-2);
       const l=cx-w/2,t=cy-h/2;
       if(l<2||l+w>=right-1||t<1||t+h>=height-1)continue;
@@ -505,13 +511,19 @@ function paint() {
         const d=Math.max(0,Math.min(1,((cx-x0)*vx+(cy-y0)*vy)/(vx*vx+vy*vy||1)));
         return near([x0+d*vx,y0+d*vy],0,-3);
       });
-      const cost=gap+1000*overlap+90*onPoint+11*crosses;
-      if(!best||cost<best.cost)best={l,t,cx,cy,cost,gap};
+      const side=dx+","+dy;
+      const cost=gap+2000*overlap+150*onPoint+16*crosses-(lastLabelSide.get(text)===side?3:0);
+      if(!best||cost<best.cost)best={l,t,cx,cy,cost,gap,side};
     }
     if(!best)return;
+    lastLabelSide.set(text,best.side);
     if(best.gap>5)path([pt,[best.cx,best.cy]],color+"88",.9);
     labelBoxes.push([best.cx,best.cy,w,h]);
     label(pt,text,color,[best.l+2-x,best.t+13-y],font);
+  }
+  if(cut && active===0 && sol.section.length>=3) {
+    const plane=sol.section.map(screen);
+    path([...plane,plane[0]],amber+"ad",1.4,[4,4],lightMode?"#edaf4a29":"#edaf4a36");
   }
   if (cut && active >= 1 && sol.section.length) {
     const poly = sections;
@@ -525,7 +537,7 @@ function paint() {
     for (const [i, v] of poly.entries()) {
       dot(v, 3, amber);
       const tag=active===1 && boot.sectionNames ? (i+1)+" "+sectionName(i) : sectionName(i);
-      if(!xyPoints.some(([x,y])=>Math.hypot(x-v[0],y-v[1])<1)) annotate(v,tag,amber,"600 13px system-ui");
+      if(!xyPoints.some(([x,y])=>Math.hypot(x-v[0],y-v[1])<1)) label(v,tag,amber,[0,0],"600 13px system-ui");
     }
   }
   if (heightModel) {
@@ -561,12 +573,18 @@ function paint() {
   for (const [name, v] of Object.entries(points)) {
     const xy = screen(v);
     dot(xy, 2.4, paper);
-    annotate(xy,name,paper,"italic 16px Georgia,serif");
+    label(xy,name,paper,[0,0],"italic 16px Georgia,serif");
   }
   if (movableApex && controls.has("PA")) {
     const dy = heightView?.pixelsPerUnit ?? units * up[2];
     drawApexHandle(screen(points.P), screen(points.A), centerScreen, dy, screen);
   }
+  const labels=pendingAnnotations;
+  pendingAnnotations=null;
+  // Reserve every construction point before positioning nearby names or measurements.
+  projections.push(...labels.map(item=>item.pt));
+  labels.sort((a,b)=>Number(Object.hasOwn(points,b.text))-Number(Object.hasOwn(points,a.text)));
+  for(const {pt,text,color,font} of labels) annotate(pt,text,color,font);
   ctx.restore();
   if (showInset) drawInset(right);
 }
@@ -659,7 +677,8 @@ function setView(next) {
   byId("net-controls").hidden = !next;
   canvas.setAttribute("aria-label", next ? "多面体沿公共棱展开" : "可旋转空间图形，拖动或使用方向键旋转，Home 恢复视角");
   canvas.dataset.gesture = next ? "fold" : "rotate";
-  byId("explain").textContent = next ? "在图上左右拖动可收合或展开。各面绕橙色公共棱转动，棱长保持不变。" : sol?.steps[active] || "";
+  if(next)byId("explain").textContent="在图上左右拖动可收合或展开。各面绕橙色公共棱转动，棱长保持不变。";
+  else showExplanation();
   if (next && progress === 0 && !matchMedia("(prefers-reduced-motion: reduce)").matches) playNet();
   schedule();
 }
@@ -696,7 +715,14 @@ function drawInset(left) {
       path([[cx-r*.95,cy],[cx+r*.95,cy]],mint,1.6,[4,3]);
       if(Math.abs(h)>1) path([[cx,y],[cx,cy]],amber,1.5,[3,3]);
       dot([cx,y],3.8,(lightMode?"#305fb0":"#d2e3ff"));label([cx,y],"O",(lightMode?"#305fb0":"#d2e3ff"));
-      caption("O_z = "+short(center[2]),cy+r+28,amber,"16px Georgia");
+      const value=" = "+short(center[2]), yLabel=cy+r+28;
+      ctx.fillStyle=amber;ctx.font="italic 16px Georgia";
+      const ow=ctx.measureText("O").width;
+      ctx.font="italic 11px Georgia";const zw=ctx.measureText("z").width;
+      ctx.font="16px Georgia";const start=cx-(ow+zw+ctx.measureText(value).width)/2;
+      ctx.font="italic 16px Georgia";ctx.fillText("O",start,yLabel);
+      ctx.font="italic 11px Georgia";ctx.fillText("z",start+ow,yLabel+3);
+      ctx.font="16px Georgia";ctx.fillText(value,start+ow+zw,yLabel);
       return;
     }
     const theta=sol.measurements.lineAngle/degree;
@@ -816,14 +842,26 @@ function drawInset(left) {
     );
   }
 }
-function setStage(i) {
+const stageKeys=sphereModel?["planes","sphere","angle"]:cut?["section","vertices","area"]:
+  parallel?["projection","parallel","plane"]:heightModel?["edges","foot","height"]:
+  projectionModel?["base","foot","volume"]:["solid","edge","dihedral"];
+function showExplanation() {
+  const node=byId("explain"),markup=boot.stepsHTML[active];
+  if(sol && markup)node.innerHTML=markup;
+  else node.textContent=sol?.steps[active]||"";
+}
+function setStage(i,manual=false) {
   if (showingNet) setView(false);
   heightView = null;
   active = i;
   [...byId("stages").children].forEach((b, n) =>
     b.setAttribute("aria-pressed", String(n === i)),
   );
-  byId("explain").textContent = sol?.steps[active] || "";
+  showExplanation();
+  if(manual && parent!==window) {
+    parent.postMessage({type:"learning:user-control"},"*");
+    parent.postMessage({type:"learning:select-step",index:i,locate:true},"*");
+  }
   schedule();
 }
 for (const [i, s] of stages.entries()) {
@@ -832,7 +870,7 @@ for (const [i, s] of stages.entries()) {
     s === "选择共棱"
       ? s + " " + (scene.inputs?.common || ["C", "P"]).join("")
       : s;
-  b.onclick = () => setStage(i);
+  b.onclick = () => setStage(i,true);
   byId("stages").append(b);
 }
 byId("kind").textContent = def.title;
@@ -935,7 +973,7 @@ canvas.onpointerdown = (e) => {
     ox: e.clientX,
     oy: e.clientY,
     kind,
-    ...(kind === "height" && { handle: apexHandle, value: p.PA }),
+    ...(kind === "height" && { handle: apexHandle, value: p.PA, reported: -Infinity }),
     ...(kind === "fold" && { value: progress }),
   };
   canvas.dataset.gesture = kind;
@@ -953,11 +991,14 @@ canvas.onpointermove = (e) => {
   }
   if (drag.kind === "height") {
     const { min, max } = def.fields.PA;
-    const top = Math.max(12, drag.handle.at[1] - 12);
-    const dy = Math.max(-top, e.clientY - drag.oy);
+    const dy = e.clientY - drag.oy;
     const value = drag.value - dy / drag.handle.pixelsPerUnit;
-    const limited = Math.max(min, drag.value * 0.18, Math.min(max, value));
-    if (controls.get("PA")(limited)) updateModel();
+    const limited = Math.max(min, Math.min(max, value));
+    if (controls.get("PA")(limited)) {
+      const now=performance.now(),report=now-drag.reported>=120;
+      if(report)drag.reported=now;
+      updateModel(report);
+    }
     return;
   }
   rotate(-(e.clientX - drag.x) * 0.012, (e.clientY - drag.y) * 0.012);
@@ -984,14 +1025,14 @@ canvas.onpointerup = (e) => {
       0,
       Math.min(1, d ? ((px - u[0]) * dx + (py - u[1]) * dy) / d : 0),
     );
-    if (Math.hypot(px - u[0] - t * dx, py - u[1] - t * dy) < 14) setStage(2);
+    if (Math.hypot(px - u[0] - t * dx, py - u[1] - t * dy) < 14) setStage(2,true);
   }
   drag = null;
-  if (kind === "height") updateModel(true);
+  if (kind === "height") { heightView=null; updateModel(true); }
 };
 canvas.onlostpointercapture = () => {
   if (drag?.kind === "height") {
-    drag = null;
+    heightView=null; drag = null;
     updateModel(true);
   }
   drag = null;
@@ -1022,25 +1063,12 @@ canvas.onkeydown = (e) => {
   }
 };
 byId("hidden-edges").onchange = () => updateModel(true);
-const source = scene.source;
-byId("source").textContent = source
-  ? [
-      source.reference,
-      source.page ? "第 " + source.page + " 页" : "",
-      source.question,
-      source.figure,
-      source.originalText,
-    ]
-      .filter(Boolean)
-      .join(" · ")
-  : "按当前对话给定的几何条件构造。";
 addEventListener("message", (e) => {
   if(e.source!==parent)return;
-  if(e.data?.type==="learning:cue" && cut) {
-    const keys={section:2,vertices:1,area:2};
-    const target=e.data.actions?.find(a=>a.kind==="plot" && Object.hasOwn(keys,a.key));
-    if(target)setStage(keys[target.key]);
-    parent.postMessage({type:"learning:cue-result",ticket:e.data.ticket,applied:!!target},"*");
+  if(e.data?.type==="learning:cue") {
+    const target=e.data.actions?.find(a=>a?.kind==="plot" && stageKeys.includes(a.key));
+    if(target)setStage(stageKeys.indexOf(target.key));
+    parent.postMessage({type:"learning:cue-result",ticket:e.data.ticket,applied:!!target||e.data.actions?.length===0},"*");
     return;
   }
   if (e.data?.type !== "learning:init") return;
@@ -1049,7 +1077,8 @@ addEventListener("message", (e) => {
     if (Number.isFinite(e.data.values?.[k])) set(e.data.values[k]);
   if (typeof e.data.values?.hiddenEdges === "boolean")
     byId("hidden-edges").checked = e.data.values.hiddenEdges;
-  updateModel();
+  if(Number.isInteger(e.data.step) && stages[e.data.step]) setStage(e.data.step);
+  updateModel(true);
 });
 new ResizeObserver(schedule).observe(canvas);
 updateModel();

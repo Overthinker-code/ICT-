@@ -4,8 +4,9 @@ export function wantsMarkdownSource(question) {
   );
 }
 
-// Normalize model transport formatting without changing the stored answer or code examples.
-export function prepareMarkdown(text, streaming = false, showSource = false) {
+// Explicit source requests keep their outer fence. Otherwise it may be a
+// transport wrapper around a complete response (including inner code blocks).
+function unwrapAnswer(text, streaming, showSource) {
   let body = String(text ?? "")
     .replace(/\r\n?/g, "\n")
     .trim();
@@ -51,15 +52,16 @@ export function prepareMarkdown(text, streaming = false, showSource = false) {
       body = rest.slice(0, outerEnd);
     else if (
       outerEnd < 0 &&
-      (streaming || /^\s*(?:#{1,6} |[-*] |\*\*)/m.test(rest))
+      (streaming || outer[2] || /^\s*(?:#{1,6} |[-*] |\*\*)/m.test(rest))
     )
       body = rest;
   }
-  if (!showSource) {
-    body = body.replace(/^(?: {0,3})\x60{3,}(?:latex|tex)[ \t]*\n([\s\S]+?)\n {0,3}\x60{3,}[ \t]*$/gim,
-      (fence, formula) => /\\(?:documentclass|begin\{document\}|usepackage)|`/.test(formula)
-        ? fence : "\n\n$$\n" + formula.trim().replace(/^\\\[|\\\]$/g, "").trim() + "\n$$\n\n");
-  }
+  return body;
+}
+
+// Decode prose and fenced math only after isolating literal code. A code
+// example may itself include dollar signs, a LaTeX fence or a lesson marker.
+function mapSections(body, transform, onCode = raw => raw) {
   const pieces = [];
   const code = /^( {0,3})(\x60{3,}|~{3,})[^\n]*\n|\x60+/gm;
   let start = 0,
@@ -75,12 +77,31 @@ export function prepareMarkdown(text, streaming = false, showSource = false) {
     re.lastIndex = code.lastIndex;
     const close = re.exec(body);
     if (!close && !match[2]) continue;
-    pieces.push(prose(body.slice(start, match.index)));
+    pieces.push(transform(body.slice(start, match.index),false));
     start = close ? re.lastIndex : body.length;
-    pieces.push(body.slice(match.index, start));
+    pieces.push(onCode(body.slice(match.index, start), !!close));
     code.lastIndex = start;
   }
-  return pieces.join("") + prose(body.slice(start), streaming);
+  return pieces.join("") + transform(body.slice(start),true);
+}
+
+const cuePattern = /\[看图\]\(#canvas-[a-z0-9-]{1,75}\)[ \t]?/g;
+export function copyAnswerText(text, showSource=false) {
+  const body=unwrapAnswer(text,false,showSource);
+  return mapSections(body, part=>part.replace(cuePattern,""));
+}
+
+export function prepareMarkdown(text, streaming = false, showSource = false) {
+  const source=unwrapAnswer(text,streaming,showSource);
+  const body=streaming && !showSource?source.replace(/(?:^|\n) {0,3}\x60{1,2}$/,""):source;
+  return mapSections(body, (part,tail)=>prose(part,streaming && tail,!showSource), (raw,closed)=>{
+    if(showSource || !/^ {0,3}(?:\x60{3,}|~{3,})(?:latex|tex)[ \t]*\n/i.test(raw) ||
+      /\\(?:documentclass|begin\{document\}|usepackage)/.test(raw))return raw;
+    const inner=raw.slice(raw.indexOf("\n")+1,closed?raw.lastIndexOf("\n"):undefined).trim();
+    if(!inner || inner.includes("\x60"))return raw;
+    const formula=inner.replace(/^\\\[|\\\]$/g,"").replace(/^\$\$|\$\$$/g,"").trim();
+    return "\n\n$$\n"+formula+(!closed && streaming?"":"\n$$\n\n");
+  });
 }
 
 export function streamingTail(markdown) {
@@ -113,11 +134,19 @@ export function streamingTail(markdown) {
 const proseLine = /^[ \t]*(?:#{1,6}(?:[ \t]+\S|[ \t]*$)|[-*+][ \t]+\S|\d+[.)、][ \t]+\S|>[ \t]+\S|\*\*\S|__\S|[-*_]{3,}[ \t]*$|[（(【「“]*[\p{Script=Han}]|(?:[A-Za-z]{2,}[ \t]+){2,}[A-Za-z]{2,})/u;
 function firstProseLine(fragment) {
   const lines = fragment.split("\n");
-  let index = lines[0].length + 1, depth = 0;
+  let index = lines[0].length + 1, depth = 0, textDepth = 0, environment = 0;
   function countBraces(line) {
-    for (const mark of line.matchAll(/\\[{}]|[{}]/g)) {
+    for (const tag of line.matchAll(/\\(begin|end)\{[A-Za-z*]+\}/g))
+      environment=Math.max(0,environment+(tag[1]==="begin"?1:-1));
+    for (const mark of line.matchAll(/\\(?:text\w*|operatorname|mbox)\s*\{|\\[{}]|[{}]/g)) {
       if (mark[0] === "{") depth++;
-      else if (mark[0] === "}") depth = Math.max(0, depth - 1);
+      else if (mark[0] === "}") {
+        depth = Math.max(0, depth - 1);
+        if(depth<textDepth)textDepth=0;
+      } else if(mark[0].length>2) {
+        depth++;
+        if(!textDepth)textDepth=depth;
+      }
     }
   }
   countBraces(lines[0]);
@@ -127,48 +156,144 @@ function firstProseLine(fragment) {
     // also begin and end with bars, even in fully delimited display equations.
     if (/^\s*\|.*\|\s*$/.test(line) && /^\s*\|(?:\s*:?-+:?\s*\|)+\s*$/.test(lines[row+1]??""))return index;
     // Explicit Markdown markers are boundaries even if a stray brace was left open.
-    const strong = /^[ \t]*(?:#{1,6}[ \t]+\S|[-*+][ \t]+\S|\d+[.)、][ \t]+\S|>[ \t]+\S)/.test(line);
-    if (strong || (!depth && proseLine.test(line))) return index;
+    const strong = /^[ \t]*(?:#{1,6}[ \t]+\S|[-*+][ \t]+[\p{Script=Han}*]|\d+[.)、][ \t]+\S|>[ \t]+\S|\[看图\]\(#canvas-|\*\*\S|[-*_]{3,}[ \t]*$)/u.test(line);
+    const explanation=/^[ \t]*[（【「“]?[\p{Script=Han}]/u.test(line);
+    const operator=/^\s*[+-]\s+[a-zA-Z0-9\\(]/.test(line);
+    const inline=/^\s*(?:\$[^$]|\\\()/.test(line);
+    if (strong || (!environment && !textDepth && (inline || explanation || (!depth && !operator && proseLine.test(line))))) return index;
     countBraces(line);
     index += line.length + 1;
   }
   return -1;
 }
 
-function prose(value, streaming = false) {
+const formulaToken = /\\(?:[dt]?frac|sqrt|boxed|sin|cos|tan|arcsin|arccos|theta|left|right|vec|cdot|times|sum|lim|int|mathrm|boldsymbol|overrightarrow|begin)(?![A-Za-z])/;
+function bareFormula(line) {
+  if(!formulaToken.test(line)||line.includes("$")||/^\s*(?:[-*+>]\s+[\p{Script=Han}]|#{1,6}|\[看图\])/u.test(line))return false;
+  // Text inside a label is part of a formula, e.g. \sin(\text{二面角}).
+  const outside=line.replace(/\\(?:text\w*|operatorname|mathrm|mbox)\{(?:[^{}]|\{[^{}]*\})*\}/g,"");
+  return !/[\p{Script=Han}]|https?:\/\/|[a-zA-Z]:\\|[\x60#]|\*\*/u.test(outside) &&
+    !/(?:^|[\s,])[A-Za-z]{3,}\s+[A-Za-z]{2,}/.test(outside);
+}
+
+function decodeMath(formula) {
+  // An isolated \\ remains a TeX row break. Only undo uniform double escaping
+  // when several commands have the same redundant transport escape.
+  if (!formula.includes("\\\\") || /(?<!\\)\\(?!\\)/.test(formula) ||
+      !/\\\\[A-Za-z]+[\s\S]*\\\\[A-Za-z]+/.test(formula))return formula;
+  return formula.replace(/\\\\/g,"\\");
+}
+
+function tableMath(value) {
+  if (!value.includes("|"))return value;
+  const rows=value.split("\n");
+  const separator=s=>/^\s*\|?\s*:?-+:?\s*(?:\|\s*:?-+:?\s*)+\|?\s*$/.test(s??"");
+  let inTable=false;
+  return rows.map((row,i)=>{
+    if(!row.includes("|"))inTable=false;
+    if(separator(rows[i+1]))inTable=true;
+    if(!inTable && !/^\s*\|.*\|\s*$/.test(row))return row;
+    // GFM splits a row before parsing inline math. In particular, \| would
+    // silently lose its slash and change a norm into an absolute value.
+    return row.replace(/\\\((.+?)\\\)|\\\[(.+?)\\\]|(?<!\\)(\$\$?)([^$\n]+)\3/g,
+      (_,paren,bracket,marker,body)=>"$"+(paren??bracket??body)
+        .replace(/\\\|/g,"\\Vert ").replace(/\|/g,"\\vert ")+"$");
+  }).join("\n");
+}
+
+function prose(value, streaming = false, infer=true) {
+  if(!value)return "";
+  // Some providers escape a complete TeX string twice. Only unescape when
+  // both delimiters agree; a normal \\ in an aligned group is a row break.
+  if(infer && value.includes("\\\\"))value=value.replace(/\\\\\([^\n]*?\\\\\)|\\\\\[[\s\S]*?\\\\\]/g,
+    block=>block.replace(/\\\\/g,"\\"));
+  value=tableMath(value)
+    .replace(/(^|\$\$)---+[ \t]+(?=#{1,6}[ \t])/gm,"$1\n\n")
+    .replace(/^(\[看图\]\(#canvas-[a-z0-9-]{1,75}\))[ \t]*(?:\n[ \t]*)?(#{1,6})[ \t]+/gm,"$2 $1 ")
+    .replace(/([^\n])\n(?=(?:\*\*)?\[看图\]\(#canvas-[a-z0-9-]{1,75}\))/g,"$1\n\n");
+  if(streaming)value=value.replace(/\[看图\](?:\(#(?:canvas-?)?[a-z0-9-]*)?$/,"");
   const markers = [...value.matchAll(/(?<![\\$])\$\$(?!\$)|(?<!\\)\\[\[\]]/g)];
   const output = [];
   let start = 0;
   for (let i = 0; i < markers.length; i++) {
     const opening = markers[i];
-    output.push(inlineProse(value.slice(start, opening.index)));
+    const before=value.slice(start, opening.index);
+    output.push(inlineProse(before,false,infer));
     start = opening.index + opening[0].length;
-    if (opening[0] === "\\]") continue;
+    if (opening[0] === "\\]" || (opening[0]==="$$" && infer &&
+        bareFormula(before.slice(before.lastIndexOf("\n")+1)))) continue;
     const expected = opening[0] === "$$" ? "$$" : "\\]";
     const end = markers[i + 1];
     const fragment = value.slice(start, end?.index);
     const boundary = firstProseLine(fragment);
     const closed = boundary < 0 && end?.[0] === expected;
-    const content = (boundary < 0 ? fragment : fragment.slice(0, boundary)).trim();
+    const content = (boundary < 0 ? fragment : fragment.slice(0, boundary)).trim()
+      .replace(/(?<![\\$])\$$/,"");
     if (!closed && boundary < 0 && !end && streaming) {
       output.push("\n\n" + opening[0] + "\n" + content);
       start = value.length;
       break;
     }
-    if (content) output.push("\n\n$$\n" + content + "\n$$\n\n");
-    if (closed) {
+    if (content) output.push("\n\n$$\n" + (infer?decodeMath(content):content) + "\n$$\n\n");
+    // A comment between consecutive equations is prose. A closing delimiter
+    // left after that comment must not open a block around the next chapter.
+    const nextBlock=boundary>=0 && end && markers[i+2]?.[0]==="$$" ?
+      value.slice(end.index+end[0].length,markers[i+2].index):"";
+    const opensNext=nextBlock.trim() && firstProseLine(nextBlock)<0;
+    const orphan=!opensNext && boundary>=0 && end?.[0]===expected &&
+      (expected==="\\]" || /^[ \t]*(?:\n|$)/.test(value.slice(end.index+end[0].length)));
+    if(orphan)output.push(inlineProse(fragment.slice(boundary),false,infer));
+    if (closed || orphan) {
       start = end.index + end[0].length;
       while (value[start] === " " || value[start] === "\t") start++;
       i++;
     } else start += boundary < 0 ? fragment.length : boundary;
   }
-  output.push(inlineProse(value.slice(start)));
+  output.push(inlineProse(value.slice(start),streaming,infer));
   return output.join("");
 }
 
-function inlineProse(value) {
-  return value.replace(/\\\(([\s\S]*?)\\\)/g, (raw, formula) =>
+// Recover a missing inline wrapper only around an identifiable TeX command.
+// Never add an argument, exponent, sign, closing brace or inferred variable.
+function looseMath(line,live) {
+  if(!line.includes("\\") || /\\\(|\\\[|https?:|[a-zA-Z]:\\|目录|命令|源码|LaTeX|反斜杠/i.test(line))return line;
+  if(line.includes("$")){
+    const spans=line.split(/((?<!\\)\$[^$\n]+\$)/g);
+    return spans.map((part,i)=>part.includes("$")?part:looseMath(part,live && i===spans.length-1)).join("");
+  }
+  const command=/(?<![\\a-zA-Z0-9/:])\\(?:[dt]?frac|sqrt|boxed|sin|cos|tan|theta|vec|overrightarrow|int|lim|sum)(?![a-zA-Z])/g;
+  let result="",start=0,match;
+  while((match=command.exec(line))){
+    let i=command.lastIndex,depth=0;
+    while(i<line.length){
+      const c=line[i];
+      if(c==="\\"){i+=2;continue;}
+      if(c==="{")depth++;
+      if(!depth && c===" " && /^[A-Za-z]{2,}\b/.test(line.slice(i+1)))break;
+      if(!depth && (/[\p{Script=Han}，。！？；：（）【】「」]/u.test(c) || c==="}" || c==="|" || line.startsWith("**",i)))break;
+      if(c==="}")depth--;
+      i++;
+    }
+    const formula=line.slice(match.index,i).trimEnd();
+    if(!formula)continue;
+    result+=line.slice(start,match.index)+"$"+formula+(live && i>=line.length?"":"$");
+    start=match.index+formula.length;
+    command.lastIndex=Math.max(start,command.lastIndex);
+  }
+  return result+line.slice(start);
+}
+
+function inlineProse(value,streaming,infer) {
+  if(!value)return "";
+  if(streaming){
+    value=value.replace(/(?<![\\$])\$([^$\n]*[+={^_/-][ \t]*\n[^$\n]+)$/,(raw,expression)=>
+      /[\p{Script=Han}]/u.test(expression) || firstProseLine(expression)>=0?raw:"$"+expression.replace(/\n/g," "));
+  }
+  const lines=value.replace(/(?<!\\)\\\(([\s\S]*?)\\\)/g, (raw, formula) =>
     firstProseLine(formula) < 0 && !/\n[ \t]*\n/.test(formula) ? "$" + formula.trim().replace(/\n/g, " ") + "$" : raw)
+    .replace(/(?<![\\$])\$([^$\n]*[+={^_/-][ \t]*\n[^$\n]+)\$/g,(raw,expression)=>
+      /[\p{Script=Han}]/u.test(expression) || firstProseLine(expression)>=0?raw:"$"+expression.replace(/\n/g," ")+"$")
+    .replace(/(?<![\\$\w])\$(\d+(?:[.,]\d+)*)(?=[ \t]+(?:and|or|to|with|for|each|per|USD)\b)/gi,(_,amount)=>"\\$"+amount)
     .replace(
       /(?<!\\)\$(\d+(?:[.,]\d+)*)(\s*[-–—至到]\s*)(?=\$\d)/g,
       (_, n, between) => "\\$" + n + between,
@@ -188,12 +313,66 @@ function inlineProse(value) {
         return "\\$" + n;
       },
     )
-    .replace(/\*\*([^\n*]+?)([：，。！？；])\*\*(?=[\p{L}\p{N}])/gu, "**$1**$2")
-    .replace(/([\p{L}\p{N}])\*\*([“「『（][^\n*]{1,50}[”」』）](?:与[“「『（][^\n*]{1,50}[”」』）])?)\*\*(?=[\p{L}\p{N}])/gu, "$1 **$2** ")
-    .replace(/^([ \t]*\|.+\|[ \t]*)$/gm, row =>
-      row.replace(/(?<!\\)\$([^$\n]+)\$/g, (_, formula) =>
-        "$" + formula.replace(/(?<!\\)\|/g, "\\vert ") + "$"))
-    .replace(/【([SR]\d+)】/g, "[【$1】](#source-$1)");
+    // Consume a whole pair before fixing CJK punctuation. Otherwise the
+    // closing marker in **力**。原因：**压强** can pair with the next opener.
+    .replace(/(?<![\\*])\*\*(?!\*)([^\n*]+?)\*\*(?!\*)/gu,(raw,body,at,text)=>{
+      const prev=text[at-1]||"",next=text[at+raw.length]||"";
+      if(!/[\p{L}\p{N}]/u.test(next))return raw;
+      if(/[：，。！？；]$/.test(body)&&body.length>1)return "**"+body.slice(0,-1)+"**"+body.at(-1);
+      if(/^[“「『（].*[”」』）]$/u.test(body))return (/[\p{L}\p{N}]/u.test(prev)?" ":"")+raw+" ";
+      return raw;
+    })
+    .replace(/(?<!\[)【([SR]\d+)】/g, "[【$1】](#source-$1)")
+    .split("\n");
+  let groupEnd=-1;
+  return lines.map((line,index)=>{
+    if(index<=groupEnd)return "";
+    const live=streaming && index===lines.length-1;
+    if(live){
+      // Don't flash emphasis delimiters before the matching half arrives.
+      let bold=-1;
+      for(const token of line.matchAll(/\$[^$]*\$|(?<![\\*])\*\*(?!\*)/g)){
+        if(token[0]==="**")bold=bold<0?token.index:-1;
+      }
+      if(bold>=0)line=line.slice(0,bold)+line.slice(bold+2).replace(/\*$/,"");
+    }
+    const group=infer && /^\s*\\begin\{(aligned|alignedat|cases|gathered|[pbvBV]?matrix|array|split|align\*?|gather\*?|equation\*?)\}/.exec(line);
+    if(group){
+      let end=index;
+      const marker="\\end{"+group[1]+"}";
+      while(end<lines.length && !lines[end].includes(marker) && !/^\s*(?:#{1,6}\s|\[看图\]|\*\*)/.test(lines[end]))end++;
+      const closed=lines[end]?.includes(marker);
+      groupEnd=closed?end:end-1;
+      const formula=lines.slice(index,groupEnd+1).join("\n").trim();
+      return "\n\n$$\n"+formula+(!closed && streaming && end===lines.length?"":"\n$$\n\n");
+    }
+    if(infer && line.endsWith("$") && bareFormula(line.slice(0,-1)))line=line.slice(0,-1);
+    if(infer && (bareFormula(line) || (live && /^\s*\\[A-Za-z]*$/.test(line)))) {
+      const formula=decodeMath(line.trim());
+      return "\n\n$$\n"+formula+(live?"":"\n$$\n\n");
+    }
+    if(infer){
+      if(!live)line=line.replace(/(?<!\\)\\\(([^$\n]+)$/, (raw,math)=>
+        !math.includes("\\)") && bareFormula(math)?"$"+math.trim()+"$":raw);
+      line=looseMath(line,live);
+      if(line.includes("\\\\"))line=line.replace(/(?<![\\$])\$([^$\n]+)\$(?!\$)/g,(_,math)=>"$"+decodeMath(math)+"$");
+    }
+    // remark-math accepts multi-line inline math. An unmatched dollar on
+    // one line must never capture a later heading, sentence or other formula.
+    const marks=[...line.matchAll(/(?<![\\$])\$(?!\$)/g)];
+    if(marks.length%2===0)return live && infer?line.replace(/(?<![\w\\])\\[a-zA-Z]{0,24}$/,part=>"$"+part):line;
+    for(let i=0;i<marks.length;i+=2){
+      const at=marks[i].index;
+      const part=line.slice(at+1,marks[i+1]?.index);
+      if(i+1<marks.length && !/[\p{Script=Han}]/u.test(part.replace(/\\text\{[^{}]*\}/g,"")))continue;
+      if(live && i+1===marks.length)return line;
+      const math=part.match(/^[^，。；！？\p{Script=Han}]+/u)?.[0].trimEnd();
+      if(infer && math && (formulaToken.test(math)||/^[a-zA-Z][A-Za-z0-9^_+*/=().{}-]*$/.test(math)))
+        return line.slice(0,at)+"$"+math+"$"+line.slice(at+1+math.length);
+      return line.slice(0,at)+"\\$"+line.slice(at+1);
+    }
+    return line;
+  }).join("\n");
 }
 
 // A model may emphasize either the title or the entire annotated heading.
@@ -231,5 +410,11 @@ export function bindCanvasCues() {
       }
     }
     node.children.forEach(visit);
+    // Tight GFM lists discard their paragraph wrapper. Carry the binding to
+    // the list item too, so the visible element still has a navigation target.
+    if(node.type==="listItem" && node.children[0]?.type==="paragraph"){
+      const attributes=node.children[0].data?.hProperties;
+      if(attributes?.["data-narration-key"])node.data={...node.data,hProperties:{...node.data?.hProperties,...attributes}};
+    }
   };
 }

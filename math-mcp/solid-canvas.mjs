@@ -1,4 +1,5 @@
 import { readFileSync } from "node:fs";
+import { solidStepMarkup, sourceHTML } from "./math-markup.mjs";
 import { geometryTypes } from "./definitions.mjs";
 import { createScenePlayback } from "../shared/scene-playback.mjs";
 const kernel = readFileSync(
@@ -26,7 +27,7 @@ export function solidHTML(scene, sectionNames) {
 <div class="cap net-controls" id="net-controls" hidden><button id="play-net">播放展开</button><label for="net-progress">展开进度</label><input id="net-progress" type="range" min="0" max="100" value="0"><output id="net-value" for="net-progress">0%</output><select id="net-speed" aria-label="演示速度"><option value=".5">0.5×</option><option value="1" selected>1×</option><option value="1.5">1.5×</option></select></div></section>
 <nav id="stages" aria-label="构造步骤"></nav><div id="readings" class="readings" aria-live="off"></div>
 <p id="explain"></p><div id="parameters"></div>
-<details id="conditions"><summary>题设与原图</summary><p id="scope"></p><p id="source"></p></details>
+<details id="conditions"><summary>题设与原图</summary><p id="scope"></p><p id="source">${sourceHTML(scene.source) || "按当前对话给定的几何条件构造。"}</p></details>
 <span role="status" id="issue"></span></main>
-<script>${kernel}\n${net}\n${createScenePlayback}\nconst boot=${embed({ scene, sectionNames, def: geometryTypes[scene.type] })};\n${client}</script></html>`;
+<script>${kernel}\n${net}\n${createScenePlayback}\nconst boot=${embed({ scene, sectionNames, stepsHTML:solidStepMarkup(scene.type), def: geometryTypes[scene.type] })};\n${client}</script></html>`;
 }

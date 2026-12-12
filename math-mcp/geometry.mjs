@@ -34,10 +34,10 @@ export function rightPyramidSphere({ AB, AD, BC, PA }) {
     points, faces, edges: uniqueEdges(faces),
     sphere: { center, radius, baseRadius, through: ["P","B","C","D"] },
     measurements: { planeAngle: 90, sphereHeight: center[2], sphereRadius: radius, lineCosine: cosine, lineAngle: angle },
-    assumption: "P、B、C、D 共球。A 为棱锥底面顶点。球心相对底面的有向高度为 O_z；异面角取两直线的锐角或直角。",
+    assumption: "P、B、C、D 共球。A 为棱锥底面顶点。球心的 z 坐标给出它相对底面的有向高度。异面角取两直线的锐角或直角。",
     steps: [
       "AB 同时垂直于 PA、AD，故 AB⊥平面 PAD。AB 又位于平面 PAB，两个平面垂直。",
-      "OB² = OC²、OC² = OD²、OB² = OP²。相减消去球心坐标的二次项。O_z = [PA² − AD(AD − BC)]/(2PA)。",
+      "OB² = OC²、OC² = OD²、OB² = OP²。相减消去球心坐标的二次项。球心的有向高度为 [PA² − AD(AD − BC)]/(2PA)。",
       "过 O 作 AC 的平行线，再与 OP 比较方向。直线夹角余弦取单位向量数量积的绝对值。",
     ],
     summary: "平面 PAB⊥PAD。球心 O≈(" + center.map(short).join(", ") + ")，半径 " + short(radius) +

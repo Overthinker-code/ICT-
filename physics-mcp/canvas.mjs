@@ -60,6 +60,7 @@ function mount({type, parameters, points, network, original}) {
   if(horizontalSpring)svg.closest("section").classList.add("spring-slide");
   let selectedEvent=null, dragOffset=0;
   const carts = type==="collision_1d";
+  let cartDrag,reportAt=0;
   const seekSimple = apparatus || type==="magnetic" || carts;
   if(seekSimple&&parent!==window)document.querySelector("section>header").hidden=true;
   const start = doubleRod ? -.22 : type === "induction" ? -1.2 : 0;
@@ -71,6 +72,7 @@ function mount({type, parameters, points, network, original}) {
     if (isLanding()) flight.value = value;
     else frame = value;
     draw();
+    if ((carts||horizontalSpring)&&performance.now()-reportAt>=240){reportAt=performance.now();reportState();}
   }, () => {
     playButton.textContent = "重播";
     reportState();
@@ -217,6 +219,7 @@ function mount({type, parameters, points, network, original}) {
         measurements:{...reading, t:type==="circuit"?0:frame},
         ...(horizontalSpring&&{trajectory:{events:solution.events.map(e=>e.label),reason:solution.held?"弹力不足以启动。":!solution.reaches?"弹力做功不足以克服到原长前的摩擦，物块提前停下。":!solution.separates?"到达原长时速度恰为零。":reading.stopPosition===null?"摩擦为零，不存在有限停点。":""}}),
         ...(seekSimple&&{trackState:{time:frame,graph:byId("view").value,metric:selector.value,
+          ...((carts||horizontalSpring)&&{speed:byId("rail-speed").value}),
           ...(focus&&{focus:{kind:"event",label:focus.label,occurrence:0}})}})},"*");
     });
   }
@@ -253,14 +256,18 @@ function mount({type, parameters, points, network, original}) {
     const begin=solution.at(0).x, end=Math.max(0,solution.at(solution.end).x);
     const {roughFromStart,friction,compression,stiffness}=sceneParameters;
     const range=end-begin;
-    const x=distance=>range?64+256*(distance-begin)/range:178;
-    const edge=x(0), box=x(current.x);
+    // A long glide can reduce the entire release stroke to a fraction of
+    // one pixel. Split only at x=0 and use the same scales for inverse drag.
+    const raw=range?64-256*begin/range:178;
+    const edge=end>0&&begin<0?Math.max(132,Math.min(265,raw)):raw;
+    const x=d=>d<=0&&begin<0 ? edge+d*(edge-64)/(-begin) : end>0?edge+d*(320-edge)/end:edge;
+    const box=x(current.x);
     // Map a horizontal pointer displacement to physical position, not time.
     sceneHit={box,atX:px=>{
-      const target=begin+range*(px-64)/256;
+      const target=px<edge?begin*(edge-px)/(edge-64||1):end*(px-edge)/(320-edge||1);
       if (target<=begin)return 0;
-      if (target>=solution.at(solution.end).x)return solution.end;
       if (solution.reaches&&Math.abs(px-edge)<1)return solution.contactEnd;
+      if (target>=solution.at(solution.end).x)return solution.end;
       let left=0,right=solution.end;
       for(let i=0;i<32;i++){
         const mid=(left+right)/2;
@@ -284,6 +291,7 @@ function mount({type, parameters, points, network, original}) {
     element("path",{d:"M13 118H363",stroke:"#5b716a","stroke-width":1.5});
     element("path",{d:"M"+edge+" 49V135",stroke:"#56776e","stroke-dasharray":"4 3"});
     element("text",{x:edge,y:42,fill:"#415e56","text-anchor":"middle","font-size":11},"原长 · x = 0");
+    if(edge!==raw)readout("分段缩放",edge>198?16:304,42);
     const anchor=20, stop=Math.min(edge,box);
     const coil=Array.from({length:19},(_,i)=>(anchor+(stop-anchor)*i/18)+","+(i===0||i===18?105:i%2?98:112)).join(" ");
     element("polyline",{points:coil,fill:"none",stroke:"#546e6a","stroke-width":1.8,"stroke-linejoin":"round"});
@@ -392,6 +400,7 @@ function mount({type, parameters, points, network, original}) {
       }
       byId("scene-help").hidden=!direct;
       byId("scene-help").textContent=type==="magnetic"?"拖动轨迹看粒子位置。":"在主画面横向拖动时间，或用下方时间轴。";
+      if(carts)byId("scene-help").textContent="拖动车身回看当前运动段，拖下方曲线可以跨过碰撞时刻。";
       if(horizontalSpring) {
         byId("scene-help").textContent=solution.held?"没有启动，调整压缩量后再试。":!solution.reaches?"物块停在原长左侧，未发生分离。":
           !solution.separates?"到达原长时恰好停下。":"沿轨道横向拖动，比较各位置的能量分配。";
@@ -426,7 +435,7 @@ function mount({type, parameters, points, network, original}) {
         return;
       }
       if(fieldZones) { sceneHit=stage.regions(current,samples,solution,sceneParameters,frame); return; }
-      if(cart) return stage.carts(current,samples,solution,frame);
+      if(cart) {sceneHit=stage.carts(current,samples,solution,frame);return;}
       return stage.cylinder(current,samples,solution,sceneParameters,frame);
     }
     svg.replaceChildren();
@@ -471,8 +480,10 @@ function mount({type, parameters, points, network, original}) {
       const sampleTimes=Array.from({length:steps+1},(_,i)=>start+(solution.end-start)*i/steps);
       if(carts) for(const {t} of solution.events) {
         sampleTimes.push(t);
-        if(t>0)sampleTimes.push(Math.max(0,t-1e-6));
+        if(t>0)sampleTimes.push(t-Math.min(1e-6,t/2));
       }
+      if(horizontalSpring && solution.contactEnd>0)
+        for(let i=1;i<80;i++)sampleTimes.push(solution.contactEnd*i/80);
       if (fieldTrajectory || type==="magnetic_cylinder" || horizontalSpring) {
         for (const {t} of solution.events) sampleTimes.push(t);
       }
@@ -627,6 +638,19 @@ function mount({type, parameters, points, network, original}) {
           const distance=Math.hypot(x-point.x,y-point.y);
           return distance<best.distance?{distance,t:sample.t}:best;
         },{distance:Infinity,t:frame}).t;
+      } else if(carts&&sceneHit){
+        if(event.type==="pointerdown"){
+          const a=Math.abs(point.x-sceneHit.a)<=Math.abs(point.x-sceneHit.b);
+          const grab=point.y>=84 && point.y<=135&&Math.abs(point.x-(a?sceneHit.a:sceneHit.b))<=18;
+          const hit=solution.events[0]?.t;
+          const after=Number.isFinite(hit)&&frame>=hit;
+          cartDrag=grab?{x:point.x,t:frame,pixels:sceneHit.scale*solution.at(frame)[a?"v1":"v2"],
+            from:after?hit:0,to:after||hit===undefined?solution.end:hit}:null;
+        }
+        if(cartDrag){
+          const {x,t,pixels,from,to}=cartDrag;
+          if(Math.abs(pixels)>1e-8)frame=Math.max(from,Math.min(to,t+(point.x-x)/pixels));
+        } else frame=Math.max(0,Math.min(1,(point.x-36)/304))*solution.end;
       } else if(horizontalSpring && sceneHit?.atX){
         if(event.type==="pointerdown"){
           dragOffset=point.y>=87 && point.y<=120 && point.x>=sceneHit.box && point.x<=sceneHit.box+30?point.x-sceneHit.box:0;
@@ -643,6 +667,26 @@ function mount({type, parameters, points, network, original}) {
       stop();svg.setPointerCapture(event.pointerId);seek(event);
     };
     svg.onpointermove=event=>{if(svg.hasPointerCapture(event.pointerId))seek(event);};
+    if(carts||horizontalSpring){
+      const trace=byId("sync-chart");
+      const scrub=event=>{
+        const matrix=trace.getScreenCTM();
+        if(!matrix||!solution)return;
+        const p=new DOMPoint(event.clientX,event.clientY).matrixTransform(matrix.inverse());
+        selectedEvent=null;
+        frame=solution.end*Math.max(0,Math.min(1,(p.x-12)/284));
+        draw();reportState();
+      };
+      trace.style.touchAction="none";
+      trace.style.cursor="ew-resize";
+      trace.onpointerdown=event=>{
+        if(event.button!==0)return;
+        stop();trace.setPointerCapture(event.pointerId);scrub(event);
+      };
+      trace.onpointermove=event=>{if(trace.hasPointerCapture(event.pointerId))scrub(event);};
+      byId("rail-speed").onchange=reportState;
+      document.addEventListener?.("visibilitychange",()=>{if(document.hidden&&railPlayback.active){stop();reportState();}});
+    }
     svg.onkeydown=event=>{
       if(!["ArrowLeft","ArrowRight","Home","End"].includes(event.key)||byId("view").value!=="position")return;
       event.preventDefault();stop();
@@ -798,7 +842,7 @@ function mount({type, parameters, points, network, original}) {
   };
   addEventListener("message",({source,data})=>{
     if(source!==parent) return;
-    if((horizontalSpring || carts)&&data?.type==="learning:pause-demo"){stop();return;}
+    if((horizontalSpring || carts)&&data?.type==="learning:pause-demo"){stop();reportState();return;}
     if(data?.type==="learning:cue" && Array.isArray(data.actions)) {
       const actions=data.actions;
       if(type==="circuit"){
@@ -824,6 +868,11 @@ function mount({type, parameters, points, network, original}) {
     }
     if(changed) recalculate();
     if(seekSimple&&Number.isFinite(data.view?.time)){
+      if(carts||horizontalSpring){
+        stop();
+        if([".5","1","1.5","2"].includes(data.view.speed)&&[...byId("rail-speed").options].some(o=>o.value===data.view.speed))
+          byId("rail-speed").value=data.view.speed;
+      }
       frame=Math.max(start,Math.min(solution.end,data.view.time));
       if(["position","curve"].includes(data.view.graph))byId("view").value=data.view.graph;
       if(Object.hasOwn(model.metrics,data.view.metric))selector.value=data.view.metric;

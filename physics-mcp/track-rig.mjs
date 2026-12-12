@@ -206,8 +206,24 @@ export function solveTrack(spec, parameters) {
     }
   }
   resolveContact(0);
+  const pushSprings=springs.flatMap((spring,index)=>spring.mode==="compression"?
+    [{spring,index,previous:extension(spring,positions).stretch,closing:false}]:[]);
+  function observeSprings(t){
+    for(const entry of pushSprings){
+      const {spring:s,index,previous}=entry;
+      const {delta,stretch}=extension(s,positions);
+      const closing=(velocities[s.a]-(s.b===null?0:velocities[s.b]))*Math.sign(delta)>1e-8;
+      const prefix="弹簧 "+(index+1);
+      if(stretch< -1e-10){
+        if(t===0||previous>=-1e-10)record(t,prefix+(t===0?" 初始压缩":" 开始压缩"),positions[s.a]);
+        else if(entry.closing&&!closing)record(t,prefix+" 最大压缩",positions[s.a]);
+      }else if(previous< -1e-10)record(t,prefix+" 恢复原长",positions[s.a]);
+      entry.previous=stretch;entry.closing=closing;
+    }
+  }
+  observeSprings(0);
   for (let step = 0; step < steps; step++) {
-    if (step%framesEvery===0) frames.push(state(step*dt));
+    if (step%framesEvery===0 || events.at(-1)?.t===step*dt) frames.push(state(step*dt));
     const t = (step+1)*dt;
     const regions = positions.map(zoneAt);
     const upward = incline && velocities.map(v=>v>1e-7);
@@ -228,6 +244,7 @@ export function solveTrack(spec, parameters) {
       }
     }
     resolveContact(t);
+    observeSprings(t);
     for (let i=0;i<bodies.length;i++) {
       const region=zoneAt(positions[i]);
       if(upward?.[i] && Math.abs(velocities[i])<=1e-7 && bodies[i].frictionRatio>=1)

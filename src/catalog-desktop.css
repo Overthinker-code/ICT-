@@ -42,11 +42,14 @@
 .study-catalog-list .diagram-catalog { margin:0; }
 .study-catalog .diagram-catalog .diagram-subjects { gap:5px; margin:14px 0 10px; }
 .study-catalog .diagram-grid { column-gap:30px; row-gap:0; }
+.study-catalog .diagram-index { grid-template-columns:repeat(auto-fit,minmax(min(100%,270px),1fr)); gap:0 24px; }
+.study-catalog .diagram-index .diagram-plate { width:72px; height:58px; }
 .study-catalog .diagram-grid.diagram-strip { grid-template-columns:repeat(4,minmax(0,1fr)); gap:19px; margin-top:15px; }
 .study-catalog .diagram-grid .diagram-entry {
   padding:15px 0; border-radius:0; background:transparent; border:0; border-bottom:1px solid #edf1f0;
   gap:15px; align-items:center; transition:color .14s ease;
 }
+.study-catalog .diagram-index .diagram-entry { padding:12px 0; gap:12px; }
 .study-catalog .diagram-grid.diagram-strip .diagram-entry { display:grid; align-content:start; padding:0; border:0; gap:11px; }
 .study-catalog .diagram-plate {
   display:grid; place-items:center; position:relative; overflow:hidden; flex:none;
@@ -299,8 +302,11 @@ dialog.sheet:has(.tool-intro) footer button:disabled { opacity:.5; }
   .study-catalog .catalog-bar .tabs { display:flex; flex-wrap:wrap; justify-content:flex-start; gap:6px 14px; }
   .study-catalog .catalog-bar .tabs button { flex:none; }
   .study-catalog .catalog-title .catalog-search { width:100%; }
-  .study-catalog .figure-library-grid .figure-resume { flex-wrap:wrap; gap:10px; }
-  .study-catalog .figure-library-grid .figure-meta { flex-basis:100%; margin-left:0; display:flex; justify-content:space-between; }
+  .study-catalog .figure-library-grid[data-layout="list"] .figure-resume { flex-wrap:wrap; gap:10px; }
+  .study-catalog .figure-library-grid[data-layout="list"] .figure-meta { flex-basis:100%; margin-left:0; display:flex; justify-content:space-between; }
+  .study-catalog .figure-library-grid .figure-meta { flex-wrap:wrap; }
+  .study-catalog .diagram-grid:not(.diagram-strip) .diagram-entry { display:flex; }
+  .study-catalog .diagram-grid:not(.diagram-strip) .diagram-plate { width:64px; height:50px; }
   .study-catalog .diagram-grid .diagram-copy { display:grid; }
 }
 @media(max-width:740px) {

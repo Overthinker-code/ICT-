@@ -40,7 +40,6 @@ import { Observation, readingText } from "./Observation.jsx";
 import StepExercise from "./StepExercise.jsx";
 import CanvasPane from "./CanvasPane.jsx";
 import { LessonLinks } from "./CanvasLesson.jsx";
-import { stripCanvasCues } from "../shared/canvas-lesson.mjs";
 import { useNarrationFollow } from "./useNarrationFollow.js";
 import { Dialog } from "./Dialogs.jsx";
 import { useDraft, forgetDraft } from "./drafts.js";
@@ -61,7 +60,7 @@ import "./workspace.css";
 import "./run.css";
 import "./study.css";
 import "./navigation.css";
-import { wantsMarkdownSource } from "./markdown.js";
+import { copyAnswerText, wantsMarkdownSource } from "./markdown.js";
 import TurnActivity, { RunTimeline } from "./TurnActivity.jsx";
 import { applyTurnEvent, emptyTurn } from "../shared/turn-state.mjs";
 import ExplorePrompts from "./ExplorePrompts.jsx";
@@ -337,6 +336,7 @@ function App() {
     [toast, setToast] = useState("");
   const [live, setLive] = useState(null),
     [activeRun, setActiveRun] = useState(null),
+    [nextQuestion, setNextQuestion] = useState(null),
     [submitting, setSubmitting] = useState(false),
     [stopping, setStopping] = useState(false),
     [reconnecting, setReconnecting] = useState(false),
@@ -544,6 +544,23 @@ function App() {
     },
     !!experiment,
   );
+  // A queued question is an instruction for this run only. Restoring a draft
+  // from IndexedDB, another tab or another conversation must never send it.
+  const canQueue=!!(activeRun && activeRun.chat===chat && draftKey && query.trim() &&
+    !queue.items.length && !reviewOrigin && !stopping && !submitting && !loading &&
+    !submissionError && !reconnecting && view==="home");
+  useEffect(()=>{
+    if(!nextQuestion)return;
+    const same=nextQuestion.draft===draftKey && nextQuestion.epoch===epoch.current &&
+      nextQuestion.policy===draftPolicy && nextQuestion.text===query && !queue.items.length &&
+      !reviewOrigin && !stopping && !loading && !submissionError && view==="home";
+    if(same && activeRun?.id===nextQuestion.run)return;
+    setNextQuestion(null);
+    if(!same || activeRun || submitting)return;
+    const result=messages.find(m=>m.run?.id===nextQuestion.run)?.run;
+    if(result?.status==="done")send();
+    else notify("上一轮未完成，追问已留在输入框");
+  },[nextQuestion,activeRun,view,draftKey,draftPolicy,query,queue.items.length,reviewOrigin,stopping,loading,submitting,submissionError,messages]);
   const [trashVisit, setTrashVisit] = useState(null);
   const previousView = useRef("home");
   const dragDepth = useRef(0);
@@ -740,6 +757,7 @@ function App() {
     setDiagramDraft(null);
     setReturnToReview(false);
     epoch.current++;
+    setNextQuestion(null);
     setStudyMode(state?.preferences.studyMode ?? "explain");
     setSelection(null);
     focusExercise.current = null;
@@ -819,6 +837,7 @@ function App() {
     return () => window.removeEventListener("keydown", shortcut);
   }, [view]);
   function navigate(v,personalTab=3,tab="all") {
+    if(v!=="home")setNextQuestion(null);
     if(v==="tools")setToolTab(prev=>({tab,visit:prev.visit+1}));
     if(v==="profile")setProfileTab(personalTab);
     if (v === "settings" && view !== "settings") previousView.current = view;
@@ -997,6 +1016,12 @@ function App() {
 
   function send(e) {
     e?.preventDefault();
+    if(activeRun){
+      if(canQueue&&!nextQuestion)
+        setNextQuestion({draft:draftKey,run:activeRun.id,epoch:epoch.current,policy:draftPolicy,text:query});
+      else if(!nextQuestion&&query.trim())notify("当前暂时不能排队，追问已保留");
+      return;
+    }
     const photoOnly = queue.items.length === 1 && queue.items[0].doc?.mime?.startsWith("image/");
     const text = query.trim() || (photoOnly && labDisplay !== "text" && studyMode === "explain"
       ? "请识别这道题，讲解并生成可交互的实验画布。"
@@ -1082,6 +1107,7 @@ function App() {
 
   async function stopGeneration() {
     if (!activeRun || stopping) return;
+    setNextQuestion(null);
     setStopping(true);
     const seq = epoch.current;
     try {
@@ -1355,6 +1381,13 @@ function App() {
         </div>
       )}
       {!useMemory && <small className="memory-off">本轮停用自动记忆</small>}
+      {nextQuestion && <div className="question-waiting">
+        <span role="status">本轮完成后自动发送 · 修改内容可取消排队</span>
+        <button type="button" onClick={()=>{
+          setNextQuestion(null);
+          input.current?.focus({preventScroll:true});
+        }}>取消排队</button>
+      </div>}
       <textarea
         ref={input}
         onFocus={() => { void prepareAnswer().catch(() => {}); }}
@@ -1365,7 +1398,8 @@ function App() {
         aria-label="学习问题"
         maxLength={3000}
         value={query}
-        onChange={(e) => setQuery(e.target.value)}
+        onChange={(e) => {setNextQuestion(null);setQuery(e.target.value);}}
+        onCompositionStart={()=>setNextQuestion(null)}
         onKeyDown={(e) => {
           if (
             e.key === "Enter" &&
@@ -1414,6 +1448,11 @@ function App() {
           }}
         />
         <div className="sendright">
+          {canQueue && !nextQuestion && (
+            <button type="submit" className="queue-question" title="本轮完成后发送，离开对话取消排队" aria-label="本轮完成后发送追问">
+              <ArrowUp size={15} aria-hidden="true"/>排队发送
+            </button>
+          )}
           {activeRun || submitting ? (
             <button
               type="button"
@@ -1721,6 +1760,7 @@ function App() {
                             <Observation
                               experiment={m.experiment}
                               open={openArtifact}
+                              restore={reading=>reopenReading({...reading,id:m.experiment.id})}
                             />
                           ) : (
                             m.experiment && (
@@ -1777,7 +1817,7 @@ function App() {
                               aria-label="复制回答"
                               onClick={async () => {
                                 try {
-                                  await navigator.clipboard.writeText(stripCanvasCues(m.body));
+                                  await navigator.clipboard.writeText(copyAnswerText(m.body,showSource));
                                   notify("已复制回答");
                                 } catch {
                                   notify("当前浏览器未允许复制");
@@ -1819,7 +1859,7 @@ function App() {
                                 <ArrowUpRight size={14} />
                               </button>
                             ))}
-                          {shownGuide && (shownGuide !== open || ["binary","recursion","signal","sorting","journey"].includes(m.artifacts?.find(a => a.id === shownGuide)?.tool)) &&
+                          {shownGuide && (shownGuide !== open || ["binary","recursion","signal","sorting","journey","workshop"].includes(m.artifacts?.find(a => a.id === shownGuide)?.tool)) &&
                             <LessonLinks key={shownGuide} lesson={guides.get(shownGuide)}
                             select={index => openLesson(shownGuide, index)} />}
                           {m.exercises?.map((a) => (

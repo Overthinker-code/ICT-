@@ -18,6 +18,7 @@ import { sorting } from "./sorting.mjs";
 import { dissection } from "./dissection.mjs";
 import { diffusion } from "./diffusion.mjs";
 import { crosswalk } from "./crosswalk.mjs";
+import { workshop } from "./workshop.mjs";
 import { journey } from "./journey.mjs";
 import { strings } from "./strings.mjs";
 import { lamps } from "./lamps.mjs";
@@ -29,6 +30,18 @@ import { river } from "./river.mjs";
 import { condensation } from "./condensation.mjs";
 import { tides } from "./tides.mjs";
 import { neutralization } from "./neutralization.mjs";
+import { projection } from "./projection.mjs";
+import { fluids } from "./fluids.mjs";
+import { referenceFrames } from "./reference-frames.mjs";
+import { flux } from "./flux.mjs";
+import { drive } from "./drive.mjs";
+import { doppler } from "./doppler.mjs";
+import { sampling } from "./sampling.mjs";
+import { linkage } from "./linkage.mjs";
+import { windowLab } from "./window.mjs";
+import { expansion } from "./expansion.mjs";
+import { sound } from "./sound.mjs";
+import { accumulation } from "./accumulation.mjs";
 import { seasons } from "./seasons.mjs";
 import { cellMap } from "./cell-map.mjs";
 import { leaf } from "./leaf.mjs";
@@ -42,7 +55,7 @@ import { attention, binarySearch, clamp, diceSupport, factorialTrace, fibonacciT
 import { busBraking, lunar, supplyDemand, waves } from "./visuals.mjs";
 import { coast, pendulumFrame, pendulums } from "./dynamics.mjs";
 
-const makers = { neutralization, tides, condensation, river, pricing, bounces, machines, hydrogen, lamps, strings, journey, diffusion, dissection, sorting, eclipses, transformer, network, mirror:mountMirror, gas, lens, largeAngle, lookup, diceLesson, lunar:lunarPhases, permutation, statistics, perspective, division, cellMap, leaf, ecology, rainbow, acidity, curve, interference, seasons, sky: atmosphere };
+const makers = { accumulation, sound, expansion, windowLab, linkage, sampling, doppler, drive, flux, referenceFrames, fluids, projection, workshop, neutralization, tides, condensation, river, pricing, bounces, machines, hydrogen, lamps, strings, journey, diffusion, dissection, sorting, eclipses, transformer, network, mirror:mountMirror, gas, lens, largeAngle, lookup, diceLesson, lunar:lunarPhases, permutation, statistics, perspective, division, cellMap, leaf, ecology, rainbow, acidity, curve, interference, seasons, sky: atmosphere };
 const palette = ["#157b70","#365d9c","#a36434","#9c4669"];
 function element(tag, text, className) {
   const node = document.createElement(tag);
@@ -1229,8 +1242,9 @@ function animate(label,key,max,speed,{min=0,once=false,discrete=false}={}){
   const play=button(label,()=>{if(frame)stop();else{if(state[key]>=max)set({[key]:min});play.textContent="暂停";frame=requestAnimationFrame(tick);}},true);
   play.after(rate);
   function stop(){
-    if(frame)render(true);
+    const playing=!!frame;
     cancelAnimationFrame(frame);frame=previous=carry=0;play.textContent=label;
+    if(playing)render(true);
   }
   function tick(now){
     if(previous&&now-previous>=30){
@@ -1245,6 +1259,10 @@ function animate(label,key,max,speed,{min=0,once=false,discrete=false}={}){
     }else if(previous){frame=requestAnimationFrame(tick);return;}
     previous=now;frame=requestAnimationFrame(tick);
   }
+  stop.setEnabled=enabled=>{
+    play.disabled=rate.disabled=!enabled;
+    if(!enabled&&frame)stop();
+  };
   return stop;
 }
 const widget=makers[scene.kind]({scene,stage,status,state,set,button,control,choice,animate,canvasView});

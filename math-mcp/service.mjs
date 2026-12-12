@@ -4,6 +4,7 @@ import express from "express";
 import { z } from "zod";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
+import { lessonTargets } from "../shared/canvas-lesson.mjs";
 import { chordView } from "../chord-studio.mjs";
 import { geometryTypes } from "./definitions.mjs";
 import { boxSection, pyramid, rectangularPyramid, rightPyramidSphere, solidDihedral, solidProjection } from "./geometry.mjs";
@@ -397,6 +398,7 @@ export function evaluateMath(args) {
       ...result,
       status: "ok",
       topic: "math",
+      ...(draw && {lessonTargets:lessonTargets(scene)}),
       capabilities: {
         type: scene.type,
         measurements:

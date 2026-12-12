@@ -134,3 +134,19 @@ canvas { display: block; width: 100%; height: clamp(215px, 40vh, 420px); }
 .sign-table [data-sign="root"] { border:1px dashed var(--line); }
 .sign-table [aria-pressed="true"] { outline:1px solid var(--accent); color:var(--accent); }
 .derivative-plot { cursor:ew-resize; touch-action:none; }
+
+#plots[data-unit-circle] #plot { height:clamp(235px,min(71vw,48vh),334px); }
+#plots[data-unit-circle] #secondary-panel { min-width:0; }
+#plots[data-unit-circle] #secondary { height:clamp(116px,22vh,156px); }
+#plots[data-unit-circle] #secondary-label { margin:3px 8px 0; font-size:11px; }
+#plots[data-unit-circle] ~ .tools { row-gap:4px; }
+:root:has(#plots[data-unit-circle]) #metrics [data-reading=cosine] b { color:#245fc1; }
+:root:has(#plots[data-unit-circle]) #metrics [data-reading=sine] b { color:#95580a; }
+:root[data-theme=ink]:has(#plots[data-unit-circle]) #metrics [data-reading=cosine] b { color:#89b7ff; }
+:root[data-theme=ink]:has(#plots[data-unit-circle]) #metrics [data-reading=sine] b { color:#ffca80; }
+@media (min-width:535px) {
+  #plots[data-unit-circle].pair { display:grid; grid-template-columns:minmax(0,1.06fr) minmax(0,1fr); align-items:stretch; }
+  #plots[data-unit-circle].pair #plot { height:clamp(246px,min(48vw,54vh),355px); }
+  #plots[data-unit-circle].pair #secondary-panel { border-top:0; border-left:1px solid var(--line); display:flex; flex-direction:column; }
+  #plots[data-unit-circle].pair #secondary { flex:1; min-height:0; height:0; }
+}

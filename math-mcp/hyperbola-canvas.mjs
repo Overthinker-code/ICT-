@@ -1,4 +1,5 @@
 import { readFileSync } from "node:fs";
+import { sourceHTML } from "./math-markup.mjs";
 import { hyperbola } from "./hyperbola.mjs";
 const css = readFileSync(new URL("./solid.css", import.meta.url), "utf8");
 function mount(scene, solve) {
@@ -184,16 +185,6 @@ function mount(scene, solve) {
     for (const [k, e] of settings) e.value = p[k];
     setAngle(p.angle);
   };
-  q("source").textContent = scene.source
-    ? [
-        scene.source.reference,
-        scene.source.question,
-        scene.source.figure,
-        scene.source.originalText,
-      ]
-        .filter(Boolean)
-        .join(" · ")
-    : "";
   addEventListener("message", (e) => {
     if (e.source !== parent || e.data?.type !== "learning:init") return;
     for (const k of Object.keys(p)) {
@@ -210,5 +201,5 @@ function mount(scene, solve) {
 }
 export function hyperbolaHTML(scene) {
   const payload = JSON.stringify(scene).replaceAll("<", "\\u003c");
-  return `<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><style>${css}#fields{display:flex;gap:8px;flex-wrap:wrap}#fields input{width:68px}#angle{width:100%}#angle-number{width:64px}#answer{overflow-wrap:anywhere}</style><main><section class="plate"><header><span>双曲线与过点直线</span><label><input id="asym" type="checkbox" checked>渐近线</label></header><canvas id="hyperbola" aria-label="双曲线、渐近线、过点直线和交点"></canvas></section><div class="readings"><div><small>实交点</small><b id="count"></b></div><div><small>联立结果</small><b id="method"></b></div><div><small>唯一交点的斜率</small><b id="answer"></b></div></div><nav id="jumps"></nav><div id="parameters"><label class="control">方向角 °<input id="angle" type="range" min="0" max="180" step="any"><input aria-label="方向角数值" id="angle-number" type="number" min="0" max="180" step="any"></label><button class="reset" id="reset">恢复题设</button></div><details><summary>几何条件与来源</summary><p id="fields"></p><p id="source"></p></details></main><script>(${mount})(${payload},${hyperbola})</script></html>`;
+  return `<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><style>${css}#fields{display:flex;gap:8px;flex-wrap:wrap}#fields input{width:68px}#angle{width:100%}#angle-number{width:64px}#answer{overflow-wrap:anywhere}</style><main><section class="plate"><header><span>双曲线与过点直线</span><label><input id="asym" type="checkbox" checked>渐近线</label></header><canvas id="hyperbola" aria-label="双曲线、渐近线、过点直线和交点"></canvas></section><div class="readings"><div><small>实交点</small><b id="count"></b></div><div><small>联立结果</small><b id="method"></b></div><div><small>唯一交点的斜率</small><b id="answer"></b></div></div><nav id="jumps"></nav><div id="parameters"><label class="control">方向角 °<input id="angle" type="range" min="0" max="180" step="any"><input aria-label="方向角数值" id="angle-number" type="number" min="0" max="180" step="any"></label><button class="reset" id="reset">恢复题设</button></div><details><summary>几何条件与来源</summary><p id="fields"></p><p id="source">${sourceHTML(scene.source)}</p></details></main><script>(${mount})(${payload},${hyperbola})</script></html>`;
 }

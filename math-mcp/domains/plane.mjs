@@ -26,7 +26,7 @@ export function planeDomains(h,sceneInputs={}) {
         ...(angle!==null?[reading("between","夹角",angle,"°")]:[]),...(arg!==null?[reading("argument","辐角主值",arg,"°")]:[]),...(proj!==null?[reading("projection","有向投影",proj)]:[])],
       diagram:plot([-limit,limit,-limit,limit],series,pts,{equal:true}),legend:[["mint","旋转像 u′"],["amber","参考向量 v"],["blue","垂直投影"]]};
   }
-  function circle(p,inputs) {
+  function circle(p,inputs,view={}) {
     assertKeys(inputs,["referenceAngle"]);
     const ref=inputs.referenceAngle;
     if(ref!==undefined&&(!Number.isFinite(ref)||Math.abs(ref)>720))throw Error("请核对参照角。");
@@ -34,7 +34,20 @@ export function planeDomains(h,sceneInputs={}) {
     const arcs=[];
     if(turns)arcs.push(line(arc([0,0],.22,0,Math.sign(turns)*2*Math.PI,72),"mint",{arrow:true,role:"turn"}));
     if(rem)arcs.push(line(arc([0,0],turns ? .32 : .27,0,rad(rem),Math.max(2,Math.ceil(Math.abs(rem)/5))),"mint",{arrow:Math.abs(rem)>=12,role:"remainder"}));
-    const shape=plot([-1.32,1.32,-1.32,1.32],[line(arc([0,0],1),"dim"),...arcs,line([[0,0],[x,y]],"mint",{arrow:true}),line([[x,0],[x,y]],"amber",{dash:true}),line([[0,0],[x,0]],"blue")],[marker(x,y,"P",{color:"mint",dragAngle:"angle"}), marker(x,0,"")],{equal:true});
+    const origin=[0,0],point=[x,y],horizontal=[x,0],vertical=[0,y];
+    // Both dashed lines start at P. A blue perpendicular meets the blue cosine
+    // coordinate on x; the amber perpendicular meets the amber sine coordinate on y.
+    const shape=plot([-1.14,1.14,-1.14,1.14],[
+      line(arc(origin,1),"dim",{role:"circle"}),
+      line([point,horizontal],"blue",{dash:true,role:"cosine-perpendicular"}),
+      line([point,vertical],"amber",{dash:true,role:"sine-perpendicular"}),
+      line([origin,horizontal],"blue",{arrow:true,role:"cosine-component",width:view.focus==="projection"?3.8:3}),
+      line([origin,vertical],"amber",{arrow:true,role:"sine-component",width:view.focus==="projection"?3.8:3}),
+      ...arcs,line([origin,point],"mint",{role:"radius",width:2.1}),
+    ],[marker(x,y,"P",{color:"mint",dragAngle:"angle",role:"point"}),
+      marker(x,0,"cos θ",{color:"blue",role:"cosine-foot"}),
+      marker(0,y,"sin θ",{color:"amber",role:"sine-foot"}),
+    ],{equal:true,xlabel:"x",ylabel:"y"});
     const delta=p.angle-ref,whole=Math.round(delta/360);
     const residual=delta-360*whole;
     const same=ref!==undefined && Math.abs(residual)<=2*Number.EPSILON*Math.max(Math.abs(delta),Math.abs(p.angle),Math.abs(ref));
@@ -46,12 +59,19 @@ export function planeDomains(h,sceneInputs={}) {
       if(same)shape.markers[0].label="P = Q";
       else shape.markers.push(marker(u,v,"Q",{color:"dim"}));
     }
-    const lo=Math.floor((p.angle-130)/180)*180,hi=lo+360;
-    const wave=plot([lo,hi,-1.2,1.2],[line(Array.from({length:181},(_,i)=>[lo+i*2,Math.sin(rad(lo+i*2))]),"amber"),line(Array.from({length:181},(_,i)=>[lo+i*2,Math.cos(rad(lo+i*2))]),"blue")],
-      [marker(p.angle,x,"",{color:"blue"}),marker(p.angle,y,"",{color:"amber"})],{xlabel:"θ / °",ylabel:""});
-    return {formula:"P = (cos θ, sin θ)",summary:"θ = "+degrees(p.angle)+"°，cos θ = "+format(x)+"，sin θ = "+format(y)+"。"+(ref===undefined?"":"与参照角 "+degrees(ref)+"° 的终边"+(same?"重合。":"不重合。"+nearTurn)),details:["正角逆时针、负角顺时针。内侧箭头表示整圈，余下的角度接着按原方向转。右图采用角度制。"],
+    // Keep both sides of zero in sight. Beyond the central view the window
+    // follows the current angle continuously, including across a whole turn.
+    const center=Math.sign(p.angle)*Math.max(0,Math.abs(p.angle)-120);
+    const lo=Number.isFinite(view.waveStart)?view.waveStart:center-180,hi=lo+360;
+    const samples=Array.from({length:181},(_,i)=>lo+2*i);
+    const wave=plot([lo,hi,-1.16,1.16],[
+      line(samples.map(a=>[a,circular(a)[1]]),"amber",{role:"sine"}),
+      line(samples.map(a=>[a,circular(a)[0]]),"blue",{role:"cosine"})],
+      [marker(p.angle,x,"",{color:"blue",role:"cosine-value"}),marker(p.angle,y,"",{color:"amber",role:"sine-value"})],
+      {xlabel:"θ / °",ylabel:"",caption:"正弦与余弦 · 拖动读数线改变角度"});
+    return {formula:"P = (cos θ, sin θ)",summary:"θ = "+degrees(p.angle)+"°，cos θ = "+format(x)+"，sin θ = "+format(y)+"。"+(ref===undefined?"":"与参照角 "+degrees(ref)+"° 的终边"+(same?"重合。":"不重合。"+nearTurn)),details:["正角逆时针、负角顺时针。内侧箭头表示整圈，余下的角度接着按原方向转。蓝色是 x 轴上的余弦有向坐标，橙色是 y 轴上的正弦有向坐标。函数图采用角度制。"],
       readings:[reading("cosine","余弦",x),reading("sine","正弦",y),reading("radians","弧度",t,"rad"),reading("completeTurns","已转整圈",turns,"圈"),reading("remainderDegrees","余下转角",rem,"°")],diagram:shape,secondary:wave,
-      legend:[["mint","半径 OP"],["amber","sin θ"],["blue","cos θ"],...(ref!==undefined?[["dim","参照 OQ"]]:[])]};
+      legend:[["mint","半径 OP"],["blue","横坐标 cos θ"],["amber","纵坐标 sin θ"],...(ref!==undefined?[["dim","参照 OQ"]]:[])]};
   }
   function triangle(p,inputs) {
     assertKeys(inputs,[]);

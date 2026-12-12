@@ -475,3 +475,41 @@ test("画布后续解释保留最高档，一次推理可用完整讲解预算",
   assert.equal(bodies[0].thinking.type,"enabled");
   assert.equal(bodies[0].max_tokens,12288);
 });
+
+test("补充讲解只有未写正文且上游静默时重连一次，每个有效片段重置等待时间",async t=>{
+  const key="MAAS_SUPPLEMENT_IDLE_RETRY_MS",previous=process.env[key];
+  t.after(()=>{if(previous===undefined)delete process.env[key];else process.env[key]=previous;});
+  process.env[key]="90";
+  const frame=(delta,finish_reason)=>new TextEncoder().encode(
+    "data: "+JSON.stringify({choices:[{delta,finish_reason}]})+"\n\n");
+  for(const scenario of ["stall","partial","slow"]){
+    let cancelled=0;
+    const bodies=[],events=[];
+    const turn=maasTurn({...context,standaloneText:true,supplement:true,effort:"max",emit:e=>events.push(e)},async (_,request)=>{
+      bodies.push(request.body);
+      if(bodies.length>1){
+        assert.equal(cancelled,1);assert.equal(bodies[0],bodies[1]);
+        return packet({content:"接上了"});
+      }
+      return new Response(new ReadableStream({
+        async start(c){
+          c.enqueue(frame({reasoning_content:"private"}));
+          if(scenario==="stall")return;
+          if(scenario==="partial"){
+            c.enqueue(frame({content:"前文"}));await pause(145);
+          }else{
+            for(let i=0;i<6;i++){await pause(20);c.enqueue(frame({reasoning_content:"private"}));}
+          }
+          c.enqueue(frame({content:"后文"},"stop"));c.close();
+        },
+        cancel(){cancelled++;}
+      }),{headers:{"Content-Type":"text/event-stream"}});
+    });
+    const result=await turn([]);
+    assert.equal(result.text,scenario==="stall"?"接上了":scenario==="partial"?"前文后文":"后文");
+    assert.equal(result.timing.effort,"max");
+    assert.equal(events.some(e=>e.phase==="supplementRetry"),scenario==="stall");
+    assert.equal(bodies.length,scenario==="stall"?2:1);
+    assert.doesNotMatch(JSON.stringify(events),/private/);
+  }
+});

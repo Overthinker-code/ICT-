@@ -7,11 +7,13 @@ import {
   Box,
   CornerDownLeft,
   Bookmark,
+  LocateFixed,
 } from "lucide-react";
-import { ReadingComparison, readingText } from "./Observation.jsx";
+import { Measurements } from "./Observation.jsx";
+import { readingLines } from "./reading-view.js";
 import { lightObservation } from "../shared/instrument-scenes.mjs";
 import { api } from "./api.js";
-import { readLab, saveLab, readLabProgress, saveLabProgress } from "./lab-session.js";
+import { readLab, saveLab, readLabProgress, saveLabProgress, selectedReadings, usesTimeline, canRestoreReading, workshopCaption } from "./lab-session.js";
 import CanvasLesson from "./CanvasLesson.jsx";
 import { labViewSnapshot, validParameter } from "../shared/lab-parameters.mjs";
 
@@ -144,7 +146,27 @@ export default function CanvasPane({
   const clock = useRef(null);
   const remaining = useRef(null);
   const steps = lessonSteps ?? data?.lesson;
-  const manualTimeline = data?.server === "visual" && data.html?.includes("<main data-interactive-timeline>");
+  const manualTimeline = usesTimeline(data);
+  const [tray,setTray]=useState("closed");
+  const [away,setAway]=useState(false);
+  const [adjusted,setAdjusted]=useState(false);
+  const held=useRef(false);
+  const gestureUntil=useRef(0);
+  const [currentReading, setCurrentReading] = useState("");
+  function syncCurrentReading(measured,quantities){
+    if (manualTimeline) return;
+    const labeled=Object.fromEntries(Object.entries(measured).filter(([key])=>quantities?.[key]?.label));
+    const next=readingLines({ measurements:labeled },quantities).slice(0,4).join(" · ");
+    setCurrentReading(next);
+  }
+  const restoreEpoch=useRef(0);
+  function locateScene(){
+    frame.current?.contentWindow?.postMessage({type:"learning:locate-scene"},"*");
+  }
+  function showTray(next) {
+    setTray(next);
+    if(next==="compare") locateScene();
+  }
   const unavailableSteps = new Set(trajectory ? (steps ?? []).flatMap((step, index) =>
     (step.actions ?? []).some(action => action.kind === "event" &&
       trajectory.events.filter(label => label === action.label).length <= action.occurrence) ? [index] : []) : []);
@@ -171,6 +193,10 @@ export default function CanvasPane({
     clock.current = null;
   }
   function jump(index, play = false, automatic = false) {
+    held.current=false;
+    setAdjusted(false);
+    setCurrentReading("");
+    if(!automatic && index>=0)locateScene();
     clearClock();
     remaining.current = null;
     const missing = unavailableSteps.has(index);
@@ -188,9 +214,9 @@ export default function CanvasPane({
     onFollow?.(false);
     // Preserve the lesson's height while a finger is down. Leaving follow mode
     // must neither shift the plot under the pointer nor replay the previous cue.
-    setCue(current => current?.automatic && current.applied === true
-      ? { ...current, local:true, automatic:false, locate:false }
-      : current?.automatic ? null : current);
+    setCue(current => current && !current.local
+      ? { ...current, local:true, automatic:false, play:false, locate:false, applied:current.applied!==false }
+      : current);
   }
   function manualJump(index) {
     manualControl();
@@ -221,7 +247,7 @@ export default function CanvasPane({
     if (loaded) frame.current?.contentWindow?.postMessage({ type: "learning:follow", enabled: following && !manualTimeline }, "*");
   }, [loaded, following, manualTimeline]);
   useEffect(() => {
-    if (!loaded || !cue || cue.local || (cue.automatic && (!following || manualTimeline)) ||
+    if (!loaded || !cue || cue.local || cue.applied !== null || (cue.automatic && (!following || manualTimeline)) ||
         !stepCount || !frame.current || unavailableSteps.has(activeIndex)) return;
     const content = frame.current.contentWindow;
     const { ticket } = cue;
@@ -266,6 +292,10 @@ export default function CanvasPane({
     "<script>const reportFrameFailure=()=>parent.postMessage({type:'learning:render-error'},'*');" +
     "addEventListener('error',reportFrameFailure);addEventListener('unhandledrejection',reportFrameFailure);" +
     "let followNarration=false;addEventListener('message',event=>{if(event.source!==parent)return;const d=event.data;if(d?.type==='learning:follow')followNarration=d.enabled===true;if(d?.type==='learning:cue'&&d.automatic&&!followNarration){event.stopImmediatePropagation();parent.postMessage({type:'learning:cue-result',ticket:d.ticket,applied:false},'*')}},{capture:true});" +
+    "let away=false;addEventListener('scroll',()=>{const next=scrollY>54;if(next!==away){away=next;parent.postMessage({type:'learning:scrolled',away},'*')}},{passive:true});" +
+    "addEventListener('message',event=>{if(event.source===parent&&event.data?.type==='learning:locate-scene')requestAnimationFrame(()=>scrollTo(0,0))});" +
+    "let touching=false;addEventListener('pointerdown',event=>{if(event.isTrusted&&event.target.closest?.('canvas,svg,input[type=range]')){touching=true;parent.postMessage({type:'learning:manipulate',held:true},'*')}},{capture:true,passive:true});" +
+    "for(const type of ['pointerup','pointercancel','lostpointercapture','blur'])addEventListener(type,()=>{if(touching){touching=false;parent.postMessage({type:'learning:manipulate',held:false},'*')}},{capture:true,passive:true});" +
     "let lastInteraction=-Infinity;for(const kind of ['pointerdown','keydown','wheel','input'])addEventListener(kind,event=>{if(!event.isTrusted)return;followNarration=false;if(Date.now()-lastInteraction<120)return;lastInteraction=Date.now();parent.postMessage({type:'learning:user-control'},'*')},{capture:true,passive:true});" +
     "addEventListener('load',()=>setTimeout(()=>{if(!document.body?.innerText.trim()&&!document.body?.querySelector('canvas,svg,img,video,button,input,table'))reportFrameFailure()},5000));</script>" +
     data.html, [data?.html]);
@@ -290,17 +320,20 @@ export default function CanvasPane({
           setFrameFailed(false);
           setEdited(false);
           setNotice("");
-          const selection = readLab(sessionKey && sessionKey + ":readings");
-          setPicked(Array.isArray(selection) ? [...new Set(selection)].filter(key =>
-            a.readings?.some(reading => reading.id === key)).slice(0, 2) : []);
+          const selection = selectedReadings(a.readings??[], readLab(sessionKey && sessionKey+":readings"));
+          setPicked(selection);
+          const previousTray=readLab(sessionKey && sessionKey+":tray");
+          setTray(["closed","list","compare"].includes(previousTray)?previousTray:selection.length===2?"compare":"closed");
           const savedSession = readLabProgress(sessionKey, a.version ?? null);
           const adjusted = Object.fromEntries(Object.entries(savedSession?.values ?? {}).filter(([key, value]) =>
             (a.parameterKeys ?? a.preferenceKeys ?? []).includes(key) && validParameter(a.defaults, a.optionalParameters ?? {}, key, value)));
           trackView.current = savedSession?.view ?? null;
           cameraView.current = savedSession?.camera ?? null;
           const previousStep = savedSession?.step;
-          if (Number.isInteger(previousStep) && previousStep >= 0)
-            setCue(current => current ?? { index:previousStep, ticket:++nextTicket.current, local:true, applied:true });
+          if (Number.isInteger(previousStep) && previousStep >= 0 && previousStep < (steps??a.lesson??[]).length)
+            setCue(current => current ?? { index:previousStep, ticket:++nextTicket.current, local:true, locate:false, applied:true });
+          setAdjusted(savedSession?.adjusted===true);
+          held.current=savedSession?.adjusted===true;
           if (savedSession?.view?.time > 0 || savedSession?.camera || Object.keys(adjusted).some(key => adjusted[key] !== a.defaults[key]))
             setNotice("已恢复上次实验");
           values.current = { ...a.defaults, ...adjusted };
@@ -323,9 +356,11 @@ export default function CanvasPane({
       stateTimer,
       pendingState,
       active = true;
+    let pendingEpoch;
     function savePosition() {
       if (!pendingState) return;
-      saveLabProgress(sessionKey,data.version,{...readLabProgress(sessionKey,data.version),...pendingState});
+      if(pendingEpoch===restoreEpoch.current)saveLabProgress(sessionKey,data.version,{...readLabProgress(sessionKey,data.version),...pendingState});
+      if(active && held.current && pendingEpoch===restoreEpoch.current)syncCurrentReading(measurements.current, data.quantities);
       pendingState=null;
       clearTimeout(stateTimer);
       stateTimer=undefined;
@@ -343,52 +378,54 @@ export default function CanvasPane({
         });
     }
     function receive(e) {
-      if (e.source === frame.current?.contentWindow && e.data?.type === "learning:practice" &&
+      // A restored frame can be replaced while old messages are in flight.
+      if (!frame.current || e.source !== frame.current.contentWindow) return;
+      if (e.data?.type==="learning:manipulate") {
+        gestureUntil.current=e.data.held ? Infinity : performance.now()+120;
+        if(e.data.held){held.current=true;pause(false);manualControl();}
+        return;
+      }
+      if (e.data?.type==="learning:scrolled") {setAway(e.data.away===true); return;}
+      if (e.data?.type === "learning:practice" &&
           data.server === "visual" && ["sequence","cellMap","ecology"].includes(data.tool)) {
         setPracticing(e.data.active === true);
         if (e.data.active) { pause(false); manualControl(); }
         return;
       }
-      if (e.source === frame.current?.contentWindow && e.data?.type === "learning:select-step") {
+      if (e.data?.type === "learning:select-step") {
         const { index, locate } = e.data;
-        if (data.server === "visual" && Number.isInteger(index) && index >= 0 && index < (steps?.length ?? 0)) {
-          if (["sequence","division","cellMap","transformer","network"].includes(data.tool)) manualControl();
-          if (["sequence","division","cellMap","leaf","ecology","binary","recursion","signal","sorting","journey","transformer","network"].includes(data.tool)) {
-            clearClock();
-            setPlayback("manual");
-            setCue({ index, ticket: ++nextTicket.current, local: true, applied: true, locate });
-          }
+        const geometry=data.server==="math" && data.tool==="math_build";
+        const widget=data.server==="visual" && ["sequence","division","cellMap","leaf","ecology","binary","recursion","signal","sorting","journey","workshop","transformer","network"].includes(data.tool);
+        if ((geometry||widget) && Number.isInteger(index) && index>=0 && index<(steps?.length??0)) {
+          if (geometry || ["sequence","division","cellMap","transformer","network"].includes(data.tool)) manualControl();
+          clearClock();
+          held.current=false;
+          setAdjusted(false);
+          setPlayback("manual");
+          setCue({ index, ticket: ++nextTicket.current, local: true, applied: true, locate:locate!==false && performance.now()>gestureUntil.current });
         }
         return;
       }
-      if (e.source === frame.current?.contentWindow && e.data?.type === "learning:appearance") {
+      if (e.data?.type === "learning:appearance") {
         if (["paper", "ink"].includes(e.data.theme)) savePreference(themeKey, e.data.theme);
         return;
       }
-      if (frame.current && e.source === frame.current.contentWindow && e.data?.type === "learning:user-control") {
+      if (e.data?.type === "learning:user-control") {
+        held.current=true;
         // Stop narration only. The embedded player owns its pointer and keyboard
         // events. Echoing a pause here can cancel play just after the click.
         pause(false);
         manualControl();
         return;
       }
-      if (
-        frame.current &&
-        e.source === frame.current.contentWindow &&
-        e.data?.type === "learning:render-error"
-      ) {
+      if (e.data?.type === "learning:render-error") {
         pause();
         setFrameFailed(true);
         setAvailable(false);
         measurements.current = {};
         return;
       }
-      if (
-        !frame.current ||
-        e.source !== frame.current.contentWindow ||
-        e.data?.type !== "learning:config"
-      )
-        return;
+      if (e.data?.type !== "learning:config") return;
       if (e.data.valid === false) {
         valid.current = false;
         measurements.current = {};
@@ -428,7 +465,9 @@ export default function CanvasPane({
       const camera = e.data.camera;
       if (camera && ["plot", "spatial"].includes(camera.kind)) cameraView.current = camera;
       if (view && Number.isFinite(view.time) && view.time >= 0) trackView.current = view;
-      if (changed.length || missing.length || view || camera) {
+      if (changed.length || missing.length || view || camera || (held.current&&readings.length)) {
+        if(held.current && !manualTimeline && (changed.length||missing.length||view))setAdjusted(true);
+        pendingEpoch=restoreEpoch.current;
         pendingState={values:values.current,view:trackView.current,camera:cameraView.current};
         stateTimer ??= setTimeout(savePosition,180);
       }
@@ -468,14 +507,17 @@ export default function CanvasPane({
     };
   }, [id, sample, auto, data, onEngage, sessionKey, steps]);
   useEffect(() => {
-    if (!data || activeIndex < 0 || !activeStep) return;
+    if (!data || !sessionKey || (!activeStep && !cue && !adjusted)) return;
     saveLabProgress(sessionKey, data.version, {
-      ...readLabProgress(sessionKey, data.version), step: activeIndex,
+      ...readLabProgress(sessionKey, data.version), step:activeStep?activeIndex:-1, adjusted,
     });
-  }, [data, sessionKey, activeIndex, !!activeStep]);
+  }, [data, sessionKey, activeIndex, !!activeStep, adjusted]);
   useEffect(() => {
-    if (data?.id === id && sessionKey) saveLab(sessionKey + ":readings", picked);
-  }, [data, id, sessionKey, picked]);
+    if (data?.id === id && sessionKey) {
+      saveLab(sessionKey + ":readings", picked);
+      saveLab(sessionKey + ":tray", tray);
+    }
+  }, [data, id, sessionKey, picked, tray]);
   function snapshot() {
     const valuesToUse = Object.fromEntries(
       (data.parameterKeys ?? data.preferenceKeys)
@@ -495,6 +537,10 @@ export default function CanvasPane({
   },[requestedStep,loaded,data?.id,id]);
   function restoreReading(reading,fromChat=false) {
     if (!loaded || !frame.current) return;
+    if(!canRestoreReading(data,reading)){
+      setNotice("这条记录仅支持查看读数");
+      return;
+    }
     pause(false);
     manualControl();
     const restored = Object.fromEntries(Object.entries(reading.values??{}).filter(([key,value]) =>
@@ -506,13 +552,33 @@ export default function CanvasPane({
     const parameters={...data.defaults,...restored};
     if(fromChat && !position.view && Number.isFinite(reading.measurements?.t))
       position.view={time:reading.measurements.t};
-    frame.current.contentWindow.postMessage({type:"learning:pause-demo"},"*");
-    frame.current.contentWindow.postMessage({type:"learning:init",values:parameters,...position,
-      theme:savedPreference(themeKey)??"paper",reduceMotion:document.documentElement.dataset.reduceMotion==="true"},"*");
+    // A previous animation can still report stale readings after a pause.
+    // Recreate just the sandbox, starting it at the chosen snapshot.
+    restoreEpoch.current++;
+    held.current=true;
+    setAdjusted(true);
+    syncCurrentReading(reading.measurements??{}, data.quantities);
+    values.current=parameters;
+    trackView.current=position.view??null;
+    cameraView.current=position.camera??null;
+    measurements.current={...reading.measurements};
+    valid.current=true;
+    setTrackFocus(null);
+    setTrajectory(null);
+    setFrameFailed(false);
+    setPlayback("manual");
+    setEdited(true);
+    setLoaded(0);
+    setAway(false);
+    setAvailable(canMeasure(data,parameters,measurements.current));
+    saveLabProgress(sessionKey,data.version,{
+      values:parameters, view:trackView.current, camera:cameraView.current, step:position.step??-1, adjusted:true,
+    });
+    setVersion(value=>value+1);
     setNotice(fromChat?"已恢复提问时的实验参数":"已恢复这次测量的参数");
   }
   async function record() {
-    if (recording) return;
+    if (recording || !loaded || !available || frameFailed) return;
     const reading = snapshot(),
       signature = JSON.stringify(reading);
     const id =
@@ -531,7 +597,8 @@ export default function CanvasPane({
         old.length < 2 && !old.includes(r.id) ? [...old, r.id] : old,
       );
       retry.current = null;
-      setNotice("已保存这次测量");
+      showTray(picked.length===1?"compare":"list");
+      setNotice(picked.length===2?"新测量已保存，可替换 B 进行对比":"已保存这次测量");
     } catch (e) {
       setNotice(e.message);
     } finally {
@@ -539,13 +606,15 @@ export default function CanvasPane({
     }
   }
   const pickedReadings = picked.map(key => saved.find(reading => reading.id === key)).filter(Boolean);
-  const diagram = data?.server === "visual" && ["sequence","cellMap","transformer","network"].includes(data.tool);
+  const workshop = data?.server==="visual" && data.tool==="workshop";
+  const diagram = workshop || data?.server === "visual" && ["sequence","cellMap","transformer","network"].includes(data.tool);
   const structure = data?.server==="visual" && ["network","transformer"].includes(data.tool);
   function cite() {
-    const readings = pickedReadings;
+    const readings = diagram ? [] : pickedReadings;
     const current=snapshot();
     const {panel,mode,row,head,token}=current.values;
     let figureLabel=activeStep?.title||"当前图解";
+    if(workshop)figureLabel=workshopCaption(data.html,current.values,figureLabel);
     if (data.tool==="transformer") {
       if(panel===1)figureLabel=["编码自注意力","因果自注意力","交叉注意力"][mode]+" · 头 "+(head+1)+" · 第 "+(row+1)+" 行";
       else if(panel===2)figureLabel="逐词生成 · 第 "+(token+1)+" 步";
@@ -553,7 +622,7 @@ export default function CanvasPane({
     onUse({
       id,
       title: data.title,
-      ...(structure && {figureLabel}),
+      ...((structure||workshop) && {figureLabel}),
       quantities: data.quantities,
       ...(readings.length
         ? { values: {}, measurements: {}, readingIds: picked, readings }
@@ -572,6 +641,7 @@ export default function CanvasPane({
         {data?.sourceDocument &&
           <button type="button" className="chip source-compare" aria-pressed={compareSource}
             onClick={() => setCompareSource(!compareSource)}>原图对照</button>}
+        {away&&<button type="button" className="icon canvas-jump" title="回到图形" aria-label="回到图形" onClick={locateScene}><LocateFixed/></button>}
         {data && <button
           title="重新载入"
           aria-label="重新载入"
@@ -585,7 +655,8 @@ export default function CanvasPane({
               : (data.initialMeasurements ?? data.measurements ?? {});
             valid.current = true;
             setAvailable(canMeasure(data, values.current, measurements.current));
-            setCue(current => current && { ...current, applied: null });
+            setAway(false);
+            setCue(current => current && { ...current, local:true, locate:false, applied:true });
             setVersion(v => v + 1);
           }}
         >
@@ -625,7 +696,7 @@ export default function CanvasPane({
           {onReadStep && !!steps?.length && (
             <button type="button" className="chip canvas-read-lesson" onClick={() => onReadStep(Math.max(activeIndex, 0))}>查看对应讲解</button>
           )}
-          {!manualTimeline && <CanvasLesson steps={steps} active={activeIndex} jump={manualJump} following={following} toggleFollow={() => onFollow?.(!following)} unavailable={unavailable}
+          {!manualTimeline && <CanvasLesson adjusted={adjusted} currentReading={currentReading} steps={steps} active={activeIndex} jump={manualJump} following={following} toggleFollow={() => onFollow?.(!following)} unavailable={unavailable}
             compact={structure} isTrack={!!data?.html?.includes("data-track-version=")}
             unavailableSteps={unavailableSteps} reason={trajectory?.reason} practicing={practicing}
             preparing={preparingLesson} playback={playback} play={play} pause={pause} />}
@@ -655,9 +726,11 @@ export default function CanvasPane({
             referrerPolicy="no-referrer"
             srcDoc={frameDoc}
             onLoad={() => {
+              gestureUntil.current=0;
               setPracticing(false);
               frame.current?.contentWindow?.postMessage(
                 { type: "learning:init", values: values.current, view: trackView.current, camera: cameraView.current,
+                  ...(activeStep&&{step:activeIndex}),
                   theme: savedPreference(themeKey) ?? "paper", reduceMotion: document.documentElement.dataset.reduceMotion === "true" }, "*",
               );
               setLoaded(count => count + 1);
@@ -669,10 +742,11 @@ export default function CanvasPane({
               实验显示遇到问题，可以重新载入。已保存的测量仍可引用。
             </p>
           )}
-          {onUse && !sample && structure && (
+          {onUse && !sample && (structure||workshop) && (
             <div className="figure-question">
               {selected && !edited ? <span>已附在输入框，直接提问即可</span> : data.tool==="transformer"
                 ? <a href="https://arxiv.org/pdf/1706.03762#page=3" target="_blank" rel="noopener noreferrer">Transformer 原论文 · 图 1 ↗</a>
+                : workshop ? <span>可引用当前进度和选中对象</span>
                 : <span>可引用当前模块与图中读数</span>}
               <button type="button" className="chip" disabled={frameFailed || !loaded} onClick={cite}>
                 <CornerDownLeft size={14}/>{selected ? "更新引用" : "追问这一步"}
@@ -681,55 +755,19 @@ export default function CanvasPane({
           )}
           {onUse && !sample && !diagram && (
             <div className="lab-readings">
-              {saved.length > 0 && (
-                <details open={saved.length <= 2 || undefined}>
-                  <summary>测量记录 · {saved.length}</summary>
-                  <div className="reading-list">
-                    {saved.map((r, i) => (
-                      <div className="reading-row" key={r.id}>
-                      <label>
-                        <input
-                          type="checkbox"
-                          checked={picked.includes(r.id)}
-                          disabled={
-                            !picked.includes(r.id) && picked.length === 2
-                          }
-                          onChange={(e) =>
-                            setPicked((old) =>
-                              e.target.checked
-                                ? [...old, r.id]
-                                : old.filter((k) => k !== r.id),
-                            )
-                          }
-                        />
-                        <span title={readingText(r, data.quantities)}>
-                          <b>
-                            {picked.includes(r.id)
-                              ? ["A", "B"][picked.indexOf(r.id)]
-                              : i + 1}
-                          </b>{" "}
-                          {readingText(r, data.quantities)}
-                        </span>
-                      </label>
-                      {(data.server==="visual" || data.server==="physics" && data.quantities?.duality) && r.values && <button type="button" className="restore-reading"
-                        aria-label={"恢复第 "+(i+1)+" 次测量的参数"} disabled={!loaded || frameFailed}
-                        onClick={()=>restoreReading(r)}>恢复</button>}
-                      </div>
-                    ))}
-                  </div>
-                </details>
-              )}
-              <ReadingComparison readings={pickedReadings} quantities={data.quantities} />
+              <Measurements data={data} saved={saved} readings={pickedReadings} panel={tray}
+                changePanel={showTray} changeSelection={setPicked}
+                restore={loaded&&!frameFailed?restoreReading:null}/>
               <div className="reading-actions">
                 <button
                   type="button"
                   className="chip"
-                  disabled={frameFailed || !available || recording}
+                  disabled={frameFailed || !loaded || !available || recording}
                   onClick={record}
                 >
                   {recording ? "保存中…" : "记录这次测量"}
                 </button>
-                {(picked.length > 0 || (available && !frameFailed)) && (
+                {(picked.length > 0 || (loaded && available && !frameFailed)) && (
                   <button type="button" className="chip" onClick={cite}>
                     <CornerDownLeft size={14} />
                     {picked.length
