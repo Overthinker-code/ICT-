@@ -82,3 +82,18 @@ test("调参挑战按新读数判定，极端水槽、负表压、圆孔和接�
   const tube=conceptLab("水在玻璃毛细管中上升，演示液面变化");
   solve(tube,tube.defaults,()=>({bore:1.27,contact:30}));
 });
+
+test("磁场四分之一周速度分量精确归零，邻近位置和微小初速保留",()=>{
+  for(const field of [-2,2]){
+    const p={charge:-1,field,mass:1,speed:2,turnAngle:90};
+    const orbit=models.magnetic.solve(p);
+    assert.equal(orbit.at(orbit.initial).vx,0);
+    assert.equal(orbit.at(orbit.end).x,0);
+    assert.equal(orbit.at(orbit.end).y,0);
+    assert.equal(orbit.at(orbit.end).vy,0);
+    assert.ok(orbit.at(orbit.initial-1e-8).vx>0);
+    assert.ok(orbit.at(orbit.initial+1e-8).vx<0);
+    assert.equal(models.magnetic.solve({...p,speed:1e-18}).at(0).vx,1e-18);
+    assert.equal(models.magnetic.solve({...p,field:0}).at(2).x,4);
+  }
+});

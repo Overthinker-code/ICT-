@@ -137,8 +137,16 @@ export const models = {
       const initial = requested <= end ? requested : 0;
       const events = [{t:0,label:"粒子入射"},...(initial?[{t:initial,label:"偏转 "+turnAngle+"°"}]:[])];
       return { end, initial, events, at(t) {
-        const a = w*t;
-        return { x: a ? speed*t*Math.sin(a)/a : speed*t, y: a ? -2*speed*t*Math.sin(a/2)**2/a : 0, vx: speed*Math.cos(a), vy: -speed*Math.sin(a), speed, radius:w ? speed/Math.abs(w) : null };
+        const a=w*t, quarter=Math.round(a/(Math.PI/2));
+        // Preserve tiny nonzero speeds. Only snap angular roundoff at an
+        // exact quarter-turn shared by the trajectory, readout and export.
+        const cardinal=quarter!==0&&Math.abs(a-quarter*(Math.PI/2))<=4*Number.EPSILON*Math.abs(a);
+        const direction=((quarter%4)+4)%4;
+        const sin=cardinal?[0,1,0,-1][direction]:Math.sin(a);
+        const cos=cardinal?[1,0,-1,0][direction]:Math.cos(a);
+        const drop=cardinal?1-cos:2*Math.sin(a/2)**2;
+        return {x:a&&sin===0?0:a?speed*t*sin/a:speed*t,y:a&&drop?-speed*t*drop/a:0,
+          vx:cos?speed*cos:0,vy:sin?-speed*sin:0,speed,radius:w?speed/Math.abs(w):null};
       }, position: ["x","y"] };
     },
   },
