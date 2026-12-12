@@ -3,16 +3,20 @@ import { instruments, instrumentSteps } from "../shared/instrument-scenes.mjs";
 import { models, readLight, opticalFields } from "../physics-mcp/models.mjs";
 import { isLight, lightDefaults } from "../physics-mcp/studio/light.mjs";
 
+const coverSlit=/(?:遮|挡|堵|关|盖)(?:住|掉|上|闭|去|起|起来)?(?:其中的?|另外的?|另)?(?:任意|任|某)?(?:[上下](?:边|方|面|侧)?的?那?)?(?:一|1)?(?:条|根|边|侧|个)?(?:狭|窄)?缝|只(?:开|留|剩|有|让).{0,4}缝|单(?:狭|窄)?缝衍射/;
+const pathLabel=/标记路径|路径标记|区分路径|探测.{0,6}哪条缝|哪条缝.{0,6}标记/;
+
 // Reserve a physical scene before the generic curve / comparison planner.
 // A request for observations alone is different from a numerical exam problem.
 export function instrumentIntent(text,previous) {
   if (!independentExplanation(text)||shortAnswerRequested(text)||presentationMode(text)==="text" ||
     /编程|写代码|写.{0,4}(?:诗|文案|论文)|修辞|小说|教案|设计题目|只要(?:结论|结果)|只画.{0,5}(?:曲线|图表)|只列|数据拟合|误差分析/.test(text))return;
   const q=text.replace(/\s/g,"");
-  if(/电子束|电子.{0,6}(?:双缝|波粒)|中子|德布罗意|物质波|康普顿|量子擦除|晶体衍射|光栅|多光子|单缝衍射|光电二极管|光伏|粒子物理|X射线|光电传感器|激光器原理/.test(q))return;
+  if(/电子束|电子.{0,6}(?:双缝|波粒)|中子|德布罗意|物质波|康普顿|量子擦除|晶体衍射|光栅|多光子|光电二极管|光伏|粒子物理|X射线|光电传感器|激光器原理/.test(q))return;
   const dual=/波粒[二两2]象性|波动性.{0,10}粒子性|粒子性.{0,10}波动性|光.{0,8}(?:像|是|作)波.{0,10}粒子|光.{0,8}粒子.{0,8}(?:像|是)波|光的(?:性质|特性|本性|属性).{0,14}(?:实验|场景|演示)|wave[-–]?particleduality/i.test(q);
   const tube=/光电效应|光电子|光电管|遏止电压|截止频率|逸出功|光的粒子性|光.{0,16}(?:照|打|射).{0,24}电子|光.{0,5}(?:强|亮).{0,12}电子.{0,8}(?:快|速|跑|飞)|photoelectriceffect/i.test(q);
-  const slit=/双[狭]?缝|单[个颗]?光子.{0,8}(?:干涉|落点|条纹|经过|哪条|积累|累积)|杨氏.{0,5}干涉|doubleslit/i.test(q);
+  const slit=/双[狭]?缝|单[个颗]?光子.{0,8}(?:干涉|落点|条纹|经过|哪条|积累|累积)|杨氏.{0,5}干涉|doubleslit/i.test(q) ||
+    (coverSlit.test(q)||pathLabel.test(q)) && (previous?.type==="double_slit"||/光子|干涉|衍射|条纹|光屏/.test(q));
   if ((dual||slit||tube)&&/偏振|折射|色散|透镜/.test(q)||/偏振/.test(q)&&/折射/.test(q))return;
   if (dual || tube&&slit) return "duality";
   if (tube)return "photoelectric";
@@ -42,6 +46,8 @@ function opticalInputs(text,kind,previous) {
     rest=rest.replace(m[0]," ");
   }
   read("wavelength",/(\d+(?:\.\d+)?)(?:nm|纳米)/i);
+  read("slitWidth",/(?:缝宽度?|缝的宽度|a)(?:=|是|为)?(\d+(?:\.\d+)?)(?:mm|毫米)/i);
+  if(entered.slitWidth===undefined)read("slitWidth",/(?:缝宽度?|缝的宽度|a)(?:=|是|为)?(\d+(?:\.\d+)?)(?:μm|um|微米)/i,.001);
   read("separation",/(?:缝距|缝间距|双缝间隔|缝的间距|两缝相距|双缝距离|双缝相距|d)(?:=|是|为)?(\d+(?:\.\d+)?)(?:mm|毫米)/i);
   read("distance",/(?:屏距|到屏(?:的距离)?|距屏|屏幕?距(?:离)?双缝|缝屏(?:距离)?|相距|L)(?:=|是|为)?(\d+(?:\.\d+)?)(?:m(?!m)|米)/i);
   read("frequency",/(\d+(?:\.\d+)?)(?:×|\*|x|·)10\^?\{?14\}?(?:Hz|赫兹)/i);
@@ -55,7 +61,7 @@ function opticalInputs(text,kind,previous) {
   }
   // Unparsed values, unknowns and symbolic constraints stay with the model.
   if (/\d|[+\-−=<>]|求证|从图|严谨证明|严格推导|相位差|光程差为|材料未知|题给|第二步只|分别求|不确定度|最大速度|电子速度|频率之比|证明|动量|求出射角|电流大小|最大波长|增至|改成|增大到|下降到|翻倍|几倍|减半|各是|各为|有没有错误|选项|电流表|求普朗克|题设|根据图/.test(rest))return;
-  const allowed=kind==="duality"?Object.keys(opticalFields):kind==="photoelectric"?["work","frequency","reverse"]:["separation","wavelength","distance"];
+  const allowed=kind==="duality"?Object.keys(opticalFields):kind==="photoelectric"?["work","frequency","reverse"]:["separation","wavelength","distance","slitWidth"];
   if(Object.keys(entered).some(k=>!allowed.includes(k)||entered[k]<opticalFields[k].min||entered[k]>opticalFields[k].max))return;
   const reuse=isLight(previous?.type) && /原来|上[面个]|刚才|保持|换|再|接着|继续|同样|调|这个|那种/.test(q);
   const base=lightDefaults(reuse?previous:{type:kind});
@@ -70,10 +76,26 @@ function opticalInputs(text,kind,previous) {
   if(kind==="photoelectric" && !reuse && entered.frequency===undefined &&
     /打不出|照不出|没有电子|不逸出|看不到.{0,4}电子|电子.{0,6}(?:出不来|不出来)|低于.{0,5}(?:阈值|截止)/.test(q))
     p.frequency=+(.8*readLight(p).threshold/1e14).toPrecision(5);
-  const panel=kind==="photoelectric"?2:kind!=="duality"&&/单光子|一个一个|单个光子/.test(q)?1:0;
-  const duality=Number(kind==="duality");
+  const shutter=kind!=="photoelectric"&&coverSlit.test(q);
+  const mark=kind!=="photoelectric"&&pathLabel.test(q);
+  if((shutter||mark)&&/近场|菲涅耳|不等宽|不等强|部分遮|遮住一半|只遮一半|两条缝都遮|两缝都遮|水波|声波/.test(q))return;
+  const compare=shutter&&/(?:先|逐个|一个一个|一个个|双缝全开|光子累积).{0,42}(?:再|然后|接着|之后)|对比|比较/.test(q);
+  const particle=/单光子|一个一个|单个光子|逐个|一个个|一颗颗|一次一个/.test(q);
+  const panel=kind==="photoelectric"?2:mark||particle||compare?1:0;
+  const duality=Number(kind==="duality"&&(!shutter||/光电|逸出|遏止/.test(q)));
   const params=Object.fromEntries(allowed.filter(k=>["work","frequency","wavelength","separation","distance","reverse"].includes(k)).map(k=>[k,p[k]]));
-  return {parameters:{...params,panel,duality},example:incomplete || !!duality};
+  if(shutter||mark||entered.slitWidth!=null||reuse&&base.slitWidth&&kind!=="photoelectric"){
+    if(entered.slitWidth===0||entered.slitWidth!=null&&entered.slitWidth<.001)return;
+    if(entered.slitWidth>=p.separation && !entered.separation && !reuse && /单缝衍射/.test(q))
+      params.separation=Math.min(10,entered.slitWidth*4);
+    params.slitWidth=p.slitWidth||params.separation/4;
+    if(params.slitWidth>=params.separation)return;
+    const side=/(?:遮|挡|堵|关|盖).{0,3}下.{0,4}缝|只(?:开|留|剩).{0,2}上/.test(q)?2:1;
+    params.blocked=shutter&&!compare?side:!mark&&!shutter&&reuse&&!/重新打开|双缝全开|都打开/.test(q)?base.blocked:0;
+    params.marked=Number(mark&&!shutter);
+    if(compare&&side===2)params.nextSlit=2;
+  }
+  return {parameters:{...params,panel,duality},example:incomplete || !!duality || !!params.slitWidth&&!entered.slitWidth&&!reuse};
 }
 
 export function instrumentPlan(q,prior) {
@@ -147,6 +169,13 @@ export function instrumentBody(scene) {
         (q.reverse?("当前反向电压大小为 "+f(q.reverse)+" V，"+(r.arrival?"最快的电子仍能到达。":"收集极已收不到电子。")):""))+
         "区分两种零电流情形。频率太低时电子没有飞出，反向电压足够大时，电子飞出后又被挡回。"+(p.duality?"双缝揭示概率幅如何干涉，光电效应揭示能量如何一份份转移。":"")
     };
+    if(r.firstZero){
+      const side=q.blocked===2||p.nextSlit===2?"下":"上";
+      const spot=q.panel===1?"点「累积 1,000 个」，看屏上落点怎样聚成一条宽亮带。":"上下拖动探针，观察中央亮带和两侧较弱的次极大。";
+      parts.hits="双缝全开时，单个光子只留下一个点。点「发射 1 个」，再点「累积 1,000 个」。两缝中心相距 $d="+f(q.separation)+"\\,\\mathrm{mm}$，亮点逐渐排成细条纹，干涉间距约为 $\\lambda L/d="+f(r.spacing)+"\\,\\mathrm{mm}$。每次探测是局域事件，分布却由两条路径的概率幅叠加决定。";
+      parts.single="遮住"+side+"缝后，**双缝干涉的细条纹消失，单缝衍射仍在**。"+spot+"波长 "+f(q.wavelength)+" nm，屏距 "+f(q.distance)+" m，单缝宽 $a="+f(q.slitWidth)+"\\,\\mathrm{mm}$。远场近轴下，中央到第一暗纹的距离为 $\\lambda L/a\\approx "+f(r.firstZero)+"\\,\\mathrm{mm}$。把缝调窄，中央亮带会变宽。";
+      parts.marker="再让两缝都通光，只给路径加上完全可区分的标记。两种情况下都没有细条纹，但中央光强不同。以等强双缝未标记时的中央为 1，若一缝的振幅是 $A$，双开为 $|2A|^2$，遮一缝为 $|A|^2$，标记后为 $2|A|^2$，相对值依次是 **1、1/4、1/2**。光点按探测数抽样，比较亮度请把探针归中，读相对光强。";
+    }
   }else if(type==="refraction"){
     parts={incidence:"光从折射率 "+p.n1+" 的介质射向折射率 "+p.n2+" 的介质。所有角都从界面的法线量起。拖动光源，反射光线与入射光线始终分居法线两侧，反射角等于入射角。",
       snell:"界面两侧的波前必须沿界面保持相位连续，因而 $n_1\\sin i=n_2\\sin r$。入射角为 "+p.angle+"° 时，"+(end.refraction===null?"没有传播进入另一侧的折射光。":"折射角约为 "+f(end.refraction)+"°。"),

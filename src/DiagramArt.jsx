@@ -10,6 +10,86 @@ export default function DiagramArt({ id }) {
 function plate(id) {
   const blue = "#3873a9", gold = "#c07532", teal = "#147e6f";
   switch (id) {
+    case "slice":
+      return <>
+        <path d="M16 14L36 3.5L56 14V34L36 44.5L16 34Z" stroke="#7293a4" fill="#eef6fa"/>
+        <path d="M36 3.5V23.5L16 34M36 23.5L56 34" stroke="#91aaba" strokeDasharray="2.6 2.6"/>
+        <path d="M26 8.75H46L56 24L46 39.25H26L16 24Z" fill="#7ccdb9" fillOpacity=".56" stroke={teal}/>
+        <path d="M16 14L36 24.5L56 14M36 24.5V44.5" stroke={blue} strokeWidth="1.45"/>
+        {[[26,8.75],[46,8.75],[56,24],[46,39.25],[26,39.25],[16,24]].map(([x,y],i)=>
+          <circle key={i} cx={x} cy={y} r={i===2?2.8:1.95} fill={i===2?gold:teal}/>)}
+      </>;
+    case "pivot":
+      return <>
+        <path d="M30 4H54M42 4V31" stroke="#536f7e" strokeWidth="2.3"/>
+        <path d="M42 4L4.85 12" stroke="#87a7b7" strokeDasharray="3 3"/>
+        <circle cx="4.85" cy="12" r="3" fill="#9fbfd4"/>
+        <path d="M4.85 12A38 38 0 0 0 42 42A11 11 0 0 0 51.53 36.5" stroke={teal} strokeWidth="2.2"/>
+        <path d="M51.53 36.5A11 11 0 1 0 31 31" stroke="#69ab9f" strokeDasharray="2 3"/>
+        <path d="M42 31L51.53 36.5" stroke="#48748c" strokeWidth="2"/>
+        <circle cx="42" cy="31" r="2.6" fill="#fff" stroke="#486474"/>
+        <circle cx="51.53" cy="36.5" r="4.55" fill={gold}/>
+        <path d="M56 29L63 17M57.5 19L63 17L64 23" stroke={blue} strokeWidth="2"/>
+      </>;
+    case "liquid":
+      return <>
+        <path d="M12 23V25C12 52 60 52 60 25V11H48V25C48 39 24 39 24 25V23Z" fill="#9dcfed"/>
+        <path d="M12 7H24V23H12Z" fill="#f8cf79"/>
+        <path d="M12 7H24M12 23H24" stroke={gold}/>
+        <path d="M48 11H60" stroke={blue}/>
+        <path d="M12 4V25C12 52 60 52 60 25V4M24 4V25C24 39 48 39 48 25V4" stroke="#517087"/>
+        <path d="M24 23H60" stroke={teal} strokeDasharray="2.6 2.6"/>
+        {[18,54].map(x=><circle key={x} cx={x} cy="23" r="2.3" fill={teal}/>)}
+      </>;
+    case "manometer":
+      return <>
+        <path d="M12 13V9Q12 5 16 5H25Q30 5 30 10V13" stroke={teal} strokeWidth="2.5"/>
+        <ellipse cx="12" cy="22" rx="7.8" ry="10.5" fill="#b3dfd4" stroke={teal}/>
+        <path d="M8 20Q8 16 11 15" stroke="#fff" strokeWidth="2.3"/>
+        <path d="M25 27C25 50 63 50 63 27V12H53V27C53 37 35 37 35 27Z" fill="#99cdea"/>
+        <path d="M25 27H35M53 12H63" stroke={blue} strokeWidth="2"/>
+        <path d="M25 12H35V27C35 37 53 37 53 27V5M25 12V27C25 50 63 50 63 27V5" stroke="#526f83"/>
+        <path d="M44 12V27M41 15L44 12L47 15M41 24L44 27L47 24" stroke={gold} strokeWidth="1.7"/>
+      </>;
+    case "freeSurface":
+      return <>
+        <path d="M12 11L48 23V32H12Z" fill="#a5d7ed"/>
+        <path d="M12 11L48 23" stroke={blue} strokeWidth="2"/>
+        <path d="M12 6V32H48V6" stroke="#516f7c" strokeWidth="2"/>
+        <path d="M6 34H54" stroke={teal} strokeWidth="4"/>
+        <path d="M3 45H64" stroke="#91a5b3" strokeWidth="1.25"/>
+        {[16,44].map(x=><circle key={x} cx={x} cy="40" r="4" fill="#fff" stroke="#426777" strokeWidth="2"/>)}
+        <path d="M54 16H68M63 11L68 16L63 21" stroke={gold} strokeWidth="2.3"/>
+      </>;
+    case "rollingRace":
+      return <>
+        <path d="M4 14L68 29M4 30L68 45" stroke="#718e9c" strokeWidth="2"/>
+        {[[30,13.4,blue,"#f7fbfd"],[39,31.5,teal,"#98d4c5"]].map(([x,y,stroke,fill],i)=>
+          <g key={x} transform={"translate("+x+" "+y+")"}>
+            <circle r="6.7" stroke={stroke} fill={fill} strokeWidth={i?1.7:2.5}/>
+            <path d={i?"M0 0L4 -4.9":"M0 0L-3.6 -5.4"} stroke={stroke}/>
+            <circle r="1.4" fill={stroke}/>
+          </g>)}
+        <path d="M43 10L60 14M56 9L60 14L54 17" stroke={gold} strokeWidth="2"/>
+      </>;
+    case "opticalBench":
+      return <>
+        <path d="M3 24H69" stroke="#809fae" strokeDasharray="3 3" strokeWidth="1.2"/>
+        {[18,42].map(x=><ellipse key={x} cx={x} cy="24" rx="4" ry="20" stroke={blue} fill="#c8e5f5"/>)}
+        <path d="M3 9H18L42 18L69 36M3 39H18L42 30L69 12" stroke={gold} strokeWidth="1.8"/>
+        <path d="M31 7H38M34 4L31 7L34 10M46 7H53M50 4L53 7L50 10" stroke={teal}/>
+        <circle cx="51" cy="24" r="2.7" fill={teal}/>
+      </>;
+    case "aperture":
+      return <>
+        <path d="M4 24H68" stroke="#9db0ba" strokeWidth="1.15" strokeDasharray="3 3"/>
+        <ellipse cx="36" cy="24" rx="4.5" ry="20" fill="#d0eaf4" stroke={blue}/>
+        <path d="M9 12L36 12" stroke={gold} strokeDasharray="2 3"/>
+        <rect x="30" y="3" width="12" height="21" rx="2" fill="#426079"/>
+        <path d="M9 12L36 30L63 36M9 12L36 36H63" stroke={gold}/>
+        <path d="M9 33V12M5 17L9 12L13 17" stroke={teal} strokeWidth="2.65"/>
+        <path d="M63 15V36M59 31L63 36L67 31" stroke="#71ab9e" strokeWidth="2.65"/>
+      </>;
     case "integral":
       return <>
         {[8.6,-6.5,-14,-14,-6.5,8.6].map((h,i)=><rect key={i} x={6+i*10} y={24-Math.max(h,0)} width="10" height={Math.abs(h)}

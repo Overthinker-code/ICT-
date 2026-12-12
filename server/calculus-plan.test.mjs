@@ -136,3 +136,75 @@ test("单点多项式导数先算差商，再把符号结果和数值求导对�
   for(const q of ["画 y=abs(x) 在 x=0 处导数","画 y=x^2 在 x=2 处的切线方程","画 y=x² 和 y=x³ 在 x=3 处的导数","求 f(x)=x^2 在 x=1/2 的导数","算 y=x 的不定积分，在 [0,1] 验证"])
     assert.equal(directCalculus(q),null,q);
 });
+
+test("反向区间的数学、文字、图层与读数一致，并直接展示几何面积",()=>{
+ const prompt="定积分从 2 到 -2，函数 f(x)=x²-1，为什么倒过来会变号？我想拖动两个端点看正负面积、净面积和几何面积。";
+ const {result,plan,lesson}=solve(prompt),r=result.measurements;
+ assert.equal(plan.args.inputs.expression,"x^2-1");assert.deepEqual(plan.args.parameters,{a:2,b:-2});
+ near(r.positive,8/3);near(r.negative,4/3);near(r.integral,-4/3);near(r.geometricArea,4);
+ assert.match(lesson.split("\n")[0],/=-\\frac\{4\}\{3\}/);assert.doesNotMatch(lesson,/\\\\[a-z]/i);
+ const reply=solve("从2到-2，画定积分 g(x)=x²-1的图。");
+ assert.equal(reply.plan.functionName,"g");assert.match(reply.lesson,/g\(x\)/);
+ const equal=solve("画 f(x)=x² 在 [2,2] 上的定积分。");
+ assert.equal(equal.result.measurements.geometricArea,0);assert.match(equal.lesson,/端点重合/);
+ assert.equal(directCalculus("画 f(x)=1/x 在 [0,0] 上的定积分。"),null);
+});
+
+function near(a,b,epsilon=1e-8){assert.ok(Number.isFinite(a)&&Math.abs(a-b)<epsilon*Math.max(1,Math.abs(a),Math.abs(b)),a+" ≠ "+b);}
+test("符号填色在正好取到零点时仍分区、端点重合时没有虚构色块",async()=>{
+ const {calculusDomain}=await import("../math-mcp/domains/calculus.mjs");
+ const {domainUtilities}=await import("../math-mcp/domains/shared.mjs");
+ const model=expression=>calculusDomain(domainUtilities(),{expression,mode:"integral",domain:[-3,3]},[]);
+ for(const [a,b] of [[-2,2],[2,-2]]){
+   const s=model("x").solve({a,b,n:8,sample:1},{},{focus:"signed"});
+   assert.deepEqual(s.diagram.fills.map(f=>f.color),["rose","blue"]);
+   assert.ok(s.diagram.fills[0].points.every(v=>v[1]<=0));assert.ok(s.diagram.fills[1].points.every(v=>v[1]>=0));
+   const arrow=s.diagram.series.find(l=>l.role==="integration-direction");assert.equal(Math.sign(arrow.points[1][0]-arrow.points[0][0]),Math.sign(b-a));
+ }
+ assert.deepEqual(model("x").solve({a:2,b:2,n:8,sample:1},{},{focus:"signed"}).diagram.fills,[]);
+ assert.ok(model("x^2").solve({a:-2,b:2,n:8,sample:1},{},{focus:"signed"}).diagram.fills.every(f=>f.color==="blue"));
+ for(const tag of [0,1,2]){
+   const r=(a,b)=>model("2*x+1").solve({a,b,n:2,sample:tag},{}).readings.find(r=>r.key==="riemann").value;
+   near(r(2,0),-r(0,2));near(r(0,2),4+tag*2);
+ }
+});
+
+test("周期函数的二维均匀取样会混叠，独立节点和边界函数仍能核验真实几何面积",()=>{
+ const ask=(expression,a,b)=>evaluateMath({type:"calculus",parameters:{a,b},inputs:{expression,mode:"integral",domain:[0,2]}});
+ for(const k of [24,96,193]){
+   const r=ask("sin("+k+"*pi*x)",0,1).measurements;
+   near(r.geometricArea,2/Math.PI);near(r.integral,k%2===0?0:2/(k*Math.PI));
+ }
+ const root=ask("sqrt(x)",1,0).measurements;near(root.geometricArea,2/3);near(root.integral,-2/3);
+ const singular=ask("1/(x-.2)",1,0).measurements;assert.equal(singular.integral,undefined);assert.equal(singular.geometricArea,undefined);
+});
+
+test("教材中的隐式乘法保留 π、变量与整周期，零积分与零几何面积分别回答",()=>{
+  const q="帮我画一下 y=sin(4πx) 在 [0,1] 的曲线和正负面积。积分为0就说明面积也是0吗？";
+  const {plan,result,lesson}=solve(q);
+  assert.equal(plan.args.inputs.expression,"sin(4*pi*x)");assert.deepEqual(plan.args.parameters,{a:0,b:1});
+  assert.match(result.formula,/sin\(4πx\)/);near(result.measurements.integral,0);near(result.measurements.geometricArea,2/Math.PI);
+  near(result.measurements.positive,1/Math.PI);near(result.measurements.negative,1/Math.PI);assert.equal(result.signedRegions.length,4);
+  assert.match(lesson.split("\n")[0],/2 个完整周期/);assert.ok(lesson.includes("\\frac{2}{\\pi}"));
+  assert.equal(solve("画 q(t)=cos(2πt) 在 [0,1] 的正负面积。").plan.args.inputs.expression,"cos(2*pi*x)");
+  assert.equal(solve("画 y=sin(2π(x+1)) 在 [0,1] 的定积分。").plan.args.inputs.expression,"sin(2*pi*(x+1))");
+  assert.equal(directCalculus("用 6 个矩形画 y=sin(4πx) 在 [0,1] 的定积分。"),null);
+  assert.equal(directCalculus("画出 y=sin(1/2x) 在 [0,1] 的定积分。"),null);
+  assert.equal(directCalculus("画 y=sin(4kx) 在 [0,1] 的定积分。"),null);
+});
+test("只有明确要求定点示意时才选择示例点，Q 可从两侧趋近且与 P 重合后仍可拖开",async()=>{
+  const {calculusDomain}=await import("../math-mcp/domains/calculus.mjs"),{domainUtilities}=await import("../math-mcp/domains/shared.mjs");
+  const q="只做一个动态示意，在抛物线 y=x² 上固定一点，让另一点靠近它，我想直观看到割线趋向切线。";
+  const {plan,result,lesson}=solve(q);assert.equal(plan.examplePoint,true);assert.ok(lesson.includes("P(1,1)"));
+  const m=calculusDomain(domainUtilities(),plan.args.inputs,[]);near(result.measurements.derivative,2);
+  for(const gap of [1,.5,.01,-.01,-.5,0]){
+    const state=m.solve({x0:1,h:gap},{},{focus:"secant"});assert.deepEqual(state.controls,["h"]);
+    const secant=state.readings.find(x=>x.key==="secant").value;
+    if(gap)near(secant,2+gap);else assert.ok(Number.isNaN(secant));
+    assert.equal(state.diagram.markers.some(m=>m.dragX==="x0"),false);
+    assert.equal(state.diagram.markers.filter(m=>m.dragX==="h").length,1);
+  }
+  assert.equal(solve("画抛物线 y=2(x-2)^2+1，固定一点，让另一个点靠近，观察割线趋向切线。").plan.args.inputs.fixedX,1);
+  const explicit=solve("画 y=x²，在 x=-1 处固定一点，拖动另一点看看割线趋向切线。");assert.equal(explicit.plan.args.inputs.fixedX,-1);assert.equal(explicit.plan.examplePoint,false);
+  for(const q of ["求 y=x² 在某一点的切线斜率","抛物线 y=x²，在 P(0,0) 固定一点，演示割线趋向切线。","曲线 y=a*x² 上任取一点，演示割线趋向切线。","在 y=x² 和 y=x³ 上固定一点，演示割线趋向切线。"])assert.equal(directCalculus(q),null,q);
+});

@@ -8,13 +8,21 @@ import {
   CornerDownLeft,
   Bookmark,
   LocateFixed,
+  SlidersHorizontal,
+  BookOpenText,
+  ChevronDown,
+  Camera,
+  FileImage,
+  CircleCheck,
+  CircleAlert,
 } from "lucide-react";
 import { Measurements } from "./Observation.jsx";
 import { readingLines } from "./reading-view.js";
 import { lightObservation } from "../shared/instrument-scenes.mjs";
 import { api } from "./api.js";
 import { readLab, saveLab, readLabProgress, saveLabProgress, selectedReadings, usesTimeline, canRestoreReading, workshopCaption } from "./lab-session.js";
-import CanvasLesson from "./CanvasLesson.jsx";
+import CanvasLesson, { useCanvasPopup } from "./CanvasLesson.jsx";
+import "./canvas-workbench.css";
 import { labViewSnapshot, validParameter } from "../shared/lab-parameters.mjs";
 
 const policy =
@@ -106,6 +114,83 @@ function canMeasure(data, values, measurements) {
   return (data.parameterKeys ?? data.preferenceKeys ?? []).some((key) => Object.hasOwn(values, key))
     || Object.values(measurements).some(Number.isFinite);
 }
+function ExperimentSummary({ text }) {
+  return String(text).split(/\n+/).map((line,index) => {
+    const timed = line.match(/^(t\s*=\s*[-+.\deE]+\s*s)[，,]\s*(.+)$/);
+    if (!timed) return <p key={index}>{line}</p>;
+    return <details key={index}>
+      <summary>{timed[1]} 的读数</summary>
+      <ul>{timed[2].split("，").map((value,i) => <li key={i}>{value}</li>)}</ul>
+    </details>;
+  });
+}
+function ExperimentTitle({ data, openPrevious, notice }) {
+  const popup = useCanvasPopup();
+  const source = data?.source, selection = data?.sourceDocument?.selection;
+  const label = data?.previous ? "题设与本次修改" : data?.server === "visual" ? "查看图解要点" : "查看题设与读数";
+  return <div ref={popup.root} className="experiment-name">
+    <h2>
+      <button type="button" aria-expanded={popup.open} aria-controls={popup.id} aria-label={data && data.title + " · " + label}
+        title={data && data.title + " · " + label} onClick={popup.toggle} disabled={!data}>
+        <span>{data?.title || "互动画布"}</span>
+        {data && <ChevronDown size={14}/>}
+      </button>
+    </h2>
+    {notice && <small className="canvas-notice" role="status" title={notice}>
+      {/^已|^新测量/.test(notice) ? <CircleCheck size={15}/> : <CircleAlert size={15}/>}
+      <span>{notice}</span>
+    </small>}
+    {popup.open && data && <section id={popup.id} aria-label={label} className="canvas-popover experiment-summary" tabIndex={0}>
+      <strong>{data.title}</strong>
+      {notice && <small>{notice}</small>}
+      {source?.question && <p>{source.question}{source.figure && " · " + source.figure}</p>}
+      {selection?.conditions && <p>已确认条件　{selection.conditions}</p>}
+      {selection?.target && <p>待求　{selection.target}</p>}
+      {data.summary && data.summary !== data.title && <ExperimentSummary text={data.summary}/>}
+      {data.previous?.changes?.map(({key, before, after}) =>
+        <small key={key}>{data.quantities?.[key]?.label ?? key}　{before} → {after} {data.quantities?.[key]?.unit}</small>)}
+      {data.previous?.visible && <button className="chip" type="button" onClick={() => openPrevious?.(data.previous.id)}>查看上一版实验</button>}
+    </section>}
+  </div>;
+}
+
+// The sandbox owns scrolling. Only report whether controls are below the
+// initial viewport, never copy an exercise's DOM into the workbench.
+function watchViewport() {
+  let wasAway, hadMore, scheduled;
+  function controlsBelow() {
+    return Array.from(document.querySelectorAll('input:not([type=hidden]),select,button,summary,[role=slider]'))
+      .filter(node => node.offsetHeight && node.getBoundingClientRect().bottom + scrollY > innerHeight + 4);
+  }
+  function measure() {
+    scheduled=0;
+    const more=controlsBelow().length>0;
+    if(hadMore!==more) parent.postMessage({type:"learning:more-controls",more},"*");
+    hadMore=more;
+  }
+  function schedule() { if (!scheduled) scheduled=requestAnimationFrame(measure); }
+  addEventListener("load",()=>{
+    if(document.body && typeof ResizeObserver!=="undefined") new ResizeObserver(schedule).observe(document.body);
+    schedule();
+  });
+  addEventListener("resize",schedule);
+  addEventListener("scroll",()=>{
+    const away=scrollY>3;
+    if(wasAway!==away)parent.postMessage({type:"learning:scrolled",away},"*");
+    wasAway=away;
+  },{passive:true});
+  addEventListener("message",event=>{
+    if (event.source!==parent) return;
+    if (event.data?.type==="learning:locate-scene") requestAnimationFrame(()=>scrollTo(0,0));
+    if (event.data?.type!=="learning:locate-controls") return;
+    const nodes=controlsBelow();
+    if (!nodes.length) return schedule();
+    const first=nodes[0].getBoundingClientRect().top+scrollY;
+    const last=nodes.at(-1).getBoundingClientRect().bottom+scrollY;
+    // Reveal the whole controls group where possible and keep the plot above.
+    scrollTo(0, Math.max(0, Math.min(first-48,last-innerHeight+14)));
+  });
+}
 export default function CanvasPane({
   id,
   sample,
@@ -143,23 +228,36 @@ export default function CanvasPane({
   const trackView = useRef(null);
   const cameraView = useRef(null);
   const nextTicket = useRef(0);
+  const sendingCue = useRef(null);
   const clock = useRef(null);
   const remaining = useRef(null);
   const steps = lessonSteps ?? data?.lesson;
   const manualTimeline = usesTimeline(data);
   const [tray,setTray]=useState("closed");
   const [away,setAway]=useState(false);
+  const [moreControls,setMoreControls]=useState(false);
   const [adjusted,setAdjusted]=useState(false);
   const held=useRef(false);
   const gestureUntil=useRef(0);
   const [currentReading, setCurrentReading] = useState("");
   function syncCurrentReading(measured,quantities){
     if (manualTimeline) return;
-    const labeled=Object.fromEntries(Object.entries(measured).filter(([key])=>quantities?.[key]?.label));
+    // A narrow step bar often fits only one value. Prefer the one that
+    // differs from the starting reading, ahead of any physical constants.
+    const initial=data.initialMeasurements ?? data.measurements ?? {};
+    const rank=([key,value])=>!Number.isFinite(initial[key]) ? 1 : value===initial[key] ? 2 : 0;
+    const labeled=Object.fromEntries(Object.entries(measured)
+      .filter(([key,value])=>quantities?.[key]?.label && Number.isFinite(value))
+      .sort((a,b)=>rank(a)-rank(b)));
     const next=readingLines({ measurements:labeled },quantities).slice(0,4).join(" · ");
     setCurrentReading(next);
   }
   const restoreEpoch=useRef(0);
+  useEffect(()=>{
+    if(!notice)return;
+    const timer=setTimeout(()=>setNotice(""),3000);
+    return ()=>clearTimeout(timer);
+  },[notice]);
   function locateScene(){
     frame.current?.contentWindow?.postMessage({type:"learning:locate-scene"},"*");
   }
@@ -222,6 +320,23 @@ export default function CanvasPane({
     manualControl();
     jump(index);
   }
+  function changeMode(follow) {
+    if (follow === following && playback === "manual") return;
+    pause();
+    setPlayback("manual");
+    if (follow) {
+      onEngage?.();
+      onFollow?.(true);
+    } else {
+      manualControl();
+    }
+  }
+  function locateControls() {
+    if (away) return locateScene();
+    pause(false);
+    manualControl();
+    frame.current?.contentWindow?.postMessage({type:"learning:locate-controls"},"*");
+  }
   function play() {
     // Convert any active automatic cue into a manual playback starting point.
     onEngage?.();
@@ -251,7 +366,9 @@ export default function CanvasPane({
         !stepCount || !frame.current || unavailableSteps.has(activeIndex)) return;
     const content = frame.current.contentWindow;
     const { ticket } = cue;
+    sendingCue.current = ticket;
     const applyResult = applied => {
+      if (sendingCue.current === ticket) sendingCue.current = null;
       setCue(current => current?.ticket === ticket ? { ...current, applied } : current);
       if (!applied && !cue.automatic) pause();
     };
@@ -264,6 +381,7 @@ export default function CanvasPane({
     window.addEventListener("message", listener);
     content.postMessage({ type: "learning:cue", ticket, automatic: cue.automatic, playing: cue.play, actions: JSON.parse(actions) }, "*");
     return () => {
+      if (sendingCue.current === ticket) sendingCue.current = null;
       clearTimeout(timeout);
       window.removeEventListener("message", listener);
     };
@@ -292,8 +410,7 @@ export default function CanvasPane({
     "<script>const reportFrameFailure=()=>parent.postMessage({type:'learning:render-error'},'*');" +
     "addEventListener('error',reportFrameFailure);addEventListener('unhandledrejection',reportFrameFailure);" +
     "let followNarration=false;addEventListener('message',event=>{if(event.source!==parent)return;const d=event.data;if(d?.type==='learning:follow')followNarration=d.enabled===true;if(d?.type==='learning:cue'&&d.automatic&&!followNarration){event.stopImmediatePropagation();parent.postMessage({type:'learning:cue-result',ticket:d.ticket,applied:false},'*')}},{capture:true});" +
-    "let away=false;addEventListener('scroll',()=>{const next=scrollY>54;if(next!==away){away=next;parent.postMessage({type:'learning:scrolled',away},'*')}},{passive:true});" +
-    "addEventListener('message',event=>{if(event.source===parent&&event.data?.type==='learning:locate-scene')requestAnimationFrame(()=>scrollTo(0,0))});" +
+    "(" + watchViewport.toString() + ")();" +
     "let touching=false;addEventListener('pointerdown',event=>{if(event.isTrusted&&event.target.closest?.('canvas,svg,input[type=range]')){touching=true;parent.postMessage({type:'learning:manipulate',held:true},'*')}},{capture:true,passive:true});" +
     "for(const type of ['pointerup','pointercancel','lostpointercapture','blur'])addEventListener(type,()=>{if(touching){touching=false;parent.postMessage({type:'learning:manipulate',held:false},'*')}},{capture:true,passive:true});" +
     "let lastInteraction=-Infinity;for(const kind of ['pointerdown','keydown','wheel','input'])addEventListener(kind,event=>{if(!event.isTrusted)return;followNarration=false;if(Date.now()-lastInteraction<120)return;lastInteraction=Date.now();parent.postMessage({type:'learning:user-control'},'*')},{capture:true,passive:true});" +
@@ -386,6 +503,7 @@ export default function CanvasPane({
         return;
       }
       if (e.data?.type==="learning:scrolled") {setAway(e.data.away===true); return;}
+      if (e.data?.type==="learning:more-controls") {setMoreControls(e.data.more===true); return;}
       if (e.data?.type === "learning:practice" &&
           data.server === "visual" && ["sequence","cellMap","ecology"].includes(data.tool)) {
         setPracticing(e.data.active === true);
@@ -393,11 +511,18 @@ export default function CanvasPane({
         return;
       }
       if (e.data?.type === "learning:select-step") {
-        const { index, locate } = e.data;
+        const { locate, plotKey } = e.data;
+        const light=data.server==="physics" && data.tool==="physics_build" && data.quantities?.duality &&
+          ["slits","hits","single","marker","eject"].includes(plotKey);
+        const index=light ? steps?.findIndex(step=>step.actions?.some(action=>action.kind==="plot" && action.key===plotKey)) : e.data.index;
+        if(!Number.isInteger(index) || index<0 || !steps?.[index]) return;
         const geometry=data.server==="math" && data.tool==="math_build";
-        const widget=data.server==="visual" && ["sequence","division","cellMap","leaf","ecology","binary","recursion","signal","sorting","journey","workshop","transformer","network"].includes(data.tool);
-        if ((geometry||widget) && Number.isInteger(index) && index>=0 && index<(steps?.length??0)) {
-          if (geometry || ["sequence","division","cellMap","transformer","network"].includes(data.tool)) manualControl();
+        const widget=data.server==="visual" && steps[index].actions?.some(action=>action.kind==="plot");
+        // The sandbox reports its chapter both after a learner gesture and
+        // when applying our own cue. Don't echo a cue back as a manual jump.
+        if (widget && !manualTimeline && !held.current && (sendingCue.current!==null || locate===false)) return;
+        if (geometry || widget || light) {
+          if (!manualTimeline) manualControl();
           clearClock();
           held.current=false;
           setAdjusted(false);
@@ -581,6 +706,7 @@ export default function CanvasPane({
     if (recording || !loaded || !available || frameFailed) return;
     const reading = snapshot(),
       signature = JSON.stringify(reading);
+    if (adjusted) syncCurrentReading(reading.measurements,data.quantities);
     const id =
       retry.current?.signature === signature
         ? retry.current.id
@@ -606,6 +732,8 @@ export default function CanvasPane({
     }
   }
   const pickedReadings = picked.map(key => saved.find(reading => reading.id === key)).filter(Boolean);
+  const citeLabel = picked.length ? "引用 " + (picked.length === 2 ? "A、B" : "A") + " 追问"
+    : selected && !edited ? "参数已带入" : "把参数带入下一问";
   const workshop = data?.server==="visual" && data.tool==="workshop";
   const diagram = workshop || data?.server === "visual" && ["sequence","cellMap","transformer","network"].includes(data.tool);
   const structure = data?.server==="visual" && ["network","transformer"].includes(data.tool);
@@ -633,15 +761,20 @@ export default function CanvasPane({
   return (
     <>
     <CanvasDivider wide={wide} onResize={() => setWide(false)} />
-    <aside className={"canvas" + (wide ? " wide" : "")} aria-label="互动面板" onPointerDownCapture={onEngage}>
+    <aside className={"canvas canvas-workbench" + (wide ? " wide" : "")} aria-label="互动面板" onPointerDownCapture={onEngage}>
       <header>
         <Box size={17} aria-hidden="true" />
-        <h2 title={data?.title}>{data?.title || "互动画布"}</h2>
-        {!sample && data?.id && <BookmarkFigure key={data.id} id={data.id} initial={data.saved} notify={setNotice} />}
+        <ExperimentTitle {...{data,openPrevious,notice}}/>
+        {openNewer && <button type="button" className="canvas-newer" onClick={openNewer} aria-label="查看新版本">新版</button>}
+        {onReadStep && !!steps?.length && <button type="button" className="icon canvas-read-lesson"
+          title="查看对应讲解" aria-label="查看对应讲解" onClick={() => onReadStep(Math.max(activeIndex,0))}><BookOpenText/></button>}
         {data?.sourceDocument &&
-          <button type="button" className="chip source-compare" aria-pressed={compareSource}
-            onClick={() => setCompareSource(!compareSource)}>原图对照</button>}
-        {away&&<button type="button" className="icon canvas-jump" title="回到图形" aria-label="回到图形" onClick={locateScene}><LocateFixed/></button>}
+          <button type="button" className="icon source-compare" aria-pressed={compareSource} title="原图对照" aria-label="原图对照"
+            onClick={() => setCompareSource(!compareSource)}><FileImage/><span>原图</span></button>}
+        {(away || moreControls) && <button type="button" className="icon canvas-jump"
+          title={away?"回到图形":"定位下方控件"} aria-label={away?"回到图形":"定位下方控件"} onClick={locateControls}>
+          {away?<LocateFixed/>:<SlidersHorizontal/>}<span>{away?"图形":"控件"}</span></button>}
+        {!sample && data?.id && <BookmarkFigure key={data.id} id={data.id} initial={data.saved} notify={setNotice} />}
         {data && <button
           title="重新载入"
           aria-label="重新载入"
@@ -663,41 +796,21 @@ export default function CanvasPane({
           <RotateCcw />
         </button>}
         <button
-          className="icon"
+          className="icon canvas-wide"
           onClick={() => setWide(!wide)}
+          title={wide ? "还原画布" : "展开画布"}
           aria-label={wide ? "还原画布" : "展开画布"}
         >
           {wide ? <Minimize2 /> : <Maximize2 />}
         </button>
-        <button className="icon" aria-label="关闭画布" onClick={close}>
+        <button className="icon" aria-label="关闭画布" title="关闭画布" onClick={close}>
           <PanelRightClose />
         </button>
       </header>
       {data ? (
         <>
-          {((data.summary && data.server !== "visual") || data.previous || openNewer) && <div className="canvas-title">
-            <div>
-              {(data.summary || data.previous) && (
-                <details className="experiment-summary">
-                  <summary>{data.previous ? "题设与本次修改" : diagram ? "查看要点" : "查看题设与读数"}</summary>
-                  {data.source?.question && <p>{data.source.question}{data.source.figure && " · " + data.source.figure}</p>}
-                  {data.sourceDocument?.selection?.conditions && <p>已确认条件　{data.sourceDocument.selection.conditions}</p>}
-                  {data.sourceDocument?.selection?.target && <p>待求　{data.sourceDocument.selection.target}</p>}
-                  {data.summary && <p>{data.summary}</p>}
-                  {data.previous?.changes.map(({key, before, after}) =>
-                    <small key={key}>{data.quantities?.[key]?.label ?? key}　{before} → {after} {data.quantities?.[key]?.unit}</small>)}
-                  {data.previous?.visible &&
-                    <button className="chip" type="button" onClick={() => openPrevious?.(data.previous.id)}>查看上一版实验</button>}
-                </details>
-              )}
-              {openNewer && <button type="button" className="chip canvas-newer" onClick={openNewer}>查看新版本</button>}
-            </div>
-          </div>}
-          {onReadStep && !!steps?.length && (
-            <button type="button" className="chip canvas-read-lesson" onClick={() => onReadStep(Math.max(activeIndex, 0))}>查看对应讲解</button>
-          )}
-          {!manualTimeline && <CanvasLesson adjusted={adjusted} currentReading={currentReading} steps={steps} active={activeIndex} jump={manualJump} following={following} toggleFollow={() => onFollow?.(!following)} unavailable={unavailable}
-            compact={structure} isTrack={!!data?.html?.includes("data-track-version=")}
+          {!manualTimeline && <CanvasLesson adjusted={adjusted} currentReading={currentReading} steps={steps} active={activeIndex} jump={manualJump} following={following} changeMode={changeMode} unavailable={unavailable}
+            canFollow={!!onReadStep}
             unavailableSteps={unavailableSteps} reason={trajectory?.reason} practicing={practicing}
             preparing={preparingLesson} playback={playback} play={play} pause={pause} />}
           {!steps?.length && trajectory?.reason && <p role="status" className="lab-notice">{trajectory.reason}</p>}
@@ -762,28 +875,22 @@ export default function CanvasPane({
                 <button
                   type="button"
                   className="chip"
+                  title="记录这次测量"
+                  aria-label={recording ? "保存中…" : "记录这次测量"}
                   disabled={frameFailed || !loaded || !available || recording}
                   onClick={record}
                 >
-                  {recording ? "保存中…" : "记录这次测量"}
+                  <Camera size={14}/><span className="full-reading">{recording ? "保存中…" : "记录这次测量"}</span>
                 </button>
                 {(picked.length > 0 || (loaded && available && !frameFailed)) && (
-                  <button type="button" className="chip" onClick={cite}>
+                  <button type="button" className="chip" aria-label={citeLabel} title={citeLabel} onClick={cite}>
                     <CornerDownLeft size={14} />
-                    {picked.length
-                      ? "引用 " + (picked.length === 2 ? "A、B" : "A") + " 追问"
-                      : selected && !edited
-                        ? "参数已带入"
-                        : "把参数带入下一问"}
+                    <span className="full-reading">{citeLabel}</span>
+                    <span className="compact-reading">{!picked.length && selected && !edited ? "已带入" : "追问"}</span>
                   </button>
                 )}
               </div>
             </div>
-          )}
-          {notice && (
-            <small className="lab-notice" role="status">
-              {notice}
-            </small>
           )}
         </>
       ) : (

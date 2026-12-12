@@ -2,6 +2,9 @@ import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import {
   Archive,
+  ArrowUpRight,
+  PanelsTopLeft,
+  FolderPlus,
   SlidersHorizontal,
   Pencil,
   FolderInput,
@@ -16,9 +19,34 @@ import {
   Plus,
   Search,
   Trash2,
+  X,
 } from "lucide-react";
 import { Sheet } from "./Materials.jsx";
 import { api } from "./api.js";
+import "./starter.css";
+
+// Use the same artifact link as the library. A chat can contain several
+// experiments, and the last pane the student closed may be a different one.
+function RecentDiagram({state,history,hidden}) {
+  const [figure,setFigure]=useState(null);
+  useEffect(()=>{
+    let active=true;
+    api("figures").then(({items})=>{
+      if(active)setFigure(items[0]??null);
+    }).catch(()=>{if(active)setFigure(null);});
+    return ()=>{active=false;};
+  },[state.chats]);
+  if(hidden||!figure)return null;
+  const entry=state.chats.find(c=>c.id===figure.chat);
+  const project=state.projects.find(p=>p.id===entry?.project);
+  if(!entry||entry.deleted||entry.archived||project?.deleted||project?.archived)return null;
+  return <button type="button" className="resume-diagram" title={figure.title}
+    onClick={()=>history(entry,null,state.supportsEffort,figure.message,state.accountKey,figure.id)}>
+    <PanelsTopLeft size={17}/>
+    <span><small>继续上次图解</small><b>{figure.title}</b></span>
+    <ArrowUpRight size={14}/>
+  </button>;
+}
 
 function NavRow({
   item,
@@ -251,6 +279,7 @@ export default function WorkspaceNav({
   project,
   chat,
   reset,
+  openDraft,
   history,
   dialog,
   mutate,
@@ -259,6 +288,7 @@ export default function WorkspaceNav({
   view,
   trashVisit,
 }) {
+  const searchInput=useRef(null);
   const [bucket, setBucket] = useState("active"),
     [search, setSearch] = useState(""),
     [expanded, setExpanded] = useState({}),
@@ -293,7 +323,7 @@ export default function WorkspaceNav({
   async function act(action, item, kind, value) {
     const url = kind + "/" + item.id;
     if (action === "new") {
-      reset("home", item.id);
+      openDraft(item.id);
       return;
     }
     if (action === "rename")
@@ -333,7 +363,7 @@ export default function WorkspaceNav({
         select={() => {
           if (item.deleted) return;
           if (isProj) {
-            reset("home", item.id);
+            openDraft(item.id);
             setExpanded((v) => ({ ...v, [item.id]: true }));
           } else history(item);
         }}
@@ -341,7 +371,8 @@ export default function WorkspaceNav({
       />
     );
   }
-  const matches = (s) => s.toLowerCase().includes(search.trim().toLowerCase());
+  const term=search.trim().normalize("NFKC").toLowerCase();
+  const matches = (s) => s.normalize("NFKC").toLowerCase().includes(term);
   const ps = state.projects.filter(
     (p) =>
       (bucket === "trash"
@@ -360,18 +391,29 @@ export default function WorkspaceNav({
       matches(c.title)
     );
   });
+  const browsing=bucket==="active"&&!term;
+  const standalone=cs.filter(c=>!browsing||(!c.project&&!c.pinned));
+  const hasHistory=state.projects.length>0||state.chats.length>0;
   return (
     <>
-      <div className="nav-filter-bar">
-        <label className="history-search">
+      {(hasHistory||!browsing) && <div className="nav-filter-bar">
+        <div className="history-search">
           <Search size={14} />
           <input
+            ref={searchInput}
             placeholder="搜索课题和对话"
             aria-label="搜索课题和对话"
             value={search}
             onChange={(e) => setSearch(e.target.value)}
+            onKeyDown={e=>{
+              if(e.key==="Escape"&&!e.nativeEvent.isComposing)setSearch("");
+            }}
           />
-        </label>
+          {search && <button type="button" aria-label="清空搜索" onClick={()=>{
+            searchInput.current?.focus();
+            setSearch("");
+          }}><X size={13}/></button>}
+        </div>
         <label
           title="筛选课题和对话"
           className={"nav-filter" + (bucket !== "active" ? " selected" : "")}
@@ -390,21 +432,23 @@ export default function WorkspaceNav({
             <option value="trash">回收站</option>
           </select>
         </label>
-      </div>
-      <div className="history">
+      </div>}
+      <div className={"history"+(!hasHistory&&browsing?" history-empty":"")}>
+        {view==="home" && !project && !chat && state.chats.length>0 &&
+          <RecentDiagram key={state.accountKey} state={state} history={history} hidden={!browsing}/>}
         {bucket !== "active" && (
           <div className="sidelabel">
             {bucket === "trash" ? "回收站" : "已归档"}
             <button onClick={() => setBucket("active")}>返回</button>
           </div>
         )}
-        {bucket === "active" && !search && cs.some((c) => c.pinned) && (
+        {browsing && cs.some((c) => c.pinned) && (
           <>
             <div className="sidelabel">置顶</div>
             {cs.filter((c) => c.pinned).map((c) => row(c, "chats"))}
           </>
         )}
-        <div className="sidelabel">
+        {ps.length>0 && <div className="sidelabel">
           课题
           {bucket === "active" && (
             <button
@@ -415,11 +459,11 @@ export default function WorkspaceNav({
               <Plus size={14} />
             </button>
           )}
-        </div>
+        </div>}
         {ps.map((p) => (
           <React.Fragment key={p.id}>
             {row(p, "projects")}
-            {bucket === "active" && !search && expanded[p.id] && (
+            {browsing && expanded[p.id] && (
               <div className="tree-chats">
                 {cs
                   .filter((c) => c.project === p.id)
@@ -428,25 +472,20 @@ export default function WorkspaceNav({
             )}
           </React.Fragment>
         ))}
-        {!ps.length && bucket === "active" && !search && (
+        {!ps.length && browsing && (
           <button
             className="first-project"
+            title="把同一主题的对话和资料放在一起"
             onClick={() => dialog({ type: "create" })}
           >
-            <Folder size={14} />
-            创建第一个课题
+            <FolderPlus size={15} />
+            新建课题
           </button>
         )}
-        <div className="sidelabel">对话</div>
-        {cs
-          .filter(
-            (c) => bucket !== "active" || search || (!c.project && !c.pinned),
-          )
-          .map((c) => row(c, "chats"))}
-        {!cs.length && (
-          <small>
-            {search ? "没有匹配的对话" : bucket === "active" ? "暂无对话" : "这里暂无对话"}
-          </small>
+        {standalone.length>0 && <div className="sidelabel">对话</div>}
+        {standalone.map(c=>row(c,"chats"))}
+        {!cs.length&&!ps.length&&!browsing && (
+          <small>{search ? "没有匹配的课题或对话" : bucket==="archive" ? "还没有归档内容" : "回收站为空"}</small>
         )}
       </div>
       {confirm && (

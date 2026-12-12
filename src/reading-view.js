@@ -33,7 +33,7 @@ export function readingLines(reading, fields = {}) {
     if (excluded.has(key) || value == null) continue;
     if (fields.duality) {
       if (key === "panel") {
-        lines.add(["双缝干涉", "单光子累积", "光电效应"][value] ?? "");
+        lines.add([items.blocked?"单缝衍射":"双缝干涉", "单光子累积", "光电效应"][value] ?? "");
         continue;
       }
       if (key === "collected") {

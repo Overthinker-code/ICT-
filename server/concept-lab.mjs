@@ -59,6 +59,16 @@ import { windowLabLesson } from "./window.mjs";
 import { expansionLesson } from "./expansion.mjs";
 import { soundLesson } from "./sound.mjs";
 import { accumulationLesson } from "./accumulation.mjs";
+import { sliceLesson } from "./slice.mjs";
+import { pivotLesson } from "./pivot.mjs";
+import { liquidLesson } from "./liquid.mjs";
+import { opticalBenchLesson } from "./optical-bench.mjs";
+import { rollingRaceLesson } from "./rolling-race.mjs";
+import { freeSurfaceLesson } from "./free-surface.mjs";
+import { balanceLesson } from "./balance.mjs";
+import { capillaryLesson } from "./capillary.mjs";
+import { stomaLesson } from "./stoma.mjs";
+import { unetLesson } from "./unet.mjs";
 import { seasonsLesson } from "./seasons.mjs";
 import { visualGoal, transformerLesson, networkGuide, networkLesson } from "./architecture.mjs";
 import { apparatusGuide, instrumentIntent, suggestedInstrument } from "./instrument-lesson.mjs";
@@ -102,8 +112,19 @@ export function conceptLab(question, previous) {
   if (goal==="transformer") return transformerLesson(q,previous);
   const linkage=linkageLesson(q,previous);
   if(linkage)return linkage;
+  const unet=unetLesson(q,previous);
+  if(unet)return unet;
   if (goal==="network" || goal==="compare") return null;
-  const experiment=accumulationLesson(q,previous) ??
+  const experiment=stomaLesson(q,previous) ??
+    capillaryLesson(q,previous) ??
+    balanceLesson(q,previous) ??
+    freeSurfaceLesson(q,previous) ??
+    rollingRaceLesson(q,previous) ??
+    opticalBenchLesson(q,previous) ??
+    liquidLesson(q,previous) ??
+    pivotLesson(q,previous) ??
+    sliceLesson(q,previous) ??
+    accumulationLesson(q,previous) ??
     soundLesson(q,previous) ??
     expansionLesson(q,previous) ??
     samplingLesson(q,previous) ??
@@ -470,6 +491,7 @@ export function diagramCandidate(q, display) {
   if (unrelatedTask.test(intent))return false;
   const goal=visualGoal(q);
   if(goal==="network" || goal==="compare")return true;
+  if (/弹簧/.test(q)&&/夹头|笔芯|锁舌|按钮|门闩|卡扣|回位机构/.test(q)&&!/劲度|压缩量|弹性势能|求解|碰撞/.test(q)&&workshopIntent(q))return true;
   if (/刹车/.test(q) && /踏板|夹住|制动片|刹车片|液压/.test(q) && workshopIntent(q))return true;
   if (/随机换|扇门|蒙提霍尔|骰子|单摆|拍频|二分查找|调用栈|刹车|求.{0,8}(?:概率|长度|距离|面积)|(?:均值|中位数).{0,8}变/.test(q))return false;
   // A set of text cards cannot replace geometry, rays or a moving physical system.
@@ -632,13 +654,17 @@ export function refreshConceptView(html) {
 function observedParameters({kind,input,defaults}) {
   const labels={
     elapsed:["经过时间",input?.stepUnit],increment:["每次增加",input?.suffix],continuous:["对照均匀增加"],
+    length:[kind==="pivot"?"摆长":"长",kind==="slice"?input.unit:"m"],side:kind==="unet"?["输入边长","px"]:["棱长",input?.unit],
+    width:["宽",input?.unit],height:["高",input?.unit],azimuth:["方位角","°"],
+    releaseAngle:["释放角","°"],pegRatio:["钉距占摆长","%"],mass:["质量","kg"],
+    gap:["镜间距","cm"],blocked:["遮光高度比","%"],focal2:["第二片焦距","cm"],
     solarTide:["计入太阳引潮力"],sunPhase:["日月夹角","°"],
     depth:["水下深度","m"],bearing:["观察方位角","°"],bore:["毛细管内径","mm"],
     radius:["曲柄半径","cm"],rod:["连杆长","cm"],rpm:["转速","r/min"],selected:["手动选中的物件"],addedVolume:["已加入体积","mL"],surfaceTemp:["杯壁温度","℃"],dewPoint:["空气露点","℃"],
     heading:["向上游偏角","°"],boatSpeed:["静水船速","m/s"],currentSpeed:["水速","m/s"],riverWidth:["河宽","m"],
     response:["每降 1 元增售",input?.drinks?"杯":"件"],unitPrice:["单价","元"],
     cloudBase:["凝结高度","km"],drop:["释放高度","m"],bounceRatio:["反弹高度比","%"],accelG:["重力加速度","m/s²"],
-    span:["弦长","cm"],lineMass:["线密度","g/m"],tension:["张力","N"],harmonic:["阶数"],probe:["探针位置","%"],clock:["周期进度"],parts:["拆开行波"],
+    span:["弦长","cm"],lineMass:["线密度","g/m"],tension:["张力","N"],harmonic:["阶数"],probe:[kind==="liquid"?"探针相对高度":"探针位置","%"],clock:["周期进度"],parts:["拆开行波"],
     parallel:["并联模式"],supply:["电源电压","V"],ohmsA:["A 电阻","Ω"],ohmsB:["B 电阻","Ω"],removedA:["已取下 A"],removedB:["已取下 B"],
     appliedForce:["输入力","N"],supports:["承重绳段数"],
     loadForce:["负载","N"],armIn:["动力臂","cm"],armOut:["阻力臂","cm"],lift:["目标高度","cm"],
@@ -648,6 +674,12 @@ function observedParameters({kind,input,defaults}) {
     focal:["焦距","cm"],objectDistance:["物距","cm"],
     personMass:["质量","kg"],liftAccel:["加速度大小","m/s²"],wheelRadius:["轮半径","m"],markRadius:["标记半径比"],angularRate:["转盘角速度","rad/s"],
     high:["上游水位","m"],low:["下游水位","m"],outlet:["出水口高度","cm"],crest:["管顶高度","cm"],
+    beamLength:["尺长","cm"],deskWidth:["支承宽度","cm"],offset:[kind==="balance"?"尺中心偏移":"偏移","cm"],beamMass:["尺质量","g"],loadCount:["砝码个数"],
+    ...Object.fromEntries([1,2,3].flatMap(i=>[["load"+i,["砝码 "+i,"g"]],["loadAt"+i,["砝码 "+i+" 位置","cm"]]])),
+    bore:["实验管内径","mm"],reference:["对照管内径","mm"],contact:["接触角","°"],
+    tankWidth:["水槽内宽","cm"],tankHeight:["水槽高度","cm"],liquidFill:["初始水量","%"],tankAccel:["水平加速度","m/s²"],slosh:["小幅晃动"],
+    probeLevel:["探针离底高度","cm"],oilDepth:["油层厚度","cm"],oilDensity:["油的密度","kg/m³"],applied:["左端表压","Pa"],
+    smooth:["无摩擦斜面"],slopeAngle:["坡角","°"],slopeLength:["坡长","m"],raceProgress:["时间进度","%"],accelG:["重力加速度","m/s²"],
     leftLevel:["左侧初始水深","cm"],rightLevel:["右侧初始水深","cm"],areaRatio:["右侧与左侧截面积比"],
     sampleSize:["每组样本量"],population:["总体类型"],sourceSpeed:["波源速率","m/s"],soundSpeed:["声速","m/s"],
     lampHeight:["灯高","m"],personHeight:["身高","m"],screenDistance:["屏距","cm"],objectHeight:["物高","cm"],
@@ -656,7 +688,7 @@ function observedParameters({kind,input,defaults}) {
     distance:kind==="projection"?["人与灯的距离","m"]:kind==="doppler"?["观察者到轨道的距离","m"]:["物距",input?.unit],rays:["光路"],gasReference:["初始"+(input?.y?.label??"读数"),input?.y?.unit],
     elongation:[kind==="eclipses"?"月球相对太阳的角度":"月相周期进度","°"],
     inclination:["白道倾角","°"],node:["交点方向","°"],
-    day:["年内日序","天"],latitude:["纬度（北正南负）","°"],tilt:["地轴倾角","°"],
+    day:["年内日序","天"],latitude:["纬度（北正南负）","°"],tilt:[kind==="slice"?"截面与水平面夹角":"地轴倾角","°"],
     leftAngle:["左摆角","°"],rightAngle:["右摆角","°"],
     left:["左摆摆长","m"], right:["右摆摆长","m"], gravity:["重力加速度","m/s²"],
     time:["时间",kind==="interference"?"周期":"s"], deceleration:["减速度","m/s²"], initialSpeed:["初速度","m/s"],
@@ -671,9 +703,10 @@ function observedParameters({kind,input,defaults}) {
     field:["视图"], altitude:["太阳高度角","°"], density:["大气相对密度"], spin:["同步自转"], earthView:["地球视角"],
     hour:["时间","时"],amplitude:["陆地温度日振幅","°C"],cap:["最高限价"],cost:["成本变化"],demand:["需求变化"],
     concentration:["外液相对浓度","%"], progress:["观察进度","%"],temperature:kind==="expansion"?["液温","°C"]:kind==="market"?["气温","°C"]:kind==="diffusion"?["水温","°C"]:["温度"],
-    position:kind==="flux"?["轴向距离","R"]:[input?.x?.label??"位置",input?.x?.unit],half:["半衰期",input?.x?.unit],amount:["初始质量",input?.y?.unit],
+    position:kind==="slice"?["切面位置","%"]:kind==="flux"?["轴向距离","R"]:[input?.x?.label??"位置",input?.x?.unit],half:["半衰期",input?.x?.unit],amount:["初始质量",input?.y?.unit],
     k:[input?.parameter?.label??"参数",input?.parameter?.unit],target:["目标"],step:["步骤"],n:["输入"], head:["注意力头"],
     a:["输入 a"],b:["输入 b"],known:["已知条件"],filtered:["仅匹配项"],swapped:["换门"],chosen:["所选门（-1 未选）"],trials:["试验次数"],
+    base:["首级通道数"],channels:["输入通道数"],classes:["输出类别数"],valid:["无填充卷积"],
     stage:["阶段"], outcome:["本次结果"],index:[kind==="windowLab"?"水的折射率":"样本下标"],value:["样本值",input?.unit],
   };
   const options={

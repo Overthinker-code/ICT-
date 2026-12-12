@@ -375,3 +375,19 @@ button:active:not(:disabled) { transform:scale(.98); }
 @media(prefers-reduced-motion:reduce) {
   [data-panel=attention] .attention-choices button, [data-panel=attention] .attention-row b, [data-panel=attention] .attention-vector b { transition:none; }
 }
+
+.prediction{padding:12px 14px;display:grid;gap:9px;background:#f2f8fb;border-radius:12px;color:#21496a;line-height:1.65;font-weight:550}
+.prediction[data-result=yes]{color:#10534c;background:#ebf7f3}
+.prediction[data-result=no]{color:#753e14;background:#fff5e9}
+.prediction button{padding:5px 14px;min-height:32px;border-radius:9px;font-weight:500}
+main:has(.prediction:not([hidden])) .status{display:none}
+@media(min-width:555px){
+  main[data-kind=liquid] .metrics:has(:nth-child(6)){grid-template-columns:repeat(3,minmax(0,1fr))}
+  main[data-kind=liquid] .measure{padding-inline:4px}
+}
+@media(min-width:410px) and (max-width:554px){
+  main:is([data-kind=liquid],[data-kind=freeSurface]) .metrics{grid-template-columns:repeat(3,minmax(0,1fr))}
+}
+.prediction .target-offer{margin-inline-start:auto;color:var(--accent);border-color:#a4cec6}
+.prediction-delta{display:block;font-variant-numeric:tabular-nums}
+.prediction[data-result=yes] .prediction-delta{font-weight:700}

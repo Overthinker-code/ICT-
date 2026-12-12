@@ -1,5 +1,6 @@
 import { gzip } from "node:zlib";
 import {workshopIntent,workshopSnapshot} from "./workshop.mjs";
+import { prediction } from "../labs/prediction.mjs";
 import { deriveObservation } from "./scene-observation.mjs";
 import { buildConceptArtifact, conceptSource, conceptLab, conceptLesson, diagramCandidate, planDiagram, readConceptScene, refreshConceptView } from "./concept-lab.mjs";
 import { circleRevision, localMathLesson } from "../local-math.mjs";
@@ -30,6 +31,7 @@ import { prismLesson } from "./prism-lesson.mjs";
 import { oscillatorLesson } from "./oscillator-lesson.mjs";
 import { apparentLesson } from "./apparent-lesson.mjs";
 import { inclineLesson } from "./incline-lesson.mjs";
+import { orbitLesson } from "./orbit-lesson.mjs";
 import { electrostaticLesson } from "./electrostatic-lesson.mjs";
 import { translationLesson } from "./translation-lesson.mjs";
 import { reciprocalLesson } from "./reciprocal-lesson.mjs";
@@ -1651,7 +1653,7 @@ async function answer(context, entry, runtime, continued) {
     !context.user.instructions && context.enabled.some(t=>t.id==="math") && /单位圆/.test(context.q) &&
     !/证明|推导|比较|tan|正切|反三角|相位|方程/.test(context.q) && localMathLesson(context.q);
   if(unitCircle?.render)context={...context,labDisplay:"canvas",resolvedCircle:unitCircle};
-  const physics=physical && standalone && !exact && (inclineLesson(context.q) ?? electrostaticLesson(context.q) ?? apparentLesson(context.q) ?? oscillatorLesson(context.q) ?? prismLesson(context.q) ?? throwLesson(context.q) ?? circuitLesson(context.q) ?? impactLesson(context.q));
+  const physics=physical && standalone && !exact && (inclineLesson(context.q) ?? orbitLesson(context.q) ?? electrostaticLesson(context.q) ?? apparentLesson(context.q) ?? oscillatorLesson(context.q) ?? prismLesson(context.q) ?? throwLesson(context.q) ?? circuitLesson(context.q) ?? impactLesson(context.q));
   if (exact || physics)context={...context,labDisplay:"canvas",resolvedMath:exact,resolvedPhysics:physics};
   const knownLab = canVisualize && !unitCircle?.render && !exact && !physics ? conceptLab(context.q,previous) : null;
   const instrument=physics?.args?.type || physical && !knownLab && !exact && instrumentIntent(context.q,priorBench);
@@ -1667,6 +1669,17 @@ async function answer(context, entry, runtime, continued) {
   try { return await writeAnswer(context, entry, runtime, continued, discovery, knownLab, calculus); }
   finally { await discovery?.then(clients => clients.close(), () => {}); }
 }
+
+// These solvers provide a complete, bound first explanation. Emit it as soon
+// as the scene is ready. The selected model adds context in a single pass.
+const preparedGuides=new Set([
+  "accumulation","balance","bounces","capillary","condensation","diffusion","dissection",
+  "doppler","drive","eclipses","expansion","fluids","flux","freeSurface",
+  "hydrogen","journey","lamps","linkage","liquid","machines","neutralization",
+  "opticalBench","pivot","pricing","projection","referenceFrames","river","rollingRace",
+  "sampling","seasons","slice","sorting","sound","stoma","strings",
+  "tides","unet","windowLab",
+]);
 
 async function writeAnswer(context, entry, { signal, emit, checkpoint }, continued, discovery, knownLab, calculus) {
   const {
@@ -1876,7 +1889,7 @@ async function writeAnswer(context, entry, { signal, emit, checkpoint }, continu
     lab = planned.lab;
     suggestedBench=planned.bench;
     const summary = suggestedBench ? "已匹配物理装置，接下来核算实验参数" :
-      lab?.kind==="workshop"?lab.input.actors.length+" 个物件 · "+lab.steps.length+" 个演示阶段"
+      lab?.kind==="workshop"?lab.input.actors.length+" 个物件 · "+lab.steps.length+" 个演示阶段"+(lab.input.frames[0].joints?.length?" · "+lab.input.frames[0].joints.length+" 处铰接约束":"")
       : lab?.kind==="network" ? lab.input.nodes.length+" 个模块 · "+lab.input.edges.length+" 条连接，已检查连通性"
       : lab ? lab.title+" · "+lab.steps.length+" 个观察步骤" : "未得到可验证的图解，改用文字讲解。";
     const designed={...design,status:lab||suggestedBench?"done":"skipped",duration:Date.now()-design.started,details:{summary}};
@@ -1931,7 +1944,7 @@ async function writeAnswer(context, entry, { signal, emit, checkpoint }, continu
     reportedTopic = lab.title;
     if (provider==="maas") {
       emit({type:"model-step",step:1,canvasAnswer:true});
-      if(!knownLab || directed || ["dissection","sorting","diffusion","seasons","eclipses","hydrogen","machines","strings","lamps","bounces","pricing","journey","river","condensation","tides","neutralization","projection","drive","flux","doppler","fluids","sampling","referenceFrames","linkage","windowLab","expansion","sound","accumulation"].includes(lab.kind)) {
+      if(!knownLab || directed || preparedGuides.has(lab.kind)) {
         text=lesson.answer;
         emit({type:"text",text});
       } else {
@@ -1942,7 +1955,9 @@ async function writeAnswer(context, entry, { signal, emit, checkpoint }, continu
         }
       }
       const heading=lab.kind==="transformer"?"把原理连起来":"再想一步";
+      const contrast=prediction(lab,lab.defaults);
       const more=await liveFigure({solved:{title:lab.title,explanation:text,heading,
+        ...(contrast && {verifiedTrial:{operation:contrast.prompt,observation:contrast.result}}),
         controls:Object.fromEntries(result.parameterKeys.flatMap(key=>{
           const field=result.quantities[key];
           return field?.label && !/seed|chosen|outcome/i.test(key)?[[field.label,field.states?.[result.defaults[key]]??String(result.defaults[key])+(field.unit||"")]]:[];

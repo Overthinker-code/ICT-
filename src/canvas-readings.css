@@ -41,21 +41,16 @@
 .sent-readings .reading-comparison{background:white;text-align:left;max-width:100%}
 .sent-readings .reading-comparison details{margin:0}
 .canvas .canvas-jump{color:var(--pine)}
-.canvas .lesson-toolbar .follow-narration{min-width:102px;justify-content:center}
-.canvas .lesson-adjusted{color:#88601b;font-size:12px;font-weight:500;margin-left:auto;white-space:nowrap}
-.canvas .lesson-active label:has(.lesson-adjusted) select{max-width:calc(100% - 105px)}
 .canvas>.lab-notice{margin:0;padding:0 14px 6px;font-size:12px;line-height:1.5}
 .canvas .reading-actions{gap:7px}
 .canvas .reading-actions .chip{padding:5px 9px}
 .canvas .reading-actions .chip:hover:not(:disabled){color:#07574e;background:#e6f2ee}
 .canvas .reading-actions .chip:last-child:not(:first-child){background:#e5f2ed;color:#096459}
-.canvas .canvas-title .experiment-summary[open]{max-height:min(17vh,168px)}
 @container (max-width:510px) {
   .canvas .lab-readings:has(.study-measurements){padding:4px 9px}
   .study-measurements .reading-comparison,.canvas .lab-readings .study-measurements .reading-list{max-height:clamp(76px,15vh,128px)}
   .study-measurements .reading-comparison th,.study-measurements .reading-comparison td{padding:3px 6px}
   .study-measurements thead button{padding:3px 6px}
-  .canvas:has(.study-measurements) .lesson-active .answer{max-height:40px}
   .reading-nav,.canvas .reading-actions{gap:4px}
   .reading-nav button{padding-inline:4px}
   .canvas .reading-actions .chip{padding-inline:7px;white-space:nowrap;font-size:12px}
@@ -63,10 +58,6 @@
   .canvas .reading-row .replace-reading,.study-measurements .restore-reading{padding:3px 5px}
 }
 @container (max-width:370px){
-  .canvas .lesson-toolbar .follow-narration{min-width:80px;font-size:12px;padding-inline:4px}
-  .canvas .lesson-toolbar .lesson-nav{gap:2px}
-  .canvas .lesson-toolbar .lesson-nav button{padding-inline:1px}
-  .canvas .lesson-toolbar .lesson-start{font-size:12px;padding-inline:6px}
   .reading-nav button{font-size:11px;padding-inline:2px}
   .study-measurements thead button{padding-inline:3px}
   .canvas .reading-nav{gap:2px}
@@ -74,17 +65,8 @@
 @media(max-height:700px) {
   .canvas .lab-readings:has(.study-measurements) {padding-block:4px}
   .study-measurements .reading-comparison,.canvas .lab-readings .study-measurements .reading-list{max-height:clamp(65px,15vh,105px)}
-  .canvas:has(.study-measurements) .lesson-active .answer{display:none}
 }
 @media(max-height:525px) {
-  .canvas:has(.study-measurements) .lesson-active,.canvas:has(.study-measurements) .lesson-rail{display:none}
   .canvas:has(.study-measurements) .lesson-toolbar{padding-block:4px}
   .canvas .lab-readings:has(.study-measurements) {max-height:38vh;overflow:auto}
 }
-
-/* Keep the original paragraph's footprint during a drag. A reflow here would
-   move the iframe out from under the pointer and alter its coordinates. */
-.canvas .lesson-copy{position:relative}
-.canvas .lesson-copy>[aria-hidden=true]{visibility:hidden}
-.canvas .live-lesson-reading{position:absolute;inset:0;overflow:auto;color:#176256;font-size:13px;line-height:1.65;font-variant-numeric:tabular-nums}
-@media(max-height:700px){.canvas:has(.study-measurements) .live-lesson-reading{display:none}}

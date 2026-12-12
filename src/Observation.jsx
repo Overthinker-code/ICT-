@@ -1,5 +1,5 @@
 import React from "react";
-import { ArrowLeftRight, ChevronDown, RotateCcw } from "lucide-react";
+import { ArrowLeftRight, ChevronDown, List, RotateCcw, X } from "lucide-react";
 import { comparisonRows, displayReading, readingCell, readingText } from "./reading-view.js";
 import { canRestoreReading } from "./lab-session.js";
 import "./canvas-readings.css";
@@ -92,18 +92,23 @@ export function Measurements({ data, saved, readings, changeSelection, panel, ch
         <button
           type="button"
           aria-expanded={listing}
+          aria-label={"测量记录 · " + saved.length}
+          title="查看测量记录"
           onClick={() => changePanel(listing ? "closed" : "list")}
         >
-          测量记录 · {saved.length}
+          <List size={14} className="compact-reading"/>
+          <span className="full-reading">测量记录 ·</span> {saved.length}
           <ChevronDown size={13} />
         </button>
         {pair && (
           <button
             type="button"
             aria-expanded={comparing}
+            aria-label="对比 A、B"
+            title="对比 A、B"
             onClick={() => changePanel(comparing ? "closed" : "compare")}
           >
-            对比 A、B <ChevronDown size={13} />
+            <span className="full-reading">对比 A、B</span><span className="compact-reading">A/B</span> <ChevronDown size={13} />
           </button>
         )}
         {pair && (
@@ -121,12 +126,14 @@ export function Measurements({ data, saved, readings, changeSelection, panel, ch
           <button
             type="button"
             className="reading-clear"
+            title="取消选择"
+            aria-label="取消选择"
             onClick={() => {
               changeSelection([]);
               changePanel("list");
             }}
           >
-            取消选择
+            <span className="full-reading">取消选择</span><X size={15} className="compact-reading"/>
           </button>
         )}
       </div>

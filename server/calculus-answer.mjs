@@ -1,3 +1,4 @@
+import { polynomialTools } from "../math-mcp/domains/polynomial.mjs";
 import { canvasCue } from "../shared/canvas-lesson.mjs";
 
 const number = value => Number(value.toPrecision(6)).toString()
@@ -84,6 +85,31 @@ function polynomialPrimitive(expression, variable) {
   return primitive || "0";
 }
 
+// Only promote an integral to an exact fraction when both provided limits are
+// exact integers and the original expression has rational polynomial coefficients.
+function exactPolynomialIntegral(expression,a,b,verified){
+  if(!Number.isSafeInteger(a)||!Number.isSafeInteger(b))return null;
+  try{
+    const t=polynomialTools(),coefficients=t.parse(expression).map(t.read);
+    const F=t.primitive(coefficients),integral=t.add(t.evaluate(F,t.decimal(b)),t.neg(t.evaluate(F,t.decimal(a))));
+    if(Math.abs(t.number(integral)-verified)>1e-8*Math.max(1,Math.abs(verified)))return null;
+    return t.texFraction(integral);
+  }catch{return null;}
+}
+
+// A full period of the absolute value contributes four in angular units.
+function completeTrigPeriods(expression,a,b,measured){
+  if(!Number.isSafeInteger(a)||!Number.isSafeInteger(b))return null;
+  const match=/^([+-]?)(?:(\d+)\*)?(sin|cos)\(([+-]?)(?:(\d+)\*)?pi\*x(?:\/(\d+))?\)$/.exec(expression);
+  if(!match)return null;
+  const amplitude=Number(match[2]??1),frequency=Number(match[5]??1),den=Number(match[6]??1),width=Math.abs(b-a);
+  if(!amplitude||!frequency||!den)return null;
+  const cycles=width*frequency/(2*den),half=amplitude*width;
+  if(!Number.isSafeInteger(half)||!Number.isSafeInteger(cycles)||cycles<1)return null;
+  if(Math.abs(2*half/Math.PI-measured)>1e-7*Math.max(1,measured))return null;
+  return {cycles,half:"\\frac{"+half+"}{\\pi}",area:"\\frac{"+2*half+"}{\\pi}"};
+}
+
 export function verifiedCalculusLesson(result, plan) {
   if (!result.html || !result.verified || !result.lessonTargets?.length) return;
   const { scene, measurements: m, defaults: p } = result;
@@ -93,7 +119,13 @@ export function verifiedCalculusLesson(result, plan) {
   if (!opening) return;
   const finite = (...values) => values.every(Number.isFinite);
   if (mode === "derivative") {
-    const powers=polynomialTerms(expression);
+    let powers=polynomialTerms(expression);
+    if(!powers&&scene.inputs.fixedX!==undefined){
+      try{
+        const tools=polynomialTools(),coeff=tools.parse(expression).map(s=>tools.number(tools.read(s)));
+        powers=new Map(coeff.map((c,i)=>[coeff.length-1-i,c]));
+      }catch{}
+    }
     if(!powers || !finite(m.derivative,m.secant,m.interval))return;
     let derivative="", slope=0;
     for(const [n,c] of [...powers].sort((a,b)=>b[0]-a[0])){
@@ -105,32 +137,54 @@ export function verifiedCalculusLesson(result, plan) {
     }
     if(!finite(slope) || Math.abs(slope-m.derivative)>1e-5*Math.max(1,Math.abs(slope)))return;
     const at=number(p.x0);
+    const ordinate=[...powers].reduce((sum,[n,c])=>sum+c*p.x0**n,0);
+    const location=plan.examplePoint?"题目没有指定切点，示例取 $P("+at+","+number(ordinate)+")$。":"固定 $P$ 的横坐标 $x_0="+at+"$。";
     return [
-      readLesson(result,"secant","**先看两点之间。** 固定 $P$ 的横坐标 $x_0="+at+"$，把 $Q$ 放在右侧 $h="+number(m.interval)+"$ 处。图中割线斜率 $\\frac{f(x_0+h)-f(x_0)}{h}$ 约为 $"+number(m.secant)+"$，它描述这段区间的平均变化率。"),
+      readLesson(result,"secant","**先看两点之间。** "+location+"把 $Q$ 放在"+(m.interval<0?"左侧":"右侧")+" $h="+number(m.interval)+"$ 处。图中割线斜率 $\\frac{f(x_0+h)-f(x_0)}{h}$ 约为 $"+number(m.secant)+"$，它描述这段区间的平均变化率。"),
       readLesson(result,"tangent","**让两点靠近。** 对每项用幂法则 $(x^n)'=n x^{n-1}$，常数项的导数为零。于是 $f'(x)="+(derivative||"0")+"$，代入得 $f'("+at+")\\approx "+number(slope)+"$。分别从两侧将 Q 拖近 P，观察割线斜率趋向这个值。两点重合时差商本身没有定义。")
     ].join("\n\n");
   }
   if (mode === "integral") {
-    const regions = result.verified.signedRegions;
-    if (!regions?.length || !finite(m.positive, m.negative, m.integral, m.riemann, m.error)) return;
+    const regions=result.verified.signedRegions??[];
+    if(!finite(m.positive,m.negative,m.integral,m.riemann,m.error))return;
+    if(p.a===p.b)return readLesson(result,"signed","**两个端点重合。** 当前 $a=b="+number(p.a)+"$，区间宽度为零，有向积分、轴上面积、轴下面积与几何总面积均为 $0$。拖开两个端点，再交换它们，就能比较积分的两个方向。");
     const primitive = polynomialPrimitive(expression, v);
     const pText = primitive === null
       ? "画布用适应曲线变化的数值积分作参考。分段数值只给到读数精度。"
       : "逐项找原函数 $F(" + v + ")=" + primitive + "$。各段用右端点的 $F$ 值减左端点的 $F$ 值，整个有向积分是 $F(" + number(p.b) + ")-F(" + number(p.a) + ")\\approx " + number(m.integral) + "$。";
+    const total=Number.isFinite(m.geometricArea)?m.geometricArea:m.positive+m.negative;
+    const relation=plan.compareGap?" 两者相差约 $"+number(Math.max(0,total-m.integral))+"$。"+
+      (p.a<=p.b?"轴下部分在积分中取负，在总面积里取正，所以差值是负面积大小的两倍。":"上下限反向后，轴上部分在积分中取负，所以差值是正面积的两倍。"):"";
     const signed = readLesson(result, "signed",
-      "**按过零点分段。** " + (p.a>p.b?"以下各段先按从左到右算，按题设反向积分时再将总和取反。":"") + (regions.length === 1 ? "这个区间内没有需要分开的变号点。" : "") + regions.map(({from, to, area}) =>
+      "**按过零点分段。** " + (p.a>p.b?"以下各段先按从左到右算，按题设反向积分时再将总和取反。":"") + (regions.length===0?"各区段按实际有向面积汇总。":regions.length===1?"这个区间内没有需要分开的变号点。":"") + regions.map(({from, to, area}) =>
         "$[" + number(from) + "," + number(to) + "]$ 的积分 $\\approx " + number(area) + "$").join("，") +
       "。\n\n" + pText + " 正面积约为 $" + number(m.positive) + "$，负面积的大小约为 $" + number(m.negative) +
-      "$。几何总面积把它们相加，约为 $" + number(m.positive+m.negative) + "$；有向积分按区间方向求差，约为 $" + number(m.integral) + "$。" +
-      " 两者相差约 $" + number(Math.max(0,m.positive+m.negative-m.integral)) + "$。"+
-      (p.a<=p.b?"轴下部分在积分中取负，在总面积里取正，所以差值是负面积大小的两倍。":"上下限反向后，轴上部分在积分中取负，所以差值是正面积的两倍。") +
+      "$。几何总面积把它们相加，约为 $" + number(total) + "$。有向积分按区间方向求差，约为 $" + number(m.integral) + "$。" + relation +
       (plan.flow ? " 这里有向积分是净流入，负值表示流出的量更多。总流量把两个方向都计入。若流量单位是体积每秒，积分结果的单位就是体积。" : ""));
     const rectangles = readLesson(result, "rectangles",
       "**用矩形逼近。** 等分区间后，每块的有向面积是 $" + (plan.flow ? "q" : "f") + "(" + v + "_i)\\,\\Delta " + v + "$。以 " + p.n +
       " 个矩形为例，" + calculusSampling(p) + "取样，黎曼和约为 $" + number(m.riemann) + "$，和参考值相差约 $" +
       number(m.error) + "$。保持区间，先切换取样位置，再增加矩形数量。曲线连续时，各种固定取样规则都会趋向同一个有向积分。");
-    const drag = readLesson(result, "signed", "**拖动上限检验。** 看新划入的区域在横轴上方还是下方。它会分别使净值增加或减小，而总面积总会计入新区域的大小。交换上下限时，有向积分变号，两侧区域的几何面积大小保持不变。");
-    return [rectangles, signed, drag].join("\n\n");
+    const drag = readLesson(result, "signed", "**拖动上限检验。** 看新划入的区域在横轴上方还是下方。当上限向右移时，新增的轴上部分让有向积分增加，轴下部分让它减少。几何面积随两端围住的区域大小变化。交换上下限时，有向积分变号，两侧区域的几何面积大小保持不变。");
+    if(p.b<p.a){
+      const exact=exactPolynomialIntegral(expression,p.a,p.b,m.integral);
+      const f=plan.functionName??(plan.flow?"q":"f");
+      const signResult=exact?"="+exact:"\\approx "+number(m.integral);
+      const rule="**为什么反向会变号？** 从 $a="+number(p.a)+"$ 走到 $b="+number(p.b)+"$，每段 $\\Delta "+v+"<0$。交换起点和终点，函数高度不变，每个小段的有向宽度都取相反数。所以 $\\int_{"+number(p.a)+"}^{"+number(p.b)+"}"+f+"("+v+")\\,d"+v+"=-\\int_{"+number(p.b)+"}^{"+number(p.a)+"}"+f+"("+v+")\\,d"+v+signResult+"$。两种方向的几何总面积都约为 $"+number(total)+"$。";
+      return [rule,rectangles,signed,drag].join("\n\n");
+    }
+    if(plan.explainCancellation){
+      const r=completeTrigPeriods(expression,p.a,p.b,total);
+      let lead;
+      if(m.integral===0&&total>0){
+        lead="**净积分为零，曲线与横轴仍能围出面积。** 这段曲线在轴上和轴下围出的面积大小相同，求有向积分时正好抵消。";
+        if(r)lead+="这里覆盖 "+r.cycles+" 个完整周期。把自变量换为相位角，单位振幅的正弦或余弦在一周期内的绝对值积分为 $4$。换回原坐标，轴上、轴下各有 $"+r.half+"$，几何总面积为 $"+r.area+"$。";
+        else lead+="轴上和轴下各约 $"+number(m.positive)+"$，几何总面积约为 $"+number(total)+"$。";
+      }else if(total===0)lead="当前曲线在这段区间内围出的几何面积为零，所以有向积分也为零。换成在横轴两侧都围出面积的曲线，两块面积仍可能恰好抵消。";
+      else lead="本题有向积分约为 $"+number(m.integral)+"$，几何总面积约为 $"+number(total)+"$。轴上部分和轴下部分完全抵消时，有向积分才为零。";
+      return [lead,rectangles,signed,drag].join("\n\n");
+    }
+    return [rectangles,signed,drag].join("\n\n");
   }
   if (mode === "accumulation" || mode === "relationship") {
     if (!finite(m.accumulated, m.added, m.areaRate, m.height)) return;

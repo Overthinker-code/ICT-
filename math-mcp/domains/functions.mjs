@@ -172,7 +172,9 @@ export function functionDomains(h) {
     const answer=normalize(solved.flatMap(s=>s.solution)),active=pieces.find(({d})=>admits(d,p.probe));
     const slope=actualSlope(active,pieces,p.probe,type);
     const f0=active?.part.f(p.probe);
-    let [xmin,xmax]=asymptoteView&&inputs.compareSides?[p.h-2.5,p.h+2.5]:spec.width;
+    const compareBranches=asymptoteView&&inputs.compareSides===true;
+    const probeGap=compareBranches?Math.abs(p.probe-p.h):0;
+    let [xmin,xmax]=compareBranches?[p.h-2.5,p.h+2.5]:spec.width;
     if(Number.isFinite(requested.lo)&&Number.isFinite(requested.hi)){
       const pad=Math.max(.1,(requested.hi-requested.lo)*.09);xmin=requested.lo-pad;xmax=requested.hi+pad;
     }
@@ -191,6 +193,22 @@ export function functionDomains(h) {
         if(Number.isFinite(y)){fun.push([x,y]);values.push(y);}
         if(Number.isFinite(dy)) der.push([x,dy]);
       }
+      if(compareBranches && p.a!==0 && (lo===p.h||hi===p.h)){
+        const side=lo===p.h?1:-1,limit=Math.max(Math.abs(hi-p.h),Math.abs(lo-p.h));
+        const outer=limit/Math.max(1,n)*3;
+        const small=probeGap?Math.min(outer*.25,probeGap*.45):outer*.03;
+        if(small>0 && small<outer){
+          const samples=[...fun.map(([x])=>x)];
+          const logs=Math.log(outer)-Math.log(small);
+          for(let j=0;j<=48;j++)samples.push(p.h+side*Math.exp(Math.log(small)+logs*j/48));
+          if(probeGap)samples.push(p.h+side*probeGap);
+          fun.length=0;
+          for(const x of [...new Set(samples)].sort((a,b)=>a-b)){
+            if(x<lo||x>hi||!admits(d,x))continue;
+            const y=part.f(x);if(Number.isFinite(y))fun.push([x,y]);
+          }
+        }
+      }
       paths.push(line(fun));
       if(!asymptoteView)paths.push(line(der,"blue",{dash:true}));
       for(const [x,closed,origin] of [[d.lo,d.lClosed,"right"],[d.hi,d.rClosed,"left"]])if(Number.isFinite(x)){
@@ -200,12 +218,13 @@ export function functionDomains(h) {
     values.sort((a,b)=>a-b);
     const q=n=>values.length?values[Math.floor(n*(values.length-1))]:0;
     const displayedLevel=asymptoteView?p.k:p.level;
-    const probeGap=Math.abs(p.probe-p.h);
-    const sideSpan=inputs.compareSides&&probeGap>0?Math.abs(p.a/probeGap):0;
+    // Keep the overview at a stable scale as the learner approaches the pole.
+    // For very close samples the detail view below magnifies the actual x interval.
+    const sideSpan=compareBranches&&probeGap>=.06?Math.abs(p.a/probeGap):0;
     const ymin=Math.min(q(.06),displayedLevel,0,...(Number.isFinite(sideSpan)&&sideSpan>0?[p.k-sideSpan]:[]));
     const ymax=Math.max(q(.94),displayedLevel,0,...(Number.isFinite(sideSpan)&&sideSpan>0?[p.k+sideSpan]:[]));
     const pad=Math.max(.6,(ymax-ymin)*.14);
-    if(active){
+    if(active&&(!asymptoteView||Number.isFinite(f0))){
       marks.push(marker(p.probe,f0,inputs.compareSides?(p.probe<p.h?"左 T":"右 T"):"T",{color:"amber",dragX:"probe"}));
       const w=(xmax-xmin)*.16;
       if(!asymptoteView&&Number.isFinite(slope)) paths.push(line([[p.probe-w,f0-w*slope],[p.probe+w,f0+w*slope]],"amber",{dash:true}));
@@ -215,23 +234,47 @@ export function functionDomains(h) {
       if(p.a!==0 && requested.lo<=p.h && p.h<=requested.hi)guides.push({axis:"x",value:p.h,label:"x = "+format(p.h),name:"竖直渐近线",color:"dim"});
       if(p.a!==0 && (!Number.isFinite(requested.lo)||!Number.isFinite(requested.hi)))guides.push({axis:"y",value:p.k,label:"y = "+format(p.k),name:"水平渐近线",color:"rose"});
       const pairs=[];
+      let closeView;
       if(inputs.compareSides){
         const gap=Math.abs(p.probe-p.h),l=p.h-gap,r=p.h+gap;
         pairs.push(reading("sideGap","距竖线的横向距离",gap));
         if(gap>0&&l!==p.h&&r!==p.h&&admits(requested,l)&&admits(requested,r)){
-          const lv=p.k-p.a/gap,rv=p.k+p.a/gap;
+          const lv=p.a/(l-p.h)+p.k,rv=p.a/(r-p.h)+p.k;
           pairs.push(reading("leftX","左探针 x",l),reading("leftValue","左侧函数值",lv),reading("rightX","右探针 x",r),reading("rightValue","右侧函数值",rv));
           if(l!==p.probe)marks.push(marker(l,lv,"左",{color:"blue"}));
           if(r!==p.probe)marks.push(marker(r,rv,"右",{color:"blue"}));
+          const span=2.4*Math.abs(p.a/gap),left=p.h-3*gap,right=p.h+3*gap;
+          if(p.a!==0&&gap<.06&&Number.isFinite(span*2)&&left<p.h&&right>p.h){
+            const curves=[];
+            for(const side of [-1,1]){
+              const pts=[];
+              for(let i=0;i<=100;i++){
+                const offset=gap*(.35+i*.027);
+                const x=p.h+side*offset;
+                if(x===p.h||!admits(requested,x))continue;
+                const y=p.a/(x-p.h)+p.k;if(Number.isFinite(y))pts.push([x,y]);
+              }
+              if(pts.length)curves.push(line(pts,"mint"));
+            }
+            closeView=plot([left,right,p.k-span,p.k+span],curves,[
+              marker(l,lv,"左",{color:p.probe<p.h?"amber":"blue"}),
+              marker(r,rv,"右",{color:p.probe>p.h?"amber":"blue"})],
+              {asymptotes:guides,caption:"断点附近放大 · 两侧取样距离 "+format(gap)+"（坐标保留原单位）",xlabel:"x",ylabel:"y"});
+          }
         }
+      }
+      if(compareBranches && (!active||!Number.isFinite(f0)||f0<ymin-pad||f0>ymax+pad)){
+        const track=ymin-pad*.75;
+        marks.push(marker(p.probe,track,active?"横坐标探针":"横坐标 · 无定义",{color:"amber",hollow:true,dragX:"probe",role:"probe-axis"}));
       }
       const summary=p.a===0?"当 x ≠ "+format(p.h)+" 时，曲线与 y = "+format(p.k)+" 重合。x = "+format(p.h)+" 处是空点。":
         guides.length?guides.map(g=>g.name+" "+g.label).join("，")+"。":"当前定义域不能趋近分母的零点或无穷远处。";
-      return {formula:spec.formula,summary:summary+(!active?" 当前探针位于定义域外。":""),details:spec.details,
+      return {formula:spec.formula,summary:summary+(!active?" 当前探针位于定义域外。":!Number.isFinite(f0)?" 函数值超出数值范围。":""),
+        details:closeView?[...spec.details,"下图放大竖直渐近线附近的小区间。横坐标探针用来移动取样位置，函数值以曲线和读数为准。"]:spec.details,
         exact:spec.exact,roots,solution:answer.map(i=>({...i,lo:Number.isFinite(i.lo)?i.lo:null,hi:Number.isFinite(i.hi)?i.hi:null})),
         controls:["a","h","k","probe"],readings:[...pairs,...guides.map(g=>reading(g.axis==="x"?"verticalAsymptote":"horizontalAsymptote",g.name+" "+g.axis,g.value)),
           reading("probePosition","探针横坐标",p.probe),...(Number.isFinite(f0)?[reading("functionValue","探针函数值",f0)]:[])],
-        diagram:plot([xmin,xmax,ymin-pad,ymax+pad],paths,marks,{asymptotes:guides}),
+        diagram:plot([xmin,xmax,ymin-pad,ymax+pad],paths,marks,{asymptotes:guides}),...(closeView&&{secondary:closeView}),
         legend:[["mint","函数图像"],...guides.map(g=>[g.color,g.name+" "+g.label]),...(inputs.compareSides?[["blue","等距的另一侧"]]:[])],zoom:true};
     }
     for(const r of roots)marks.push(marker(r,p.level,"",{color:"rose"}));

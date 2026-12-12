@@ -28,10 +28,26 @@ export const opticalFields = {
   marked: {...parameter("路径标记（1 开启）","",0,1),integer:true},
   hits: {...parameter("探测事件数","次",0,12000),integer:true},
   probe: parameter("探测位置","mm",-1000,1000),
+  slitWidth: parameter("单缝宽度","mm",0,9.99),
+  nextSlit: {...parameter("讲解中要遮住的缝","",1,2),integer:true},
+  blocked: {...parameter("遮挡","",0,2),integer:true,states:["双缝全开","遮住上缝","遮住下缝"]},
   duality: {...parameter("波粒对照（1 同时讲解）","",0,1),integer:true},
 };
 const opticalInputs=required=>Object.fromEntries([...required,...Object.keys(opticalFields).filter(k=>!required.includes(k))]
   .map(k=>[k,required.includes(k)?opticalFields[k]:{...opticalFields[k],optional:true}]));
+
+// One reference: two coherent slits at y=0. An orthogonal path label
+// removes the cross term, whereas a shutter removes an entire amplitude.
+export function slitIntensity(y,spacing,firstZero,marked,blocked) {
+  // Return mathematical zeros at known diffraction and interference nodes.
+  // Do not round away a true nonzero intensity on either side of a node.
+  const order=firstZero ? y/firstZero : 0;
+  const whole=x=>Math.abs(x-Math.round(x))<=4*Number.EPSILON*Math.max(1,Math.abs(x));
+  if((Math.round(order)!==0&&whole(order))||(!blocked&&!marked&&whole(y/spacing-.5)))return 0;
+  const beta=Math.PI*order;
+  const envelope=Math.abs(beta)<1e-9?1:(Math.sin(beta)/beta)**2;
+  return envelope*(blocked ? .25 : marked ? .5 : Math.cos(Math.PI*y/spacing)**2);
+}
 
 // Serialized into the isolated lab as well. No energy or stopping voltage is
 // measured below threshold. The collector uses a uniform retarding field.
@@ -42,8 +58,10 @@ export function readLight(p) {
   const energy=delta < -1e-12 ? null : Math.abs(delta)<1e-12 ? 0 : delta;
   const arrival=energy!==null && energy-(p.reverse??0)>1e-12 && (p.brightness??100)>0;
   const spacing=p.wavelength*.001*p.distance/p.separation;
-  const intensity=p.marked ? .5 : Math.cos(Math.PI*(p.probe??0)/spacing)**2;
-  return {photon,threshold,energy,stopping:energy,arrival,spacing,intensity};
+  const width=p.slitWidth || (p.blocked?p.separation/4:0);
+  const firstZero=width ? p.wavelength*.001*p.distance/width : null;
+  const intensity=slitIntensity(p.probe??0,spacing,firstZero,p.marked,p.blocked);
+  return {photon,threshold,energy,stopping:energy,arrival,spacing,intensity,firstZero};
 }
 
 // Solvers also run inside the offline canvas. All inputs and outputs use SI units.
@@ -736,14 +754,17 @@ export const models = {
   },
   double_slit: {
     title: "双缝干涉",
-    assumption: "理想等强窄缝，采用小角度近似，忽略单缝衍射包络。光强以中央亮纹为 1。",
+    assumption: "等宽狭缝，采用远场近轴近似。给定缝宽时计入单缝衍射包络，否则按理想窄缝处理。相对光强以同条件下未标记双缝的中央为 1。",
     fields: opticalInputs(["wavelength","separation","distance"]),
-    metrics: { spacing: metric("相邻亮纹间距","mm") },
-    solve({wavelength,separation,distance,marked}) {
-      const spacing = wavelength*1e-3*distance/separation;
+    metrics:{spacing:metric("干涉条纹间距","mm"),intensity:metric("相对光强",""),firstZero:metric("衍射第一暗纹距中心","mm")},
+    solve(p) {
+      const {separation,distance,marked,blocked,slitWidth}=p;
+      if(slitWidth>=separation)throw Error("单缝宽度必须小于两缝中心间距。");
+      if(blocked&&marked)throw Error("请分开观察遮缝和两条路径的标记。");
+      const {spacing,firstZero,intensity}=readLight(p);
       const extent = Math.min(5*spacing,50*distance);
-      const intensityAt = x => marked ? .5 : Math.cos(Math.PI*x/spacing)**2;
-      return {end:0,at(){return {spacing};}, intensityAt, lines:[
+      const intensityAt = x => slitIntensity(x,spacing,firstZero,marked,blocked);
+      return {end:0,at(){return {...(!blocked&&!marked&&{spacing}),intensity,...(firstZero&&{firstZero})};}, intensityAt, lines:[
         Array.from({length:241},(_,i)=>{
           const x = extent*(i/120-1);
           return [x,intensityAt(x)];

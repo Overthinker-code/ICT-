@@ -1,6 +1,17 @@
 import React, { useState } from "react";
 import { ArrowUpRight, ChevronRight, Shuffle } from "lucide-react";
 
+// Topic names also travel with each prompt into quick search.
+const physicsGroups = {
+  "力与运动": ["incline", "pivot", "spring", "referenceFrames", "bounces", "pendulum", "rolling", "rollingRace"],
+  "机械传动": ["drive", "linkage", "lever", "pulley", "hydraul", "gear"],
+  "热与流体": ["diffusion", "fluids", "liquid", "manometer", "freeSurface", "expansion", "gas", "siphon", "locks"],
+  "光与原子": ["light", "polarized", "windowLab", "projection", "prism", "frame", "star", "pinhole", "lens", "opticalBench", "aperture", "mirror"],
+  "波与声音": ["doppler", "string", "wave", "airWave", "speaker", "microphone"],
+  "电与磁": ["charges", "flux", "lamps"],
+};
+const topics=new Map(Object.entries(physicsGroups).flatMap(([name,ids])=>ids.map(id=>[id,name])));
+
 // These are editable questions, not stored answers. Keep the ids stable for
 // shared example links and the separate draft attached to each question.
 export const diagramPrompts = [
@@ -8,10 +19,12 @@ export const diagramPrompts = [
   ["polarized", "物理", "偏振片与应力色带", "为什么把透明塑料放在两片偏振片之间，转一转就能看到彩色条纹？我想亲手试试。", "双折射 光弹性 塑料板 光程差 色彩"],
   ["transformer", "信息技术", "Transformer 架构", "讲解一下 Transformer 和 Attention？", "注意力 架构图 QKV 交叉注意力 解码器 原论文"],
   ["mitosis", "生物", "有丝分裂", "画出有丝分裂各期，后期染色体数为什么会加倍？", "细胞 染色单体 DNA"],
+  ["slice", "数学", "正方体的截面", "用平面切一个正方体，拖动平面，怎样从三角形到六边形？同时看截面的正视图和面积。", "立体几何 截平面 切面 正六边形 长方体 三维 空间几何 面积分割 截面面积"],
   ["angle", "数学", "单位圆与两轴投影", "画一个单位圆，让我拖动圆周上的点，看看正弦余弦怎样投影到两条轴上？", "三角函数 正弦 余弦 sin cos 横坐标 纵坐标 象限"],
   ["drive", "物理", "自行车的链传动", "自行车脚踏是怎样把踩踏变成车轮转动的？我想拖动脚踏，看到链条和后轮同时动。", "自行车 链轮 前盘 踏板 齿数 传动比 转速"],
   ["windowLab", "物理", "水下的圆窗", "从水面下看到的天空为什么像一个圆形窗口？画给我看，最好能拖动光线。", "水下圆窗 斯涅尔窗 全反射 临界角 折射率 光学"],
   ["incline", "物理", "斜面的静摩擦", "斜面上的物块会一直静止吗？让我拖动斜面角度，观察支持力、摩擦力和滑动过程。", "斜面 摩擦角 临界角 动摩擦力 力学 受力分析"],
+  ["rollingRace", "物理", "圆盘与圆环滚下斜面", "两个半径一样的圆盘和圆环一起沿斜面滚下，谁先到底？请在同一条斜面上让我比较它们的转动、位移和用时。", "力学 滚动竞速 纯滚动 转动惯量 实心圆盘 薄环 转动动能 静摩擦"],
   ["charges", "物理", "场强和电势", "把两个等量异号点电荷放在一起，中点的场强和电势都为零吗？画出电场线和等势线，让我拖动试试。", "双点电荷 电场强度 电势差 静电学"],
   ["monotonic", "数学", "切线与极值", "函数 f(x)=x³-3x 在哪里递增和递减？让我拖动切点，观察导数的符号和极值。", "三次函数 导数 微积分 单调性 极大值 极小值 x^3"],
   ["integral", "数学", "定积分与面积", "用矩形演示定积分，f(x)=x²−4，在 [-3,3] 上正负面积各是多少？净面积和总面积一样吗？", "黎曼和 积分上下限 微积分 矩形分割 面积累加 有向面积"],
@@ -21,6 +34,7 @@ export const diagramPrompts = [
   ["projection", "物理", "路灯下的人影", "路灯下的人向前走，影子为什么有时候越来越长？我能自己拖动人和灯来验证吗？", "光的直线传播 光学 相似三角形 投影 影长"],
   ["diffusion", "物理", "墨水扩散", "向一杯清水滴入墨水，为什么不搅拌也能散开？我想看粒子的变化。", "分子热运动 随机运动 水温 扩散系数 布朗运动"],
   ["spring", "物理", "竖直弹簧振子", "物体挂在竖直弹簧下静止，为什么振动时不能从原长算位移？画运动看看。", "简谐运动 力学 平衡位置 振幅 周期"],
+  ["pivot", "物理", "单摆碰钉", "摆球从静止释放，摆线通过最低点时碰到悬点正下方的一颗钉子。钉子越低就越容易绕一圈吗？能把轨迹、速度、绳子何时松开演示给我看吗？", "力学 摆线碰钉 竖直圆周运动 向心力 绳子松弛 张力 机械能守恒"],
   ["prism", "物理", "三棱镜色散", "为什么三棱镜能把白光分成好多颜色？搭个实验给我看。", "光学 光谱 折射率 色光 偏向角"],
   ["eclipses", "地理", "日食与月食", "教我分辨日食和月食，能把三个天体真的摆出来转一下吗？", "轨道夹角 太阳 地球 月球 阴影 天文"],
   ["triangle", "数学", "勾股定理", "勾股定理到底是怎么通过拼图来证明的？让我操作一下。", "几何 面积 拼接 直角三角形 弦图"],
@@ -28,6 +42,9 @@ export const diagramPrompts = [
   ["flux", "物理", "磁铁与感应电流", "拿一块磁铁靠近线圈再抽走，电流表指针怎么变？给我搭一个可以拖动的装置。", "磁通量 电磁感应 楞次定律 法拉第 磁极 灵敏电流计"],
   ["linkage", "物理", "雨刷的往复摆动", "汽车的雨刷为什么能把电机的旋转变成来回摆动？让我拖一拖曲柄看看连杆怎么带动它。", "雨刮器 四杆机构 摇杆 曲柄连杆 机械传动"],
   ["fluids", "物理", "连通器的水位", "拿两个粗细不同、底部相通的水柱，向一个倒水后液面为什么终究一样高？给我动态演示。", "液体压强 液面 水深 流体 截面积 等高"],
+  ["liquid", "物理", "U 形管中的油和水", "U 形管里先装水，再往左管倒油，为什么两边液面不齐？给我拖动油层高度和密度，看看水面差怎么变。", "U形管 U型管 U管 连通器 油水分层 油水界面 液体压强 液面高度差"],
+  ["manometer", "物理", "U 形管压强计", "U型管压强计，右边接大气，左边连着气囊。用手挤气囊时哪一侧升高？我希望看到压差和两边液柱一起变化。", "U形管 U型管 U管 压差计 水柱 气压 表压 负压 液体压强 液面高度差"],
+  ["freeSurface", "物理", "加速小车上的水面", "一辆小车上放着半杯水。突然向右加速，水面会向哪边倾？刹车呢？想拖动加速度并看到哪边先洒出来。", "自由液面 液面倾斜 惯性 等效重力 非惯性参考系 力学 溢出 刹车"],
   ["frame", "物理", "折射与视深", "一半浸在水里的筷子看起来弯了，能画光路给我看吗？", "筷子 水底 变浅 水面 光学 折射角 视深"],
   ["lever", "物理", "杠杆与支点", "家里的钳子为什么夹东西很省劲？我想移动支点看看。", "力臂 省力 力矩 平衡 杠杆原理"],
   ["pulley", "物理", "动滑轮", "帮我搭一个动滑轮，为什么省一半力，却不能省功？看看绳子和重物怎么动。", "机械 省力 绳长 拉力 功"],
@@ -42,6 +59,8 @@ export const diagramPrompts = [
   ["pinhole", "物理", "小孔成像", "蜡烛通过小孔成像为什么是倒立的？让我拖动光屏，看看像怎么变。", "倒像 光的直线传播 相似三角形 光学 实像"],
   ["bounces", "物理", "小球反复弹跳", "球从 1.8m 高掉下，每次反弹到原来高度的64%，反复反弹的时间怎么计算？想看过程。", "自由落体 落球 反弹高度 力学 恢复系数 等比数列 时间"],
   ["lens", "物理", "凸透镜成像", "凸透镜焦距 10 厘米，物体多远能成倒立等大的实像？画个光路图。", "透镜 光学 折射 物距 像距 虚像"],
+  ["opticalBench", "物理", "两片凸透镜的光路", "一束平行光先后经过两片凸透镜，改变镜片间距，光最后总会会聚吗？拖动第二片透镜看看。", "光学 光具座 双透镜 双凸透镜 组合透镜 焦距 焦点 共焦 会聚 发散"],
+  ["aperture", "物理", "遮住半片凸透镜", "用遮光板逐步挡住凸透镜的上半部分，蜡烛的像到底少一半还是变暗？能给我亲手挡住看看吗？", "光学 光具座 遮挡 光路 蜡烛成像 亮度 照度 通光面积 透光率 光屏"],
   ["cell", "生物", "动植物细胞", "动物细胞和植物细胞的结构有什么区别？画标注图，让我遮住名称认一认。", "细胞核 叶绿体 线粒体 细胞壁"],
   ["wave", "物理", "水波干涉", "同频同相的两列水波，振幅分别为 2 厘米和 5 厘米，路程差半个波长能完全抵消吗？", "波动 波源 相位差 叠加"],
   ["leaf", "生物", "光合作用与呼吸", "植物白天只有光合作用，到了晚上才呼吸吗？画个昼夜对照。", "叶片 光照 光补偿点 二氧化碳"],
@@ -64,7 +83,7 @@ export const diagramPrompts = [
   ["rolling", "物理", "滚动的硬币与摆线", "一枚硬币沿着桌面滚动，边缘涂一点红色，这个点画出的是什么形状？能演示轨迹吗？", "轮缘 旋轮线 纯滚动 平移 参考系"],
   ["locks", "物理", "船闸怎样抬起船", "两边水位高度不同，船闸怎样把船从低处送到高处？带我一步步操作闸门。", "连通器 水闸 液体压强 水位差"],
   ["lunar", "地理", "月相变化", "月亮每晚形状不一样，是因为地球挡住了太阳光吗？画图解释。", "天文 月球 上弦月 下弦月"],
-].map(([id,subject,title,sample,tags]) => ({ native: true, id, subject, title, sample, tags }));
+].map(([id,subject,title,sample,tags]) => ({ native: true, id, subject, title, sample, tags:topics.has(id)?tags+" "+topics.get(id):tags }));
 
 const subjects = ["数学","物理","生物","地理","信息技术"];
 const illustrations = new Map(diagramPrompts.map(item=>[item.id,item]));
@@ -108,6 +127,8 @@ export function figureExample({tool,title,sceneType,question}) {
   // rather than the question, which can be a one-word follow-up.
   if (kind === "drive" && /外啮合|齿轮/.test(title)) id="gear";
   if (kind === "projection" && /小孔|倒像/.test(title)) id="pinhole";
+  if (kind === "liquid" && /压强计|压差|气囊/.test(title)) id="manometer";
+  if (kind === "opticalBench" && /遮|挡板|半片/.test(title)) id="aperture";
   if (kind === "sound") id=/麦克风/.test(title)?"microphone":/扬声器/.test(title)?"speaker":/空气/.test(title)?"airWave":"sound";
   if (kind === "fluids") id=/虹吸/.test(title) ? "siphon" : /船|闸/.test(title) ? "locks" : "fluids";
   if (kind === "referenceFrames" && /摆线/.test(title)) id="rolling";
@@ -124,7 +145,9 @@ const requiredTools = {
   spring:"physics", prism:"physics", frame:"physics", angle:"math",
 };
 const featured = [
-  ["light","monotonic","mitosis","transformer"],
+  ["slice","light","mitosis","transformer"],
+  ["pivot","monotonic","rollingRace","freeSurface"],
+  ["liquid","manometer","opticalBench","aperture"],
   ["angle","drive","windowLab","flux"],
   ["charges","seasons","cell","permutation"],
   ["sampling","projection","linkage","doppler"],
@@ -141,6 +164,14 @@ const featured = [
   ["string","lamps","integral","bounces"],
 ];
 const actions = {
+  slice:"拖动切面，对照正视图算面积",
+  pivot:"移动钉子，找出绳子松开的时刻",
+  liquid:"调节油层厚度，比较两侧液面",
+  manometer:"改变气压，观察两侧水柱升降",
+  freeSurface:"改变加速度，观察水面倾斜方向",
+  opticalBench:"拖动第二片透镜，追踪交点",
+  aperture:"移动挡板，对比像的明暗与形状",
+  rollingRace:"同时释放，比较触底用时",
   angle:"拖动圆周上的点，对照两轴投影",
   sampling:"调节样本量，比较均值的分布",
   drive:"转动脚踏，跟着链条看后轮",
@@ -205,6 +236,7 @@ const actions = {
 
 export function DiagramCatalog({ search=[], showAll, expand, choose, tools=[], loading }) {
   const [subject,setSubject]=useState(null);
+  const [topic,setTopic]=useState("");
   const [batch,setBatch]=useState(0);
   const matches=diagramPrompts.filter(item=>{
     const text=[item.title,item.subject,item.sample,item.tags,actions[item.id],"绘语原生图解"].join(" ").normalize("NFKC").toLowerCase();
@@ -212,7 +244,8 @@ export function DiagramCatalog({ search=[], showAll, expand, choose, tools=[], l
   });
   if (!matches.length) return null;
   const short=!showAll && !search.length;
-  const filtered=showAll && subject ? matches.filter(item=>item.subject===subject) : matches;
+  const inSubject=showAll && subject ? matches.filter(item=>item.subject===subject) : matches;
+  const filtered=topic ? inSubject.filter(item=>topics.get(item.id)===topic) : inSubject;
   const visible=short ? featured[batch].map(id=>illustrations.get(id)) : filtered;
   return (
     <section className="diagram-catalog" aria-label="原生图解">
@@ -226,9 +259,16 @@ export function DiagramCatalog({ search=[], showAll, expand, choose, tools=[], l
       </div>
       {showAll && <div className="diagram-subjects" role="group" aria-label="筛选图解学科">
         {[null,...subjects].map(value=><button key={value || "all"} aria-pressed={subject===value}
-          onClick={()=>setSubject(value)}>{value || "全部学科"}</button>)}
+          onClick={()=>{setTopic("");setSubject(value);}}>{value || "全部学科"}</button>)}
+        {subject==="物理" && <select className="diagram-topic" aria-label="筛选物理主题"
+          value={topic} onChange={e=>setTopic(e.target.value)}>
+          <option value="">全部物理主题</option>
+          {Object.keys(physicsGroups).map(name=><option key={name} value={name}>{name}</option>)}
+        </select>}
       </div>}
-      {!filtered.length && <button className="diagram-clear" onClick={()=>setSubject(null)}>当前学科无匹配，查看全部学科</button>}
+      {!filtered.length && <button className="diagram-clear" onClick={()=>{setTopic("");if(!inSubject.length)setSubject(null);}}>
+        {inSubject.length ? "当前主题无匹配，查看全部物理主题" : "当前学科无匹配，查看全部学科"}
+      </button>}
       <div className={"diagram-grid"+(short?" diagram-strip":!search.length?" diagram-index":"")}>
         {visible.map(item=>{
           const service=requiredTools[item.id];

@@ -1,14 +1,16 @@
-import { opticalFields, readLight } from "../models.mjs";
+import { opticalFields, readLight, slitIntensity } from "../models.mjs";
 
 export const isLight = type => type==="double_slit" || type==="photoelectric";
 
 export function lightDefaults(scene) {
   const p={wavelength:550,separation:.2,distance:1,work:2,frequency:7,
-    brightness:60,reverse:0,marked:0,hits:0,probe:0,duality:0,panel:scene.type==="photoelectric"?2:0};
+    brightness:60,reverse:0,marked:0,hits:0,probe:0,duality:0,blocked:0,slitWidth:0,panel:scene.type==="photoelectric"?2:0};
   for(const [k,{min,max,integer}] of Object.entries(opticalFields)){
     const n=scene.parameters?.[k];
     if(Number.isFinite(n) && n>=min && n<=max && (!integer||Number.isInteger(n)))p[k]=n;
   }
+  if(p.blocked)p.marked=0;
+  if(p.slitWidth>=p.separation || p.blocked&&!p.slitWidth)p.slitWidth=p.separation/4;
   if(p.marked&&p.panel===0)p.panel=1;
   return p;
 }
@@ -17,7 +19,8 @@ export function lightReadings(p) {
   const r=readLight(p);
   return p.panel===2 ? {photon:r.photon,threshold:r.threshold,collected:Number(r.arrival),
     ...(r.energy!==null && {energy:r.energy,stopping:r.stopping})}
-    : {...(!p.marked && {spacing:r.spacing}),intensity:r.intensity};
+    : {...(!p.marked && !p.blocked && {spacing:r.spacing}),intensity:r.intensity,
+        ...(r.firstZero && {firstZero:r.firstZero,peak:p.blocked ? .25 : p.marked ? .5 : 1})};
 }
 
 // Extend older experiments at read time without rewriting the stored prompt,
@@ -26,7 +29,9 @@ export function lightMetadata(scene) {
   const p=lightDefaults(scene);
   const quantities={...opticalFields,photon:{label:"光子能量",unit:"eV"},threshold:{label:"截止频率",unit:"Hz"},
     energy:{label:"最大初动能",unit:"eV"},stopping:{label:"遏止电压",unit:"V"},collected:{label:"可到达收集极（1 是）"},
-    spacing:{label:"相邻亮纹间距",unit:"mm"},intensity:{label:"相对光强（以无标记时中央为 1）"}};
+    spacing:{label:"干涉条纹间距",unit:"mm"},intensity:{label:"探针相对光强"},
+    firstZero:{label:"衍射第一暗纹距中央",unit:"mm"},peak:{label:"中央相对光强"},
+    marked:{label:"路径标记",states:["关闭","开启"]}};
   return {defaults:{...p,fontSize:15},parameterKeys:Object.keys(p),measurements:lightReadings(p),
     measurementKeys:Object.keys(quantities).filter(k=>!(k in p)),quantities,
     optionalParameters:Object.fromEntries(Object.entries(opticalFields).map(([k,{min,max}])=>[k,{type:"number",min,max}]))};
@@ -34,9 +39,29 @@ export function lightMetadata(scene) {
 
 // Rebuild the same sampled screen at the same count. Do not assign trajectories
 // through individual slits. No interference term for orthogonal path labels.
-export function hitSampler(marked,extent,spacing,center=0) {
+export function hitSampler(marked,extent,spacing,center=0,firstZero=null,blocked=0) {
   let seed=0x3602a0cd;
   const random=()=>((seed=(Math.imul(seed,1664525)+1013904223)>>>0)/4294967296);
+  if(firstZero){
+    seed^=blocked ? 0x134ab*blocked : marked ? 0x63a71 : 0;
+    // A detector far from the central lobe can be very dim. A normalized
+    // cumulative distribution has bounded cost even in that far-field tail.
+    const n=2048,cdf=new Float64Array(n);
+    let total=0;
+    for(let i=0;i<n;i++){
+      const y=center+extent*(1-(2*i+1)/n);
+      cdf[i]=total+=slitIntensity(y,spacing,firstZero,marked,blocked);
+    }
+    return ()=>{
+      const v=total*random();
+      let lo=0,hi=n-1;
+      while(lo<hi){
+        const mid=(lo+hi)>>1;
+        if(cdf[mid]<=v)lo=mid+1;else hi=mid;
+      }
+      return {x:random(),y:2*(lo+random())/n-1};
+    };
+  }
   return ()=>{
     let y;
     do {y=2*random()-1;} while(!marked && random()>Math.cos(Math.PI*(center-y*extent)/spacing)**2);
@@ -54,7 +79,8 @@ export function slitHandle(value,fromGrip=false){
 // Move the detector window to the requested position, never move the probe
 // onto a different fringe to fit the initial drawing.
 export function detectorWindow(p,spacing,center=0){
-  const half=Math.min(50*p.distance,12*4**Math.round(Math.log(spacing/2.75)/Math.log(4)));
+  const half=Math.min(50*p.distance,p.slitWidth>0?Math.min(1.8*spacing*p.separation/p.slitWidth,20*spacing):
+    12*4**Math.round(Math.log(spacing/2.75)/Math.log(4)));
   if(!Number.isFinite(center)||Math.abs(p.probe-center)>half+half*1e-10)center=Math.abs(p.probe)<=half?0:p.probe;
   center=Math.min(1000-half,Math.max(-1000+half,center));
   return {center,half};
@@ -78,8 +104,10 @@ function mountLight(initial,bounds) {
   let reduce=systemReduced;
   let p={...initial}, r=readLight(p), playing=!reduce, tick=0, prev=0, frame=0, focus="", dragging=false;
   let center=0,firstInit=true,markerChoice=p.marked,grab=null,speed=1,chartRange;
-  const savedCounts=[0,0],histogram=new Uint16Array(64);
-  savedCounts[p.marked]=p.hits;
+  const slot=()=>p.blocked?1+p.blocked:p.marked;
+  const savedCounts=[0,0,0,0],histogram=new Uint16Array(64);
+  savedCounts[slot()]=p.hits;
+  let referenceCount=0;
   const live=parent!==window;
   let sample, reference, count=0, sampleKey="", lastHit, lastHitTime=-1, nextHit=.1, lastReport=0;
   const dots=document.createElement("canvas");dots.width=190;dots.height=378;
@@ -103,19 +131,19 @@ function mountLight(initial,bounds) {
   }
   const nm=()=>photo()?2997.92458/p.frequency:p.wavelength;
   function report(){
-    savedCounts[p.marked]=p.hits;
+    savedCounts[slot()]=p.hits;
     if(live)parent.postMessage({type:"learning:config",values:{...p},measurements:lightReadings(p),
       trackState:{time:tick,graph:playing?"play":"pause",speed:String(speed),overlay:!!markerChoice,
         metric:$("theory").open?"curve":"bench",window:JSON.stringify([center,...savedCounts])}},"*");
     lastReport=performance.now();
   }
   function sampleDetector(){
-    const key=[p.wavelength,p.separation,p.distance,p.marked,center].join("/");
+    const key=[p.wavelength,p.separation,p.distance,p.slitWidth,slot(),center].join("/");
     if(sampleKey!==key || count>p.hits){
       ink.clearRect(0,0,dots.width,dots.height);sampleKey=key;count=0;
-      sample=hitSampler(p.marked,extent(),r.spacing,center);lastHit=null;histogram.fill(0);
+      sample=hitSampler(p.marked,extent(),r.spacing,center,r.firstZero,p.blocked);lastHit=null;histogram.fill(0);
       refInk.clearRect(0,0,control.width,control.height);
-      reference=hitSampler(false,extent(),r.spacing,center);
+      reference=hitSampler(false,extent(),r.spacing,center,r.firstZero);referenceCount=0;
     }
     refInk.fillStyle=ink.fillStyle=hue(p.wavelength);
     while(count<p.hits){
@@ -123,15 +151,18 @@ function mountLight(initial,bounds) {
       histogram[Math.floor((point.y+1)*histogram.length/2)]++;
       lastHit=point;lastHitTime=tick;
       ink.fillRect(point.x*186,187*(point.y+1),3,3);
-      if(p.marked){
-        const ref=reference();
-        refInk.fillRect(ref.x*186,187*(ref.y+1),3,3);
-      }
       count++;
+    }
+    const target=p.blocked ? savedCounts[0]||count : p.marked ? count : 0;
+    while(referenceCount<target){
+      const ref=reference();
+      refInk.fillRect(ref.x*186,187*(ref.y+1),3,3);
+      referenceCount++;
     }
   }
   const fields={
     wavelength:["波长","nm",380,780,1],separation:["缝距","mm",.01,1,.01],distance:["屏距","m",.1,4,.05],
+    slitWidth:["缝宽","mm",.001,.1,.001],
     work:["逸出功","eV",.1,6,.05],frequency:["光频率","×10¹⁴ Hz",1,12,.05],
     brightness:["光子通量","%",0,100,1],reverse:["反向电压","V",0,4,.01],
   };
@@ -154,10 +185,16 @@ function mountLight(initial,bounds) {
   function controls(){
     $("experiment").setAttribute("data-focus",focus);
     for(const [key,[label,unit,min,max]] of Object.entries(fields)){
-      const el=$(key),shown=(["wavelength","separation","distance"].includes(key))!==photo();
+      const el=$(key),shown=(["wavelength","separation","distance","slitWidth"].includes(key))!==photo();
       $("field-"+key).hidden=!shown;
       $("field-"+key).classList.toggle("focus",focus===key);
       el.min=Math.min(min,p[key]);el.max=Math.max(max,p[key],key==="reverse"?voltageMax():0);
+      if(key==="slitWidth"){
+        el.min=p.blocked ? .001 : 0;
+        el.max=Math.min((Math.ceil(p.separation*1000)-1)/1000,Math.max(max,p[key]));
+        el.step=.001;
+      }
+      if(key==="separation")el.min=Math.max(.01,(Math.floor(p.slitWidth*100)+1)/100);
       el.value=p[key];
       if(document.activeElement!==$("edit-"+key))$("edit-"+key).value=fmt(p[key],6);
       el.style?.setProperty("--pct",100*(p[key]-el.min)/(el.max-el.min)+"%");
@@ -172,10 +209,14 @@ function mountLight(initial,bounds) {
     $("stop").hidden=!photo();$("stop").disabled=!(r.energy>0&&p.brightness>0);
     $("mark").hidden=p.panel!==1;
     $("mark").setAttribute("aria-pressed",!!p.marked);
-    $("mark").textContent=p.marked?"移除路径标记":"标记路径";
+    $("mark").textContent=p.marked?"移除路径标记":p.blocked?"双开并标记路径":"标记路径";
+    $("apertures").hidden=photo();
+    for(const [index,id] of ["both","upper","lower"].entries())
+      $(id).setAttribute("aria-pressed",index===p.blocked && !p.marked);
     $("toggle").hidden=photo();
-    $("dark").hidden=photo()||!!p.marked;
-    $("dark").disabled=r.spacing/2>1000;
+    $("dark").hidden=photo()||!!p.marked&&!r.firstZero;
+    $("dark").textContent=p.marked||p.blocked?"衍射第一暗纹":"第一暗纹";
+    $("dark").disabled=(p.marked||p.blocked?r.firstZero:r.spacing/2)>50*p.distance;
     $("threshold").hidden=!photo();
     $("clear").disabled=!p.hits;
     $("burst").disabled=p.hits>=12000;
@@ -185,15 +226,16 @@ function mountLight(initial,bounds) {
     $("speed").value=String(speed);
     $("bench").style?.setProperty("aspect-ratio","640 / "+worldHeight());
     canvas.setAttribute("aria-label",photo()?"光源照射金属阴极，光电子在真空管内运动。横向拖动电压旋钮调节反向电压。":
-      "光源、双缝和探测屏。拖动缝口改变间距，在屏上拖动测量位置。");
-    $("chart-caption").textContent=photo()?"最大初动能与频率":"屏上相对光强";
+      (p.blocked===1?"上缝遮住":p.blocked===2?"下缝遮住":p.marked?"两缝全开且路径已标记":"双缝全开")+"。可点击缝口遮挡或打开，在屏上拖动探针。");
+    $("chart-caption").textContent=photo()?"最大初动能与频率":r.firstZero?"屏上相对光强 · 虚线为双开衍射包络":"屏上相对光强";
     $("chart").setAttribute("aria-label",photo()?"在曲线上拖动光频率":"在光强曲线上拖动探针");
     $("chart").setAttribute("aria-valuemin",String(photo()?0:bottom()));
     $("chart").setAttribute("aria-valuemax",String(photo()?maxFrequency():top()));
     $("chart").setAttribute("aria-valuenow",String(photo()?p.frequency:p.probe));
     $("note").textContent=photo()?
       "蓝点表示沿板间法线以最大初动能逸出的电子。光子通量只改变发射节奏。动画时间随初动能缩放，不代表实际飞行时间。":
-      "两缝等强、窄缝，采用近轴近似，略去单缝衍射包络。缝距与波前作示意放大。探测屏刻度以毫米计，超出视野时自动换档。";
+      (r.firstZero?"远场近轴近似，光强以同一缝宽下无标记双缝中央为 1。":"缝宽为 0 表示理想窄缝，忽略衍射包络。遮缝时会启用有限缝宽。")+
+      (p.panel===1?"落点按探测到的光子数抽样，用密度看形状，用相对光强比较亮度。":"缝距和波前示意放大。");
   }
   function readout(){
     let row, message;
@@ -206,11 +248,15 @@ function mountLight(initial,bounds) {
         !r.arrival?"有电子逸出，但反向电场使它减速。"+(Math.abs(r.energy-p.reverse)<1e-12?"最快的电子恰好在收集极处速度降为零，没有持续光电流。":"最快的电子只走过板间距的 "+fmt(100*r.energy/p.reverse,2)+"% 就折返。"):
         "一个光子交出 "+fmt(r.photon)+" eV，先用掉 "+fmt(p.work)+" eV 克服逸出功。最快的电子到达收集极时还剩 "+fmt(r.energy-p.reverse)+" eV。";
     } else {
-      row=[[p.panel===1?"累计落点":"中央到第一暗纹",p.panel===1?p.hits+" 次":fmt(r.spacing/2,6)+" mm"],
-        ["相邻亮纹",p.marked?"无条纹":fmt(r.spacing,5)+" mm"],["探针位置",fmt(p.probe,6)+" mm"],["相对光强",r.intensity<1e-15?"0":fmt(r.intensity,5)]];
+      const incoherent=p.blocked||p.marked;
+      row=[[p.panel===1?"累计落点":"中央到第一暗纹",p.panel===1?p.hits+" 次":fmt(incoherent?r.firstZero:r.spacing/2,6)+" mm"],
+        incoherent&&r.firstZero?["中央相对光强",p.blocked?"0.25":"0.5"]:["干涉间距",p.marked?"无条纹":fmt(r.spacing,5)+" mm"],["探针位置",fmt(p.probe,6)+" mm"],["相对光强",r.intensity<1e-15?"0":fmt(r.intensity,5)]];
       message=p.marked?"两屏按相同数量分别模拟。中间保留无标记的对照，右边两条路径可区分，干涉项消失。增加落点，比较两屏上亮带的变化。":
-        p.panel===1?"一次探测只留下一个亮点。"+(p.hits<100?"按「累积 1,000 个」，看中间的落点统计怎样变化。":"中间各横条表示相应高度的落点数。试试标记路径后重新累积。"):
+        p.panel===1?"一次探测只留下一个亮点。"+(p.hits<100?"按「累积 1,000 个」，看中间的落点统计怎样变化。":"中间各横条表示相应高度的落点数。"+(r.firstZero?"试着遮住一条缝，再累积一组对照。":"试试标记路径后重新累积。")):
         "上下拖动屏上的白色探针，光程差约为 "+fmt(Math.abs(p.probe)/r.spacing)+" 个波长。"+(r.intensity>.97?"这里两列波几乎同相，形成亮纹。":r.intensity<.03?"这里两列波几乎反相，形成暗纹。":"继续向相邻的暗纹移动，观察两列波如何抵消。");
+      if(p.blocked)message="只开"+(p.blocked===1?"下":"上")+"缝。双缝细条纹消失，单缝衍射仍在。第一暗纹距中央 "+fmt(r.firstZero,5)+" mm。"+(p.panel===1?"点「累积 1,000 个」，对比两屏的形状。":"");
+      else if(p.marked&&r.firstZero)message="两条缝都通光，但路径已标记。干涉消失，两个单缝的光强相加，中央是只开一缝的两倍。";
+      else if(r.firstZero&&p.panel===0)message="双缝产生细条纹，缝宽决定衍射包络。拖动探针，比较中央与两侧的亮纹。";
       if(center!==0)message="当前屏幕中心位于 "+fmt(center,6)+" mm。"+message;
       if(Math.abs(p.probe)>50*p.distance)message="探针已超出本演示的近轴范围，数值仅为公式外推。请点「探针归中」。";
     }
@@ -232,22 +278,35 @@ function mountLight(initial,bounds) {
   }
   function edit(k,v){
     if(!Number.isFinite(v)||!bounds[k]||v<bounds[k].min||v>bounds[k].max)return;
-    if(p[k]!==v && ["wavelength","separation","distance"].includes(k)){
-      p.hits=0;savedCounts.fill(0);center=0;
+    if(k==="slitWidth" && (v>=p.separation || v===0&&p.blocked) || k==="separation"&&v<=p.slitWidth){
+      $("feedback").textContent="每条缝的宽度必须小于缝距，遮住一缝时需要正的缝宽。";
+      $("edit-"+k).value=fmt(p[k],6);
+      return;
     }
-    if(k==="marked"){
-      savedCounts[p.marked]=p.hits;markerChoice=v;p.hits=savedCounts[v];
+    if(p[k]!==v && ["wavelength","separation","distance","slitWidth"].includes(k)){
+      p.hits=0;savedCounts.fill(0);center=0;
     }
     if(k==="probe"&&v===0)center=0;
     p[k]=v;focus=k;refresh();
   }
-  function mode(panel,marked){
-    savedCounts[p.marked]=p.hits;
-    if(panel===1&&marked!==undefined)markerChoice=marked;
+  function mode(panel,marked,blocked=p.blocked){
+    savedCounts[slot()]=p.hits;
+    if(marked!==undefined)markerChoice=marked;
+    if(blocked && !p.slitWidth){
+      p.slitWidth=p.separation/4;
+      savedCounts.fill(0);
+    }
+    p.blocked=blocked;
+    if(blocked)markerChoice=0;
     p.panel=panel;
-    if(panel!==2){p.marked=panel===1?markerChoice:0;p.hits=savedCounts[p.marked];}
+    if(panel!==2){p.marked=panel===1?markerChoice:0;p.hits=savedCounts[slot()];}
     if(panel===1&&p.hits>=12000)pause(false);
     nextHit=tick+.1;focus="";refresh();
+  }
+  function selectMode(panel,marked,blocked){
+    mode(panel,marked,blocked);
+    const plotKey=photo()?"eject":p.blocked?"single":p.marked?"marker":p.panel===1?"hits":"slits";
+    if(live)parent.postMessage({type:"learning:select-step",plotKey},"*");
   }
   function line(x,y,a,b,color,width=1,dash=[]){
     g.strokeStyle=color;g.lineWidth=width;g.setLineDash(dash);
@@ -284,7 +343,10 @@ function mountLight(initial,bounds) {
   const gap=()=>slitHandle(p.separation);
   function slits(){
     const color=hue(p.wavelength),dy=gap(), single=p.panel===1;
-    label("单色光源",67,30);label(p.marked?"路径标记":"双缝",198,30);label(single?"探测屏 · "+p.hits+" 次":"探测屏",516,30);
+    const open=p.blocked===1?[1]:p.blocked===2?[-1]:[-1,1];
+    label("单色光源",67,30);
+    label(p.blocked===1?"只开下缝":p.blocked===2?"只开上缝":p.marked?"路径标记":"双缝",195,30);
+    label(single?(compact()?p.hits+" 次":"探测屏 · "+p.hits+" 次"):"探测屏",516,30);
     if(focus==="separation")box(149,44,68,204,"#ffffff0c",12);
     source(78,146,color);
     if(!single){
@@ -293,7 +355,7 @@ function mountLight(initial,bounds) {
       const period=18*p.wavelength/550;
       for(let i=82+(tick*23)%period;i<192;i+=period)line(i,137-dy,i,155+dy,color,2);
       g.beginPath();g.rect(203,46,268,201);g.clip();g.globalCompositeOperation="lighter";
-      for(const sign of [-1,1]){
+      for(const sign of open){
         const y=146+dy*sign;
         const grad=g.createRadialGradient(204,y,0,204,y,290);
         grad.addColorStop(0,color);grad.addColorStop(1,"transparent");
@@ -303,7 +365,7 @@ function mountLight(initial,bounds) {
         }
       }
       g.restore();
-      for(const sign of [-1,1])line(204,146+dy*sign,480,screenY(),"#d8f7edc5",1.35,[4,5]);
+      for(const sign of open)line(204,146+dy*sign,480,screenY(),"#d8f7edc5",1.35,[4,5]);
     } else {
       if(lastHit && tick-lastHitTime<.13)glow(85,146,4,color);
       if(playing&&count<12000){
@@ -311,11 +373,11 @@ function mountLight(initial,bounds) {
         line(82,146,170,146,"#c1ccdb55",1,[4,5]);
         glow(85+76*pulse,146,compact()?6:4,color);
       }
-      if(p.marked){
-        label("对照 · 不标记",345,30,"#c8e2ed");
+      if(p.marked||p.blocked){
+        label(compact()?"双开对照":"双开对照 · "+referenceCount+" 次",345,30,"#c8e2ed");
         box(293,49,103,194,"#6a8496",6);box(295,51,99,190,"#070f19",5);
         g.drawImage(control,297,52,95,188);
-        if(!count)label("等待光子",345,150,"#91b2c7",13);
+        if(!referenceCount)label("等待光子",345,150,"#91b2c7",13);
       }else{
         label("落点统计",344,30,"#ccdfeb");
         box(274,50,142,192,"#041727a8",6);
@@ -332,7 +394,12 @@ function mountLight(initial,bounds) {
     metal(192,44,12,97-dy);metal(192,151-dy,12,2*dy-10);metal(192,151+dy,12,97-dy);
     for(const sign of [-1,1]){
       const y=146+sign*dy;
-      if(p.marked){box(208,y-9,23,18,sign===1?"#ad6636":"#4271aa",4);label(sign===1?"B":"A",219,y+5,"white",12);}
+      if(!open.includes(sign)){
+        box(185,y-9,26,18,"#a34b32",4);
+        line(193,y-4,203,y+4,"#fff2d7",2);
+        line(193,y+4,203,y-4,"#fff2d7",2);
+      }
+      else if(p.marked){box(208,y-9,23,18,sign===1?"#ad6636":"#4271aa",4);label(sign===1?"B":"A",219,y+5,"white",12);}
       else if(!single)glow(201,y,2.8,color);
     }
     line(171,146-dy,171,146+dy,"#d9e5f7");grip(171,146-dy);grip(171,146+dy);
@@ -346,11 +413,11 @@ function mountLight(initial,bounds) {
     box(477,49,103,194,"#8a9db1",6);box(479,51,99,190,"#070f19",5);
     if(single){
       g.drawImage(dots,481,52,95,188);
-      if(lastHit&&tick-lastHitTime<.3)glow(482+lastHit.x*93,53+lastHit.y*93,3,color);
+      if(lastHit&&tick-lastHitTime<.3)glow(482+lastHit.x*93,146+lastHit.y*93,3,color);
     }else{
       g.save();g.fillStyle=color;
       for(let i=0;i<376;i++){
-        g.globalAlpha=.025+.95*Math.cos(Math.PI*(center+(1-i/188)*e)/r.spacing)**2;
+        g.globalAlpha=slitIntensity(center+(1-i/188)*e,r.spacing,r.firstZero,p.marked,p.blocked);
         g.fillRect(481,52+i/2,95,.65);
       }
       g.restore();
@@ -461,6 +528,14 @@ function mountLight(initial,bounds) {
       ctx.setLineDash([5,4]);ctx.beginPath();ctx.moveTo(threshold,14);ctx.lineTo(threshold,99);
       ctx.strokeStyle="#ac6733";ctx.stroke();ctx.setLineDash([]);
     }
+    if(!photo()&&r.firstZero){
+      ctx.strokeStyle="#b27637";ctx.lineWidth=1.6;ctx.setLineDash([4,4]);ctx.beginPath();
+      for(let i=0;i<=500;i++){
+        const x=lower+(upper-lower)*i/500;
+        ctx.lineTo(X(x),Y(2*slitIntensity(x,r.spacing,r.firstZero,true,false)));
+      }
+      ctx.stroke();ctx.setLineDash([]);
+    }
     ctx.strokeStyle="#087768";ctx.lineWidth=2.7;ctx.beginPath();
     if(photo())ctx.moveTo(X(r.threshold/1e14),Y(0));
     for(let i=0;i<=500;i++){
@@ -476,9 +551,12 @@ function mountLight(initial,bounds) {
   function resize(){
     const w=canvas.clientWidth;
     if(!w)return;
-    canvas.width=Math.round(Math.max(640,w*clamp(devicePixelRatio,1,2)));
+    const px=Math.round(Math.max(640,w*clamp(devicePixelRatio,1,2)));
+    if(canvas.width!==px)canvas.width=px;
     canvas.style?.setProperty("aspect-ratio","640 / "+worldHeight());
-    canvas.height=Math.round(canvas.width*worldHeight()/640);draw();
+    const height=Math.round(px*worldHeight()/640);
+    if(canvas.height!==height)canvas.height=height;
+    draw();
     if($("theory").open)plot();
   }
   function animate(now){
@@ -513,22 +591,28 @@ function mountLight(initial,bounds) {
   $("step").onclick=()=>{pause(false);tick+=.15;if(p.panel===1)p.hits=Math.min(12000,p.hits+1);refresh();};
   $("clear").onclick=()=>{pause(false);p.hits=0;refresh();};
   $("burst").onclick=()=>{pause(false);p.hits=Math.min(12000,p.hits+1000);refresh();};
-  $("mark").onclick=()=>{edit("marked",1-p.marked);};
+  $("mark").onclick=()=>selectMode(1,1-p.marked,0);
+  for(const [i,id] of ["both","upper","lower"].entries())$(id).onclick=()=>selectMode(p.panel,0,i);
   $("stop").onclick=()=>edit("reverse",r.energy);
   $("threshold").onclick=()=>edit("frequency",r.threshold/1e14);
   $("toggle").onclick=()=>edit("probe",0);
-  $("dark").onclick=()=>{center=0;edit("probe",r.spacing/2);};
+  $("dark").onclick=()=>{center=0;edit("probe",p.marked||p.blocked?r.firstZero:r.spacing/2);};
   $("reset").onclick=()=>{
     pause(false);p={...initial};focus="";tick=0;nextHit=.1;
     savedCounts.fill(0);markerChoice=p.marked;center=0;speed=1;refresh();
   };
   $("space").oninput=()=>edit("probe",+$("space").value);
   $("theory").ontoggle=()=>{if($("theory").open)plot();if(!firstInit)report();};
-  for(const el of document.querySelectorAll("[data-panel]"))el.onclick=()=>mode(+el.dataset.panel);
+  for(const el of document.querySelectorAll("[data-panel]"))el.onclick=()=>selectMode(+el.dataset.panel);
   function drag(e){
     if(e.isPrimary===false||e.type==="pointerdown"&&e.button!==0)return;
     const rect=canvas.getBoundingClientRect(),x=(e.clientX-rect.left)*640/rect.width,y=(e.clientY-rect.top)*worldHeight()/rect.height-offsetY();
     if(e.type==="pointerdown"){
+      if(!photo()&&Math.abs(x-198)<15&&Math.abs(Math.abs(y-146)-gap())<14){
+        const which=y<146?1:2;
+        selectMode(p.panel,0,p.blocked===which?0:which);
+        return;
+      }
       dragging=photo()?(y>203&&x>250&&x<454?"voltage":false):x>438?"screen":x>115&&x<252?"gap":false;
       if(!dragging)return;
       canvas.setPointerCapture(e.pointerId);
@@ -547,8 +631,9 @@ function mountLight(initial,bounds) {
     }
     if(dragging==="screen"){
       const raw=center+clamp((146-y-grab.diff)/94,-1,1)*extent();
-      const nearby=Math.round(2*raw/r.spacing)*r.spacing/2;
-      edit("probe",!p.marked&&nearby>=bottom()&&nearby<=top()&&Math.abs(raw-nearby)<extent()*.024?nearby:raw);
+      const period=p.blocked||p.marked?r.firstZero:r.spacing/2;
+      const nearby=period&&Math.round(raw/period)*period;
+      edit("probe",period&&nearby>=bottom()&&nearby<=top()&&Math.abs(raw-nearby)<extent()*.024?nearby:raw);
     }
     if(dragging==="gap")edit("separation",+slitHandle((y+grab.diff-146)*grab.sign,true).toPrecision(5));
   }
@@ -562,8 +647,9 @@ function mountLight(initial,bounds) {
       const raw=chartRange*t,threshold=r.threshold/1e14;
       edit("frequency",Math.abs(raw-threshold)<chartRange*.01?threshold:+raw.toFixed(5));
     }else{
-      const raw=bottom()+2*t*extent(),station=Math.round(2*raw/r.spacing)*r.spacing/2;
-      edit("probe",!p.marked&&station>=bottom()&&station<=top()&&Math.abs(raw-station)<extent()*.018?station:raw);
+      const raw=bottom()+2*t*extent(),period=p.blocked||p.marked?r.firstZero:r.spacing/2;
+      const station=period&&Math.round(raw/period)*period;
+      edit("probe",period&&station>=bottom()&&station<=top()&&Math.abs(raw-station)<extent()*.018?station:raw);
     }
   }
   curve.onpointerdown=e=>{
@@ -590,6 +676,8 @@ function mountLight(initial,bounds) {
         const v=d.values?.[k];
         if(Number.isFinite(v)&&v>=s.min&&v<=s.max&&(!s.integer||Number.isInteger(v)))p[k]=v;
       }
+      if(p.blocked)p.marked=0;
+      if(p.slitWidth>=p.separation||p.blocked&&!p.slitWidth)p.slitWidth=p.separation/4;
       if(p.panel===0&&p.marked)p.panel=1;
       tick=Number.isFinite(d.view?.time)&&d.view.time>=0?d.view.time:0;nextHit=tick+.1;
       speed=[.5,1,2].includes(+d.view?.speed)?+d.view.speed:1;
@@ -598,12 +686,12 @@ function mountLight(initial,bounds) {
       if(typeof d.view?.window==="string"&&d.view.window.length<80){
         try{
           const saved=JSON.parse(d.view.window);
-          if(Array.isArray(saved)&&saved.length===3&&Number.isFinite(saved[0])&&saved.slice(1).every(n=>Number.isInteger(n)&&n>=0&&n<=12000)){
-            center=saved[0];savedCounts[0]=saved[1];savedCounts[1]=saved[2];
+          if(Array.isArray(saved)&&[3,5].includes(saved.length)&&Number.isFinite(saved[0])&&saved.slice(1).every(n=>Number.isInteger(n)&&n>=0&&n<=12000)){
+            center=saved[0];saved.slice(1).forEach((v,i)=>{savedCounts[i]=v;});
           }
         }catch{}
       }
-      savedCounts[p.marked]=p.hits;
+      savedCounts[slot()]=p.hits;
       $("theory").open=d.view?.metric==="curve";
       refresh();
       if(virgin&&!reduce&&d.view?.graph!=="pause"&&!(p.hits&&p.panel===1))play();
@@ -611,28 +699,36 @@ function mountLight(initial,bounds) {
     if(d?.type==="learning:pause-demo")pause();
     if(d?.type==="learning:cue"){
       const key=d.actions?.find(a=>a.kind==="plot")?.key;
-      const rule={slits:[0,"separation"],hits:[1,"hits"],marker:[1,"marked"],eject:[2,"frequency"],flux:[2,"brightness"],stop:[2,"reverse"]}[key];
+      const rule={slits:[0,"separation"],hits:[1,"hits"],single:[1,"slitWidth"],marker:[1,"marked"],eject:[2,"frequency"],flux:[2,"brightness"],stop:[2,"reverse"]}[key];
       if(Array.isArray(rule)){
-        mode(rule[0],key==="marker"?1:0);focus=rule[1];controls();
+        mode(key==="single"&&initial.panel===0?0:rule[0],key==="marker"?1:0,key==="single"?initial.blocked||initial.nextSlit||1:0);
+        focus=rule[1];controls();
         if(d.playing && !reduce)play();
       }
       parent.postMessage({type:"learning:cue-result",ticket:d.ticket,applied:Array.isArray(rule)},"*");
     }
   });
   document.addEventListener("visibilitychange",()=>{prev=0;if(document.hidden)pause();});
-  new ResizeObserver(resize).observe(canvas);
+  let sizing=false;
+  new ResizeObserver(()=>{
+    if(sizing)return;
+    sizing=true;
+    requestAnimationFrame(()=>{sizing=false;resize();});
+  }).observe(canvas);
   resize();refresh(false);if(!live)schedule();
 }
 export function renderLight(scene) {
   const initial=lightDefaults(scene);
-  return `<!doctype html><html lang="zh-CN" data-paper-canvas data-light-lab="1"><meta charset="utf-8">
+  return `<!doctype html><html lang="zh-CN" data-paper-canvas data-light-lab="2"><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <style>
 *{box-sizing:border-box}
 body{background:white;color:#192f39;margin:0;font:14px/1.5 system-ui,"PingFang SC",sans-serif;font-variant-numeric:tabular-nums}
 main{max-width:960px;padding:8px 12px 14px;margin:auto}
-nav,section,#statistics{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
-nav{background:#f0f5f5;border-radius:11px;padding:4px;margin:0 0 10px}
+nav,section,#statistics,#apertures{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+nav{background:#f0f5f5;border-radius:11px;padding:4px;margin:0 0 7px}
+#apertures{margin-top:7px;gap:4px}
+#apertures button{flex:1;padding:4px 5px;white-space:nowrap;font-size:12px}
 button,input,select{font:inherit;color:inherit}
 select{font-size:13px;min-height:31px;padding:4px;border-radius:8px;background:white;border:1px solid #dae3e5}
 button{border:1px solid #dae3e5;background:white;border-radius:8px;padding:5px 10px;cursor:pointer;font-size:13px;line-height:1.45;transition:background .15s}
@@ -653,7 +749,7 @@ dl div{padding:3px 6px}
 dl div+div{border-inline-start:1px solid #dfe9e7}
 dt{font-size:12px;color:#556b72}dd{margin:3px 0 0;font-weight:600;font-size:clamp(14px,2.4vw,18px);color:#006a61}
 p{margin:0}#feedback{background:#edf6f5;padding:9px 12px;line-height:1.65;border-radius:9px;color:#20483f;font-size:13px}
-#params{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:3px;margin:8px 0}
+#params{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:4px;margin:8px 0}
 #params.tube{grid-template-columns:repeat(2,minmax(0,1fr))}
 .field{padding:6px 8px 3px;border-radius:9px;display:flex;flex-wrap:wrap;align-items:center;gap:4px;background:#f7f9f9;min-width:0}
 .field.focus,[data-focus=hits] #readings div:first-child,[data-focus=marked] #readings div:nth-child(2){background:#e6f5ee;box-shadow:inset 0 0 0 1px #b6dad0;border-radius:9px}
@@ -685,13 +781,16 @@ details{border-block-start:1px solid #dae5e4;padding:8px 0}summary{cursor:pointe
 @media(max-width:345px){nav button{font-size:13px}.tube .field span{font-size:10px}input[type=number]{font-size:12px}}
 </style>
 <main id="experiment">
-<nav aria-label="选择实验"><button data-panel="0">双缝干涉</button><button data-panel="1">单光子累积</button><button data-panel="2">光电效应</button></nav>
+<nav aria-label="选择实验"><button data-panel="0">光波与衍射</button><button data-panel="1">单光子累积</button><button data-panel="2">光电效应</button></nav>
 <canvas id="bench" width="1280" height="588" role="img"></canvas>
+<div id="apertures" role="group" aria-label="选择通光方式">
+<button id="both">双缝全开</button><button id="upper">遮住上缝</button><button id="lower">遮住下缝</button><button id="mark">标记路径</button>
+</div>
 <section aria-label="实验操作">
 <button id="play">播放</button><button id="step">单步</button>
 <select id="speed" aria-label="演示速度"><option value="0.5">0.5×</option><option value="1" selected>1×</option><option value="2">2×</option></select>
 <div id="statistics"><button id="burst">累积 1,000 个</button><button id="clear">清屏</button></div>
-<button id="mark">标记路径</button><button id="threshold">截止频率</button><button id="stop">调到遏止电压</button><button id="toggle">探针归中</button><button id="dark">第一暗纹</button>
+<button id="threshold">截止频率</button><button id="stop">调到遏止电压</button><button id="toggle">探针归中</button><button id="dark">第一暗纹</button>
 <button id="reset">恢复题设</button>
 </section>
 <dl id="readings">${[0,1,2,3].map(i=>`<div><dt id="metric-${i}"></dt><dd id="reading-${i}"></dd></div>`).join("")}</dl>
@@ -701,6 +800,7 @@ details{border-block-start:1px solid #dae5e4;padding:8px 0}summary{cursor:pointe
 <input id="space" type="range" aria-label="探测位置"></details>
 <p id="note"></p></main>
 <script>
+${slitIntensity}
 ${readLight}
 ${lightReadings}
 ${hitSampler}

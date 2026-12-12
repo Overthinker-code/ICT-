@@ -84,9 +84,9 @@ const common = {
 
 const descriptions = Object.entries(models).map(([type,model]) =>
   type+" "+model.title+"："+Object.entries(model.fields).filter(([key,field])=>!isLight(type)||!field.optional||
-    (type==="photoelectric"?["reverse","brightness"]:["marked","panel","duality"]).includes(key)).map(([key,{label,unit,min,max,values,defaultValue,optional}])=>key+"("+label+(unit?" / "+unit:"")+") "+(values?values.join("|"):"["+min+", "+max+"]")+(defaultValue===undefined?(optional?"，可选":""):"，默认 "+defaultValue)).join("，")
+    (type==="photoelectric"?["reverse","brightness"]:["marked","panel","duality","blocked","slitWidth"]).includes(key)).map(([key,{label,unit,min,max,values,defaultValue,optional}])=>key+"("+label+(unit?" / "+unit:"")+") "+(values?values.join("|"):"["+min+", "+max+"]")+(defaultValue===undefined?(optional?"，可选":""):"，默认 "+defaultValue)).join("，")
 ).join("\n") + "\nmagnetic_gap 适用左右两个同向出纸面磁区、中间无场、正粒子从左区平行边界向上发射。offset 是发射点到左边界距离除以左半径 mv₀/(qB)，fieldRatio 是右磁场除以左磁场，题设有回到 O 或周期条件时用 gap=0 反求通道。"
-  + "\n双缝和光电效应共用光学台。光的波粒二象性用 double_slit、duality=1，光电管有给定条件时同时传入 work、frequency。单光子探测用 panel=1，路径能完全区分用 marked=1。只演示光电管用 photoelectric。概念演示可用注明的示例参数，求解时不要补造缺失题设。"
+  + "\n双缝和光电效应共用光学台。光的波粒二象性用 double_slit、duality=1，光电管有给定条件时同时传入 work、frequency。单光子探测用 panel=1，两缝全开且路径可区分用 marked=1。遮住上缝或下缝用 blocked=1 或 2，不能同时标记。slitWidth 为单缝宽度，须小于缝距。只演示光电管用 photoelectric。概念演示可用注明的示例参数，求解时不要补造缺失题设。"
   + "\n简单两电阻并联用 circuit。题目没有仪表且忽略电源内阻时只传 voltage、r1、r2。没有电压表或电压表理想时省略 voltmeter，不得用大电阻代替。circuit_network 的电表省略 resistance 时视为理想。"
   + "\n沿长圆管轴线射入、管外是末端开口而不是返回侧孔时，用 magnetic_channel。明确给出垂直撞管壁且初速沿轴线时可传 parameters.normalIncidence=1 从 a、q、B、v 反求质量。符号量用可说明的比例，无需确认等比演示取值。"
   + "\nfield_stages 的竖直分区 vertical=1 时，vx、ex 指向下方为正，vy、ey 指纸面右方为正，测量仍用纸面向右 x、向上 y。电场与磁场相邻时 gap=0，静止释放时 vx=vy=0；相切时以求解器返回的相切事件为准，切点不发生穿越。题给符号时推导要保留符号，画布可标明演示单位后按相同的比例构建。"
@@ -424,7 +424,8 @@ export function evaluate(args) {
       : [args.time];
     const samples=times.map(t=>({t,...solution.at(t)}));
     const summarySamples=samples.length>8 ? [...samples.slice(0,3),samples[samples.length-1]] : samples;
-    const metrics=type==="circuit" && scene.parameters.voltmeter===undefined
+    const metrics=type==="double_slit" ? Object.fromEntries(Object.entries(model.metrics).filter(([key])=>Object.hasOwn(samples[0],key)))
+      : type==="circuit" && scene.parameters.voltmeter===undefined
       ? Object.fromEntries(Object.entries(model.metrics).filter(([key])=>key!=="meter")) : model.metrics;
     const showReading=(type==="circuit"||type==="circuit_network")
       ? n=>n==null?"未定":String(Number(n.toPrecision(8))) : format;
@@ -445,6 +446,8 @@ export function evaluate(args) {
       );
     }
     const assumptions=[model.assumption,...(type==="spring_friction_track"?[solution.assumption]:[])];
+    if(type==="double_slit" && scene.parameters.blocked && !scene.parameters.slitWidth)
+      assumptions.push("遮缝示例的单缝宽度取两缝中心间距的四分之一。");
     if(type==="circuit"){
       const {sourceResistance,ammeter,voltmeter}=scene.parameters;
       if(sourceResistance)assumptions.push("电源内阻 "+sourceResistance+" Ω。");
@@ -479,6 +482,8 @@ export function evaluate(args) {
       if (isLight(type)) {
         Object.assign(result, lightMetadata(scene));
         if(scene.parameters.duality)result.title="光的波粒二象性";
+        else if(scene.parameters.blocked)result.title="单缝衍射与双缝干涉";
+        else if(scene.parameters.panel===1&&scene.parameters.slitWidth)result.title="单光子 · 双缝与单缝";
         else if(scene.parameters.panel===1)result.title="单光子双缝干涉";
       }
       if (type === "magnetic_gap") result.explanation = magneticGapExplanation(scene.parameters, solution.observables);

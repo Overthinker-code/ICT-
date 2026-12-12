@@ -76,6 +76,40 @@ test("把手全量程可逆，偏移探针保留给定处的亮暗并按实际�
   }
 });
 
+test("有限缝宽下，遮缝、双开和标记按同一入射条件计量；光点按探测数抽样",()=>{
+  for(const slitWidth of [.025,.05,.08]){
+    const p={...lightDefaults(base),slitWidth,panel:1};
+    const {spacing,firstZero}=readLight(p);
+    near(firstZero,.55/slitWidth);
+    for(const [blocked,marked,peak] of [[0,0,1],[1,0,.25],[2,0,.25],[0,1,.5]]){
+      const s={...p,blocked,marked};
+      near(readLight(s).intensity,peak);
+      near(readLight({...s,probe:firstZero}).intensity,0);
+      const sample=lightReadings(s);
+      assert.equal(sample.spacing,blocked||marked?undefined:spacing);
+      const built=evaluate({type:"double_slit",parameters:s,output:"canvas"});
+      assert.equal(built.status,"ok");
+      near(built.samples[0].intensity,peak);
+      near(built.measurements.peak,peak);
+      const atHalf=readLight({...s,probe:firstZero/2}).intensity;
+      if(blocked||marked)near(atHalf,peak*4/Math.PI**2);
+      const {half}=detectorWindow(s,spacing);
+      const next=hitSampler(marked,half,spacing,0,firstZero,blocked);
+      let interference=0,central=0;
+      for(let i=0;i<12000;i++){
+        const x=next().y*half;
+        interference+=Math.cos(2*Math.PI*x/spacing)/12000;
+        central+=Number(Math.abs(x)<firstZero)/12000;
+      }
+      assert.ok(central>.90&&central<.99,central);
+      assert.ok(Math.abs(interference-(blocked||marked?0:.5))<.035,interference);
+    }
+  }
+  for(const change of [{slitWidth:.2},{blocked:3},{marked:1,blocked:1}]){
+    assert.equal(evaluate({...base,parameters:{...base.parameters,...change}}).status,"needs_clarification");
+  }
+});
+
 // The bench draws on a high-DPI canvas. Verify its actual drawing commands,
 // playback clock and message events, independently from the SVG replay tests.
 test("光学台实际播放、暂停、单步、路径对照与参数恢复",()=>{

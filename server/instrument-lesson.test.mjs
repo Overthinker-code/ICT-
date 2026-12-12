@@ -21,6 +21,33 @@ const prompts=[
   ["piston","绝热活塞的回复力"],
   ["wave","长绳上的点跟着波峰一起向右走吗","简谐横波怎样传播","质点跟着一列横波往前走吗"],
 ];
+
+test("按提问顺序先逐个积累，再关一缝，最后区分双缝路径标记",()=>{
+  const q="讲讲光的波粒二象性。想先观察光一个一个打在屏幕上，再遮住一条缝，干涉条纹还在吗？";
+  const bench=evaluate(instrumentPlan(q).args);
+  assert.equal(bench.defaults.panel,1);
+  assert.equal(bench.defaults.marked,0);
+  assert.equal(bench.defaults.blocked,0);
+  assert.deepEqual(lessonTargets(bench.scene).map(x=>x.action.key),["hits","single","marker"]);
+  const body=instrumentBody(bench.scene);
+  assert.match(body,/细条纹消失，单缝衍射仍在/);
+  assert.match(body,/1、1\/4、1\/2/);
+  for(const [,math] of body.matchAll(/\$([^$]+)\$/g))katex.renderToString(math,{throwOnError:true});
+  const next=instrumentPlan("再遮住下缝试试",bench.scene);
+  assert.equal(next.args.parameters.blocked,2);
+  const fresh=instrumentPlan("演示单缝衍射，波长 600 nm，缝宽 50 微米，屏距 2 m。");
+  const single=evaluate(fresh.args);
+  assert.ok(Math.abs(single.measurements.firstZero-24)<1e-9);
+  assert.equal(single.measurements.intensity,.25);
+  assert.equal(single.measurements.spacing,undefined);
+  const fields=lightObservation(single.defaults);
+  assert.equal(fields.blocked,1);assert.equal(fields.slitWidth,.05);
+  const labeled=evaluate(instrumentPlan("双缝标记路径会发生什么？").args);
+  assert.equal(labeled.defaults.marked,1);assert.equal(labeled.defaults.blocked,0);
+  assert.equal(labeled.measurements.intensity,.5);
+  for(const text of ["只用文字讲讲单缝衍射","电子双缝实验遮住一条缝","双缝干涉，缝距 0.1 mm，缝宽 0.2 mm","请画出单缝衍射的菲涅耳近场图样"])
+    assert.equal(instrumentPlan(text),undefined,text);
+});
 test("装置优先于曲线、比较表或流程图，提问方式不影响实验类型",()=>{
   for(const [kind,...phrases] of prompts)for(const lead of ["","讲一下","用实验演示一下","给我个可以调参数的图，看看"])
     for(const q of phrases.map(t=>lead+t)){

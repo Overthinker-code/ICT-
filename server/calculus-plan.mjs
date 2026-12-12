@@ -1,4 +1,5 @@
 import { scalarCompiler } from "../math-mcp/scalar-expression.mjs";
+import { polynomialTools } from "../math-mcp/domains/polynomial.mjs";
 import { presentationMode } from "./subject-tools.mjs";
 
 const decimal = "[+-]?(?:\\d+(?:\\.\\d+)?|\\.\\d+)";
@@ -25,14 +26,24 @@ function normalize(value) {
 }
 
 function expressionOf(raw, variable) {
-  if (variable === "t" && /(?:^|[^a-z])x(?![a-z])/.test(raw)) return null;
-  const value = raw.replace(/\s/g, "").replace(/π/g, "pi")
-    .replace(new RegExp("\\b" + variable + "\\b", "g"), "x")
-    .replace(new RegExp("(\\d|\\))" + variable + "(?![a-z])", "g"), "$1*x")
-    .replace(/(\d|\))(?=(?:pi\b|(?:sin|cos|tan|sqrt|ln|exp|abs)\())/g, "$1*")
-    .replace(/(\d|x|\))(?=\()/g, (part, _value, offset, input) => /[a-z\d_]/.test(input[offset-1] ?? "") && /[a-z]/.test(part) ? part : part + "*");
-  if (!/^[0-9a-z()+*/^.\-]+$/.test(value)) return null;
-  try { scalarCompiler({x: 0})(value); } catch { return null; }
+  if(/\d\s+\d|\/\s*[+-]?(?:\d+(?:\.\d+)?|\.\d+)(?=\s*(?:[xt(π]|pi))/.test(raw))return null;
+  const input=raw.replace(/\s+/g,"");
+  const scanner=/(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?|asin|acos|atan|sqrt|cbrt|floor|ceil|abs|sin|cos|tan|exp|log|ln|pi|π|[ext()+*/^.-]/gy;
+  const parts=[];let index=0,previous="";
+  while(index<input.length){
+    scanner.lastIndex=index;
+    const match=scanner.exec(input);if(!match)return null;
+    let token=match[0];index=scanner.lastIndex;
+    if((token==="x"||token==="t")&&token!==variable)return null;
+    if(token===variable)token="x";if(token==="π")token="pi";
+    const previousValue=/^(?:\d|\.)/.test(previous)||["x","pi","e",")"].includes(previous);
+    const nextFactor=token==="("||/^[a-z]+$/.test(token);
+    if(previous==="x"&&token==="x")return null;
+    if(previousValue&&nextFactor)parts.push("*");
+    parts.push(token);previous=token;
+  }
+  const value=parts.join("");
+  try { scalarCompiler({x:0})(value); } catch { return null; }
   return value;
 }
 
@@ -63,9 +74,9 @@ function integralData(q) {
     variable = differential;
     raw = expression;
   } else {
-    if (!/积分|黎曼和|有向面积|净流入.{0,22}总(?:流量|量)|流过的总量/.test(q) ||
+    if (!/积分|黎曼和|有向面积|正负面积|净面积|几何总?面积|净流入.{0,22}总(?:流量|量)|流过的总量/.test(q) ||
         /不定积分|积分方程|二重积分|分部积分|换元|导数|求导|旋转体|围成|两条曲线/.test(q)) return null;
-    const formula = /\b(?:[a-z][a-z0-9_]*\(([xt])\)|y)\s*[=＝]\s*([^，。！？；;\n]+?)(?=在|从|由|对|关于|于|[,，。！？；;\n]|$)/.exec(q);
+    const formula = /\b(?:[a-z][a-z0-9_]*\(([xt])\)|y)\s*[=＝]\s*([^，。！？；;\n]+?)(?=在|从|由|对|关于|于|的(?:定积分|图像?|曲线|净面积|几何面积)|[,，。！？；;\n]|$)/.exec(q);
     if (!formula || (q.match(/[=＝]/g) ?? []).length !== 1) return null;
     [, variable, raw] = formula;
     variable ??= "x";
@@ -86,25 +97,35 @@ function build(mode, expression, domain, parameters, variable = "x", flow = fals
 // A point and a polynomial fully determine this construction. Leave extra
 // constraints, non-smooth functions and unspecified points to model planning.
 function derivativeData(q) {
-  if (!/导数|割线|切线斜率|瞬时变化率/.test(q) ||
-      /积分|方程|极值|最值|单调|参数|分段|切点坐标|[<>≤≥\[\]]/.test(q) ||
-      (q.match(/[=＝]/g)??[]).length!==2) return null;
-  const formula=/\b(?:[a-z]\(x\)|y)\s*[=＝]\s*([0-9x^*+.\s-]+)(?=在|当|的|[,，。！？；;\n]|$)/.exec(q);
-  const at=new RegExp("\\bx\\s*[=＝]\\s*("+decimal+")(?=\\s*(?:附近|处|点|时|上|的|[,，。！？；;]|$))").exec(q);
-  if (!formula || !at || /\d/.test(q.replace(formula[0],"").replace(at[0],"")))return null;
-  const expression=expressionOf(formula[1],"x"), x0=Number(at[1]);
-  if(!expression || Math.abs(x0)>50 || !/x/.test(expression))return null;
+  if(!/导数|割线|切线斜率|瞬时变化率/.test(q)||
+      /积分|方程|极值|最值|单调|参数|分段|切点坐标|[<>≤≥\[\]]/.test(q))return null;
+  const formula=/\b(?:[a-z]\(x\)|y)\s*[=＝]\s*([0-9x^*+().\s/-]+?)(?=\s*(?:在|当|上|的|[,，。！？；;\n]|$))/.exec(q);
+  if(!formula)return null;
+  const rest=q.replace(formula[0],"");
+  const at=new RegExp("\\bx\\s*[=＝]\\s*("+decimal+")(?=\\s*(?:附近|处|点|时|上|的|[,，。！？；;]|$))").exec(rest);
+  const fixed=/(?:固定|选定|选取|任取|任选|先取)(?:曲线上)?(?:某一|某个|一|一个|个)?(?:点|切点)|固定.{0,5}点\s*[pP]\b/.test(q);
+  const example=fixed&&/割线/.test(q)&&/切线/.test(q)&&/靠近|接近|逼近|趋向|趋近|趋于|移动|拖动/.test(q)&&/动态|演示|示意|直观|画|图|拖/.test(q);
+  if(!at&&!example)return null;
+  const tail=at?rest.replace(at[0],""):rest;
+  if(/[0-9=＝<>]|坐标为|必过|两条切线|求根|另求|另画|给出证明/.test(tail))return null;
+  const expression=expressionOf(formula[1],"x"),x0=at?Number(at[1]):1;
+  if(!expression||Math.abs(x0)>50||!expression.includes("x"))return null;
   const terms=expression.match(/[+-]?[^+-]+/g);
-  if (!terms || terms.join("")!==expression ||
-    !terms.every(t=>/^[+-]?(?:(?:\d{1,4}\*)?x(?:\^[1-8])?|\d{1,4})$/.test(t)))return null;
+  const simple=terms&&terms.join("")===expression&&terms.every(t=>/^[+-]?(?:(?:\d{1,4}\*)?x(?:\^[1-8])?|\d{1,4})$/.test(t));
+  if(!simple){
+    if(!example)return null;
+    try{polynomialTools().parse(expression);}catch{return null;}
+  }
   const f=scalarCompiler({})(expression,true);
-  if([x0-2,x0,x0+2].some(x=>Math.abs(f({},x))>1e8))return null;
-  return build("derivative",expression,[x0-2,x0+2],{x0,h:.5});
+  if([x0-2,x0,x0+2].some(x=>!Number.isFinite(f({},x))||Math.abs(f({},x))>1e8))return null;
+  const plan=build("derivative",expression,[x0-2,x0+2],{x0,h:example?1:.5});
+  if(example){plan.args.inputs.fixedX=x0;plan.examplePoint=!at;}
+  return plan;
 }
 
 export function directCalculus(query) {
   if (query.length > 190 || presentationMode(query) === "text" || /(?:只|仅)(?:要|看|需|给我?|输出)?(?:最终)?(?:答案|结果|数值)/.test(query)) return null;
-  if (/(?:只要|只用|仅用)文字|不要画|别画|不画图|严格|证明|符号积分|求原函数|逐项|极限定义|反常积分|分段函数|积分中值|额外|另外|同时.{0,8}(?:证明|再画)|路程|位移|第[一二三四1-4]问|上一(?:题|轮|个)|再(?:用|做|问|给|求|比较)|(?:分割|划分|分成|分为)\s*\d|\d+\s*(?:个|块)(?:小)?矩形|用(?:左端点|中点|右端点)|(?:左端点|中点|右端点)(?:法|取样|矩形)|n\s*=|取样(?:为|取)/.test(query)) return null;
+  if (/(?:只要|只用|仅用)文字|不要画|别画|不画图|严格|证明|符号积分|求原函数|逐项|极限定义|反常积分|分段函数|积分中值|额外|另外|同时.{0,8}(?:证明|再画)|路程|位移|第[一二三四1-4]问|上一(?:题|轮|个)|再(?:用|做|问|给|求|比较)|(?:分割|划分|(?<!积)分成|(?<!积)分为)\s*\d|\d+\s*(?:个|块)(?:小)?矩形|用(?:左端点|中点|右端点)|(?:左端点|中点|右端点)(?:法|取样|矩形)|n\s*=|取样(?:为|取)/.test(query)) return null;
   const q = normalize(query.trim());
   if (overview.test(q)) return build("relationship", "x^2", [-2, 2], { a: 0, b: 1.5, x0: 1, h: .5 });
   const derivative=derivativeData(q);
@@ -119,9 +140,14 @@ export function directCalculus(query) {
   const parsed = integralData(q);
   if (!parsed) return null;
   const { a, b, variable, expression } = parsed;
-  if (!Number.isFinite(a) || !Number.isFinite(b) || Math.max(Math.abs(a), Math.abs(b)) > 9000 || Math.abs(a-b) < .001) return null;
-  const start = Math.min(a, b), end = Math.max(a, b), margin = (end - start) / 5;
+  if (!Number.isFinite(a) || !Number.isFinite(b) || Math.max(Math.abs(a), Math.abs(b)) > 9000) return null;
+  const start=Math.min(a,b),end=Math.max(a,b);
+  if(start===end && !Number.isFinite(scalarCompiler({})(expression,true)({},start)))return null;
+  const margin=start===end?1:Math.max(.001,(end-start)/5);
   const flow = variable === "t" && /净流入|流过的总量/.test(q);
   const domain = [Math.max(flow && start >= 0 ? 0 : -10000, start - margin), Math.min(10000, end + margin)];
-  return build("integral", expression, domain, { a, b }, variable, flow);
+  return {...build("integral",expression,domain,{a,b},variable,flow),
+    functionName:q.match(/\b([a-z])\s*\([xt]\)\s*[=＝]/)?.[1]??(flow?"q":"f"),
+    explainCancellation:/积分.{0,5}(?:0|零).{0,24}面积|面积.{0,16}积分.{0,5}(?:0|零)|(?:正负|两[边侧]).{0,4}抵消/.test(q),
+    compareGap:/差多少|相差|差额|差值|两者.{0,4}差多少/.test(q)};
 }

@@ -1,28 +1,143 @@
 // Declarations only. All user- and model-supplied text is rendered as text.
+import {anchor,interpolate} from "./joints.mjs";
 import {clamp} from "./models.mjs";
 
 const TAU=2*Math.PI;
-const colors=["#007767","#2468af","#bd5d21","#8360b5","#167e9e","#a54d65","#4b7450","#916224","#4c607a"];
+const palette=["#007767","#2468af","#bd5d21","#8360b5","#167e9e","#a54d65","#4b7450","#916224","#4c607a"];
 const mix=(a,b,t)=>a+(b-a)*t;
 export function frameAt(frames,progress){
   const at=clamp(Number.isFinite(progress)?progress:0,0,100)*(frames.length-1)/100;
   const a=frames[Math.floor(at)],b=frames[Math.ceil(at)];
-  return {index:Math.round(at),poses:a.poses.map((p,i)=>p.map((v,j)=>mix(v,b.poses[i][j],at%1)))};
+  return {index:Math.round(at),poses:interpolate(a.poses,b.poses,at%1,frames[0].joints)};
 }
 
-// Project a dragged handle onto every interval in its path. Prefer the nearby
-// interval when a path crosses itself or is retraced on the return journey.
-export function projectHandle(frames,id,x,y,start){
-  const last=frames.length-1;
-  let best=Infinity,progress=null;
+// Project the same material point the learner pressed, not just the centre.
+// Use the renderer's constrained poses. A straight chord misses the arc of
+// a hinged rod and vanishes altogether for a complete turn.
+const tracks=new WeakMap();
+function motionTrack(frames){
+  if(tracks.has(frames))return tracks.get(frames);
+  const track=[{p:0,poses:frameAt(frames,0).poses}],last=frames.length-1;
   for(let i=0;i<last;i++){
-    const [ax,ay]=frames[i].poses[id],[bx,by]=frames[i+1].poses[id];
+    const turn=Math.max(...frames[i].poses.map((a,j)=>Math.abs(frames[i+1].poses[j][4]-a[4])));
+    const steps=Math.max(24,Math.ceil(turn/6));
+    for(let j=1;j<=steps;j++){
+      const p=(i+j/steps)*100/last;
+      track.push({p,poses:frameAt(frames,p).poses});
+    }
+  }
+  tracks.set(frames,track);
+  return track;
+}
+function relative([u,v,w,h,turn],x,y){
+  const a=turn*Math.PI/180,c=Math.cos(a),s=Math.sin(a);
+  return [2*((x-u)*c+(y-v)*s)/w,2*((y-v)*c-(x-u)*s)/h];
+}
+// Coordinates match shape(), including the gauge's semicircular scale and
+// the valve's changing aperture. Off-centre grabs keep their relative offset.
+export function handlePoint([x,y,w,h,turn,amount],handle){
+  const f=amount/100;
+  let {u,v}=handle;
+  switch(handle.kind){
+    case "level":v=1-2*f;break;
+    case "needle":{
+      const a=(1+f)*Math.PI,r=Math.min(w/2,h*.76)*.71;
+      u=2*r*Math.cos(a)/w;v=.71*Math.sin(a);break;
+    }
+    case "valve":u*=f;v*=f;break;
+    case "glow":u*=1+f;v*=1+f;break;
+    case "core":u*=.1+.26*f;v*=.1+.26*f;break;
+    case "membrane":u=2*f-1;break;
+    case "wave":v=.1+.88*f;break;
+  }
+  return anchor([x,y,w,h,turn],u,v);
+}
+function handlePath(frames,id,kind,u,v){
+  const handle={kind,u,v};
+  let span=0;
+  const points=[];
+  for(const {p,poses} of motionTrack(frames)){
+    const [x,y]=handlePoint(poses[id],handle);
+    if(points.length)span=Math.max(span,Math.hypot(x-points[0][0],y-points[0][1]));
+    points.push([x,y,p]);
+  }
+  return {...handle,points,span};
+}
+export function workshopHandle(frames,id,actor,progress=0,grab){
+  const pose=frameAt(frames,progress).poses[id];
+  if(!pose)return null;
+  const [, ,w,h]=pose;
+  const changes=j=>frames.some(f=>Math.abs(f.poses[id][j]-frames[0].poses[id][j])>1e-6);
+  const [u,v]=grab?relative(pose,...grab):[0,0];
+  const trace=(kind,x=0,y=0)=>handlePath(frames,id,kind,x,y);
+  const resize=changes(2)||changes(3),turn=changes(4);
+  const action=turn?"turn":resize?"resize":"move";
+  const {shape}=actor;
+  if(changes(5)){
+    let signal;
+    if(shape==="vessel")signal=trace("level",grab?clamp(u,-.95,.95):.72);
+    if(shape==="gauge")signal=trace("needle");
+    if(shape==="valve")signal=trace("valve",w>=h?(u<0?-1:1):0,h>w?(v<0?-1:1):0);
+    if(shape==="membrane"&&h>2*w)signal=trace("membrane");
+    if(shape==="wave")signal=trace("wave",-1/6);
+    if(shape==="cell")signal=trace("core",Math.min(w,h)/w);
+    if(shape==="lamp"||shape==="heat")signal=trace("glow",u<0?-1:1);
+    if(signal?.span>.1&&!resize&&!turn)return signal;
+  }
+  if(grab){
+    const point=trace(action,clamp(u,-1,1),clamp(v,-1,1));
+    if(point.span>.12 && (!(turn||resize)||point.span>.6))return point;
+  }
+  if(!turn&&!resize){
+    const center=trace("move");
+    return center.span>.05?center:null;
+  }
+  // At a true pivot or a stationary centre there is no inverse. Choose a
+  // visible edge whose travel best expresses this particular movement.
+  if((shape==="wheel"||shape==="fan")&&turn){
+    const rim=trace("turn",.8*Math.min(w,h)/w);
+    if(rim.span>.1)return rim;
+  }
+  const oval=["balloon","drop","leaf"].includes(shape);
+  const edges=[...(oval?[[.86,.38],[-.86,.38]]:[[1,0],[-1,0]]),[0,-1],[0,1]].map(([x,y])=>trace(action,x,y));
+  const best=edges.reduce((a,b)=>a.span>=b.span?a:b);
+  if(shape==="rod" && frames[0].joints?.some(j=>j.base===id&&Math.hypot(j.on[0]-best.u,j.on[1]-best.v)<.2))
+    return trace(action,.62*best.u,.62*best.v);
+  return best.span>.05?best:null;
+}
+
+export function projectHandle(frames,id,x,y,start,handle,direction=0){
+  if(!frames[0]?.poses[id]||![x,y,start].every(Number.isFinite))return null;
+  let target=handle??handlePath(frames,id,"move",0,0);
+  if(target.span<.05)target=workshopHandle(frames,id,{},start);
+  if(!target)return null;
+  const {points}=target;
+  let best=Infinity,progress=null,lo,hi;
+  for(let i=1;i<points.length;i++){
+    const [ax,ay,a]=points[i-1],[bx,by,b]=points[i];
     const dx=bx-ax,dy=by-ay,len=dx*dx+dy*dy;
-    if(len<.02)continue;
+    if(len<1e-15)continue;
     const t=clamp(((x-ax)*dx+(y-ay)*dy)/len,0,1);
-    const p=(i+t)*100/last;
-    const score=(ax+t*dx-x)**2+(ay+t*dy-y)**2+Math.abs(start-p)*.0075;
-    if(score<best){best=score;progress=p;}
+    const p=mix(a,b,t),dist=(ax+t*dx-x)**2+(ay+t*dy-y)**2;
+    // Keep a grab on the nearest pass through a repeated arc. If two
+    // branches meet at a reversal, continue in the last time direction.
+    const reverse=direction && (p-start)*direction<0;
+    const score=dist+Math.abs(start-p)*.00005+(reverse ? .000005 : 0);
+    if(score<best){best=score;progress=p;lo=a;hi=b;}
+  }
+  if(progress===null)return null;
+  // Refine on the analytic curve rather than snapping to sampled vertices.
+  const at=p=>handlePoint(frameAt(frames,p).poses[id],target);
+  for(let i=0;i<4;i++){
+    const [px,py]=at(progress);
+    if((px-x)**2+(py-y)**2<1e-16)break;
+    const a=Math.max(lo,progress-.0001),b=Math.min(hi,progress+.0001);
+    const [ax,ay]=at(a),[bx,by]=at(b);
+    const dx=bx-ax,dy=by-ay;
+    if(dx*dx+dy*dy<1e-20)break;
+    const next=clamp(progress+(b-a)*((x-px)*dx+(y-py)*dy)/(dx*dx+dy*dy),lo,hi);
+    if(Math.abs(next-progress)<1e-10)break;
+    progress=next;
   }
   return progress;
 }
@@ -55,7 +170,10 @@ function shape(c,actor,[x,y,w,h,angle,amount],col,selected,rim,open){
   const r=Math.min(w,h)/2,f=amount/100,l=-w/2,t=-h/2,rr=w/2,b=h/2;
   c.save();c.translate(x,y);c.rotate(angle*Math.PI/180);
   if(selected){
-    box(c,l-1.45,t-1.45,w+2.9,h+2.9,1.7,col+"0b",col+"68",.34);
+    if(["wheel","fan","gauge","ball","cell","heat","lamp","seed","lens"].includes(actor.shape)){
+      const round=actor.shape==="wheel"||actor.shape==="fan";
+      ellipse(c,0,0,(round?r:rr)+.95,(round?r:b)+.95,col+"0b",col+"55",.29);
+    }else box(c,l-1.45,t-1.45,w+2.9,h+2.9,1.7,col+"0b",col+"68",.34);
   }
   const light=col+"22";
   switch(actor.shape){
@@ -125,8 +243,8 @@ function shape(c,actor,[x,y,w,h,angle,amount],col,selected,rim,open){
       }
       c.beginPath();c.moveTo(l,b);c.bezierCurveTo(l,b-h*1.33,rr,b-h*1.33,rr,b);finish(c,null,col,.82);break;
     case "box":
-      if(open){path(c,[[l,b],[l,t],[rr,t],[rr,b]],"#678a8a",.65);break;}
-      box(c,l,t,w,h,1.6,"#d5e6e532","#678a8a",.55);
+      if(open){path(c,[[l,b],[l,t],[rr,t],[rr,b]],actor.color??"#678a8a",.65);break;}
+      box(c,l,t,w,h,1.6,actor.color?light:"#d5e6e532",actor.color??"#678a8a",.55);
       box(c,l+.57,t+.57,w-1.14,h-1.14,1.2,null,"#ffffff",.37);
       break;
     case "vessel":{
@@ -164,13 +282,13 @@ function shape(c,actor,[x,y,w,h,angle,amount],col,selected,rim,open){
         if(actor.shape==="wheel")path(c,[[0,0],[r-.4,0]],col+"80",.38);
         else {c.beginPath();c.moveTo(0,0);c.bezierCurveTo(1,-r,1,-r,r*.66,-r*.5);c.quadraticCurveTo(r*.46,0,0,0);finish(c,col+"99");}
       }
-      ellipse(c,0,0,r*.21,r*.21,col);ellipse(c,r*.8,0,.76,.76,"#d26a26","#fff",.3);
+      ellipse(c,0,0,r*.21,r*.21,col);ellipse(c,r*.8,0,.76,.76,actor.color??"#d26a26","#fff",.3);
       break;
     }
     case "heat":
     case "lamp":
     case "ball":{
-      const warm=actor.shape!=="ball",color=warm?"#e59c32":col;
+      const warm=actor.shape!=="ball",color=actor.color??(warm?"#e59c32":col);
       const g=c.createRadialGradient(-r*.36,-r*.46,0,0,0,r);
       g.addColorStop(0,"#fff");g.addColorStop(.6,color+"ad");g.addColorStop(1,color);
       if(warm)ellipse(c,0,0,rr*(1+f),b*(1+f),"rgba(242,173,52,"+f*.25+")");
@@ -251,7 +369,7 @@ function shape(c,actor,[x,y,w,h,angle,amount],col,selected,rim,open){
         const a=Math.PI*(1+i/10);
         path(c,[[Math.cos(a)*rr*.68,Math.sin(a)*b*.68],[Math.cos(a)*rr*.82,Math.sin(a)*b*.82]],"#51676e",.26);
       }
-      path(c,[[0,0],[Math.cos((1+f)*Math.PI)*g*.71,Math.sin((1+f)*Math.PI)*b*.71]],"#bf552a",.5);
+      path(c,[[0,0],[Math.cos((1+f)*Math.PI)*g*.71,Math.sin((1+f)*Math.PI)*b*.71]],actor.color??"#bf552a",.5);
       ellipse(c,0,0,.64,.64,col);break;
     }
     case "wave":
@@ -263,7 +381,7 @@ function shape(c,actor,[x,y,w,h,angle,amount],col,selected,rim,open){
       path(c,[[l*.81,t],[l*.81,b]],"#395f61",.64);break;
     case "block":
     case "screen":
-      box(c,l,t,w,h,.96,steel(c,w,h,col),col);
+      box(c,l,t,w,h,.96,actor.color??steel(c,w,h,col),col);
       if(actor.shape==="screen")box(c,l+.64,t+.64,w-1.28,h-1.28,.6,"#264f60");
       break;
     case "pipe":case "surface":case "wall":case "rod":
@@ -319,7 +437,7 @@ function connector(c,link,poses,progress,lit,actors){
 }
 // Place small legends in unused space. Compare rotated object extents
 // rather than putting a fixed label on top of the next moving part.
-export function labelPlacement(poses,id,width,height){
+export function labelPlacement(poses,id,width,height,shape){
   const bounds=poses.map(([x,y,w,h,angle])=>{
     const c=Math.abs(Math.cos(angle*Math.PI/180)),s=Math.abs(Math.sin(angle*Math.PI/180));
     return [x,y,(c*w+s*h)/2,(s*w+c*h)/2];
@@ -333,21 +451,34 @@ export function labelPlacement(poses,id,width,height){
       const overlap=Math.min(2*a,2*r,a+r+1-Math.abs(pos-u))*Math.min(2*b,2*t,b+t+1-Math.abs(py-v));
       if(Math.abs(pos-u)<a+r+1&&Math.abs(py-v)<b+t+1)score+=overlap*(k===id?15:1);
     }
-    if(!best||score<best.score)best={pos,py,score,start:[x+dx*rx,y+dy*ry]};
+    if(!best||score<best.score)best={pos,py,score};
   }
+  // Intersect the leader with the real rotated boundary, not its bounding box.
+  const pose=poses[id];
+  const [u,v]=relative(pose,best.pos,best.py);
+  const elliptical=["gauge","ball","cell","heat","lamp","seed","lens"].includes(shape);
+  const round=shape==="wheel"||shape==="fan";
+  const extent=round?Math.hypot(u*pose[2],v*pose[3])/Math.min(pose[2],pose[3]):
+    elliptical?Math.hypot(u,v):Math.max(Math.abs(u),Math.abs(v));
+  const k=Math.max(1,extent);
+  best.start=anchor(pose,u/k,v/k);
   return best;
 }
 export function workshop({stage,scene,state,status,canvasView,button,animate,set,control}){
   const {actors,links,frames}=scene.input,last=frames.length-1;
+  const colors=actors.map((actor,i)=>actor.color??palette[i]);
   const row=(name,owner)=>{
     const e=document.createElement("div");e.className="ws-"+name;owner.append(e);return e;
   };
   const track=row("track",stage),surface=row("surface",stage),legend=row("legend",stage);
   stage.classList.add("workshop");
-  surface.setAttribute("aria-label","物件演示，左右拖动可回看。点物件名称可聚焦。");
-  let metrics;
+  surface.setAttribute("aria-label","拖动标记调节物件，左右滑动空白处回看。也可用演示进度条。");
+  const handles=actors.map((a,i)=>workshopHandle(frames,i,a));
+  const family=actors.map((_,i)=>i);
+  for(const {base,part} of frames[0].joints??[])family[part]=family[base];
+  let metrics,grip;
   function factor(i,selected){
-    return selected===i||links.some(({from,to})=>from-1===i&&to-1===selected||from-1===selected&&to-1===i);
+    return family[selected]===family[i]||links.some(({from,to})=>from-1===i&&to-1===selected||from-1===selected&&to-1===i);
   }
   const brake=actors.findIndex(a=>Number.isInteger(a.contact));
   let clampView;
@@ -376,10 +507,38 @@ export function workshop({stage,scene,state,status,canvasView,button,animate,set
   const draw=canvasView(surface,(c,w,h,s)=>{
     const {poses,index}=frameAt(frames,s.progress);
     const scale=Math.min(w/104,h/64),x0=(w-100*scale)/2,y0=(h-60*scale)/2;
-    metrics={x0,y0,scale,poses};
     const selected=picked(s)?s.selected-1:frames[index].focus;
+    const active=grip?.id===selected?grip.handle:handles[selected];
+    const marker=active?handlePoint(poses[selected],active):null;
+    metrics={x0,y0,scale,poses,selected,marker};
     c.save();c.translate(x0,y0);c.scale(scale,scale);
     for(let x=0;x<=100;x+=5)for(let y=0;y<=60;y+=5)ellipse(c,x,y,.12,.12,"#bce0db");
+    // Underlay the travel envelope, leaving the objects and their links on
+    // top. The only foreground affordance is a hollow ring at the grab point.
+    const labelColor=colors[selected];
+    const avoid=marker?[...poses,[...marker,15/scale,15/scale,0]]:poses;
+    if(active){
+      const guide=handles[selected]??active;
+      const circular=["wheel","fan","gauge"].includes(actors[selected].shape);
+      if(circular&&guide.scale!==scale){
+        guide.scale=scale;
+        const track=motionTrack(frames);
+        guide.outline=guide.points.map(([x,y],i)=>{
+          const pose=track[i].poses[selected];
+          const [cx,cy,w,h]=pose,r=Math.hypot(x-cx,y-cy);
+          const radius=actors[selected].shape==="gauge"&&r>0?
+            r/Math.hypot(...relative(pose,x,y)):Math.min(w,h)/2;
+          const k=r>0?(radius+8/scale)/r:1;
+          return [cx+(x-cx)*k,cy+(y-cy)*k];
+        });
+      }
+      const points=circular?guide.outline:active.points;
+      for(let i=0;i<points.length;i+=Math.ceil(points.length/16)){
+        avoid.push([points[i][0],points[i][1],2,2,0]);
+      }
+      path(c,points,labelColor+"85",1.4/scale,[4/scale,4/scale]);
+      for(const [x,y] of [points[0],points.at(-1)])ellipse(c,x,y,2.5/scale,2.5/scale,"white",labelColor+"b3",1.2/scale);
+    }
     const order=actors.map((actor,i)=>({actor,i,base:["box","vessel","wall","bottle","funnel","soil"].includes(actor.shape)||i===actors[brake]?.contact}));
     const paint=({actor,i})=>{
       const emergence=actor.attached||actor.shape==="stem"||actor.shape==="root"?poses[i][5]/100:1;
@@ -402,12 +561,17 @@ export function workshop({stage,scene,state,status,canvasView,button,animate,set
     const name=actors[selected].label;
     c.font="600 "+clamp(12/scale,2.4,4.2)+"px system-ui";
     const width=Math.min(50,c.measureText(name).width+4),height=Math.max(5.2,20/scale);
-    const {pos,py,start}=labelPlacement(poses,selected,width,height);
-    const labelColor=colors[selected];
+    const {pos,py,start}=labelPlacement(avoid,selected,width,height,actors[selected].shape);
     path(c,[[pos,py],start],labelColor,.26);
     box(c,pos-width/2,py-height/2,width,height,1.3,"#fff",labelColor,.25);
     c.textAlign="center";c.textBaseline="middle";c.fillStyle=labelColor;
-    c.fillText(name,pos,py,width-2);c.restore();
+    c.fillText(name,pos,py,width-2);
+    if(marker){
+      const [x,y]=marker,r=(grip?5.2:4.2)/scale;
+      ellipse(c,x,y,r,r,null,"#ffffffef",4/scale);
+      ellipse(c,x,y,r,r,null,labelColor,1.9/scale);
+    }
+    c.restore();
   });
   const canvas=surface.querySelector("canvas");
   canvas.style.cssText="height:clamp(205px,54vw,385px);touch-action:none;cursor:grab";
@@ -422,34 +586,53 @@ export function workshop({stage,scene,state,status,canvasView,button,animate,set
     const el=button(actor.label,()=>{stop();set({selected:state.selected===i+1?0:i+1});},false,legend);
     el.style.setProperty("--actor",colors[i]);return el;
   });
-  let grip;
   function coords(e){
     const r=canvas.getBoundingClientRect();
     return [(e.clientX-r.left-metrics.x0)/metrics.scale,(e.clientY-r.top-metrics.y0)/metrics.scale];
   }
+  function hit(x,y){
+    const {marker,selected,poses,scale}=metrics;
+    if(marker&&Math.hypot(x-marker[0],y-marker[1])*scale<=8)return selected;
+    let id=-1,area=Infinity;
+    poses.forEach((pose,i)=>{
+      const [,,w,h,,amount]=pose;
+      if(!amount&&(actors[i].attached||["root","stem"].includes(actors[i].shape)))return;
+      const [u,v]=relative(pose,x,y);
+      const pad=10/scale;
+      if(Math.abs(u)*w<=w+pad&&Math.abs(v)*h<=h+pad&&w*h<area){id=i;area=w*h;}
+    });
+    return id;
+  }
   canvas.onpointerdown=e=>{
     if(!metrics||e.button!==0||grip)return;
-    stop();const [x,y]=coords(e);
-    let id=-1,area=Infinity;
-    metrics.poses.forEach(([u,v,w,h,turn],i)=>{
-      const a=turn*Math.PI/180,px=(x-u)*Math.cos(a)+(y-v)*Math.sin(a),py=(y-v)*Math.cos(a)-(x-u)*Math.sin(a);
-      if(Math.abs(px)<=w/2+1&&Math.abs(py)<=h/2+1&&w*h<area){id=i;area=w*h;}
-    });
-    const center=metrics.poses[id];
-    grip={id,x,y,center,p:e.pointerId,x0:e.clientX,start:state.progress};
-    canvas.setPointerCapture(e.pointerId);canvas.style.cursor="grabbing";
+    stop();const [x,y]=coords(e),id=hit(x,y);
+    const handle=id<0?null:workshopHandle(frames,id,actors[id],state.progress,[x,y]);
+    const origin=handle?handlePoint(metrics.poses[id],handle):null;
+    grip={id,x,y,handle,origin,p:e.pointerId,x0:e.clientX,start:state.progress,direction:0};
+    canvas.setPointerCapture(e.pointerId);canvas.style.cursor=handle?"grabbing":id<0?"ew-resize":"default";
     set({selected:id+1});
   };
   canvas.onpointermove=e=>{
+    if(!grip&&metrics){
+      const id=hit(...coords(e));
+      canvas.style.cursor=id<0?"ew-resize":handles[id]?"grab":"pointer";
+      return;
+    }
     if(e.pointerId!==grip?.p)return;
     const [x,y]=coords(e);
-    const {id,center,start,x0}=grip;
-    const projected=center?projectHandle(frames,id,center[0]+x-grip.x,center[1]+y-grip.y,start):null;
-    set({progress:projected??start+(e.clientX-x0)*110/canvas.clientWidth});
+    const {id,handle,origin,start,x0,direction}=grip;
+    if(id<0){set({progress:start+(e.clientX-x0)*110/canvas.clientWidth});return;}
+    if(!handle)return;
+    const p=projectHandle(frames,id,origin[0]+x-grip.x,origin[1]+y-grip.y,state.progress,handle,direction);
+    if(p===null||Math.abs(p-state.progress)<1e-6)return;
+    grip.direction=Math.sign(p-state.progress);
+    set({progress:p});
   };
-  canvas.onlostpointercapture=()=>{grip=null;canvas.style.cursor="grab";};
+  canvas.onlostpointercapture=()=>{grip=null;canvas.style.cursor="grab";draw(state);};
   control("progress","演示进度",0,100,.1,"%",()=>({selected:0}));
-  const label=row("note",stage);label.textContent="拖动物件或左右滑动回看 · 示意图，速度与尺寸不按实际比例";
+  const label=row("note",stage);
+  const hints={level:"上下拖动液面",turn:"沿弧线拖动圆点",resize:"拖动边缘改变大小",needle:"沿弧线拖动表针",
+    valve:"拖动阀口改变开度",core:"拖动内圈",glow:"拖动光晕",membrane:"左右拖动膜的中点",wave:"拖动波谷",move:"沿虚线拖动物件"};
   const chapter=s=>frameAt(frames,s.progress).index;
   return {stop,chapter,cues:Object.fromEntries(frames.map((s,i)=>["scene"+i,()=>({progress:i*100/last,selected:0})])),
     render(s){
@@ -457,6 +640,9 @@ export function workshop({stage,scene,state,status,canvasView,button,animate,set
       positions.forEach((b,i)=>b.setAttribute("aria-pressed",String(i===k)));
       tags.forEach((b,i)=>b.setAttribute("aria-pressed",String(picked(s)?s.selected===i+1:frames[k].focus===i)));
       if(status.textContent!==frames[k].text)status.textContent=frames[k].text;
+      const action=handles[picked(s)?s.selected-1:frames[k].focus];
+      const hint=(action?hints[action.kind]:"左右滑动空白处回看")+" · 速度和尺寸仅作示意";
+      if(label.textContent!==hint)label.textContent=hint;
       draw(s);clampView?.(s);return {};
     }};
 }

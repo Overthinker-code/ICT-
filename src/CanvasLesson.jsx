@@ -1,5 +1,5 @@
-import React from "react";
-import { ArrowUpRight, ChevronLeft, ChevronRight, Crosshair, Hand, Link2, Pause, Play, RotateCcw } from "lucide-react";
+import React, { useEffect, useId, useRef, useState } from "react";
+import { ArrowUpRight, BookOpenText, ChevronDown, ChevronLeft, ChevronRight, CircleAlert, Crosshair, Hand, Link2, Pause, Play, RotateCcw } from "lucide-react";
 import Answer from "./AnswerView.jsx";
 import { plainLessonTitle } from "../shared/canvas-lesson.mjs";
 import "./canvas-lesson.css";
@@ -19,59 +19,105 @@ export function LessonLinks({ lesson, select }) {
   </nav>;
 }
 
-export default function CanvasLesson({ adjusted, currentReading, steps, active, jump, unavailable, unavailableSteps, reason, preparing, playback, play, pause, following, toggleFollow, practicing, isTrack, compact }) {
+// Keep overlays in this pane so a second canvas or the main conversation
+// never shares open state. The sandbox has its own pointer event boundary.
+export function useCanvasPopup() {
+  const root = useRef(null);
+  const id = useId();
+  const [open, setOpen] = useState(false);
+  useEffect(() => {
+    if (!open) return;
+    const dismiss = () => setOpen(false);
+    const outside = event => { if (!root.current?.contains(event.target)) dismiss(); };
+    function escape(event) {
+      if (event.key !== "Escape" || event.defaultPrevented) return;
+      event.preventDefault();
+      dismiss();
+      root.current?.querySelector("[aria-expanded]")?.focus({ preventScroll:true });
+    }
+    document.addEventListener("pointerdown", outside, true);
+    document.addEventListener("focusin", outside, true);
+    document.addEventListener("keydown", escape);
+    window.addEventListener("blur", dismiss);
+    return () => {
+      document.removeEventListener("pointerdown", outside, true);
+      document.removeEventListener("focusin", outside, true);
+      document.removeEventListener("keydown", escape);
+      window.removeEventListener("blur", dismiss);
+    };
+  }, [open]);
+  return { root, open, id, toggle:() => setOpen(value => !value) };
+}
+
+export default function CanvasLesson({ adjusted, currentReading, steps, active, jump, unavailable, unavailableSteps, reason,
+  preparing, playback, play, pause, following, changeMode, practicing, canFollow }) {
+  const popup = useCanvasPopup();
   if (!steps?.length) return preparing ? <div className="canvas-lesson lesson-preparing" role="status">
     <span className="lesson-pulse" aria-hidden="true" />逐问讲解准备中，画布可以先操作
   </div> : null;
-  const lesson = active >= 0 ? steps[active] : null;
+  const lesson = steps[active];
   const playing = playback === "playing";
   const checkpoint = playback === "checkpoint";
   const completed = playback === "complete";
+  const continuing = checkpoint || playback === "paused";
+  const playerLabel = playing ? "暂停讲解" : completed ? "重播讲解" : continuing ? "继续讲解" : lesson ? "播放讲解" : "开始看图";
   const previous = steps.findLastIndex((_, index) => index < active && !unavailableSteps.has(index));
   const next = steps.findIndex((_, index) => index > active && !unavailableSteps.has(index));
-  return <section className="canvas-lesson" aria-label="画布讲解" data-playback={playback}>
+  const title = lesson && plainLessonTitle(lesson.title);
+  const problem = reason || (unavailable ? "当前参数下无法定位这一步。可恢复题设后重试。" : "");
+  const message = problem || (practicing ? "先试一试，再回看讲解" : checkpoint ? "试一试，再继续讲解" : "");
+  const tip = message || (adjusted ? currentReading.split(" · ")[0] || "已调参" : "") || title || "选择讲解步骤";
+  const statusLabel = problem ? "查看当前轨迹" : adjusted ? "查看当前读数" : "查看本步要点";
+  return <section className="canvas-lesson lesson-dock" aria-label="画布讲解" data-playback={playback}>
     <div className="lesson-toolbar">
-      <button type="button" className="lesson-explore follow-narration" aria-pressed={following}
-        onClick={toggleFollow}><Link2 size={14}/>{following ? "跟随正文中" : "跟随正文"}</button>
-      {lesson && <>
-        <button type="button" className="lesson-explore" onClick={() => jump(-1)}>自由观察</button>
-        <div className="lesson-nav">
-          <button type="button" aria-label="上一步" disabled={previous === -1} onClick={() => jump(previous)}><ChevronLeft size={17} /></button>
-          <span aria-label={`第 ${active + 1} 步，共 ${steps.length} 步`}>{active + 1}/{steps.length}</span>
-          <button type="button" aria-label="下一步" disabled={next === -1} onClick={() => jump(next)}><ChevronRight size={17} /></button>
-        </div>
-      </>}
-      <button type="button" className="lesson-start" onClick={playing ? pause : play}>
-        {playing ? <Pause size={13} /> : completed ? <RotateCcw size={13} /> : <Play size={13} />}
-        {playing ? "暂停讲解" : completed ? "重播讲解" : checkpoint || playback === "paused" ? "继续讲解" : lesson ? "播放讲解" : "开始看图"}
+      {canFollow && <div role="group" className="lesson-modes" aria-label="画布操作方式">
+        <button type="button" aria-label="跟随正文" title="跟随正文滚动，自动切换画面" aria-pressed={following}
+          className="follow-narration" onClick={()=>changeMode(true)}>
+          <Link2 size={14}/><span>跟随<span>正文</span></span>
+        </button>
+        <button type="button" aria-label="自由操作" title="自由操作，停留在当前画面" aria-pressed={!following && !playing}
+          onClick={()=>changeMode(false)}><Hand size={14}/><span>自由<span>操作</span></span>
+        </button>
+      </div>}
+      <div className="lesson-nav">
+        <button type="button" aria-label="上一步" title="上一步" disabled={previous === -1} onClick={() => jump(previous)}><ChevronLeft size={16} /></button>
+        <label className="lesson-choice" title={message || (adjusted && currentReading) || title || "选择讲解步骤"}>
+          <span className="step-count">{lesson ? active + 1 : "–"}/{steps.length}</span>
+          <span className={message?"lesson-signal":adjusted?"live-lesson-reading":"lesson-name"}>{tip}</span>
+          <ChevronDown size={13}/>
+          <select aria-label="讲解步骤" value={lesson ? active : -1} onChange={event => jump(Number(event.target.value))}>
+            {!lesson && <option value={-1} disabled>选择讲解步骤</option>}
+            {steps.map((step, index) => <option key={index} value={index} disabled={unavailableSteps.has(index)}>
+              {index + 1} · {plainLessonTitle(step.title)}{unavailableSteps.has(index) ? "（当前未发生）" : ""}
+            </option>)}
+          </select>
+        </label>
+        <button type="button" aria-label="下一步" title="下一步" disabled={next === -1} onClick={() => jump(next)}><ChevronRight size={16} /></button>
+      </div>
+      <div className="lesson-note" ref={popup.root}>
+        <button type="button" aria-label={statusLabel} title={message || statusLabel} aria-controls={popup.id} aria-expanded={popup.open} onClick={popup.toggle}>
+          {message ? <CircleAlert size={16}/> : <BookOpenText size={16}/>}
+        </button>
+        {popup.open && <div className="canvas-popover lesson-copy" id={popup.id} tabIndex={0}>
+          <strong>{title || "自由操作"}</strong>
+          {message && <p className="lesson-trajectory">{message}</p>}
+          {adjusted && !practicing && <p>{currentReading || "已调参，读数以画布为准。"}</p>}
+          {lesson && !practicing && !unavailable && <>
+            {adjusted && <small>以下讲解对应原题参数</small>}
+            <Answer text={lesson.text}/>
+          </>}
+          {!lesson && !message && <p>选择上方步骤可定位到对应画面。手动调节后，画布会停留在你的设置。</p>}
+        </div>}
+      </div>
+      <button type="button" className="lesson-start" aria-label={playerLabel} title={playerLabel} onClick={playing ? pause : play}>
+        {playing ? <Pause size={13}/> : completed ? <RotateCcw size={13}/> : <Play size={13}/>}
+        <span>{playerLabel.slice(0,2)}<span>{playerLabel.slice(2)}</span></span>
       </button>
     </div>
     <div className="lesson-rail" aria-label="选择讲解步骤">
       {steps.map((step,index) => <button key={index} type="button" aria-current={index === active ? "step" : undefined}
-        aria-label={`${index + 1} ${plainLessonTitle(step.title)}`} title={plainLessonTitle(step.title)} disabled={unavailableSteps.has(index)}
+        aria-label={(index+1)+" "+plainLessonTitle(step.title)} title={plainLessonTitle(step.title)} disabled={unavailableSteps.has(index)}
         className={index < active || completed ? "done" : ""} onClick={() => jump(index)} />)}
     </div>
-    {practicing && <div className="lesson-active">先试一试。选择上方讲解步骤可以回看答案。</div>}
-    {(lesson || isTrack) && !practicing && <div className="lesson-active">
-      <label>
-        <span className="lesson-index">{lesson ? active + 1 : <Hand size={14}/>}</span>
-        <select aria-label="讲解步骤" value={active} onChange={(event) => jump(Number(event.target.value))}>
-          {!lesson && <option value={-1}>自由操作</option>}
-          {steps.map((step, index) => <option key={index} value={index} disabled={unavailableSteps.has(index)}>
-            {plainLessonTitle(step.title)}{unavailableSteps.has(index) ? "（当前未发生）" : ""}
-          </option>)}
-        </select>
-        {adjusted && lesson && <span className="lesson-adjusted" title="讲解按题设进行，调参后的结果请看画布实时读数">已调参</span>}
-      </label>
-      {!unavailable && (!compact || playing) && <div className="lesson-copy" aria-live="polite">
-        <div aria-hidden={adjusted && !!currentReading || undefined}>
-          <Answer text={lesson?.text ?? "拖动物块或下方曲线回看运动，选中讲解步骤可以回到对应时刻。"} />
-        </div>
-        {adjusted && currentReading && <div className="live-lesson-reading" title={currentReading}>{currentReading}</div>}
-      </div>}
-      {!unavailable && checkpoint && <div className="lesson-checkpoint" role="status"><Hand size={13} />动手试一试，准备好后继续讲解</div>}
-      {unavailable && !reason && <small role="status">当前画布无法定位这一步。可恢复题设参数后重试。</small>}
-    </div>}
-    {reason && <p className="lesson-trajectory" role="status">{reason}</p>}
   </section>;
 }

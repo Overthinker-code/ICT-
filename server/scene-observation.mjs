@@ -1,5 +1,14 @@
 // A measurement can arrive between two animation frames. Recompute derived
 // values from one parameter snapshot using the same functions as the canvas.
+import { balanceReading } from "../labs/balance.mjs";
+import { capillaryReadings } from "../labs/capillary.mjs";
+import { unetReadings } from "../labs/unet.mjs";
+import { surfaceTrial } from "../labs/free-surface.mjs";
+import { columnReadings } from "../labs/liquid.mjs";
+import { opticalBenchReadings } from "../labs/optical-bench.mjs";
+import { rollingRaceReadings } from "../labs/rolling-race.mjs";
+import { sliceReadings } from "../labs/slice.mjs";
+import { pivotModel } from "../labs/pivot.mjs";
 import { accumulationAt } from "../labs/accumulation.mjs";
 import { soundReading } from "../labs/sound.mjs";
 import { createSamplingRun } from "../labs/sampling.mjs";
@@ -25,6 +34,9 @@ import { transition,spectralNumber } from "../labs/hydrogen.mjs";
 import { eclipseReading } from "../labs/eclipses.mjs";
 
 const solvers={
+  unet:unetReadings,capillary:capillaryReadings,balance:balanceReading, freeSurface:s=>surfaceTrial(s).readings,
+  rollingRace:rollingRaceReadings, liquid:columnReadings,opticalBench:opticalBenchReadings,
+  pivot:s=>pivotModel(s).frame(s.progress), slice:sliceReadings,
   accumulation:accumulationAt,sound:soundReading,windowLab:windowReadings,expansion:expansionAt,
   sampling:(s,input)=>createSamplingRun(input.probability)(s),
   linkage:(s,input)=>linkageSolver(input,s)?.at(s.angle).readings,

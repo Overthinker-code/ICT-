@@ -9,17 +9,46 @@ const lengths={mm:.1,cm:1,m:100,毫米:.1,厘米:1,米:100};
 const areaUnits={"mm2":.01,"cm2":1,"m2":1e4,"平方厘米":1,"平方毫米":.01,"平方米":1e4};
 const metric=(label,unit)=>({label,unit});
 
+// One fixed and one moving sheave do not uniquely specify the reeving. Only
+// infer it from an explicit tie, a support count or the direction of the pull.
+function tackle(q,continuation){
+  const pair=/定滑轮/.test(q)&&/动滑轮/.test(q);
+  const joined=/滑轮组|组合|组成|配合|一起|搭配|穿绳|穿法|绕法|绕绳|绳头|固定端|自由端|绳子?一端|怎么绕|加上|加一|配一|\+/.test(q);
+  if(!continuation && !(pair&&joined))return null;
+  if(continuation&&!joined&&/(?:改成|换成|换为|改为)(?:一个|一只|单个)?[动定]滑轮/.test(q))return null;
+  if(/两个滑轮组|多组|[两二三四五六七八九十几多\d](?:个|只|枚|组)?[定动]滑轮|[动定]滑轮各[两二三四五六七八九十几多2-9]|[两二三四五六七八九十\d]根/.test(q))return null;
+  if(/水平|斜向|绕过多次|多次绕|弹性|伸长量|绳子?的?(?:原长|全长|总长|长度?)(?:是|为|等于|多少|\d)|绳子?的?最大|最多(?:能)?|拉断|滑轮的?(?:质量|半径|直径|重力)|重物有|双钩|地面|着地|多余/.test(q))return null;
+  if(/(?:支架|天花板|挂钩|吊钩|横梁|固定点|定滑轮).{0,3}(?:受力|受到|所受|压力|承受)/.test(q))return null;
+  const anchors=q.replace(/(?:绳(?:子|索)?的?(?:一端|头|起点|起端|首端|固定端|末端|端)?|固定端|起绕点|死端)(?:固定|[改换为到成就先从在于绑系拴挂接连打结了的]){1,8}/g,"@")
+    .replace(/@(?:横梁|天花板|动滑轮|定滑轮)(?:上)?(?:改系|改绑|改为|改到|换到)(?:在|于)?/g,"@");
+  const fixed=/@(?:天花板|顶棚|房顶|天棚|屋顶|横梁|上梁|天花|上支架|定滑轮|定轮|上方|顶端)/.test(anchors);
+  const moving=/@(?:动滑轮|动轮|下滑轮|移动支架)/.test(anchors);
+  const down=/[向朝往]下(?:拉|拽|用力|牵引)|(?:自由端|绳端|手)(?:竖直|的力|拉力)?向下/.test(q);
+  const up=/[向朝往]上(?:拉|拽|用力|牵引)(?!动?(?:重物|箱子|物体|货物))|(?:自由端|绳端|手)(?:竖直|的力|拉力)?向上/.test(q);
+  const two=fixed||down||/[二两2](?:股|段)(?:绳|承重)/.test(q);
+  const three=moving||up||/[三3](?:股|段)(?:绳|承重)/.test(q);
+  if(two&&three&&!/分别|两种|各自/.test(q))return null;
+  if(!two&&!three&&/(?:绳头|固定端|绳子?一端).{0,6}(?:绑|系|固定|挂|拴)(?:在|于|到)/.test(q))return null;
+  if(/(?:不|没|非|别|禁止)(?:要|能|是)?(?:固定|系在|向[上下]拉|绑在)|[四五六七八九十][股段]|定滑轮.{0,5}动滑轮的区别/.test(q))return null;
+  const unspecified=two===three||/两种(?:绕法|穿法)|分别(?:固定|系|绑)在/.test(q);
+  if(unspecified&&continuation&&!two)return {supports:continuation.defaults.supports,compare:continuation.input.compare};
+  return {supports:three&&!two?3:2,compare:unspecified};
+}
+
 function parse(question,previous){
   if(typeof question!=="string"||question.length>230||!independentExplanation(question)||
     presentationMode(question)==="text"||shortAnswerRequested(question))return null;
   let q=question.normalize("NFKC").toLowerCase().replace(/[\s$]/g,"")
+    .replace(/(?:(?:一|1)动(?:一|1)定|(?:一|1)定(?:一|1)动)(?:的?滑轮组)?/g,"一动滑轮和一定滑轮组成滑轮组")
+    .replace(/(?<!\d)1(?=(?:个|只|枚)?[定动]滑轮|个滑轮组)/g,"一")
     .replace(/\\(?:mathrm|text)\{([^{}]+)\}/g,"$1").replace(/([cm]m?|m)\^\{?2\}?/g,"$12")
     .replace(/(?:忽略|不计|不考虑)(?:(?:动滑轮|滑轮|细绳|绳子|绳|杠杆)(?:的)?(?:自重|质量|重力|重)|摩擦(?:力|损失)?|和|及|、|的)+/g,"")
     .replace(/([一二两三四五六七八九十百千]+(?:点[零〇一二三四五六七八九]+)?)(?=(?:厘米|毫米|米|牛顿|千克|平方厘米|次|下踏板))/g,
       n=>String(chineseNumber(n)));
-  if(/勿画|别画|不要图|不需要画布|只用|只要|只求|纯文字|出一道|如图|上图|根据图|图中|教材第|编程|代码|题目设计|做一道|翻译|损耗|摩擦|效率|轮重|滑轮重|绳重|自重|杠杆重|功率|动能|势能变化|加速度|匀加速|力矩平衡以外|杠杆率|杠杆交易|投资|证券|金融|风险|支点反力|轮轴|剪刀|开瓶器|独轮车|筷子|钓鱼|镊子|抽水|气压椅|空压|气缸|液面差|高度差|密度|浮力|大气压强|液压传动损失|油缸摩擦|速度比|多根|不同材质|两种装置|不同情况|真假|能不能用|物体运动方向|几个滑轮|非理想|斜面|倾斜|斜拉|反求|最小力|夹角|角度为|弹簧|滑轮组|两个滑轮|两只动滑轮|两只定滑轮|绕法|轴承|没有给|未知|条件不足|不允许|不要假设|不能假设/.test(q))return null;
+  if(/勿画|别画|不要图|不需要画布|只用|只要|只求|纯文字|出一道|如图|上图|根据图|图中|教材第|编程|代码|题目设计|做一道|翻译|损耗|摩擦|效率|轮重|滑轮重|绳重|自重|杠杆重|功率|动能|势能变化|加速度|匀加速|力矩平衡以外|杠杆率|杠杆交易|投资|证券|金融|风险|支点反力|轮轴|剪刀|开瓶器|独轮车|筷子|钓鱼|镊子|抽水|气压椅|空压|气缸|液面差|高度差|密度|浮力|大气压强|液压传动损失|油缸摩擦|速度比|多根|不同材质|两种装置|不同情况|真假|能不能用|物体运动方向|几个滑轮|非理想|斜面|倾斜|斜拉|反求|最小力|夹角|角度为|弹簧|两个滑轮|两只动滑轮|两只定滑轮|轴承|没有给|未知|条件不足|不允许|不要假设|不能假设/.test(q))return null;
   const old=previous?.kind==="machines"&&previous?.input?.machine?previous:null;
-  const follow=old&&/改成|改为|调成|改到|原来|换成|换为|上次|刚才|保持|继续|再把|其他不变|还是|同样/.test(q);
+  const follow=old&&(/改成|改为|调成|改到|原来|换成|换为|上次|刚才|保持|继续|再把|其他不变|还是|同样/.test(q)||
+    old.input.compound&&/改系|改绑|换到|改挂|换个绕法/.test(q));
   const pliers=/钳子|钳口|老虎钳|钢丝钳|钳柄|手钳/.test(q);
   const choices=[pliers||/杠杆|跷跷板|撬棍|动力臂|阻力臂/.test(q),/滑轮/.test(q),/液压|理发椅|千斤顶|帕斯卡(?:原理|定律)|(?:小活塞|大活塞).{0,15}(?:面积|压强)/.test(q)];
   if(choices.filter(Boolean).length>1)return null;
@@ -28,18 +57,23 @@ function parse(question,previous){
   const base=follow?old.defaults:{};
   const lever=machine==="lever",pulley=machine==="pulley",hydraulic=machine==="hydraulic";
   if(pliers&&/剪|切断|齿轮|扳手/.test(q)||lever&&/费力杠杆的例子|二类|三类|两端同侧|非垂直|不是垂直|斜着/.test(q))return null;
-  if(pulley&&(/定滑轮/.test(q)&&/动滑轮/.test(q)&&!/换成|改成|比较|对比|区别/.test(q)||
+  const rig=pulley&&tackle(q,follow&&old.input.compound?old:null);
+  if(!rig&&/滑轮组|绕法|穿绳|穿法/.test(q))return null;
+  if(pulley&&!rig&&(/定滑轮/.test(q)&&/动滑轮/.test(q)&&!/换成|改成|比较|对比|区别/.test(q)||
       !/定滑轮|动滑轮/.test(q)&&!follow))return null;
   if(hydraulic&&/半径|直径|压力表|液压机的效率/.test(q))return null;
-  if(!follow&&!/省|力|功|位移|支点|臂|夹|抬|重|压强|拉|伸|行程|放大|演示|实验|怎么|为何|原理|搭|画|比较|区别|可视化|调节/.test(q))return null;
-  if(/(?:^|[^a-z])(?:sin|cos|tan)|力的方向与|[\-−√°×*]|分之|[一二两三四五六七八九十]倍/.test(q))return null;
+  if(!follow&&!/省|力|功|位移|支点|臂|夹|抬|重|压强|拉|伸|行程|放大|演示|实验|怎么|为何|原理|搭|画|比较|区别|可视化|调节|拖动|绳长/.test(q)&&
+    !(rig&&/提升|升高|移动|路程|距离/.test(q)))return null;
+  if(/(?:^|[^a-z])(?:sin|cos|tan)|力的方向与|[\-−√°×*]|分之|[一二两三四五六七八九十]倍/.test(q)||(!rig&&q.includes("+")))return null;
   const input={machine,pliers:lever&&(pliers||!!follow&&old.input.pliers),turn:.18,
     chair:hydraulic&&(/理发椅|液压椅|升降椅/.test(q)||!!follow&&old.input.chair)};
   const defaults={progress:0};
-  let rest=q;
-  const measured=/\d/.test(q);
+  let rest=rig?q.replace(/[23](?=(?:股|段)(?:绳|承重))/g,"#"):q;
+  const measured=/\d/.test(rest);
   const wantsNumber=/求出|计算|算出|多大|是多少|多少(?:牛|力|功|米|厘米|焦耳)|需要多|需要的力|应当用/.test(q);
-  const ratioOnly=/几倍|比值|力比|倍率|比例/.test(q);
+  const ratioOnly=/几倍|多少倍|比值|力比|倍率|比例/.test(q);
+  const wantsTravel=rig&&!ratioOnly&&/几米|多远|多长|多少(?:厘米|米)|(?:求|计算|算出).{0,6}(?:距离|路程|提升高度|上升高度|拉绳长度)|(?:升高|上升|提升|移动|拉绳|距离|路程).{0,4}多少/.test(q);
+  const wantsForce=rig&&!ratioOnly&&/求.{0,4}(?:拉力|张力|重力|负载|输入力)|(?:拉力|张力|重力|负载|做功).{0,4}(?:多少|几牛|多大)|几牛|多少牛|求功|计算功|做多少功/.test(q);
   const examples=[];
   let gravity;
   const g=rest.match(/(?:重力加速度|g)(?:取|为|是|=)?(\d+(?:\.\d+)?)(?:m\/s\^?2|n\/kg|米每秒平方)(?![a-z\d])/i);
@@ -64,8 +98,8 @@ function parse(question,previous){
   if(!mass&&!force){
     if(follow)Object.assign(defaults,base.appliedForce!==undefined?{appliedForce:base.appliedForce}:{loadForce:base.loadForce});
     else{
-      if(wantsNumber&&!ratioOnly)return null;
-      defaults.loadForce=input.chair?800:hydraulic?600:pulley?100:120;
+      if(wantsForce||wantsNumber&&!ratioOnly&&!wantsTravel)return null;
+      defaults.loadForce=input.chair?800:hydraulic?600:pulley&&!rig?100:120;
       examples.push("负载 "+defaults.loadForce+" N");
     }
   }
@@ -97,18 +131,26 @@ function parse(question,previous){
   }
   if(pulley){
     const isFixed=/(?:改成|换成|换为|改为)定滑轮/.test(q)||/定滑轮/.test(q)&&!/动滑轮/.test(q);
-    defaults.supports=isFixed?1:/动滑轮/.test(q)?2:base.supports;
+    if(rig){
+      input.compound=true;
+      input.compare=rig.compare;
+      defaults.supports=rig.supports;
+    }else defaults.supports=isFixed?1:/动滑轮/.test(q)?2:base.supports;
     const distance=rest.match(new RegExp(number+"("+unit+")(?![/a-z2])"));
     if(distance){
       const preceding=rest.slice(0,distance.index);
       const n=+distance[1]*lengths[distance[2]];
-      if(/(?:绳端|绳子|拉绳|自由端).{0,5}$/.test(preceding))defaults.lift=n/defaults.supports;
+      if(/(?:绳端|绳子|拉绳|自由端).{0,5}$/.test(preceding)){
+        if(rig?.compare)return null;
+        defaults.lift=n/defaults.supports;
+      }
       else if(/提升|上升|升高|提高|抬起|提起|提到|举高|高度/.test(preceding))defaults.lift=n;
       else return null;
       rest=rest.replace(distance[0],"#");
     }else if(follow)defaults.lift=base.lift;
     else{
-      if(wantsNumber&&/(?:求|多少|多大|计算).{0,6}(?:做功|功|距离|路程)|功.{0,5}多少/.test(q))return null;
+      if(wantsTravel||rig&&/求(?:出)?功|求做功|做功.{0,3}多少|做多少功/.test(q)||
+        wantsNumber&&/(?:求|多少|多大|计算).{0,6}(?:做功|功|距离|路程)|功.{0,5}多少/.test(q))return null;
       defaults.lift=50;examples.push("上升 50 cm");
     }
     if(defaults.lift<.1||defaults.lift>10000)return null;
@@ -172,6 +214,35 @@ export function machinesLesson(question,previous){
   const label=pliers?"钳子 · 手柄与钳口":lever?"杠杆 · 支点与力臂":wheel?(fixed?"定滑轮":"动滑轮")+" · 力和路程":chair?"液压椅 · 逐次抬升":"液压装置 · 力与位移";
   const ratio=advantage>1?"动力臂较长，输入力只需负载的 "+fmt(100/advantage)+"%":advantage===1?"两端的力相等":"阻力臂较长，输入力反而更大";
   const known=defaults.appliedForce!==undefined;
+  if(input.compound){
+    const three=advantage===3;
+    const why="只知道一只定滑轮和一只动滑轮，还不能确定省多少力。关键看绳头系在哪里。";
+    const fixed="绳头系横梁，向下拉，两段绳托起动轮，拉力为重力的一半。";
+    const moving="绳头系动轮，向上拉，系住的那一段也承重，拉力为重力的三分之一。";
+    const cause="一根轻绳不可伸长，忽略轮重和摩擦，竖直匀速提升时各处张力相等。";
+    const compare=input.compare;
+    const setup=cause+(compare?"数一数有几段绳直接拉住动轮和重物。系横梁时 $2T=G$，系动轮时 $3T=G$。":
+      three?"从动轮上方的绳头出发，向上跨过定轮，再向下绕过动轮。绳头和动轮两侧各贡献一个向上的张力，所以 $3T=G$。":
+        "从横梁上的绳头出发，向下绕过动轮，再向上跨过定轮。只有动轮两侧的两段绳承重，所以 $2T=G$。");
+    const motion="从绳头沿绳看。重物上升 $h$ 时，前两段直绳各缩短 $h$，绕轮的弧长不变，末段就要增加 $2h$。"+
+      (compare||!three?"系横梁时，末段从定轮垂下，手下降 $2h$。":"")+
+      (compare||three?"系动轮时，末段从动轮向上伸出。它的下端也升了 $h$，手就得上升 $3h$。":"");
+    const result=n=>{
+      const r=machineReading(input,{...defaults,supports:n,progress:100});
+      return (n===2?"系横梁":"系动轮")+(known?"能托起 "+fmt(r.outputForce)+" N":"需拉力 "+fmt(r.effort)+" N")+
+        "，拉绳 "+fmt(r.inputTravel)+" cm，做功 "+fmt(r.inputWork)+" J";
+    };
+    const work=lead+(examples.some(x=>x.startsWith("上升"))?"":"升高 "+fmt(outputTravel)+" cm 时，")+
+      (compare?result(2)+"；"+result(3):result(advantage))+
+      "。承重绳有 $n$ 段，拉力是重力的 $1/n$，手移动的距离是升高距离的 $n$ 倍。理想情况下 $Fs=Gh$，省力不省功。";
+    return {kind:"machines",title:"滑轮组 · 绕法与绳长",input,defaults,
+      opening:compare?why+fixed+moving+"切换两种绕法，拖动绿色绳端比较。":
+        (three?moving:fixed)+"拉力减小，代价是手要移动更远。",
+      quantities:{[known?"outputForce":"effort"]:metric(known?"重物重力":"绳端拉力","N"),
+        inputTravel:metric("拉绳距离","cm"),outputTravel:metric("重物上升","cm"),
+        inputWork:metric("输入功","J"),outputWork:metric("输出功","J"),ropeChange:metric("绳长变化","cm")},
+      steps:[["setup","沿绳数承重段",setup],["move","追踪三段直绳",motion],["work","核对做功",work]]};
+  }
   const forces=(pliers?"每侧握力 ":"所需输入力 ")+fmt(effort)+" N，"+(pliers?"单侧夹力 ":"输出力 ")+fmt(outputForce)+" N。";
   const why=lever?(pliers?"钳子的两片各是一根杠杆。":"杠杆在支点两侧传力。")+ratio+"。":
     wheel?(fixed?"定滑轮改变拉力方向，理想情况下不省力。":"一只动滑轮由两段绳子向上托住，匀速提升只需一半的力，绳端却要走两倍的路程。"):

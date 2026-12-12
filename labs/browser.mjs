@@ -42,6 +42,17 @@ import { windowLab } from "./window.mjs";
 import { expansion } from "./expansion.mjs";
 import { sound } from "./sound.mjs";
 import { accumulation } from "./accumulation.mjs";
+import { slice } from "./slice.mjs";
+import { pivot } from "./pivot.mjs";
+import {predictionPanel} from "./prediction.mjs";
+import { liquid } from "./liquid.mjs";
+import { opticalBench } from "./optical-bench.mjs";
+import { rollingRace } from "./rolling-race.mjs";
+import { freeSurface } from "./free-surface.mjs";
+import { balance } from "./balance.mjs";
+import { capillary } from "./capillary.mjs";
+import { stoma } from "./stoma.mjs";
+import { unet } from "./unet.mjs";
 import { seasons } from "./seasons.mjs";
 import { cellMap } from "./cell-map.mjs";
 import { leaf } from "./leaf.mjs";
@@ -55,7 +66,7 @@ import { attention, binarySearch, clamp, diceSupport, factorialTrace, fibonacciT
 import { busBraking, lunar, supplyDemand, waves } from "./visuals.mjs";
 import { coast, pendulumFrame, pendulums } from "./dynamics.mjs";
 
-const makers = { accumulation, sound, expansion, windowLab, linkage, sampling, doppler, drive, flux, referenceFrames, fluids, projection, workshop, neutralization, tides, condensation, river, pricing, bounces, machines, hydrogen, lamps, strings, journey, diffusion, dissection, sorting, eclipses, transformer, network, mirror:mountMirror, gas, lens, largeAngle, lookup, diceLesson, lunar:lunarPhases, permutation, statistics, perspective, division, cellMap, leaf, ecology, rainbow, acidity, curve, interference, seasons, sky: atmosphere };
+const makers = { unet, stoma, capillary, balance, freeSurface, rollingRace, opticalBench, liquid, pivot, slice, accumulation, sound, expansion, windowLab, linkage, sampling, doppler, drive, flux, referenceFrames, fluids, projection, workshop, neutralization, tides, condensation, river, pricing, bounces, machines, hydrogen, lamps, strings, journey, diffusion, dissection, sorting, eclipses, transformer, network, mirror:mountMirror, gas, lens, largeAngle, lookup, diceLesson, lunar:lunarPhases, permutation, statistics, perspective, division, cellMap, leaf, ecology, rainbow, acidity, curve, interference, seasons, sky: atmosphere };
 const palette = ["#157b70","#365d9c","#a36434","#9c4669"];
 function element(tag, text, className) {
   const node = document.createElement(tag);
@@ -1143,6 +1154,7 @@ const metricViews=derived.map(([key,{label,unit}])=>{
 metrics.hidden=!metricViews.length;
 function render(send=true){
   const readings=widget.render(state);
+  prediction?.update(readings);
   if (challenge && !challengeText.hidden) {
     const success=challenge.check(state,readings);
     challengeText.dataset.success=String(success);
@@ -1150,7 +1162,9 @@ function render(send=true){
     if (challengeText.textContent!==message) challengeText.textContent=message;
   }
   for(const [key,text,unit] of metricViews){
-    const result=readings[key], output=Number.isFinite(result)?(unit==="元"?result.toFixed(2):Number(result.toPrecision(5)))+ (unit?" "+unit:""):"—";
+    const result=readings[key];
+    if(scene.kind==="freeSurface"&&(key==="period"||key==="elapsed"))text.parentElement.hidden=!state.slosh;
+    const output=Number.isFinite(result)?(unit==="元"?result.toFixed(2):Number(result.toPrecision(5)))+ (unit?" "+unit:""):"—";
     if(text.textContent!==output)text.textContent=output;
   }
   if(send){
@@ -1259,6 +1273,7 @@ function animate(label,key,max,speed,{min=0,once=false,discrete=false}={}){
     }else if(previous){frame=requestAnimationFrame(tick);return;}
     previous=now;frame=requestAnimationFrame(tick);
   }
+  stop.setVisible=enabled=>{play.hidden=rate.hidden=!enabled;};
   stop.setEnabled=enabled=>{
     play.disabled=rate.disabled=!enabled;
     if(!enabled&&frame)stop();
@@ -1266,6 +1281,7 @@ function animate(label,key,max,speed,{min=0,once=false,discrete=false}={}){
   return stop;
 }
 const widget=makers[scene.kind]({scene,stage,status,state,set,button,control,choice,animate,canvasView});
+const prediction=predictionPanel({scene,state,widget,set,button,toolbar});
 const challenge=challengeFor(scene);
 const challengeText=element("p",undefined,"challenge");
 if (challenge) {
@@ -1282,6 +1298,7 @@ if (challenge) {
 }
 const reset=button(scene.input?.english?"Reset":"重置实验",()=>{
   widget.stop?.();
+  prediction?.close();
   if(widget.reset)widget.reset();
   else set(scene.defaults);
   if (scene.kind==="sequence")parent.postMessage({type:"learning:select-step",index:0},"*");
@@ -1294,7 +1311,7 @@ if (stage.hasAttribute("data-canvas")) {
   const fit=()=>{
     const fixed=main.offsetHeight-canvas.offsetHeight;
     const height=Math.floor(innerHeight-fixed-28);
-    const minimum=scene.kind==="pendulum"?214:180;
+    const minimum=Number(canvas.dataset.minHeight)||(scene.kind==="pendulum"?214:180);
     const wave=scene.kind==="interference";
     const target=clamp(height,minimum,Math.max(minimum,Math.min(435,(main.clientWidth-2)*(wave?5/8:.74))));
     if(wave)canvas.style.width=Math.min(main.clientWidth-2,target*8/5)+"px";
@@ -1322,7 +1339,12 @@ addEventListener("message",event=>{
   if(data?.type==="learning:pause-demo")widget.stop?.();
   if(data?.type==="learning:cue"){
     const action=data.actions?.find(item=>item.kind==="plot"&&Object.hasOwn(widget.cues??{},item.key));
+    if(action && data.automatic && prediction?.active){
+      parent.postMessage({type:"learning:cue-result",ticket:data.ticket,applied:false},"*");
+      return;
+    }
     if(action){
+      prediction?.close();
       (widget.pauseForCue ?? widget.stop)?.();
       const type=scene.kind==="sequence"?"widget_reveal":"widget_setState";
       // Scrolling past a prediction must not take the decision away from the learner.

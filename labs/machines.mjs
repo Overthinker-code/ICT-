@@ -29,9 +29,58 @@ export function machineReading(input,state){
   const outputForce=state.loadForce??state.appliedForce*advantage;
   const effort=state.appliedForce??outputForce/advantage;
   const outputTravel=inputTravel/advantage;
+  // When the free end points up it also shares the moving sheave's rise.
+  const lastChange=inputTravel-(advantage===3?outputTravel:0);
+  const totalChange=lastChange-2*outputTravel;
   return {effort,outputForce,advantage,inputTravel,outputTravel,
     inputWork:effort*inputTravel/100,outputWork:outputForce*outputTravel/100,
+    ...(input.compound&&{firstChange:-outputTravel,secondChange:-outputTravel,lastChange,
+      ropeChange:Math.abs(totalChange)<1e-9?0:totalChange}),
     ...(machine==="hydraulic"&&{pressure:10*effort/state.areaIn,fluid:state.areaIn*inputTravel})};
+}
+
+// Two vertical reeving paths. The upper sheave's diameter equals the lower
+// radius: in the 3-part arrangement the dead end is directly over the hook.
+// Both use the same scale so switching preserves the load's elevation.
+export function tackleGeometry(width,height,supports,progress){
+  const three=supports===3,top=53;
+  const radius=Math.min(width*.128,height*.112,48),small=radius/2;
+  const fixedY=top+small+9,bottom=height-87-radius;
+  const gripClearance=38;
+  const rise=Math.max(1,Math.min((bottom-gripClearance-top)/3,(height-64-gripClearance-fixedY)/2,bottom-radius-33-fixedY));
+  const dy=rise*clamp(progress,0,100)/100;
+  const cy=bottom-dy,cx=width/2-(three?0:small);
+  const mobile={x:cx,y:cy,r:radius,rotation:-(three?2:1)*dy/radius};
+  const fixed={x:cx+(three?-small:radius+small),y:fixedY,r:small,rotation:(three?-1:2)*dy/small};
+  const tied=three?cy-radius-9:top;
+  const initialHand=three?bottom-gripClearance:fixedY+gripClearance;
+  const hand=initialHand+(three?-3:2)*dy;
+  const legs=three?[
+    [cx,tied,fixedY],[cx-radius,fixedY,cy],[cx+radius,cy,hand]
+  ]:[
+    [cx-radius,tied,cy],[cx+radius,cy,fixedY],[cx+2*radius,fixedY,hand]
+  ];
+  // Store arcs as wheel, start angle, signed sweep, using canvas angles.
+  const pi=Math.PI;
+  const arcs=three?[[fixed,0,-pi],[mobile,pi,-pi]]:[[mobile,pi,-pi],[fixed,pi,pi]];
+  const straight=legs.map(([,a,b])=>Math.abs(a-b));
+  const length=straight.reduce((a,b)=>a+b,0)+pi*(small+radius);
+  function locate(distance){
+    let rest=clamp(distance,0,length);
+    for(let i=0;i<3;i++){
+      const [x,y,end]=legs[i];
+      if(rest<=straight[i]||i===2)return [x,y+Math.sign(end-y)*rest];
+      rest-=straight[i];
+      const [wheel,start,sweep]=arcs[i],arc=Math.abs(sweep)*wheel.r;
+      if(rest<=arc){
+        const angle=start+sweep*rest/arc;
+        return [wheel.x+wheel.r*Math.cos(angle),wheel.y+wheel.r*Math.sin(angle)];
+      }
+      rest-=arc;
+    }
+  }
+  return {cx,cy,mobile,fixed,top,tied,hand,initialHand,handX:legs[2][0],loadY:cy+radius+9,
+    rise,dy,length,legs,arcs,straight,locate};
 }
 
 // Material coordinates on an inextensible rope. Positive screen y points down.
@@ -209,8 +258,116 @@ function lever(p,m,s,input){
   footer(p,m,pliers?["手柄弧长","钳口弧长"]:["动力端弧长","阻力端弧长"]);
 }
 
+function sheave(p,{x:cx,y:cy,r,rotation}){
+  const {c,ball,line,steel}=p;
+  const disk=c.createRadialGradient(cx-.38*r,cy-.32*r,1,cx,cy,r);
+  disk.addColorStop(0,"#fbfefe");disk.addColorStop(.6,"#e7f1f1");disk.addColorStop(.88,"#9db9ba");disk.addColorStop(1,"#44676b");
+  ball(cx,cy,r-1,disk,"#435f63",1.3);ball(cx,cy,r*.69,"#fff9","#96b3b3");
+  for(let i=0;i<5;i++){
+    const a=tau*i/5+rotation,x=cx+r*.7*Math.cos(a),y=cy+r*.7*Math.sin(a);
+    line(cx,cy,x,y,i===0?teal:"#8da7a9",Math.min(3.8,r*.13));
+  }
+  ball(cx,cy,6,steel(cx-3,cy-5,cx+3,cy+4),"#4f6969");ball(cx,cy,2,teal);
+}
+
+function loadAndGrip(p,hook,loadY,right,hand){
+  const {w,line,box,gradient,label}=p;
+  const bw=clamp(w*.107,32,57);
+  box(hook-bw/2,loadY,bw,31,5,gradient(hook-bw/2,0,hook+bw/2,0,["#985021","#ce7639","#b55e26"]),"#965020");
+  line(hook-bw/2+4,loadY+3,hook+bw/2-4,loadY+3,"#f1c09b",1.3);
+  label("G",hook,loadY+16,"white","center",14);
+  box(right-13,hand-5,26,10,4,teal,"#106157");
+  for(let i=-4;i<=4;i+=4)line(right+i,hand-2,right+i,hand+2,"#b2ddd4",1);
+  return bw;
+}
+
+function tackle(p,m,s){
+  const {w,h,c,steel,line,box,stroke,ball,label,arrow}=p;
+  const g=tackleGeometry(w,h,s.supports,s.progress);
+  const {top,fixed,mobile,cx,cy,tied,loadY,hand,handX,legs,arcs}=g;
+  const three=s.supports===3,n=three?3:2,r=mobile.r;
+  captions(p,m,["绳端拉力 T","重物重力 G"]);
+  if(w>=370)label(n+"T = G",w*.5,18,ink,"center",14);
+  const railX=cx-r-14,railRight=three?cx+11:handX+14;
+  box(railX,top-8,railRight-railX,7,1,steel(0,top-8,0,top-1),"#617e80");
+  line(fixed.x,top-1,fixed.x,fixed.y,"#658284",5);
+  if(three)line(cx,tied,cx,cy,"#658284",4);
+  line(cx,cy,cx,loadY,"#587273",4);
+  sheave(p,fixed);sheave(p,mobile);
+  // The three straight spans and both wraps form a single continuous rope.
+  c.beginPath();c.moveTo(legs[0][0],tied);
+  for(let i=0;i<3;i++){
+    c.lineTo(legs[i][0],legs[i][2]);
+    if(i<2){
+      const [wheel,start,sweep]=arcs[i];
+      c.arc(wheel.x,wheel.y,wheel.r,start,start+sweep,sweep<0);
+    }
+  }
+  stroke("#81572b",4.4);stroke("#f5c472",2.5);
+  for(let d=12;d<g.length-5;d+=16){
+    const [x,y]=g.locate(d);
+    ball(x,y,1.65,"#784f21");
+  }
+  ball(legs[0][0],tied,5,amber,"white",1.25);
+  if(w>315){
+    if(three)label("绳头",cx-7,tied,amber,"right",11,r-17);
+    else label("绳头",legs[0][0]-9,tied+6,amber,"right",11);
+  }
+  loadAndGrip(p,cx,loadY,handX,hand);
+  const direction=three?-1:1;
+  arrow(handX+21,hand-10*direction,0,22*direction,teal,2);
+  label(three?"上拉":"下拉",handX+30,hand,teal,"left",12,w-handX-34);
+
+  // Point to the vertical strands actually acting on the moving assembly.
+  arrow(cx-r-10,cy+5,0,-23,blue);
+  arrow(cx+r+11,cy+5,0,-23,blue);
+  if(three)arrow(cx+10,tied,0,-19,blue);
+  const colors=[blue,"#77599c",teal];
+  function badge(i,x,y){
+    ball(x,y,8,colors[i],"white",1.1);
+    label(String(i+1),x,y+.4,"white","center",10);
+  }
+  for(const [i,[x,a,b]] of legs.entries()){
+    const y=i===2?a+Math.sign(b-a)*Math.max(1,(Math.abs(b-a)-4)*.5):(a+b)/2;
+    badge(i,x,y);
+  }
+  const room=Math.min(w*.29,148,cx-r-32);
+  if(room>=84){
+    const x=Math.max(10,Math.round((w*.39-room)/2)),y=h*.5-56;
+    label("三段直绳的变化",x,y,gray,"left",12,room);
+    [m.firstChange,m.secondChange,m.lastChange].forEach((change,i)=>{
+      const cy=y+27+i*25;
+      badge(i,x+9,cy);
+      if(room>=117)label(i<2?"−h":"+2h",x+26,cy,colors[i],"left",12);
+      label((change>0?"+":"")+compact(change)+" cm",x+room,cy,colors[i],"right",12,room-(room>=117?55:24));
+    });
+    line(x,y+94,x+room,y+94,pale);
+    label(room>=117?"弧长不变，总长不变":"总长不变",x,y+110,ink,"left",12);
+  }
+  if(w>=490){
+    // Side-by-side rulers use the same physical scale for h and n·h.
+    const baseline=h*.47;
+    for(const [x,distance,caption,color,sign] of [
+      [w*.807,g.rise,"重物",amber,-1],[w*.93,n*g.rise,"绳端",teal,direction]
+    ]){
+      const a=baseline-sign*distance/2,b=baseline+sign*distance/2;
+      const current=a+(b-a)*s.progress/100;
+      line(x,a,x,b,"#dfebea",4);
+      for(let j=0;j<=Math.round(distance/g.rise);j++){
+        const y=a+sign*g.rise*j;
+        line(x-5,y,x+5,y,"#8ea8a6",1);
+      }
+      line(x,a,x,current,color,3);
+      ball(x,current,4,color,"white");
+      label(caption,x,Math.min(a,b)-16,color,"center",12);
+      label((sign>0?"↓ ":"↑ ")+(caption==="重物"?"h":n+"h"),x,Math.max(a,b)+16,color,"center",12);
+    }
+  }
+  footer(p,m,["拉绳距离","重物上升"]);
+}
+
 function pulley(p,m,s){
-  const {w,h,c,steel,line,box,gradient,stroke,ball,label,arrow}=p;
+  const {w,h,c,steel,line,box,stroke,ball,label,arrow}=p;
   const g=pulleyGeometry(w,h,s.supports,s.progress);
   const {left,right,top,cx,cy,radius:r,loadY,tied,hand,rotation}=g;
   const movable=s.supports===2;
@@ -219,14 +376,7 @@ function pulley(p,m,s){
   box(axle-32,top-8,64,7,1,steel(0,top-8,0,top-1),"#617e80");
   if(!movable)line(cx,top-1,cx,cy,"#566f72",5);
   else ball(left,top,5,"#426567");
-  const disk=c.createRadialGradient(cx-.38*r,cy-.32*r,1,cx,cy,r);
-  disk.addColorStop(0,"#fbfefe");disk.addColorStop(.6,"#e7f1f1");disk.addColorStop(.88,"#9db9ba");disk.addColorStop(1,"#44676b");
-  ball(cx,cy,r-1,disk,"#435f63",1.3);ball(cx,cy,r*.69,"#fff9","#96b3b3");
-  for(let i=0;i<5;i++){
-    const a=tau*i/5+rotation,x=cx+r*.7*Math.cos(a),y=cy+r*.7*Math.sin(a);
-    line(cx,cy,x,y,i===0?teal:"#8da7a9",3.8);
-  }
-  ball(cx,cy,6,steel(cx-3,cy-5,cx+3,cy+4),"#4f6969");ball(cx,cy,2,teal);
+  sheave(p,{x:cx,y:cy,r,rotation});
   c.beginPath();c.moveTo(left,tied);c.lineTo(left,cy);
   c.arc(cx,cy,r,Math.PI,0,movable);c.lineTo(right,hand);
   stroke("#97602c",4);stroke("#edb768",2.2);
@@ -238,12 +388,7 @@ function pulley(p,m,s){
     line(hook,cy+6,hook,loadY,"#4b686b",3.5);
     line(hook-1,cy+7,hook-1,loadY-2,"#a6bcc0",1);
   }
-  const bw=clamp(w*.107,32,57);
-  box(hook-bw/2,loadY,bw,31,5,gradient(hook-bw/2,0,hook+bw/2,0,["#985021","#ce7639","#b55e26"]),"#965020");
-  line(hook-bw/2+4,loadY+3,hook+bw/2-4,loadY+3,"#f1c09b",1.3);
-  label("G",hook,loadY+16,"white","center",14);
-  box(right-13,hand-5,26,10,4,teal,"#106157");
-  for(let i=-4;i<=4;i+=4)line(right+i,hand-2,right+i,hand+2,"#b2ddd4",1);
+  const bw=loadAndGrip(p,hook,loadY,right,hand);
   arrow(right+24,hand+(movable?20:-20),0,movable?-29:29,teal,2.4);
   const supportY=movable?cy-r*.16:loadY-20;
   for(const x of movable?[left-12,right+12]:[left-12]){
@@ -386,11 +531,12 @@ export function machines(lab){
     if(w<125||h<135)return;
     const p=painter(ctx,w,h),m=machineReading(input,s);
     if(leverMode)lever(p,m,s,input);
+    else if(input.compound)tackle(p,m,s);
     else if(wheel)pulley(p,m,s);
     else hydraulic(p,m,s,input);
   });
   const canvas=lab.stage.querySelector("canvas");
-  canvas.style.minHeight=jack?"338px":wheel?"329px":"310px";
+  canvas.style.minHeight=jack?"338px":input.compound?"342px":wheel?"329px":"310px";
   const grid=lab.stage.parentElement.querySelector(".metrics");
   grid.style.gridTemplateColumns="repeat(auto-fit,minmax(min(100%,max(125px,29%)),1fr))";
   const forceKey=d.loadForce!==undefined?"loadForce":"appliedForce";
@@ -416,9 +562,17 @@ export function machines(lab){
     ()=>jack?100/Math.max(3,1.75*(lab.state.strokes-.28)):22,{once:true});
   if(wheel){
     const switcher=document.createElement("div");
-    switcher.style.display="contents";
-    lab.stage.parentElement.querySelector(".toolbar").append(switcher);
-    lab.choice("supports",[["动滑轮",2],["定滑轮",1]],switcher);
+    if(input.compound){
+      switcher.className="toolbar";
+      switcher.setAttribute("role","group");
+      switcher.setAttribute("aria-label","绳头固定位置");
+      lab.stage.before(switcher);
+      lab.choice("supports",[["系横梁 · 2 段",2],["系动轮 · 3 段",3]],switcher);
+    }else{
+      switcher.style.display="contents";
+      lab.stage.parentElement.querySelector(".toolbar").append(switcher);
+      lab.choice("supports",[["动滑轮",2],["定滑轮",1]],switcher);
+    }
   }
   if(leverMode)lab.button("等臂对照",()=>{
     stop();const arm=(lab.state.armIn+lab.state.armOut)/2;
@@ -453,6 +607,20 @@ export function machines(lab){
         setProgress(initial+(a-angle)/input.turn);
       };
     }
+    if(input.compound){
+      const g=tackleGeometry(w,h,s.supports,s.progress);
+      const [x3,y3,end]=g.legs[2];
+      const three=s.supports===3;
+      const free=Math.abs(x-x3)<22&&y>=Math.min(y3,end)-14&&y<=Math.max(y3,end)+14;
+      const load=Math.abs(x-g.cx)<g.mobile.r+8&&y>=g.cy-g.mobile.r-10&&y<=g.loadY+37;
+      const middle=Math.abs(x-g.legs[1][0])<15&&y>=g.fixed.y&&y<=g.cy;
+      const knot=three&&Math.abs(x-g.cx)<15&&y>=g.fixed.y&&y<=g.tied;
+      // A grabbed material point on the central strand moves up by 2h
+      // for a ceiling tie and down by h for a moving tie.
+      const factor=free?(three?-3:2):load||knot?-1:middle?(three?1:-2):0;
+      if(!factor)return;
+      return (_,v)=>setProgress(initial+(v-y)/(g.rise*factor));
+    }
     if(wheel){
       const g=pulleyGeometry(w,h,s.supports,s.progress);
       const rope=x>g.cx+g.radius*.5;
@@ -483,6 +651,9 @@ export function machines(lab){
     const m=machineReading(input,state);
     const status=leverMode?(input.pliers?"拖动铆钉改变两臂长度，拖动握柄夹合。":"拖动支点，或向下拖左端。")+
       (m.advantage>1?"动力臂越长，所需的力越小。":m.advantage<1?"现在费力，动力端移动更短。":"两臂等长，力和路程相同。"):
+      input.compound?(!input.compare&&state.supports!==d.supports?"换法对照。":"")+(state.supports===3?
+        "向上拖绿色绳端。绳头跟着动轮上升，也提供一份拉力。重物每升 1 cm，手要上拉 3 cm。":
+        "向下拖绿色绳端。绳头系在横梁上，动轮两侧承重。重物每升 1 cm，手要下拉 2 cm。"):
       wheel?(state.supports===2?"拖动绿色绳端向上拉。棕色标记随绳移动，重物上升距离为拉绳距离的一半。":
         "向下拖动绿色绳端。定滑轮改变方向，力和路程保持相同。"):
         (pumpPhase(state.strokes,state.progress).down?"拖动左活塞压油，右活塞随之上升。":"回程从储油罐补油，出口关闭，座椅高度不变。")+

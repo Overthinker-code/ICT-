@@ -794,6 +794,18 @@ function App() {
     setOpen(null);
     setMobile(false);
   }
+  function hasDraft() {
+    const draft=draftNow.current;
+    return !!(draft?.text || draft?.items.length || draft?.experiment);
+  }
+  function openDraft(target=null) {
+    // An internal page change leaves the draft key intact. Resetting that
+    // same key would also delete the stored text and its queued files.
+    if(!chat && !diagramDraft && !reviewOrigin && project===target && hasDraft()) {
+      navigate("home");
+    } else reset("home",target);
+    requestAnimationFrame(()=>input.current?.focus({preventScroll:true}));
+  }
   function openExample(t){
     if(!chat && diagramDraft?.id===t.id){
       navigate("home");
@@ -860,17 +872,24 @@ function App() {
     account = state?.accountKey,
     requestedArtifact = null,
   ) {
-    reset("home", c.project);
+    const resumeDraft=c.id===chat && hasDraft();
+    if(resumeDraft) {
+      if(view!=="home")navigate("home");
+      setMobile(false);
+      if(!exerciseId && !messageId && !requestedArtifact)return;
+    } else {
+      reset("home", c.project);
+      setChat(c.id);
+      routeChat(c.id);
+      setToolScope(c.tool_scope ? JSON.parse(c.tool_scope) : null);
+      setEffort(supports ? c.effort || "none" : "none");
+    }
     focusExercise.current = exerciseId
       ? "exercise-" + exerciseId
       : messageId
         ? "message-" + messageId
         : null;
     const seq = epoch.current;
-    setChat(c.id);
-    routeChat(c.id);
-    setToolScope(c.tool_scope ? JSON.parse(c.tool_scope) : null);
-    setEffort(supports ? c.effort || "none" : "none");
     setLoading(true);
     try {
       const rows = await api("chats/" + c.id);
@@ -883,7 +902,7 @@ function App() {
         } else if (!focusExercise.current && rows.some(message => message.artifacts?.some(artifact => artifact.id === savedPane)))
           setOpen(savedPane);
         const active = rows.findLast((m) => m.run?.status === "running")?.run;
-        if (active) {
+        if (active && !(resumeDraft && active.id===activeRun?.id)) {
           setActiveRun(active);
           setLive(emptyTurn(active.created));
         }
@@ -1297,11 +1316,13 @@ function App() {
           松开以添加附件
         </div>
       )}
-      {(current || queue.items.length > 0) && (
+      {/* New uploads have their own preview and reference controls below.
+          The library only holds saved or previously sent material. */}
+      {(current || (queue.items.length>0 && sources.size>0)) && (
         <div className="composer-context">
           <button type="button" onClick={() => setLibrary(true)}>
             <Library size={13} />
-            {current ? current.name + " · 资料" : "本轮来源"} {sources.size}
+            {current ? current.name + " · 资料" : "历史资料"} {sources.size}
           </button>
         </div>
       )}
@@ -1392,7 +1413,7 @@ function App() {
         ref={input}
         onFocus={() => { void prepareAnswer().catch(() => {}); }}
         placeholder={
-          current ? "在这个课题中提问…" : "提出问题，或描述你想探索的现象…"
+          current ? "在这个课题中提问…" : "输入问题，或拖入题图和文件。点 + 可以拍照"
         }
         rows={1}
         aria-label="学习问题"
@@ -1528,7 +1549,7 @@ function App() {
           className="rail-brand"
           title={brand}
           aria-label={brand + " 首页"}
-          onClick={() => reset()}
+          onClick={() => openDraft()}
         >
           <Mark />
         </button>
@@ -1594,7 +1615,7 @@ function App() {
             <PanelLeftClose />
           </button>
         </div>
-        <button className="newchat" onClick={() => reset()}>
+        <button className="newchat" onClick={() => openDraft()}>
           <SquarePen size={16} />
           新对话
           <Plus size={14} />
@@ -1612,6 +1633,7 @@ function App() {
             project,
             chat,
             reset,
+            openDraft,
             history,
             mutate,
             notify,
@@ -1675,7 +1697,7 @@ function App() {
             {view==="home"&&<button type="button" onClick={()=>browse("library")}><GalleryVerticalEnd size={15}/>我的图解</button>}
           </nav>
         </header>
-        {jump&&<JumpTo key={state.accountKey} state={state} openChat={history} project={id=>reset("home",id)}
+        {jump&&<JumpTo key={state.accountKey} state={state} openChat={history} project={openDraft}
           example={openExample} navigate={navigate} browse={browse} close={()=>setJump(false)}/>}
         <div className="workspace">
           <div className="content">
@@ -1977,11 +1999,15 @@ function App() {
                     )}
                     {submissionNotice}
                     {composer}
-                    {!current && !state.today?.length && !reviewOrigin && !queue.items.length &&
-                      <ExplorePrompts browse={()=>browse("diagrams")} hidden={!!query} choose={prompt => {
-                        setQuery(prompt);
-                        input.current?.focus({ preventScroll: true });
-                      }} />}
+                    {!current && (!state.today?.length || !!diagramDraft) && !reviewOrigin && !queue.items.length &&
+                      <ExplorePrompts browse={()=>browse("diagrams")} hidden={!!query}
+                        tools={state.tools} inputRef={input} choose={openExample}
+                        seedId={diagramDraft?.sample===query ? diagramDraft.id : null}
+                        replaceSeed={()=>{
+                          if(diagramDraft?.sample!==query||queue.items.length)return;
+                          reset();
+                          requestAnimationFrame(()=>input.current?.focus({preventScroll:true}));
+                        }} />}
                     <StudyPlan
                       compact
                       items={
@@ -2006,11 +2032,17 @@ function App() {
                           <button
                             className="chip"
                             onClick={() => {
+                              if(docs.every(doc=>exclude.includes(doc.id))) {
+                                setLibrary(true);
+                                return notify("请勾选自测要参考的课题资料");
+                              }
+                              const instruction="请根据课题资料出一道自测题，标明原文来源，等我作答。";
+                              const prompt=query.includes(instruction) ? query
+                                : query.trim() ? query+"\n"+instruction : instruction;
+                              if(prompt.length>input.current.maxLength)
+                                return notify("输入内容过长，请先精简提问再添加自测要求");
                               setStudyMode("practice");
-                              setExclude([]);
-                              setQuery(
-                                "请根据课题资料出一道自测题，标明原文来源，等我作答。",
-                              );
+                              setQuery(prompt);
                               input.current?.focus();
                             }}
                           >

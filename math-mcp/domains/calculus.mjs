@@ -2,7 +2,7 @@ import { scalarCompiler } from "../scalar-expression.mjs";
 
 // This factory runs in the MCP and in the same offline canvas as the renderer.
 export function calculusDomain(h, inputs, lessonTargets) {
-  h.assertKeys(inputs, ["expression", "mode", "domain", "title"]);
+  h.assertKeys(inputs, ["expression", "mode", "domain", "title", "fixedX"]);
   const { expression, mode = "relationship", domain = [-3, 3], title = "变化率与累积" } = inputs;
   if (!["integral", "derivative", "relationship", "accumulation"].includes(mode)) throw Error("请选择积分、导数、累积率或微积分总览。");
   if (!Array.isArray(domain) || domain.length !== 2 || !domain.every(Number.isFinite)
@@ -12,6 +12,9 @@ export function calculusDomain(h, inputs, lessonTargets) {
   if (typeof title !== "string" || !title.trim() || title.length > 64) throw Error("请给出简短的数学场景名称。");
   const [lo, hi] = domain;
   const width = hi - lo;
+  const {fixedX}=inputs;
+  if(fixedX!==undefined && (mode!=="derivative"||!Number.isFinite(fixedX)||fixedX<=lo||fixedX>=hi))
+    throw Error("固定切点必须在导数画布的给定观察区间内部。");
   const middle = (lo + hi) / 2;
   const increment = Math.min(.1, width / 100);
   const hasArea = mode === "integral" || mode === "relationship";
@@ -31,11 +34,13 @@ export function calculusDomain(h, inputs, lessonTargets) {
     }),
     ...(mode === "accumulation" && {a:h.field("累积起点 a",lo,hi,increment,lo)}),
     ...((hasRate || hasAccumulation) && {
-      x0: h.field("观察位置 x", lo, hi, increment, middle),
-      h: h.field("间隔 Δx", -width, width, increment / 10, width / 8),
+      x0:h.field("观察位置 x",lo,hi,increment,fixedX??middle),
+      h:h.field("间隔 Δx",fixedX===undefined?-width:lo-fixedX,fixedX===undefined?width:hi-fixedX,increment/10,
+        fixedX===undefined?width/8:Math.min(width/8,(hi-fixedX)/2)),
     }),
   };
 
+  let sampleBudget=0;
   function simpson(fn, left, right, a, b, c, previous, tolerance, depth) {
     const mid = (left + right) * .5;
     const d = fn((left + mid) * .5);
@@ -44,25 +49,47 @@ export function calculusDomain(h, inputs, lessonTargets) {
     const two = (right - mid) * (b + 4 * e + c) / 6;
     if (!Number.isFinite(one + two)) return NaN;
     const error = one + two - previous;
-    if (Math.abs(error) <= 15 * tolerance) return one + two + error / 15;
+    const estimate = one + two + error / 15;
+    // Dyadic sample points can all land on zeros of the same periodic function.
+    // A three-point Gauss estimate checks each panel at independent abscissae.
+    const half=(right-left)/2,off=half*Math.sqrt(3/5),g1=fn(mid-off),g2=fn(mid+off);
+    if(!Number.isFinite(g1)||!Number.isFinite(g2))return NaN;
+    const gauss=half*((5/9)*(g1+g2)+(8/9)*b);
+    tolerance??=1e-8*(right-left)*Math.max(Math.abs(a),Math.abs(b),Math.abs(c),Math.abs(d),Math.abs(e),Math.abs(g1),Math.abs(g2));
+    if(Math.abs(error)<=15*tolerance&&Math.abs(gauss-estimate)<=4*tolerance)return estimate;
     if (!depth) return NaN;
-    return simpson(fn, left, mid, a, d, b, one, tolerance / 2, depth - 1)
-      + simpson(fn, mid, right, b, e, c, two, tolerance / 2, depth - 1);
+    const leftArea=simpson(fn,left,mid,a,d,b,one,tolerance/2,depth-1);
+    return Number.isFinite(leftArea)?leftArea+simpson(fn,mid,right,b,e,c,two,tolerance/2,depth-1):NaN;
   }
   function integral(fn, a, b) {
     if (a === b) return 0;
+    function sampled(x) {
+      if(sampleBudget<=0)return NaN;
+      sampleBudget--;
+      return fn(x);
+    }
     const direction = Math.sign(b - a);
     const left = Math.min(a, b), dx = Math.abs(b - a) / 12;
     let area = 0;
     for (let i = 0; i < 12; i++) {
       const x = left + i * dx, y = left + (i + 1) * dx;
-      const p = fn(x), q = fn((x + y) / 2), r = fn(y);
+      const p=sampled(x),q=sampled((x+y)/2),r=sampled(y);
       const estimate = dx * (p + 4 * q + r) / 6;
       if (!Number.isFinite(estimate)) return NaN;
-      area += simpson(fn, x, y, p, q, r, estimate, 1e-8 * Math.max(1, Math.abs(estimate)), 18);
+      area += simpson(sampled, x, y, p, q, r, estimate, undefined, 48);
       if (!Number.isFinite(area)) return NaN;
     }
     return direction * area;
+  }
+  function crossing(left,right,sign) {
+    for(let i=0;i<45;i++){
+      const mid=left+(right-left)/2;
+      if(mid===left||mid===right)break;
+      const y=f(mid);if(!Number.isFinite(y))return null;
+      if(y===0)return mid;
+      if(Math.sign(y)===sign)left=mid;else right=mid;
+    }
+    return left+(right-left)/2;
   }
   function signedRegions(start, end, oriented, magnitude) {
     if (!(start < end) || !Number.isFinite(oriented) || !Number.isFinite(magnitude)) return [];
@@ -73,15 +100,9 @@ export function calculusDomain(h, inputs, lessonTargets) {
       if (!Number.isFinite(y)) return [];
       if (!y) continue;
       if (previous && Math.sign(y) !== previous.sign) {
-        let left = previous.x, right = x;
-        for (let j = 0; j < 44; j++) {
-          const middle = left + (right - left) / 2, height = f(middle);
-          if (!Number.isFinite(height)) return [];
-          if (!height) { left = right = middle; break; }
-          if (Math.sign(height) === previous.sign) left = middle;
-          else right = middle;
-        }
-        boundaries.push((left + right) / 2);
+        const root=crossing(previous.x,x,previous.sign);
+        if(root===null)return [];
+        boundaries.push(root);
         if (boundaries.length > 8) return [];
       }
       previous = { x, sign: Math.sign(y) };
@@ -114,10 +135,13 @@ export function calculusDomain(h, inputs, lessonTargets) {
   const yMax = Math.max(0, ys[Math.ceil((ys.length - 1) * .992)]);
   const pad = Math.max(.2, (yMax - yMin) * .14);
   const bounds = [lo - width * .04, hi + width * .04, yMin - pad, yMax + pad];
-  const displayExpression = String(expression).replace(/\^(-?\d+)/g, (_all,n) =>
+  const displayExpression=String(expression).replace(/\bpi\b/g,"π")
+    .replace(/([\d)π])\*(?=[xπ(])/g,"$1").replaceAll("*","·").replace(/\^(-?\d+)/g,(_all,n)=>
     [...n].map(ch=>ch==="-"?"⁻":"⁰¹²³⁴⁵⁶⁷⁸⁹"[Number(ch)]).join(""));
 
   function solve(p, _inputs, { focus, verifiedRegions } = {}) {
+    sampleBudget=120000;
+    if(fixedX!==undefined && p.x0!==fixedX)throw Error("P 的横坐标固定在 "+h.format(fixedX)+"。拖动 Q 或修改 Δx 即可。");
     const series = [h.line(curve, "ink")];
     const markers = [], readings = [], legend = [["ink",mode==="integral"||mode==="accumulation"?"被积函数 f(x)":"原函数"]], rectangles = [], fills = [];
     const notes = [];
@@ -132,7 +156,9 @@ export function calculusDomain(h, inputs, lessonTargets) {
       let sum = 0, sumMagnitude = 0;
       for (let i = 0; i < p.n && dx > 0; i++) {
         const from = start + i * dx;
-        const position = p.a <= p.b ? p.sample / 2 : 1 - p.sample / 2;
+        // Left/right name the visible ends of each rectangle. Reversing the
+        // orientation changes its signed width without changing the sample.
+        const position = p.sample / 2;
         const y = f(from + position * dx);
         rectangles.push({ from, to: from + dx, y });
         sum += y * dx;
@@ -146,57 +172,75 @@ export function calculusDomain(h, inputs, lessonTargets) {
       // A tiny positive function must keep its nonzero integral.
       const exact = Number.isFinite(magnitude) && Math.abs(raw) <= 16 * Number.EPSILON * magnitude ? 0 : raw;
       const oriented = Math.sign(p.b - p.a) * exact;
+      add("integral", "净面积（有向积分）", exact);
+      if(mode==="integral")add("geometricArea","几何总面积",magnitude);
       add("riemann", "黎曼和", sum);
-      add("integral", "参考积分", exact);
       const difference = Math.abs(sum - exact);
       add("error", "绝对误差", difference <= 16*Number.EPSILON*Math.max(sumMagnitude,Math.abs(exact)) ? 0 : difference);
-      add("positive", "正面积", Math.max(0,(magnitude + oriented) / 2));
-      add("negative", "负面积大小", Math.max(0,(magnitude - oriented) / 2));
-      if(mode==="integral")add("areaGap","总面积 − 积分",Math.max(0,magnitude-exact));
+      add("positive", "轴上面积", Math.max(0,(magnitude + oriented) / 2));
+      add("negative", "轴下面积大小", Math.max(0,(magnitude - oriented) / 2));
+      if(mode==="integral")add("areaGap","总面积与净面积之差",Math.max(0,magnitude-exact));
       if (verifiedRegions && mode === "integral") regions = signedRegions(start, end, oriented, magnitude);
       markers.push(
         h.marker(p.a, 0, "a", { color: "blue", dragX: "a" }),
         h.marker(p.b, 0, "b", { color: "rose", dragX: "b" }),
       );
-      if (focus === "signed") {
-        let region = [];
-        function endRegion() {
-          if (region.length < 2) { region=[]; return; }
-          fills.push({color:region.some(([,y])=>y>0)?"blue":"rose",
-            points:[[region[0][0],0],...region,[region.at(-1)[0],0]]});
-          region=[];
-        }
-        for (let i=0;i<=250;i++) {
-          const x=start+(end-start)*i/250,y=f(x);
-          if (!Number.isFinite(y)) { endRegion(); continue; }
-          const previous=region.at(-1);
-          if (previous&&previous[1]*y<0) {
-            const zero=previous[0]+(x-previous[0])*Math.abs(previous[1])/(Math.abs(previous[1])+Math.abs(y));
-            region.push([zero,0]);endRegion();region.push([zero,0]);
+      const shaded=focus==="signed"||mode==="integral";
+      if(shaded&&end>start&&Number.isFinite(magnitude)){
+        let region=[],sign=0;
+        function finish(){
+          if(region.length>=2&&sign!==0){
+            fills.push({color:sign>0?"blue":"rose",alpha:focus==="signed"?"4b":"21",
+              points:[[region[0][0],0],...region,[region.at(-1)[0],0]]});
           }
-          region.push([x,y]);
+          region=[];sign=0;
         }
-        endRegion();
-        legend.push(["blue", "正向区域"], ["rose", "负向区域"]);
-      } else legend.push(["blue", "轴上矩形"], ["rose", "轴下矩形"]);
+        for(let i=0;i<=250;i++){
+          const x=start+(end-start)*i/250,y=f(x);
+          if(!Number.isFinite(y)){finish();continue;}
+          const now=Math.sign(y),previous=region.at(-1);
+          if(now===0){
+            region.push([x,0]);finish();region=[[x,0]];continue;
+          }
+          if(previous&&sign!==0&&sign!==now){
+            const zero=crossing(previous[0],x,sign);
+            if(zero!==null)region.push([zero,0]);
+            finish();if(zero!==null)region.push([zero,0]);
+          }
+          sign=now;region.push([x,y]);
+        }
+        finish();
+        if(mode==="integral"&&end-start>.08*width){
+          const d=p.b-p.a;
+          series.push(h.line([[p.a+.43*d,0],[p.a+.57*d,0]],"dim",{arrow:true,role:"integration-direction",width:1.7}));
+        }
+      }
+      if(focus==="signed")legend.push(["blue","轴上区域"],["rose","轴下区域"]);
+      else legend.push(["blue","轴上矩形"],["rose","轴下矩形"]);
       if (!Number.isFinite(exact) || !Number.isFinite(magnitude)) notes.push("该区间内积分无法可靠核验。缩小范围或避开间断点。");
-      if (p.b < p.a) notes.push("上下限反向，黎曼和与有向积分变号，几何面积大小不变。");
+      if(p.b<p.a)notes.push("沿 a → b 从右往左，横向小段宽度为负。有向积分变号，轴上和轴下区域的几何面积保持不变。");
+      if(p.b===p.a)notes.push("积分端点重合，区间宽度为零，有向积分和几何总面积都为零。");
     }
     if (showRate) {
       const x = p.x0, next = Math.max(lo, Math.min(hi, x + p.h)), dx = next - x;
       const y = f(x), other = f(next), {left,right,derivative:tangent} = slopeAt(x);
       const secant = dx ? (other - y) / dx : NaN;
-      if (Number.isFinite(y)) markers.push(h.marker(x, y, "P", { color: "blue", dragX: "x0", labelSide:"left" }));
-      if (Number.isFinite(other) && Math.abs(dx) > width * .000002)
-        markers.push(h.marker(next, other, "Q", { color: "amber", dragX: "h", originX: x }));
+      if(Number.isFinite(y)&&(fixedX===undefined||dx!==0))
+        markers.push(h.marker(x,y,"P",{color:"blue",...(fixedX===undefined?{dragX:"x0"}:{}),labelSide:"left"}));
+      if(Number.isFinite(other)&&(fixedX!==undefined||Math.abs(dx)>width*.000002))
+        markers.push(h.marker(next,other,dx===0?"P = Q":"Q",{color:"amber",dragX:"h",originX:x}));
       const line = slope => [[lo, y + slope * (lo - x)], [hi, y + slope * (hi - x)]];
       if (Number.isFinite(secant)) {
         series.push(h.line(line(secant), "amber", { dash: true }));
         legend.push(["amber", "割线"]);
       }
-      if (Number.isFinite(tangent) && focus !== "secant") {
+      if (Number.isFinite(tangent) && (focus !== "secant" || fixedX!==undefined)) {
         series.push(h.line(line(tangent), "blue"));
         legend.push(["blue", "切线"]);
+      }
+      if(fixedX!==undefined){
+        add("fixedPointX","固定点 P 横坐标",x);
+        notes.push("固定点 P("+h.format(x)+", "+h.format(y)+")。拖动 Q 或调节 Δx，从 P 两侧比较割线和蓝色切线。");
       }
       add("interval", "实际间隔 Δx", dx);
       add("secant", "平均变化率", secant);
@@ -262,7 +306,7 @@ export function calculusDomain(h, inputs, lessonTargets) {
       ...(regions?.length && { signedRegions: regions }),
       controls: [...new Set([
         ...(showArea?["a","b","n","sample"]:[]),
-        ...(showRate?["x0","h"]:[]),
+        ...(showRate?(fixedX===undefined?["x0","h"]:["h"]):[]),
         ...(accumulation?["a","x0","h"]:[]),
       ])],
       details: [

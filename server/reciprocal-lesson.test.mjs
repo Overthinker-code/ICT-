@@ -82,3 +82,33 @@ test("extra goals, unknown variables, conflicting locations, and malformed fract
     "画图 y=1/x 并计算围成的面积","画出 y=1 2/x 的图","翻译成英语，画图 y=1/x",
   ]) assert.equal(reciprocalLesson(text),null,text);
 });
+
+test("普通学习者描述两支、靠近零和 y 的变化时，直接保留原式并开启等距探针",()=>{
+  const q="画出函数 y=1/x 在两个分支的形状，我希望能观察 x 非常接近零时 y 怎么变。";
+  const {args,body}=reciprocalLesson(q);assert.equal(args.type,"reciprocal");assert.deepEqual(args.inputs,{focus:"asymptotes",compareSides:true});
+  assert.equal(args.parameters.probe,.1);const r=evaluateMath(args);assert.equal(r.measurements.leftValue,-10);assert.equal(r.measurements.rightValue,10);
+  for(const m of body.matchAll(/\$([^$]+)\$/g)){assert.doesNotMatch(m[1],/\\\\[a-z]/i);katex.renderToString(m[1]);}
+  const shifted=reciprocalLesson("我想画出 y=−2/(x+1)+3，当 x 从左边无限趋近于−1，y 会怎样。");
+  assert.equal(shifted.args.parameters.probe,-1.1);const readings=evaluateMath(shifted.args).measurements;
+  assert.ok(Math.abs(readings.leftValue-23)<1e-10&&Math.abs(readings.rightValue+17)<1e-10);
+  assert.equal(reciprocalLesson("画 y=1/x；当 x 趋近2时，y 会变成什么？"),null);
+  assert.equal(reciprocalLesson("画 y=1/x，在 x=0.01 和 x=0.3，y 各是多少？"),null);
+});
+
+test("近极点采样覆盖探针，细节图保留实际坐标；定义域外清空读数后仍可移开横坐标",()=>{
+  const direct=reciprocalLesson("画 y=1/x，x=1e-6时 y 怎么变？");assert.ok(direct);
+  const {args}=direct,model=functionDomains(domainUtilities()).reciprocal;
+  for(const gap of [.000001,.00003,.01,.1]){
+    const x={...args.parameters,probe:-gap},s=model.solve(x,args.inputs);
+    assert.equal(s.readings.find(r=>r.key==="leftValue").value,-1/gap);
+    for(const [i,branch] of s.diagram.series.entries()){
+      if(branch.color!=="mint")continue;
+      assert.ok(branch.points.every(p=>i?p[0]>0:p[0]<0));
+      assert.ok(branch.points.some(([x,y])=>x===(i?gap:-gap)&&y===(i?1:-1)/gap));
+    }
+    if(gap<.06){assert.ok(s.secondary.bounds[1]<.2);assert.equal(s.secondary.markers.length,2);}
+  }
+  const pole=model.solve({...args.parameters,probe:0},args.inputs);
+  assert.equal(pole.readings.some(r=>r.key==="functionValue"||r.key==="leftValue"),false);
+  assert.ok(pole.diagram.markers.some(m=>m.role==="probe-axis"&&m.dragX==="probe"));
+});

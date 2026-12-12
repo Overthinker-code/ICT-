@@ -21,6 +21,7 @@ import { renderApparent } from "./studio/apparent.mjs";
 import { renderStress } from "./studio/stress.mjs";
 import { renderIncline } from "./studio/incline.mjs";
 import { renderElectrostatic } from "./studio/electrostatic.mjs";
+import { magneticInstrument } from "./studio/orbit.mjs";
 import { instrument, signalPlot } from "./studio/diagrams.mjs";
 
 const solvers = readFileSync(new URL("./models.mjs", import.meta.url), "utf8")
@@ -48,6 +49,7 @@ function mount({type, parameters, points, network, original}) {
   const svg = byId("chart");
   const ns = "http://www.w3.org/2000/svg";
   const stage = instrument(svg);
+  const magnetic=type==="magnetic"?magneticInstrument(svg):null;
   const syncPlot = signalPlot(byId("sync-chart"));
 
   const timeUnit = model.timeUnit || "s";
@@ -72,7 +74,7 @@ function mount({type, parameters, points, network, original}) {
     if (isLanding()) flight.value = value;
     else frame = value;
     draw();
-    if ((carts||horizontalSpring)&&performance.now()-reportAt>=240){reportAt=performance.now();reportState();}
+    if ((carts||horizontalSpring||magnetic)&&performance.now()-reportAt>=240){reportAt=performance.now();reportState();}
   }, () => {
     playButton.textContent = "重播";
     reportState();
@@ -219,7 +221,7 @@ function mount({type, parameters, points, network, original}) {
         measurements:{...reading, t:type==="circuit"?0:frame},
         ...(horizontalSpring&&{trajectory:{events:solution.events.map(e=>e.label),reason:solution.held?"弹力不足以启动。":!solution.reaches?"弹力做功不足以克服到原长前的摩擦，物块提前停下。":!solution.separates?"到达原长时速度恰为零。":reading.stopPosition===null?"摩擦为零，不存在有限停点。":""}}),
         ...(seekSimple&&{trackState:{time:frame,graph:byId("view").value,metric:selector.value,
-          ...((carts||horizontalSpring)&&{speed:byId("rail-speed").value}),
+          ...((carts||horizontalSpring||magnetic)&&{speed:byId("rail-speed").value}),
           ...(focus&&{focus:{kind:"event",label:focus.label,occurrence:0}})}})},"*");
     });
   }
@@ -399,13 +401,25 @@ function mount({type, parameters, points, network, original}) {
         else svg.removeAttribute("aria-value"+key);
       }
       byId("scene-help").hidden=!direct;
-      byId("scene-help").textContent=type==="magnetic"?"拖动轨迹看粒子位置。":"在主画面横向拖动时间，或用下方时间轴。";
+      byId("scene-help").textContent="在主画面横向拖动时间，或用下方时间轴。";
       if(carts)byId("scene-help").textContent="拖动车身回看当前运动段，拖下方曲线可以跨过碰撞时刻。";
       if(horizontalSpring) {
         byId("scene-help").textContent=solution.held?"没有启动，调整压缩量后再试。":!solution.reaches?"物块停在原长左侧，未发生分离。":
           !solution.separates?"到达原长时恰好停下。":"沿轨道横向拖动，比较各位置的能量分配。";
         for(const button of byId("events").querySelectorAll("[data-cue]"))
           button.toggleAttribute("data-current",Number(button.dataset.cue)===frame);
+      }
+      if(magnetic){
+        selector.hidden=direct;
+        byId("orbit-actions").hidden=!direct;
+        if(direct){
+          byId("sync-chart").setAttribute("hidden","");
+          drawPoint=magnetic(sceneParameters,samples,current,frame);
+          byId("scene-help").textContent="沿轨迹拖动带电粒子。绿箭头表示速度方向，橙箭头表示磁力方向。";
+          for(const item of byId("orbit-actions").querySelectorAll("button"))
+            item.disabled=!sceneParameters[item.dataset.key];
+          return;
+        }
       }
       if(apparatus&&direct) {
         const key=selector.value;
@@ -518,6 +532,7 @@ function mount({type, parameters, points, network, original}) {
       draw();
     } catch (error) {
       solution=undefined;
+      if(magnetic){byId("key-readings").replaceChildren();byId("orbit-actions").hidden=true;}
       sceneHit=undefined;
       railMeasures.hidden=true;
       byId("status").textContent=error.message;
@@ -565,6 +580,21 @@ function mount({type, parameters, points, network, original}) {
       row.append(title,input,output);group.append(row);
       quickControls.set(key,{input,output});
     }
+  }
+  if(magnetic){
+    byId("view").options[0].textContent="磁场与轨迹";
+    document.addEventListener("visibilitychange",()=>{if(document.hidden&&railPlayback.active){stop();reportState();}});
+    for(const [key,label] of [["charge","反转电荷"],["field","反转磁场"]]){
+      const btn=document.createElement("button");
+      btn.type="button";btn.textContent=label;btn.dataset.key=key;
+      btn.onclick=()=>{
+        if(!solution)return;
+        showParameter(inputs.elements.namedItem(key),-sceneParameters[key]);
+        recalculate();reportState();
+      };
+      byId("orbit-actions").append(btn);
+    }
+    byId("rail-speed").onchange=reportState;
   }
   const switchButton=byId("switch");
   switchButton.hidden=type!=="circuit";
@@ -688,7 +718,7 @@ function mount({type, parameters, points, network, original}) {
       document.addEventListener?.("visibilitychange",()=>{if(document.hidden&&railPlayback.active){stop();reportState();}});
     }
     svg.onkeydown=event=>{
-      if(!["ArrowLeft","ArrowRight","Home","End"].includes(event.key)||byId("view").value!=="position")return;
+      if(!solution||!["ArrowLeft","ArrowRight","Home","End"].includes(event.key)||byId("view").value!=="position")return;
       event.preventDefault();stop();
       frame=event.key==="Home"?0:event.key==="End"?solution.end:
         Math.min(solution.end,Math.max(0,frame+(event.key==="ArrowLeft"?-1:1)*solution.end/50));
@@ -777,6 +807,7 @@ function mount({type, parameters, points, network, original}) {
     for(const [key,{defaultValue}] of Object.entries(model.fields))
       showParameter(inputs.elements.namedItem(key), original?.parameters?.[key] ?? parameters[key] ?? defaultValue);
     frame=doubleRod ? 0 : start;
+    if(magnetic){firstSetup=true;byId("view").value="position";}
     restartRail=doubleRod;
     flight.value="0";
     recalculate();reportState();
@@ -799,11 +830,11 @@ function mount({type, parameters, points, network, original}) {
   }
   playButton.onclick=()=>{
     if (!solution || (!sweep && !solution.end)) return;
-    if (fieldTrajectory || horizontalSpring || carts) {
+    if (fieldTrajectory || horizontalSpring || carts || magnetic) {
       if(railPlayback.active){stop();reportState();return;}
       if(frame>=solution.end)frame=0;
       const stops=[...new Set([0,...solution.events.map(event=>event.t),solution.end])].sort((a,b)=>a-b);
-      const cues=stops.slice(1).map((to,i)=>({from:stops[i],to,duration:950+Math.min(1800,(to-stops[i])*350),hold:to===solution.end?0:560}));
+      const cues=stops.slice(1).map((to,i)=>({from:stops[i],to,duration:magnetic?Math.max(600,6500*(to-stops[i])/solution.end):950+Math.min(1800,(to-stops[i])*350),hold:to===solution.end?0:560}));
       playButton.textContent="暂停";
       railPlayback.start(frame,cues,()=>Number(byId("rail-speed").value));
       return;
@@ -842,7 +873,7 @@ function mount({type, parameters, points, network, original}) {
   };
   addEventListener("message",({source,data})=>{
     if(source!==parent) return;
-    if((horizontalSpring || carts)&&data?.type==="learning:pause-demo"){stop();reportState();return;}
+    if((horizontalSpring || carts || magnetic)&&data?.type==="learning:pause-demo"){stop();reportState();return;}
     if(data?.type==="learning:cue" && Array.isArray(data.actions)) {
       const actions=data.actions;
       if(type==="circuit"){
@@ -868,7 +899,7 @@ function mount({type, parameters, points, network, original}) {
     }
     if(changed) recalculate();
     if(seekSimple&&Number.isFinite(data.view?.time)){
-      if(carts||horizontalSpring){
+      if(carts||horizontalSpring||magnetic){
         stop();
         if([".5","1","1.5","2"].includes(data.view.speed)&&[...byId("rail-speed").options].some(o=>o.value===data.view.speed))
           byId("rail-speed").value=data.view.speed;
@@ -922,6 +953,8 @@ export function render(scene, presentation) {
 .induction-lab nav,.induction-lab #events,.induction-lab .ribbon,.induction-lab details,.induction-lab footer{padding-inline:2px}
 .induction-lab button,.induction-lab select{min-height:28px}
 .induction-lab .ribbon output{inline-size:6ch;flex:none;text-align:right}
+#orbit-actions:not([hidden]){display:flex;gap:6px;float:right;flex-wrap:wrap;margin-block:4px}
+#orbit-actions button{color:#185477;background:#eff7fc;border-color:#dbe9f4}
 .quick-controls{display:flex;gap:8px;flex-wrap:wrap;padding:3px 0 7px}
 .quick-controls label{flex:1 0 115px;display:grid;grid-template-columns:1fr auto;gap:2px 7px;padding:5px 8px;background:#f4f8f5;border-radius:6px;font-size:.73rem}
 .quick-controls input{grid-column:1/-1;grid-row:2}
@@ -960,7 +993,7 @@ ${["faraday_half_loop","spring_friction_track","magnetic","collision_1d"].includ
 <nav><button id="switch" hidden>切换开关</button><button id="play">播放</button><button id="step">单步</button><button id="reset">恢复题设参数</button><select aria-label="视图" id="view"><option value="position">轨迹或波形</option><option value="curve">读数曲线</option></select><select aria-label="曲线读数" id="metric"></select><select id="rail-speed" aria-label="演示速度"${sectionClass?"":" hidden"}><option value=".5">0.5×</option><option value="1" selected>1×</option><option value="1.5">1.5×</option></select></nav>
 <label class="ribbon" id="timeline"><span id="clock-label">实验时间</span><input id="time" type="range" min="0" step="any" value="0"><output id="clock"></output></label>
 <div id="flight-controls" hidden><label class="ribbon"><span>各自离轨后的时间</span><input id="flight" type="range" min="0" max="1" step=".005" value="0"><output id="flight-clock"></output></label><footer><p>P、Q 离轨时刻不同。滑杆比较两棒各自离轨后的同一段飞行时间，T 为从同一高度落地所需的时间。</p></footer></div>
-<div id="events"></div><div id="quick-controls" class="quick-controls" hidden></div><details ${["spring_friction_track","faraday_half_loop","collision_1d"].includes(scene.type)?"":"open"}><summary>更改题设参数</summary><form id="parameters"></form></details><details><summary>全部实验读数与显示设置</summary><ul id="readings"></ul><label>画布字号<input id="size" type="range" min="12" max="22" value="15"></label></details>
+<div id="orbit-actions" hidden></div><div id="events"></div><div id="quick-controls" class="quick-controls" hidden></div><details ${["spring_friction_track","faraday_half_loop","collision_1d","magnetic"].includes(scene.type)?"":"open"}><summary>更改题设参数</summary><form id="parameters"></form></details><details><summary>全部实验读数与显示设置</summary><ul id="readings"></ul><label>画布字号<input id="size" type="range" min="12" max="22" value="15"></label></details>
 <footer><p id="status" role="status"></p><p>${models[scene.type].assumption}</p></footer></section>
-<script>${eventCueTime}\n${formatNumber.toString()}\n${solveMagneticGap}\n${solveMagneticChannel}\n${solvers}\n${instrument.toString()}\n${signalPlot.toString()}\n${createScenePlayback}\n(${mount.toString()})(${data});</script></html>`;
+<script>${eventCueTime}\n${formatNumber.toString()}\n${solveMagneticGap}\n${solveMagneticChannel}\n${solvers}\n${scene.type==="magnetic"?magneticInstrument.toString():""}\n${instrument.toString()}\n${signalPlot.toString()}\n${createScenePlayback}\n(${mount.toString()})(${data});</script></html>`;
 }

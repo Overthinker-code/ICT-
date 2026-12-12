@@ -14,7 +14,8 @@ const close=(a,b)=>assert.ok(Math.abs(a-b)<1e-10,a+" ≠ "+b);
 test("conversational prefixes keep structures, numeric tools and opt-outs distinct",()=>{
   const topics=[
     ["transformer",["Transformer 和 Attention 的关系","Transformer是怎么工作的","Transformer 的架构","Attention Is All You Need 这篇论文的原理","Transformer里的交叉注意力","Transformer 解码时为什么看不见后面的词"]],
-    ["network",["ResNet 的跳跃连接","RAG 的数据流","Transformer 里面的 KV Cache","CNN 的结构","U-Net 的架构","浏览器里 DNS 怎么工作","体循环和肺循环怎么连起来的","LoRA 怎么插进 Transformer"]],
+    ["unet",["U-Net 的架构"]],
+    ["network",["ResNet 的跳跃连接","RAG 的数据流","Transformer 里面的 KV Cache","CNN 的结构","浏览器里 DNS 怎么工作","体循环和肺循环怎么连起来的","LoRA 怎么插进 Transformer"]],
     ["text",["只用文字讲讲 Transformer","先别画图，解释一下 Attention","我不想要图，告诉我 Transformer 是什么","用两句话解释注意力，不需要可视化","把Transformer的定义翻译成英文"]],
     ["numeric",["给我做一个8头 attention 的模拟","Attention 点积 32、d=64 计算结果","计算 Q=[1,0] 和 K=[0,1] 的点积","求 Transformer 的参数量，d=512"]]
   ];

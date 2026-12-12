@@ -1,0 +1,71 @@
+/* Reserve the illustration strip while writing so the composer never jumps. */
+.welcome .explore { position:relative; }
+.explore .starter-strip[aria-hidden=true] { visibility:hidden; }
+/* The study plan occupies the strip on return visits. Keep only edit actions above it. */
+.explore:has(+ .study-plan) .starter-strip[aria-hidden=true] { display:none; }
+.explore:has(+ .study-plan) .starter-edit { position:static; }
+.explore .explore-head { justify-content:flex-start; gap:10px; }
+.explore .explore-head small { font-size:12px; color:#6b7978; }
+.explore .explore-head button:last-child { margin-left:auto; }
+.explore .explore-prompts .starter-copy { min-width:0; display:grid; gap:4px; }
+.starter-copy strong { font:inherit; font-weight:610; line-height:1.4; }
+.starter-copy small { font-size:12px; line-height:1.5; color:#556968; font-weight:420; }
+.explore .explore-prompts button .starter-arrow { align-self:start; margin-top:3px; transition:transform .17s; }
+.explore .explore-prompts button:is(:hover,:focus-visible) .starter-arrow { transform:translate(-2px,-2px); }
+.explore .explore-prompts button:is(:hover,:focus-visible) .starter-copy strong { color:var(--pine); }
+.explore :is(.explore-prompts,.starter-edit) button:focus-visible, .history .resume-diagram:focus-visible {
+  outline:2px solid var(--pine); outline-offset:2px;
+}
+@media(min-width:741px) {
+  .welcome:not(.project-home) .hero:has(.file-queue):not(:has(.study-plan)) {
+    max-width:794px; padding-bottom:clamp(0px,calc(25vh - 55px),194px);
+  }
+  .welcome .explore .explore-prompts button:nth-child(n) {
+    background:white; border-color:#e1ebe8; padding:0 13px 12px; gap:11px 4px;
+  }
+  .welcome .explore .explore-prompts button:is(:focus-visible,:hover) { border-color:#8db8ae; box-shadow:0 6px 18px #1746370d; }
+  .explore .explore-prompts button .mini-scene {
+    background:linear-gradient(165deg,#eaf6f1,#f4faf6); height:clamp(74px,11.3vh,122px);
+    width:calc(100% + 26px); margin:0 -13px; display:block; padding:4px 0; pointer-events:none;
+  }
+  .explore .explore-prompts button:nth-child(2) .mini-scene { background:linear-gradient(145deg,#e9f3fb,#f4f8fb); }
+  .explore .explore-prompts button:nth-child(3) .mini-scene { background:linear-gradient(160deg,#fcf2e0,#fdf9f2); }
+}
+.explore .starter-edit {
+  position:absolute; top:-12px; inset-inline:6px; display:flex; gap:6px; align-items:center; flex-wrap:wrap;
+  font-size:13px; color:#506663;
+}
+.starter-edit span { display:flex; gap:6px; align-items:center; margin-right:3px; }
+.starter-edit button {
+  padding:6px 9px; line-height:1.35; background:var(--surface); color:var(--pine);
+  border-radius:8px; font-size:13px; white-space:nowrap;
+}
+.starter-edit button:last-child { margin-left:auto; background:transparent; display:flex; align-items:center; gap:5px; }
+.starter-edit button:hover { background:var(--accent-wash); }
+@media(max-width:740px) {
+  .explore .explore-head small { display:none; }
+  .explore .starter-copy small { font-size:11px; }
+  .explore .starter-edit { top:-5px; inset-inline:0; }
+  .starter-edit span:has(+button:not(:last-child)) { display:none; }
+}
+@media(prefers-reduced-motion:reduce) {
+  .explore .explore-prompts button:is(:hover,:focus-visible) .starter-arrow { transition:none; transform:none; }
+}
+
+.sidebar .history-empty { margin-top:12px; border-top:1px solid var(--border); padding-top:5px; }
+.sidebar .history .first-project, .sidebar .history .resume-diagram {
+  display:flex; gap:9px; align-items:center; width:100%; background:transparent;
+  margin:8px 0 0; padding:9px 10px; border-radius:9px; color:#47645c; font-size:13px;
+}
+.sidebar .history .resume-diagram { color:var(--pine); background:#e8f3ef; }
+.sidebar .history :is(.first-project,.resume-diagram) svg { flex:none; margin:0; }
+.sidebar .history .resume-diagram span { min-width:0; flex:1; }
+.sidebar .history .resume-diagram small { font-size:11px; color:#557771; }
+.sidebar .history .resume-diagram b { display:block; font-weight:560; margin-top:2px; white-space:nowrap; text-overflow:ellipsis; overflow:hidden; }
+.sidebar .history .resume-diagram:hover { background:#dfefea; }
+.sidebar .history .first-project:hover { background:var(--wash); color:var(--pine); }
+.nav-filter-bar .history-search button {
+  display:grid; place-items:center; flex:none; color:#58716b; border-radius:50%; padding:3px; background:transparent;
+}
+.nav-filter-bar .history-search button:hover { color:var(--pine); background:var(--accent-wash); }
+.nav-filter-bar .history-search input { min-width:0; }

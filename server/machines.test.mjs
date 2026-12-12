@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { machinesLesson } from "./machines.mjs";
-import { machineReading, pulleyGeometry, pumpPhase, hydraulicFrame } from "../labs/machines.mjs";
+import { machineReading, pulleyGeometry, tackleGeometry, pumpPhase, hydraulicFrame } from "../labs/machines.mjs";
 
 function read(q,progress=100){
   const scene=machinesLesson(q);
@@ -88,4 +88,98 @@ test("follow-up revisions reuse measurements; mixed or underdetermined requests 
     "给我看两个动滑轮组成的滑轮组","只用文字说说动滑轮为什么不省功","杠杆动力臂20cm，阻力100N，求输入力",
     "水平斜拉杠杆为什么省力","钳子夹东西，别画图","液压机压强是-3kPa，怎么回事","动滑轮重物两边不同，求加速度"])
     assert.equal(machinesLesson(q),null,q);
+});
+
+test("a pair of pulleys needs a dead-end position, not just a wheel count",()=>{
+  const scene=machinesLesson("一个动滑轮和一个定滑轮组成的滑轮组，为什么省力但费距离？请让我拖动绳子，能看见绳长怎样变。");
+  assert.ok(scene.input.compound && scene.input.compare);
+  assert.equal(scene.defaults.progress,0);
+  assert.match(scene.opening,/横梁.*一半.*动轮.*三分之一/);
+  assert.match(scene.steps[1][2],/缩短.*增加.*手下降.*手就得上升/);
+  for(const supports of [2,3]){
+    const r=machineReading(scene.input,{...scene.defaults,supports,progress:60});
+    near(r.outputTravel,30);near(r.inputTravel,30*supports);
+    near(r.effort,120/supports);near(r.outputForce,120);
+    near(r.inputWork,36);near(r.outputWork,36);
+    near(r.ropeChange,0);near(r.firstChange,-30);near(r.secondChange,-30);
+    near(r.lastChange,60);
+  }
+  const cases=machinesLesson("一动一定组成的滑轮组，物体重300N，匀速提升2m，拉力多少？");
+  assert.equal(cases.input.compare,true);
+  assert.match(cases.steps.at(-1)[2],/150 N.*400 cm.*600 J.*100 N.*600 cm.*600 J/);
+});
+
+test("use the given anchor, pull direction or effective support count and preserve a revised load",()=>{
+  for(const [text,n] of [
+    ["绳子的一端固定在定滑轮的挂钩上",2],["绳头拴在天花板上",2],["手往下拉",2],
+    ["绳头系在动滑轮上",3],["3段绳承重",3],["自由端向上拉",3]
+  ]){
+    const scene=machinesLesson("1 个定滑轮和 1 个动滑轮组成的滑轮组，"+text+"，重物重 180N，提升1.2米，求拉力。");
+    assert.ok(scene?.input.compound&&!scene.input.compare,text);
+    assert.equal(scene.defaults.supports,n);
+    const r=machineReading(scene.input,scene.defaults);
+    near(r.effort,180/n);near(r.inputTravel,120*n);near(r.inputWork,216);
+  }
+  const base=machinesLesson("一个动滑轮与一个定滑轮组成的滑轮组，绳头系在横梁，载重180N，提升1米，求功。");
+  const next=machinesLesson("再把绳头改系在动滑轮上呢？",base);
+  assert.equal(next.defaults.supports,3);
+  near(next.defaults.loadForce,180);near(next.defaults.lift,100);
+  assert.equal(machinesLesson("再换成定滑轮呢？",next).defaults.supports,1);
+  const travel=machinesLesson("一动一定的滑轮组，提升1m，绳端要移动多少米？");
+  assert.match(travel.steps.at(-1)[2],/200 cm.*300 cm/);
+  const pull=read("一动一定，绳头固定在动滑轮。提升重为240N的物体，绳端向上拉1.2米。求拉力和重物升高的距离。");
+  near(pull.outputTravel,40);near(pull.inputTravel,120);near(pull.inputWork,96);
+});
+
+test("unsupported layouts, conflicting clues and missing conditions do not generate a fabricated apparatus",()=>{
+  for(const q of [
+    "画个滑轮组，绳头固定在动滑轮上","一个定滑轮和两个动滑轮组成的滑轮组为什么省力？",
+    "用两个定滑轮和一个动滑轮组成滑轮组，演示两种穿法",
+    "一动一定滑轮组，绳头固定在横梁上，手向上拉，画出受力",
+    "一动一定的滑轮组，绳子一端系在桌面，演示一下",
+    "一动一定滑轮组，动滑轮质量2kg，用多大的力拉？",
+    "一动一定滑轮组，加入摩擦以后还省力吗？",
+    "一动一定，绳端移动了60厘米，重物上升多少？",
+    "一动一定的滑轮组，求拉力",
+    "一动一定的滑轮组，重物重200N，手要移动多远",
+    "一动一定，拉力是多少牛，别假设参数",
+    "一动一定，请用文字解释省力，不要画图",
+    "一动一定，研究水平拉动物体时的做功",
+    "一动一定滑轮组，求天花板承受的拉力",
+  ])assert.equal(machinesLesson(q),null,q);
+});
+
+test("both continuous rope paths are tangent, inextensible and roll without slip",()=>{
+  for(const width of [260,414,591,845])for(const height of [342,350,435]){
+    for(const supports of [2,3]){
+      const initial=tackleGeometry(width,height,supports,0);
+      const sign=supports===2?1:-1;
+      for(let progress=0;progress<=100;progress++){
+        const g=tackleGeometry(width,height,supports,progress);
+        near(g.length,initial.length);near(g.hand-initial.hand,sign*supports*g.dy);
+        near(g.loadY,initial.loadY-g.dy);
+        near(g.tied,initial.tied-(supports===3?g.dy:0));
+        near(g.mobile.rotation*g.mobile.r,-(supports-1)*g.dy);
+        near(g.fixed.rotation*g.fixed.r,(supports===2?2:-1)*g.dy);
+        assert.ok(g.straight.every(len=>len>0));
+        for(let i=0;i<3;i++)near(g.straight[i]-initial.straight[i],(i===2?2:-1)*g.dy);
+        let offset=0;
+        for(const [i,[x,a,b]] of g.legs.entries()){
+          near(g.locate(offset)[0],x);near(g.locate(offset)[1],a);
+          offset+=g.straight[i];
+          near(g.locate(offset)[0],x);near(g.locate(offset)[1],b);
+          if(i<2){
+            const [wheel,start,sweep]=g.arcs[i];
+            near(wheel.x+wheel.r*Math.cos(start),x);near(wheel.y,b);
+            near(wheel.x+wheel.r*Math.cos(start+sweep),g.legs[i+1][0]);
+            near(wheel.y,g.legs[i+1][1]);
+            offset+=Math.abs(sweep)*wheel.r;
+          }
+        }
+        near(offset,g.length);near(g.locate(offset)[1],g.hand);
+        near(g.locate(5)[1]-initial.locate(5)[1],supports===3?-g.dy:0);
+        near(g.locate(g.length-5)[1]-initial.locate(initial.length-5)[1],sign*supports*g.dy);
+      }
+    }
+  }
 });

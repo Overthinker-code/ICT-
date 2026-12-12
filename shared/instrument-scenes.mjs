@@ -48,6 +48,12 @@ export function instrumentSteps(scene){
   if(!Object.hasOwn(instruments,scene?.type))return;
   if(scene.type==="double_slit" || scene.type==="photoelectric"){
     const p=scene.parameters??{};
+    if(scene.type==="double_slit"&&(p.slitWidth>0||p.blocked)&&p.panel!==2){
+      const single=["single","遮住一条缝","比较单缝的宽亮带与双缝细条纹，再找单缝衍射第一暗纹。"];
+      const stages=p.blocked?[single,wave[1],wave[2]]:p.marked?[wave[2],wave[1],single]:
+        p.panel===1?[wave[1],single,wave[2]]:[wave[0],single,wave[2]];
+      return p.duality?[...stages,tube[0],tube[2]]:stages;
+    }
     const order=p.panel===1?[wave[1],wave[0],wave[2]]:wave;
     if(p.duality)return p.panel===2?[...tube,order[0],order[1]]:[...order,tube[0],tube[2]];
     if(p.panel!==undefined)return p.panel===2?tube:order;
@@ -59,6 +65,6 @@ export function instrumentSteps(scene){
 // the instrument that was actually in view when the learner clicked Record.
 export function lightObservation(values) {
   const keys=values.panel===2?["panel","frequency","work","brightness","reverse"]:
-    ["panel","wavelength","separation","distance","probe",...(values.panel===1?["marked","hits"]:[])];
+    ["panel","wavelength","separation","distance","probe","blocked",...(values.slitWidth?["slitWidth"]:[]),...(values.panel===1?["marked","hits"]:[])];
   return Object.fromEntries(keys.filter(key=>Number.isFinite(values[key])).map(key=>[key,values[key]]));
 }

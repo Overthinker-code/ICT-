@@ -41,6 +41,11 @@
 }
 .study-catalog-list .diagram-catalog { margin:0; }
 .study-catalog .diagram-catalog .diagram-subjects { gap:5px; margin:14px 0 10px; }
+.study-catalog .diagram-topic {
+  min-width:0; min-height:34px; margin-left:auto; padding:4px 8px; border-radius:8px; border:1px solid var(--border);
+  color:#27534f; background:white; font:500 13px/1.4 system-ui,sans-serif; cursor:pointer;
+}
+.study-catalog .diagram-topic:focus-visible { outline:2px solid #25877b; outline-offset:2px; }
 .study-catalog .diagram-grid { column-gap:30px; row-gap:0; }
 .study-catalog .diagram-index { grid-template-columns:repeat(auto-fit,minmax(min(100%,270px),1fr)); gap:0 24px; }
 .study-catalog .diagram-index .diagram-plate { width:72px; height:58px; }
@@ -299,6 +304,7 @@ dialog.sheet:has(.tool-intro) footer button:disabled { opacity:.5; }
   .study-catalog .catalog-bar .tabs button { font-size:13px; }
 }
 @container (max-width: 475px) {
+  .study-catalog .diagram-topic { grid-column:1/-1; margin-left:0; }
   .study-catalog .catalog-bar .tabs { display:flex; flex-wrap:wrap; justify-content:flex-start; gap:6px 14px; }
   .study-catalog .catalog-bar .tabs button { flex:none; }
   .study-catalog .catalog-title .catalog-search { width:100%; }
