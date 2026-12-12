@@ -8,6 +8,9 @@ import { explorationDomains } from "./explorations.mjs";
 import { scalarCompiler } from "../scalar-expression.mjs";
 import { constructionDomain } from "./construction.mjs";
 import { calculusDomain } from "./calculus.mjs";
+import { cuboidPathDomain } from "./cuboid-path.mjs";
+import { velocityDomain } from "./velocity.mjs";
+import { polynomialTools, polynomialDomain } from "./polynomial.mjs";
 import { mountDomain } from "./view.mjs";
 import { lessonTargets } from "../../shared/canvas-lesson.mjs";
 
@@ -19,9 +22,12 @@ for(const make of families){
   Object.assign(domains,models);
   for(const type of Object.keys(models))factoryByType[type]=make;
 }
-const configurable = { constructed_plot: constructionDomain, calculus: calculusDomain };
+const configurable = { constructed_plot: constructionDomain, calculus: calculusDomain, polynomial_monotonicity:polynomialDomain, velocity_integral:velocityDomain, cuboid_surface_path:cuboidPathDomain };
 export const domainTypes=[...Object.keys(domains), ...Object.keys(configurable)];
 const specs={
+  cuboid_surface_path:"正方体或长方体的一对体对角顶点沿表面最短路径，可折叠展开两邻面。正方体 inputs.cube=true 时 parameters.side；长方体给 length,width,height。unfold 从0至100，route 为0自动最短、1长+宽、2长+高、3宽+高；order 为0或1表示镜像面组。可给 inputs.endpoints=[A,G]、notation=letters/subscript/prime 和 unit。",
+  velocity_integral:"由题给的一维速度 v(t)=at²+bt+c 求位移、路程及换向。parameters 给 a,b,c,time，inputs.interval=[起始秒,结束秒]。仅当题给速度单位时指定 inputs.unit=m/km/cm（长度单位）。",
+  polynomial_monotonicity:"研究数值二、三次多项式 f=ax³+bx²+cx+d 的切线、导数符号、单调区间、驻点与极值。给齐 a、b、c、d（缺项填0），probe 为切点横坐标。只有题给有限闭区间时才传 inputs.domain=[L,R]，省略则在实数范围求解。",
   ellipse_foci:"中心在原点、长轴沿坐标轴的椭圆，rx、ry 分别为 x、y 方向半轴长，angle 为参数角（度）。拖动 P 观察焦半径之和。",
   parabola_line:"y=ax² 与 y=mx+b 的交点及判别式，给 a,m,b。可拖动截距。",
   stopping_distance:"先匀速再匀减速至停止的速度图。v 初速（米每秒），reaction 反应秒数，decel 减速度正值，time 观察时刻。",
@@ -70,7 +76,7 @@ export function renderDomain(type,parameters,inputs={},result) {
     ? "{[config.type]:("+factory+")(utilities,config.inputs,config.targets)}"
     : "("+factoryByType[type]+")(utilities"+(type==="sine_wave"?",config.inputs":"")+")";
   style??=readFileSync(new URL("./view.css",import.meta.url),"utf8");
-  return `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><style>${style}</style></head><body><main><section class="instrument"><div class="caption"><h1 id="title"></h1><div class="view-options"><button type="button" id="reset">恢复题设</button><details><summary aria-label="画布外观" title="画布外观">外观</summary><label>配色 <select id="theme" aria-label="画布配色"><option value="paper">试卷白</option><option value="ink">深色</option></select></label></details></div></div><div class="formula" id="formula"></div><div id="plots"><canvas id="plot" tabindex="0" aria-label="数学交互图，拖动平移，滚动缩放"></canvas><div id="secondary-panel" hidden><p id="secondary-label"></p><canvas id="secondary" aria-label="联动图"></canvas></div></div><div class="tools"><div id="legend"></div><div class="actions"><button type="button" aria-pressed="false" id="animate" hidden></button><div id="zoom" hidden><button aria-label="缩小视野" id="out">−</button><button id="fit" title="恢复适配视野" aria-label="适配视野"><output id="scale"></output></button><button aria-label="放大视野" id="in">＋</button></div></div></div></section><p id="problem" role="status"></p><div id="metrics"></div><section id="controls"></section><details id="notes"><summary>计算依据</summary><div id="basis"></div></details></main><script>const utilities=(${domainUtilities})();const config=${config};${factory?scalarCompiler:""};const family=${browserFamily};(${mountDomain})(config,family,utilities);</script></body></html>`;
+  return `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><style>${style}</style></head><body><main><section class="instrument"><div class="caption"><h1 id="title"></h1><div class="view-options"><button type="button" id="reset">恢复题设</button><details><summary aria-label="画布外观" title="画布外观">外观</summary><label>配色 <select id="theme" aria-label="画布配色"><option value="paper">试卷白</option><option value="ink">深色</option></select></label></details></div></div><div class="formula" id="formula"></div><div id="plots"><canvas id="plot" tabindex="0" aria-label="数学交互图，拖动平移，滚动缩放"></canvas><div id="secondary-panel" hidden><p id="secondary-label"></p><canvas id="secondary" aria-label="联动图"></canvas></div></div><div class="tools"><div id="legend"></div><div class="actions"><button type="button" aria-pressed="false" id="animate" hidden></button><div id="zoom" hidden><button aria-label="缩小视野" id="out">−</button><button id="fit" title="恢复适配视野" aria-label="适配视野"><output id="scale"></output></button><button aria-label="放大视野" id="in">＋</button></div></div></div></section><p id="problem" role="status"></p><div id="metrics"></div><section id="controls"></section><details id="notes"><summary>计算依据</summary><div id="basis"></div></details></main><script>const utilities=(${domainUtilities})();const config=${config};${(type==="polynomial_monotonicity"||type==="velocity_integral")?polynomialTools:factory?scalarCompiler:""};const family=${browserFamily};(${mountDomain})(config,family,utilities);</script></body></html>`;
 }
 
 // Return both canonical fields and constraints when the learner changes a dependent quantity.

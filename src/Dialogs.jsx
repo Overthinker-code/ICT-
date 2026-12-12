@@ -1,20 +1,25 @@
 import React, { useEffect, useRef, useState } from "react";
-import { X } from "lucide-react";
+import { X, Eye, EyeOff, LoaderCircle } from "lucide-react";
 import { api } from "./api.js";
 import { brand } from "./brand.js";
+import "./catalog-desktop.css";
+
 export function Dialog({ dialog, close, state, onResult }) {
   const [name, setName] = useState(dialog.name || ""),
     [secret, setSecret] = useState(""),
     [target, setTarget] = useState(dialog.project || ""),
     [err, setErr] = useState(""),
     [busy, setBusy] = useState(false),
-    [register, setRegister] = useState(false);
+    [register, setRegister] = useState(false),
+    [revealed, setRevealed] = useState(false);
   const holder = useRef(null);
   useEffect(() => {
     const last = document.activeElement;
     const el = holder.current;
     el.showModal();
-    el.querySelector("input,select")?.focus();
+    const first=el.querySelector("input,select");
+    first?.focus();
+    if (dialog.name) first?.select?.();
     return () => {
       el.close();
       last?.focus();
@@ -32,6 +37,11 @@ export function Dialog({ dialog, close, state, onResult }) {
   async function submit(e) {
     e.preventDefault();
     if (busy) return;
+    if (kind!=="move" && !name.trim()) {
+      setErr("名称不能为空");
+      holder.current?.querySelector("input")?.focus();
+      return;
+    }
     setBusy(true);
     setErr("");
     try {
@@ -60,36 +70,33 @@ export function Dialog({ dialog, close, state, onResult }) {
   }
   return (
     <dialog
-      className="modal"
+      className="modal study-dialog" data-kind={kind}
       ref={holder}
       onCancel={(e) => {
         e.preventDefault();
-        close();
+        if(!busy) close();
       }}
       aria-label={title}
     >
-      <button aria-label="关闭窗口" className="modalx icon" onClick={close}>
-        <X />
+      <button aria-label="关闭窗口" className="modalx icon" disabled={busy} onClick={close}>
+        <X size={17} />
       </button>
       <h2>{kind === "auth" && <img className="auth-mark" src="/huiyu.svg" alt="" width="28" height="28" />}{title}</h2>
       {kind === "runtime" ? (
-        <p>
-          {state.provider === "agentarts-sdk"
-            ? "提问由 " +
-              state.runtime +
-              " 运行时处理，通过华为云 MaaS 调用 " +
-              state.model +
-              "。模型会根据问题和已启用工具决定是否打开画布。"
-            : state.provider === "maas"
-              ? "当前工作台在本机运行，使用华为云 MaaS 上的 " +
-                state.model +
-                " 生成回答，并按需调用已启用的 MCP 工具。"
-              : state.runtime === "AgentArts"
-                ? "已配置 AgentArts 工作流。模型根据这次提问和已启用的工具决定是否打开互动画布。"
-                : "当前可以整理课题、保存对话和管理记忆。服务端配置 MaaS 或 AgentArts 工作流后，就可以用模型回答问题。"}
-        </p>
+        <div className="runtime-summary">
+          <dl>
+            <div><dt>运行方式</dt><dd>{state.provider==="agentarts-sdk" ? "AgentArts SDK" :
+              state.provider==="maas"?"本机工作台":state.runtime==="AgentArts"?"AgentArts 工作流":"离线工作台"}</dd></div>
+            {state.model && <div><dt>模型服务</dt><dd>华为云 MaaS</dd></div>}
+            {state.model && <div><dt>模型标识</dt><dd>{state.model}</dd></div>}
+            <div><dt>已添加工具</dt><dd>{state.tools.filter(t=>t.installed).length} 个</dd></div>
+          </dl>
+          <p>{state.model||state.runtime==="AgentArts"
+            ?"模型根据提问和本轮启用的工具决定是否打开画布。"
+            :"可以整理课题、保存对话和管理记忆。服务端配置模型后即可提问。"}</p>
+        </div>
       ) : (
-        <form onSubmit={submit}>
+        <form onSubmit={submit} onChange={()=>{if(err)setErr("");}}>
           {kind === "move" ? (
             <label>
               保存到
@@ -98,7 +105,7 @@ export function Dialog({ dialog, close, state, onResult }) {
                 value={target}
                 onChange={(e) => setTarget(e.target.value)}
               >
-                <option value="">对话</option>
+                <option value="">移出课题，保留在对话中</option>
                 {state.projects
                   .filter((p) => !p.archived && !p.deleted)
                   .map((p) => (
@@ -119,44 +126,51 @@ export function Dialog({ dialog, close, state, onResult }) {
                 required
                 maxLength={kind === "auth" ? 40 : kind === "chatname" ? 80 : 50}
                 autoComplete={kind === "auth" ? "username" : "off"}
-                placeholder={kind === "auth" ? "输入用户名" : "例如，运动与力"}
+                placeholder={kind === "auth" ? "输入用户名" : kind==="chatname"?"输入对话名称":"例如，运动与力"}
                 value={name}
                 onChange={(e) => setName(e.target.value)}
               />
             </label>
           )}
           {kind === "auth" && (
-            <label>
-              密码
-              <input
-                required
-                minLength={8}
-                maxLength={128}
-                type="password"
-                autoComplete={register ? "new-password" : "current-password"}
-                placeholder="至少 8 个字符"
-                value={secret}
-                onChange={(e) => setSecret(e.target.value)}
-              />
-            </label>
+            <div className="dialog-secret">
+              <label htmlFor="study-account-password">密码</label>
+              <div>
+                <input
+                  id="study-account-password"
+                  required
+                  minLength={8}
+                  maxLength={128}
+                  type={revealed?"text":"password"}
+                  autoComplete={register ? "new-password" : "current-password"}
+                  placeholder={register?"至少 8 个字符":"输入密码"}
+                  value={secret}
+                  onChange={e=>setSecret(e.target.value)}
+                />
+                <button type="button" aria-label={revealed?"隐藏密码":"显示密码"} onClick={()=>setRevealed(value=>!value)}>
+                  {revealed?<EyeOff size={16}/>:<Eye size={16}/>}
+                </button>
+              </div>
+            </div>
           )}
           {err && <p role="alert">{err}</p>}
-          <button className="primary" disabled={busy}>
-            {kind === "auth"
-              ? register
-                ? "创建账号"
-                : "登录"
-              : kind === "create"
-                ? "创建课题"
-                : "保存"}
-          </button>
+          <div className="dialog-footer">
+            {kind!=="auth" && <button type="button" disabled={busy} onClick={close}>取消</button>}
+            <button className="primary" disabled={busy}>
+              {busy && <LoaderCircle size={14} className="study-spin"/>}
+              {kind==="auth" ? register?"创建账号":"登录" : kind==="create"?"创建课题":"保存"}
+            </button>
+          </div>
         </form>
       )}
       {kind === "auth" && (
         <button
-          className="textbtn"
+          className="textbtn" disabled={busy}
           onClick={() => {
             setRegister(!register);
+            setRevealed(false);
+            setSecret("");
+            holder.current?.querySelector("input")?.focus();
             setErr("");
           }}
         >

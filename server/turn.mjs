@@ -139,23 +139,31 @@ export async function runTurn({
           }
           return { ...response, text: [opening, completed].filter(Boolean).join("\n\n"), closingText: "", finish: "length", trace, results, usage };
         }
-        if (requestCanvas && !reading && response.finish === "length") {
+        if (!reading && ["length","reasoning-deadline"].includes(response.finish)) {
           const calculus = observations.some(item => item.has_view && item.verified?.type === "calculus");
+          // The first max-effort attempt has exhausted its budget. Reuse the
+          // evidence without replaying a second reasoning loop or building again.
+          emit?.({type:"phase",phase:"recovering"});
           emit?.({ type: "model-step", step: step + 1, final: true });
+          const started=performance.now();
+          let concise;
           try {
-            const concise = await next(observations, {
+            concise = await next(observations, {
               final: true,
-              canvasAnswer: calculus ? false : canvasAnswer,
+              canvasAnswer: false,
               synthesize: true,
               note: (calculus
                 ? "基于已经核验的画布，直接写清学习者提出的概念、关键公式与对应操作。保留多问的必要结论。控制在约600字以内，以实际画布和工具读数为准。"
                 : "画布已经生成。用中文逐问给出结论和关键公式，再用一句话说明如何操作画布。以已取得的题设和工具测量为准。") + cueNote,
             });
             metering(concise);
-            if (!concise.calls.length && concise.finish !== "length" && concise.text)
+            if (!concise.calls.length && concise.text?.trim() &&
+                (!["length","reasoning-deadline"].includes(concise.finish) || !response.text?.trim()))
               return { ...concise, trace, results, usage };
           } catch {
             signal.throwIfAborted();
+          } finally {
+            reportModel(step+1,started,concise,true);
           }
         }
         if (opening)

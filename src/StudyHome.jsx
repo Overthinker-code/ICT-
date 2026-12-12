@@ -1,6 +1,6 @@
 import React, {useEffect, useState} from "react";
 import {ArrowUpRight, Bookmark, Check, ChevronRight, CircleDot, Clock3, MoveHorizontal,
-  NotebookPen, Orbit, SlidersHorizontal, Sparkles, Sigma} from "lucide-react";
+  NotebookPen, Orbit, RotateCcw, SlidersHorizontal, Sparkles, Sigma} from "lucide-react";
 import {StudyPlan, EvidenceList} from "./StudyPlan.jsx";
 import {api} from "./api.js";
 
@@ -93,50 +93,147 @@ function Week({days,goal,mutate}){
   </section>;
 }
 
-export default function StudyHome({state,mutate,actions,goal,latest,resume,openStudyPrompt,openFigure,select}){
-  const [info,setInfo]=useState(null),[version,retry]=useState(0);
+function GoalLine({ goal, state, resume, openGoal, manageGoals }) {
+  const [draft,setDraft]=useState("");
+  const [editing,setEditing]=useState(false);
+  const target=draft.trim();
+  const source=goal && state.chats.find(chat=>chat.id===goal.origin_chat&&!chat.deleted&&!chat.archived);
+  const subject=goal?.project && state.projects.find(p=>p.id===goal.project);
+  if (!goal || editing) return openGoal && (
+    <form className="desk-goal draft-goal" onSubmit={e=>{
+      e.preventDefault();
+      if (target.length>=2) openGoal("我的学习目标是"+target+"。请先用一道简短的问题检查我的基础，再根据我的回答安排下一步。",null);
+    }}>
+      <header><label htmlFor="target-draft">{editing?"换个学习目标":"今天想学什么？"}</label>
+        {editing && <button type="button" onClick={()=>setEditing(false)}>取消</button>}
+      </header>
+      <div><input id="target-draft" maxLength={80} required minLength={2} placeholder="例如，弄懂电势与电势能的区别"
+        value={draft} onChange={e=>setDraft(e.target.value)}/>
+        <button className="primary" disabled={target.length<2}>开始提问 <ArrowUpRight size={15}/></button>
+      </div>
+      <small>先生成一条提问草稿。{state.user.auto?"发送后，绘语会在开启记忆的对话中记录目标。":"自动记忆已关闭，目标只用于本次对话。"}</small>
+    </form>
+  );
+  return <section className="desk-goal">
+    <header><small><CircleDot size={15}/>当前目标{subject?" · "+subject.name:""}</small>
+      <button onClick={manageGoals}>管理目标 <ChevronRight size={13}/></button>
+    </header>
+    <h2>{goal.value}</h2>
+    <div>
+      {openGoal && <button className="primary" onClick={()=>openGoal("围绕我的目标「"+goal.value+"」，先用一道小题检查我的理解，等我回答后再帮我查漏补缺。",goal.project)}>
+        按目标练习 <ArrowUpRight size={15}/>
+      </button>}
+      {source && <button onClick={()=>resume(source,null,undefined,goal.origin_message)}>回到目标对话</button>}
+      {openGoal && <button onClick={()=>setEditing(true)}>新目标</button>}
+    </div>
+  </section>;
+}
+
+// Keep the calendar independent of the library. A failed library request must
+// not hide valid study days, or replace them with zeroes.
+function ActivityWeek({goal,mutate}) {
+  const [result,setResult]=useState(null);
+  const [version,retry]=useState(0);
   useEffect(()=>{
     let current=true;
-    Promise.all([api("study/week"),api("figures?saved=1"),api("figures")])
-      .then(([week,bookmarks,recent])=>{if(current)setInfo({days:week.days,saved:bookmarks.items,items:recent.items});})
-      .catch(error=>{if(current)setInfo({error:error.message});});
+    api("study/week").then(data=>{if(current)setResult(data)})
+      .catch(err=>{if(current)setResult({error:err.message})});
     return ()=>{current=false};
-  },[state.accountKey,version]);
-  const [onlySaved,setOnlySaved]=useState(false);
-  const figures=onlySaved?info?.saved:info?.items;
+  },[version]);
+  if (!result) return <p role="status">正在读取学习记录…</p>;
+  if (result.error) return <p role="alert">{result.error} <button onClick={()=>{setResult(null);retry(n=>n+1)}}>重试</button></p>;
+  return <Week days={result.days} goal={goal} mutate={mutate}/>;
+}
+
+function FigureShelf({openFigure}) {
+  const [saved,setSaved]=useState(false);
+  const [offset,setOffset]=useState(0);
+  const [expanded,expand]=useState(false);
+  const [result,setResult]=useState(null);
+  const [version,retry]=useState(0);
+  useEffect(()=>{
+    let current=true;
+    api("figures?offset="+offset+(saved?"&saved=1":""))
+      .then(data=>{if(current)setResult(prev=>({
+        items:offset?[...(prev?.items??[]),...data.items]:data.items,more:data.more
+      }))})
+      .catch(err=>{if(current)setResult(prev=>({...prev,error:err.message}))});
+    return ()=>{current=false};
+  },[offset,saved,version]);
+  if (!saved && result?.items?.length===0) return null;
+  const rows=result?.items||[];
+  const next=()=>{setResult(prev=>({...prev,loading:true}));setOffset(rows.length)};
+  return <section className="recent-figures">
+    <header><h2>我的图解</h2>
+      <button aria-pressed={saved} onClick={()=>{setResult(null);setOffset(0);expand(false);setSaved(!saved)}}>
+        <Bookmark size={14} fill={saved?"currentColor":"none"}/>{saved?"查看最近":"只看收藏"}
+      </button>
+    </header>
+    {!result ? <p role="status">正在读取图解…</p> : result.error ?
+      <p role="alert">{result.error} <button onClick={()=>{setResult(prev=>({...prev,error:null,loading:true}));retry(n=>n+1)}}>重试</button></p> :
+      !rows.length && <p>在画布右上角点书签，就能在这里找到收藏的图解。</p>}
+    {rows.slice(0,expanded?undefined:3).map(item=>{
+      const Icon=item.server==="math"?Sigma:item.server==="physics"?Orbit:Sparkles;
+      return <button className="figure-jump" key={item.id} title={item.question||item.title} onClick={()=>openFigure(item)}>
+        <i><Icon size={17}/></i><span>{item.title}</span>
+        <small>{item.readings>0?item.readings+" 次测量":item.project||item.chatTitle}</small>
+        {!!item.saved&&<Bookmark aria-label="已收藏" size={13} fill="currentColor"/>}
+        <ChevronRight size={15}/>
+      </button>;
+    })}
+    {rows.length>3 && <footer><button onClick={()=>expand(!expanded)}>{expanded?"收起":"展开更多"}</button>
+      {expanded && result.more && !result.error && <button onClick={next} disabled={result.loading}>{result.loading?"正在读取…":"加载更多"}</button>}</footer>}
+  </section>;
+}
+
+function PracticeTrail({state,resume}) {
+  const [all,setAll]=useState(false);
+  const chats=new Map(state.chats.filter(c=>!c.deleted).map(c=>[c.id,c]));
+  const rows=state.attempts.filter(a=>chats.has(a.chat));
+  if (!rows.length) return null;
+  return <section className="practice-trail">
+    <header><h2>复习轨迹</h2>
+      {rows.length>3 && <button aria-expanded={all} onClick={()=>setAll(!all)}>{all?"收起":"展开更多"}</button>}
+    </header>
+    {rows.slice(0,all?undefined:3).map(a=>{
+      const status=a.correct===1?"已答对":a.correct===0?"需订正":"待核对";
+      const kind=({variant:"同类变式",transfer:"迁移验证",repeat:"原题重做"})[a.practice_kind];
+      return <button key={a.id} title={a.prompt} onClick={()=>resume(chats.get(a.chat),a.id)}>
+        <time>{new Date(a.graded_at??a.created).toLocaleDateString("zh-CN",{month:"numeric",day:"numeric"})}</time>
+        <span>{a.topic}{kind?" · "+kind:""}</span>
+        <small data-mark={a.correct}>{status}</small>
+        <ChevronRight size={15}/>
+      </button>;
+    })}
+  </section>;
+}
+
+export default function StudyHome({state,mutate,actions,goal,latest,resume,openStudyPrompt,openGoal,openFigure,select,openReview,manageGoals}){
   const count=state.reviewCounts;
   const active=state.memories.filter(m=>!m.paused&&(!m.expires_at||m.expires_at>Date.now())).length;
+  const populated=latest || count.total>0;
   return <div className="study-home">
     <div className="home-next">
-      {goal && <div className="study-aim"><CircleDot size={15}/> 当前目标　{goal.value}</div>}
-      {state.today.length>0 && <StudyPlan items={state.today} {...actions}/>}
+      <GoalLine {...{goal,state,resume,openGoal,manageGoals}}/>
       {latest && <button className="home-resume" onClick={()=>resume(latest)}>
-        <Clock3 size={19}/><span><small>继续上次的对话</small><strong>{latest.title}</strong></span><ArrowUpRight size={19}/>
+        <Clock3 size={17}/><span><small>继续上次的对话</small><strong>{latest.title}</strong></span><ArrowUpRight size={17}/>
       </button>}
-      <QuickLab open={openStudyPrompt}/>
-      {info?.items?.length>0 && <section className="recent-figures">
-        <header><h2>我的图解</h2><button aria-pressed={onlySaved} onClick={()=>setOnlySaved(!onlySaved)}>
-          <Bookmark size={15}/>{onlySaved?"查看最近":"只看收藏"}</button></header>
-        {!figures.length&&<p>点画布右上角的书签，就能把图解放在这里。</p>}
-        {figures.slice(0,3).map(item=>{
-          const Icon=item.server==="math"?Sigma:item.server==="physics"?Orbit:Sparkles;
-          return <button key={item.id} onClick={()=>openFigure(item)}>
-            <Icon size={16}/><span>{item.title}</span><small>{item.project||item.chatTitle}</small><ChevronRight size={15}/>
-          </button>;
-        })}
-      </section>}
+      {state.today.length>0 && <StudyPlan items={state.today} {...actions}/>}
+      {populated && <FigureShelf openFigure={openFigure}/>}
+      {populated ? <details className="more-starters"><summary>试一个交互实验</summary>
+        <QuickLab open={openStudyPrompt}/></details> : <QuickLab open={openStudyPrompt}/>}
     </div>
     <aside className="study-desk">
-      {info?.error?<p role="alert">{info.error}<button onClick={()=>retry(v=>v+1)}>重试</button></p>:
-        info?<Week days={info.days} goal={state.preferences.weeklyDays} mutate={mutate}/>:<p role="status">正在读取学习记录…</p>}
+      <ActivityWeek goal={state.preferences.weeklyDays} mutate={mutate}/>
       <section className="home-review">
         <header><h2>错题复习</h2><button onClick={()=>select(1)}>打开错题本 <ChevronRight size={13}/></button></header>
         {count.total?<><p>待复习 <b>{count.pending}</b> 题</p>
-          <progress value={count.total-count.pending} max={count.total} aria-label="变式已答对"/>
-          <small>{count.total-count.pending} 道已答对变式，共收录 {count.total} 道</small>
-        </>:<p>可以收录自己的错题，或先做一道自测。答错的题会留在这里。</p>}
-        <button className="home-practice" onClick={actions.startPractice}><NotebookPen size={15}/>选择自测主题</button>
+          <small>共收录 {count.total} 题，{count.total-count.pending} 题已答对变式</small>
+        </>:<p>收录自己的错题，或先做一道自测。答错的题会留在这里。</p>}
+        {count.pending>0?<button className="home-practice" onClick={openReview}><RotateCcw size={15}/>回想待复习题</button>:
+          <button className="home-practice" onClick={actions.startPractice}><NotebookPen size={15}/>选择自测主题</button>}
       </section>
+      <PracticeTrail state={state} resume={resume}/>
       <EvidenceList items={state.learningEvidence}/>
       <section className="home-tuning">
         <h2>讲解偏好</h2>

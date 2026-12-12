@@ -65,6 +65,8 @@ import { wantsMarkdownSource } from "./markdown.js";
 import TurnActivity, { RunTimeline } from "./TurnActivity.jsx";
 import { applyTurnEvent, emptyTurn } from "../shared/turn-state.mjs";
 import ExplorePrompts from "./ExplorePrompts.jsx";
+import JumpTo from "./JumpTo.jsx";
+import { Search, GalleryVerticalEnd } from "lucide-react";
 import "./learning-space.css";
 import "./personal-space.css";
 
@@ -310,6 +312,8 @@ function App() {
   const [state, setState] = useState(null),
     [fatal, setFatal] = useState(""),
     [view, setView] = useState("home"),
+    [toolTab,setToolTab] = useState({tab:"all",visit:0}),
+    [jump,setJump] = useState(false),
     [project, setProject] = useState(null),
     [chat, setChat] = useState(null),
     [messages, setMessages] = useState([]),
@@ -772,6 +776,22 @@ function App() {
     setOpen(null);
     setMobile(false);
   }
+  function openExample(t){
+    if(!chat && diagramDraft?.id===t.id){
+      navigate("home");
+      if(!query.trim())setQuery(t.sample);
+    }else{
+      reset();
+      setDiagramDraft({id:t.id,sample:t.sample});
+      setQuery(t.sample);
+      setStudyMode("explain");
+      setLabDisplay("canvas");
+    }
+    requestAnimationFrame(()=>input.current?.focus());
+  }
+  function browse(tab) {
+    navigate("tools",3,tab);
+  }
   function openBucket(bucket) {
     navigate("home");
     setCollapsed(false);
@@ -781,7 +801,10 @@ function App() {
   useEffect(() => {
     function shortcut(e) {
       if (e.isComposing || document.querySelector("dialog[open]")) return;
-      if ((e.metaKey || e.ctrlKey) && e.key === ",") {
+      if ((e.metaKey||e.ctrlKey) && e.key.toLowerCase()==="k" && !e.altKey && !e.shiftKey) {
+        e.preventDefault();
+        setJump(true);
+      } else if ((e.metaKey || e.ctrlKey) && e.key === ",") {
         e.preventDefault();
         navigate("settings");
       } else if (
@@ -795,7 +818,8 @@ function App() {
     window.addEventListener("keydown", shortcut);
     return () => window.removeEventListener("keydown", shortcut);
   }, [view]);
-  function navigate(v,personalTab=3) {
+  function navigate(v,personalTab=3,tab="all") {
+    if(v==="tools")setToolTab(prev=>({tab,visit:prev.visit+1}));
     if(v==="profile")setProfileTab(personalTab);
     if (v === "settings" && view !== "settings") previousView.current = view;
     setView(v);
@@ -1605,7 +1629,15 @@ function App() {
               </>
             )}
           </div>
+          <nav className="quick-nav" aria-label="常用入口">
+            <button type="button" onClick={()=>setJump(true)} aria-label="快速查找" aria-keyshortcuts="Meta+k Control+k">
+              <Search size={15}/>快速查找<kbd>{/Mac/.test(navigator.platform)?"⌘ K":"Ctrl K"}</kbd>
+            </button>
+            {view==="home"&&<button type="button" onClick={()=>browse("library")}><GalleryVerticalEnd size={15}/>我的图解</button>}
+          </nav>
         </header>
+        {jump&&<JumpTo key={state.accountKey} state={state} openChat={history} project={id=>reset("home",id)}
+          example={openExample} navigate={navigate} browse={browse} close={()=>setJump(false)}/>}
         <div className="workspace">
           <div className="content">
             {view === "home" &&
@@ -1787,7 +1819,7 @@ function App() {
                                 <ArrowUpRight size={14} />
                               </button>
                             ))}
-                          {shownGuide && (shownGuide !== open || ["binary","recursion","signal"].includes(m.artifacts?.find(a => a.id === shownGuide)?.tool)) &&
+                          {shownGuide && (shownGuide !== open || ["binary","recursion","signal","sorting","journey"].includes(m.artifacts?.find(a => a.id === shownGuide)?.tool)) &&
                             <LessonLinks key={shownGuide} lesson={guides.get(shownGuide)}
                             select={index => openLesson(shownGuide, index)} />}
                           {m.exercises?.map((a) => (
@@ -1906,7 +1938,7 @@ function App() {
                     {submissionNotice}
                     {composer}
                     {!current && !state.today?.length && !reviewOrigin && !queue.items.length &&
-                      <ExplorePrompts hidden={!!query} choose={prompt => {
+                      <ExplorePrompts browse={()=>browse("diagrams")} hidden={!!query} choose={prompt => {
                         setQuery(prompt);
                         input.current?.focus({ preventScroll: true });
                       }} />}
@@ -2004,7 +2036,8 @@ function App() {
             )}
             {view === "tools" && (
               <ToolCenter
-                key={state.accountKey}
+                key={state.accountKey+":"+toolTab.visit}
+                initialTab={toolTab.tab}
                 tools={state.tools}
                 resumeFigure={item=>{
                   const entry=state.chats.find(c=>c.id===item.chat);
@@ -2017,20 +2050,7 @@ function App() {
                   setOpen("sample");
                 }}
                 usePrompt={(t) => {
-                  if (t.native) {
-                    if (!chat && diagramDraft?.id === t.id) {
-                      navigate("home");
-                      if (!query.trim()) setQuery(t.sample);
-                    } else {
-                      reset();
-                      setDiagramDraft({ id: t.id, sample: t.sample });
-                      setQuery(t.sample);
-                      setStudyMode("explain");
-                      setLabDisplay("canvas");
-                    }
-                    requestAnimationFrame(() => input.current?.focus());
-                    return;
-                  }
+                  if (t.native) return openExample(t);
                   setSample(null);
                   setOpen(null);
                   setView("home");
@@ -2053,9 +2073,18 @@ function App() {
             )}
             {view === "profile" && (
               <Profile
-                key={state.user.name || "guest"}
+                key={state.accountKey}
                 state={state}
                 initialTab={profileTab}
+                openGoal={(sample,project)=>{
+                  const folder=state.projects.find(p=>p.id===project && !p.deleted && !p.archived);
+                  reset("home",folder?.id??null);
+                  setDiagramDraft({id:"goal-"+(folder?.id??"home"),sample});
+                  setQuery(sample);
+                  setStudyMode("explain");
+                  setLabDisplay("auto");
+                  requestAnimationFrame(()=>input.current?.focus());
+                }}
                 openStudyPrompt={(id,sample)=>{
                   reset();
                   setDiagramDraft({id,sample});

@@ -20,6 +20,7 @@ export function readingText(reading, fields = {}) {
         if(key==="marked")return value?"路径有标记":"路径无标记";
       }
       const field = fields[key];
+      if(field?.states?.[value])return field.label+" "+field.states[value];
       return (
         (field?.label || key) +
         " " +
@@ -35,16 +36,17 @@ export function ReadingComparison({ readings, quantities }) {
   if (!rows.length) return <p className="reading-comparison">所选记录没有可比较的数值。</p>;
   const primary = new Set(["heightGap", "rampFriction", "firstHeight", "secondHeight"]);
   if (!rows.some(row=>primary.has(row.key)))
-    for(const row of rows) if (row.delta !== null && row.delta!==0) primary.add(row.key);
+    for(const row of rows) if (row.states ? row.before!==row.after : row.delta !== null && row.delta!==0) primary.add(row.key);
   const featured = rows.filter(row => primary.has(row.key));
   const detail = featured.length ? rows.filter(row => !primary.has(row.key)) : rows;
   const cell = value => Number.isFinite(value) ? displayReading(value) : "—";
+  const show = (row,value) => row.states?.[value] ?? cell(row.key==="head" && Number.isInteger(value)?value+1:value);
   const table = (entries, label) => <table aria-label={label}>
     <thead><tr><th scope="col">读数</th><th scope="col">A</th><th scope="col">B</th><th scope="col">B − A</th></tr></thead>
     <tbody>{entries.map(row => <tr key={row.key} data-measure={row.key}>
       <th scope="row">{row.label}{row.unit && <small>{row.unit}</small>}</th>
-      <td>{cell(row.key==="head"?row.before+1:row.before)}</td><td>{cell(row.key==="head"?row.after+1:row.after)}</td>
-      <td className="reading-delta">{row.delta > 0 ? "+" : ""}{cell(row.delta)}</td>
+      <td>{show(row,row.before)}</td><td>{show(row,row.after)}</td>
+      <td className="reading-delta">{row.states?(row.before===row.after?"不变":"已变更"):(row.delta > 0 ? "+" : "")+cell(row.delta)}</td>
     </tr>)}</tbody>
   </table>;
   return <section className="reading-comparison" aria-label="两组测量对比">

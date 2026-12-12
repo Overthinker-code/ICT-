@@ -127,6 +127,7 @@ test("画布已经可用时，长回答截断只补讲解，不重跑建模", as
       if (requests === 1) return { calls: [{ id: "build", server: "physics", name: "physics_build", arguments: {} }] };
       if (requests === 2) return { calls: [], finish: "length", text: "令……" };
       assert.equal(observations[0].has_view, true);
+      assert.equal(options.canvasAnswer, false);
       assert.equal(options.synthesize, true);
       assert.equal(options.final, true);
       return { calls: [], text: "两次经过边界，间距由画布读出。" };

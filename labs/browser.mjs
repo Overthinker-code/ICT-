@@ -13,6 +13,23 @@ import { lens } from "./lens.mjs";
 import { lookup } from "./lookup.mjs";
 import { largeAngle } from "./large-angle.mjs";
 import { gas } from "./gas.mjs";
+import { eclipses } from "./eclipses.mjs";
+import { sorting } from "./sorting.mjs";
+import { dissection } from "./dissection.mjs";
+import { diffusion } from "./diffusion.mjs";
+import { crosswalk } from "./crosswalk.mjs";
+import { journey } from "./journey.mjs";
+import { strings } from "./strings.mjs";
+import { lamps } from "./lamps.mjs";
+import { hydrogen } from "./hydrogen.mjs";
+import { machines } from "./machines.mjs";
+import { bounces } from "./bounces.mjs";
+import { pricing } from "./pricing.mjs";
+import { river } from "./river.mjs";
+import { condensation } from "./condensation.mjs";
+import { tides } from "./tides.mjs";
+import { neutralization } from "./neutralization.mjs";
+import { seasons } from "./seasons.mjs";
 import { cellMap } from "./cell-map.mjs";
 import { leaf } from "./leaf.mjs";
 import { ecology } from "./ecology.mjs";
@@ -20,11 +37,12 @@ import { osmosis } from "./osmosis.mjs";
 import { rainbow } from "./rainbow.mjs";
 import { acidity } from "./acidity.mjs";
 import { atmosphere, curve, dragOnCanvas, interference } from "./experiments.mjs";
-import { attention, binarySearch, clamp, diceSupport, factorialTrace, fibonacciTrace, market, marketCeiling, montyRound, montySimulation, moonPosition, period, seaBreeze, signalAt, signalDuration, signalPhases } from "./models.mjs";
+import { monty } from "./monty.mjs";
+import { attention, binarySearch, clamp, diceSupport, factorialTrace, fibonacciTrace, market, marketCeiling, moonPosition, period, seaBreeze, signalAt, signalDuration, signalPhases } from "./models.mjs";
 import { busBraking, lunar, supplyDemand, waves } from "./visuals.mjs";
 import { coast, pendulumFrame, pendulums } from "./dynamics.mjs";
 
-const makers = { transformer, network, mirror:mountMirror, gas, lens, largeAngle, lookup, diceLesson, lunar:lunarPhases, permutation, statistics, perspective, division, cellMap, leaf, ecology, rainbow, acidity, curve, interference, sky: atmosphere };
+const makers = { neutralization, tides, condensation, river, pricing, bounces, machines, hydrogen, lamps, strings, journey, diffusion, dissection, sorting, eclipses, transformer, network, mirror:mountMirror, gas, lens, largeAngle, lookup, diceLesson, lunar:lunarPhases, permutation, statistics, perspective, division, cellMap, leaf, ecology, rainbow, acidity, curve, interference, seasons, sky: atmosphere };
 const palette = ["#157b70","#365d9c","#a36434","#9c4669"];
 function element(tag, text, className) {
   const node = document.createElement(tag);
@@ -310,49 +328,7 @@ makers.attention = lab => {
     }
   };
 };
-makers.monty = lab => {
-  const {doors,opened=doors-2}=lab.scene.input;
-  const alternatives=doors-1-opened;
-  let selection,seed,round;
-  const newRound=()=>lab.set({seed:lab.state.seed+1,stage:0,outcome:-1,swapped:0});
-  lab.control("trials","重复局数",1,10000,1," 局");
-  lab.button("下一局",newRound);
-  const reveal=lab.button("主持人开门",()=>lab.set({stage:1}),true);
-  const stay=lab.button("坚持",()=>lab.set({stage:2,outcome:Number(round.prize===lab.state.chosen),swapped:0}));
-  const change=lab.button(alternatives>1?"随机换门":"换门",()=>lab.set({stage:2,outcome:Number(round.prize===round.alternate),swapped:1}),true);
-  lab.button("重新抽样",()=>lab.set({sampleSeed:lab.state.sampleSeed+1}));
-  const row=element("div",undefined,"doors"), bars=element("div");
-  const doorButtons=Array.from({length:doors},(_,index)=>lab.button("",()=>lab.set({chosen:index}),false,row));
-  lab.stage.append(row,bars);
-  const updateMeters=meters(bars,["坚持","换门"]);
-  function rngFromSeed(seed) { let x=seed>>>0;return ()=>((x=(Math.imul(x,1664525)+1013904223)>>>0)/4294967296); }
-  return {
-    cues:{host:()=>({stage:1,outcome:-1}),compare:()=>({stage:1,outcome:-1})},
-    render({trials,chosen,stage,outcome,sampleSeed,seed:currentSeed}){
-      if(seed!==currentSeed||selection!==chosen){
-        selection=chosen;seed=currentSeed;round=montyRound(doors,chosen,rngFromSeed(seed),opened);
-      }
-      const selected=stage===2 && (lab.state.swapped ?? (outcome!==Number(round.prize===chosen))) ? round.alternate:chosen;
-      doorButtons.forEach((door,index)=>{
-        const opened=stage>0&&round.opened.includes(index), won=stage===2&&round.prize===index;
-        door.textContent=index+1+" 号门"+(won?" · 车":opened||stage===2?" · 羊":index===chosen?" · 已选":"");
-        door.className="door"+(opened?" open":index===selected?" chosen":"");
-        door.disabled=stage>0;
-        door.setAttribute("aria-pressed",String(index===selected));
-      });
-      reveal.hidden=stage!==0;stay.hidden=change.hidden=stage!==1;
-      const results=montySimulation(doors,chosen,trials,sampleSeed,opened);
-      const stayRate=100*results.stay/trials, switchRate=100*results.switched/trials;
-      updateMeters([stayRate,switchRate]);
-      lab.status.textContent=[
-        "先选一扇门。主持人会打开 "+opened+" 扇没有车的门，另有 "+alternatives+" 扇可换。",
-        alternatives>1?"坚持原选，或从另 "+alternatives+" 扇未开的门里等概率换一扇。":"现在选坚持或换门。下方两条是对相同随机局分别尝试两种策略的结果。",
-        "最终选了 "+(selected+1)+" 号门。"+(outcome===1?"这一局赢了。":"这一局没赢。")+(alternatives>1?"两种策略都可能错过藏车的门。":"比较下方长期获胜频率。")
-      ][stage];
-      return {stayRate,switchRate,stayWins:results.stay,switchWins:results.switched};
-    }
-  };
-};
+makers.monty = monty;
 makers.moon = lab => {
   const draw=canvasView(lab.stage,lunar);
   lab.control("phase","公转角度",0,360,1,"°");
@@ -839,6 +815,7 @@ makers.signal = lab => {
   scene.append(housing,readout);
   lab.stage.dataset.panel="signal";
   lab.stage.append(scene);
+  const road=lab.scene.input?.crosswalk?crosswalk(lab):null;
   const stop=lab.animate("播放循环","time",signalDuration,1);
   lab.button("上一步",()=>{
     stop();
@@ -852,6 +829,7 @@ makers.signal = lab => {
     cues:{green:()=>({time:0}),amber:()=>({time:signalPhases[0].duration}),red:()=>({time:signalDuration-signalPhases.at(-1).duration})},
     render({time}){
       const phase=signalAt(time);
+      road?.({time});
       for(const [key,bulb] of Object.entries(bulbs))bulb.toggleAttribute("data-lit",key===phase.key);
       scene.dataset.phase=phase.key;
       label.textContent=phase.label;

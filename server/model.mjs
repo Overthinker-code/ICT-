@@ -359,7 +359,9 @@ export function maasTurn(
     if (effort !== "none" && !planCanvas && !verifiedExplanation && (!synthesize || canvasAnswer)) {
       body.thinking.type = "enabled";
       body.reasoning_effort = effort;
-      body.max_tokens = 8192;
+      // A completed, verified scene already contains the facts. Give the
+      // selected tutor one full pass instead of restarting a second long turn.
+      body.max_tokens = standaloneText && lessonGuide && effort==="max" ? 12288 : 8192;
     }
     if (planCanvas) {
       body.max_tokens = 5000;

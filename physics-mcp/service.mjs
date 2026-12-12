@@ -203,7 +203,10 @@ function evaluateTrack(scene,args) {
   const capture=scene.type==="spring_capture_track";
   const fields=models.spring_capture_track.fields;
   const parameters=capture?{g:fields.g.defaultValue,...scene.parameters}:scene.parameters;
-  const rig=banded?{title:bandedTrackTitle, controls:bandedTrackFields, banded:true}:capture?captureRig(parameters,fields):scene.rig;
+  const incoming=banded?{title:bandedTrackTitle, controls:bandedTrackFields, banded:true}:capture?captureRig(parameters,fields):scene.rig;
+  // Preserve stored fingerprints. Horizontal tracks cannot use a unit based
+  // on the downslope component of gravity.
+  const rig=incoming?.scale==="slope"&&!incoming.incline?{...incoming,scale:undefined}:incoming;
   const result=banded?solveBandedTrack(parameters):solveTrack(rig,parameters);
   const incline=scene.type===trackType?repeatedIncline(result):null;
   const time=args.time ?? 0;

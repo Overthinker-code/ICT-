@@ -12,7 +12,8 @@ const ratioPart=/振幅比\s*(?:改成|改为|调到|换成|设为|为|是|=)?\s
 const parse=n=>n==="半"?.5:/^\d/.test(n)?Number(n):chineseNumber(n);
 
 export function interferenceLesson(question,previous) {
-  const q=question.normalize("NFKC").replace(/调成|改到|换为|调整为|改成了/g,"改为");
+  const q=question.normalize("NFKC").replace(/调成|改到|换为|调整为|改成了/g,"改为")
+    .replace(/(初始?相(?:位)?差|相位差)\s*从\s*0\s*(?:度|°)?\s*(?:逐渐|慢慢)?(?:变成|调到|变到|改为|到|至)\s*180\s*(?:度|°)/,"$1为0°，再比较两源相差半个周期的情况");
   // Phase also occurs in circuits and function graphs. It only identifies this
   // experiment in a wave question or a continuation of the same wave setup.
   if (/交流电|电流|电压|阻抗|功率|电路|电容|电感|电磁波|函数|三角式|正弦图|余弦图|摆动|单摆|弹簧|代码|翻译|纯文字|不画图|不要图|别画/i.test(q))return null;

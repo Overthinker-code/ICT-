@@ -10,6 +10,9 @@ import {
   Eye,
   Check,
   ArrowUpRight,
+  History,
+  NotebookPen,
+  FolderOpen,
 } from "lucide-react";
 import { Sheet, upload, accept } from "./Materials.jsx";
 import { api } from "./api.js";
@@ -230,18 +233,30 @@ function RecallSheet({ items, close, repeat }) {
   );
 }
 
-function MistakeCard({ item, onReview, onOriginal, onSaved, repeat, notify }) {
+function MistakeCard({ item, onReview, onOriginal, onSaved, repeat, attemptIndex }) {
   const [note, setNote] = useState(item.note),
     [status, setStatus] = useState(""),
     [saving, setSaving] = useState(false);
   const [attempts, setAttempts] = useState(null);
+  const [panel, setPanel] = useState(null);
+  const [failure, setFailure] = useState("");
+  const [retry, reload] = useState(0);
+  const detailId = React.useId();
+  useEffect(() => {
+    if (panel !== "history" || attempts) return;
+    let current = true;
+    setFailure("");
+    api("mistakes/" + item.id + "/history")
+      .then(data => { if (current) setAttempts(data); })
+      .catch(e => { if (current) setFailure(e.message); });
+    return () => { current = false; };
+  }, [item.id, panel, attempts, retry]);
   return (
     <article className="mistake-card">
       <header>
         <div>
-          <small>
-            {item.project_name || "对话"} · {item.topic}
-          </small>
+          <b>{item.topic}</b>
+          {item.project_name && <small><FolderOpen size={13}/> {item.project_name}</small>}
         </div>
         <span className={"review-state" + (item.last_correct ? " passed" : "")}>
           {item.verified_at
@@ -289,6 +304,14 @@ function MistakeCard({ item, onReview, onOriginal, onSaved, repeat, notify }) {
         )}
         {item.repeats > 0 && <small>重做原题 {item.repeats} 次</small>}
         {item.tries > 0 && <small>已完成 {item.tries} 次变式</small>}
+        <div className="mistake-inspect">
+          <button aria-expanded={panel==="history"} aria-controls={detailId} onClick={()=>setPanel(panel==="history"?null:"history")}>
+            <History size={14}/>学习记录
+          </button>
+          <button aria-expanded={panel==="note"} aria-controls={detailId} onClick={()=>setPanel(panel==="note"?null:"note")}>
+            <NotebookPen size={14}/>查看作答与错因笔记{item.note?" · 已记录":""}
+          </button>
+        </div>
       </div>
       {item.last_correct === 1 && (
         <small className="schedule-date">
@@ -298,22 +321,15 @@ function MistakeCard({ item, onReview, onOriginal, onSaved, repeat, notify }) {
           ).toLocaleDateString("zh-CN")}
         </small>
       )}
-      <details
-        onToggle={async (e) => {
-          if (e.currentTarget.open && !attempts) {
-            try {
-              setAttempts(await api("mistakes/" + item.id + "/history"));
-            } catch (err) {
-              notify(err.message);
-            }
-          }
-        }}
-      >
-        <summary>学习记录</summary>
+      <div id={detailId} hidden={!panel} className="mistake-explained">
+      {panel==="history" && <section className="mistake-history" aria-label="学习记录">
+        {failure ? <p role="alert">{failure} <button onClick={()=>reload(n=>n+1)}>重试</button></p> :
+          !attempts ? <small role="status">正在读取作答…</small> :
+          !attempts.length && <small>暂无作答记录。</small>}
         {attempts?.map((a, i) => (
-          <div className="attempt-row" key={i}>
+          <div className="attempt-row" data-status={a.status} key={a.id+"-"+i}>
             <small>
-              {new Date(a.at).toLocaleDateString("zh-CN")} ·{" "}
+              {new Date(a.at).toLocaleString("zh-CN",{year:"numeric",month:"numeric",day:"numeric",hour:"2-digit",minute:"2-digit"})} ·{" "}
               {
                 {
                   original: "首次作答",
@@ -332,13 +348,16 @@ function MistakeCard({ item, onReview, onOriginal, onSaved, repeat, notify }) {
               {a.hinted ? " · 用过提示" : ""}
             </small>
             <Answer text={a.prompt} />
-            <small>我的作答 · {a.submitted}</small>
+            <div className="attempt-response"><small>我的作答</small><Answer text={String(a.submitted)} /></div>
+            {a.kind !== "manual" && a.reason && <small>{a.reason}</small>}
+            {a.id !== item.id && attemptIndex?.has(a.id) && <button onClick={()=>onOriginal(attemptIndex.get(a.id))}>
+              回到这次作答 <ArrowUpRight size={13}/>
+            </button>}
             {a.steps?.length > 0 && <StepHistory parts={a.steps} />}
           </div>
         ))}
-      </details>
-      <details>
-        <summary>查看作答与错因笔记{item.note ? " · 已记录" : ""}</summary>
+      </section>}
+      {panel==="note" && <section aria-label="作答与错因笔记">
         <div className="study-answer-pair">
           <div>
             <small>我的作答</small>
@@ -386,7 +405,8 @@ function MistakeCard({ item, onReview, onOriginal, onSaved, repeat, notify }) {
             </button>
           </div>
         </form>
-      </details>
+      </section>}
+      </div>
     </article>
   );
 }
@@ -398,6 +418,8 @@ export default function MistakeBook(props) {
 
 function AccountMistakes({
   accountKey,
+  openRecall = false,
+  attemptIndex,
   counts,
   review,
   original,
@@ -412,21 +434,21 @@ function AccountMistakes({
   const stateKey = "whatif:review:" + accountKey;
   const [stored] = useState(() => {
     try {
-      return JSON.parse(sessionStorage.getItem(stateKey)) || {};
+      return openRecall ? {filter:"pending"} : JSON.parse(sessionStorage.getItem(stateKey)) || {};
     } catch {
       return {};
     }
   });
   const [filter, setFilter] = useState(
-      stored.filter || (counts.pending || !counts.total ? "pending" : "done"),
+      counts.total ? stored.filter || (counts.pending ? "pending" : "done") : "pending",
     ),
-    [query, setQuery] = useState(stored.query ?? ""),
+    [query, setQuery] = useState(counts.total ? stored.query ?? "" : ""),
     [page, setPage] = useState(stored.page || 1),
     [packet, setPacket] = useState(null),
     [error, setError] = useState(""),
     [reload, setReload] = useState(0);
   const [adding, setAdding] = useState(false);
-  const [recall, setRecall] = useState(false);
+  const [recall, setRecall] = useState(openRecall);
   useEffect(() => {
     try {
       sessionStorage.setItem(stateKey, JSON.stringify({ filter, query, page }));
@@ -464,7 +486,7 @@ function AccountMistakes({
     if (!pane) return;
     try {
       const top = Number(sessionStorage.getItem(stateKey + ":scroll"));
-      if (top > 0) pane.scrollTop = top;
+      if (!openRecall && top > 0) pane.scrollTop = top;
     } catch {}
     const save = () => {
       try {
@@ -499,16 +521,17 @@ function AccountMistakes({
         {data?.items.length > 0 && (
           <button className="chip recall-start" onClick={() => setRecall(true)}>逐题回想</button>
         )}
+        {counts.total>0 && <button className="chip" onClick={startPractice}>选择自测主题</button>}
         <button className="chip" onClick={() => setAdding(true)}>
           收录错题
         </button>
-        <button
+        {counts.total>0 && <button
           className="chip"
           onClick={() => window.print()}
           disabled={!data?.items.length}
         >
           打印本页复习单
-        </button>
+        </button>}
       </div>
       {recall && data?.items.length > 0 && (
         <RecallSheet key={JSON.stringify(data.items.map(row => row.id))} items={data.items}
@@ -528,7 +551,7 @@ function AccountMistakes({
           }}
         />
       )}
-      <div className="book-controls">
+      {counts.total>0 && <div className="book-controls">
         <div className="memory-filters">
           {[
             ["pending", "待复习", counts.pending],
@@ -564,7 +587,7 @@ function AccountMistakes({
           />
           {query && <button aria-label="清空错题搜索" onClick={() => { setQuery(""); setPage(1); }}><X size={15} /></button>}
         </div>
-      </div>
+      </div>}
       {error ? (
         <p role="alert">
           {error} <button onClick={() => setReload((v) => v + 1)}>重试</button>
@@ -575,10 +598,12 @@ function AccountMistakes({
         </p>
       ) : data.items.length ? (
         <>
+          {query.trim() && <p className="book-count" role="status">找到 {data.count} 道相关错题</p>}
           {data.items.map((a) => (
             <MistakeCard
               key={a.id}
               item={a}
+              attemptIndex={attemptIndex}
               onReview={review}
               repeat={repeat}
               notify={notify}

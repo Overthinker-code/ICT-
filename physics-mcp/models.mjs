@@ -1,7 +1,12 @@
 import { solveCoupledSpring } from "./coupled-spring.mjs";
 import { solveMagneticGap } from "./magnetic-gap.mjs";
 import { solveMagneticChannel } from "./magnetic-channel.mjs";
+import { prismModel } from "./studio/prism.mjs";
+import { oscillatorModel } from "./studio/oscillator.mjs";
+import { apparentModel } from "./studio/apparent.mjs";
 import { stressReading } from "./studio/stress.mjs";
+import { inclineModel } from "./studio/incline.mjs";
+import { electrostaticModel } from "./studio/electrostatic.mjs";
 
 const defaultGravity = 9.8;
 const metric = (label, unit) => ({ label, unit });
@@ -43,6 +48,13 @@ export function readLight(p) {
 
 // Solvers also run inside the offline canvas. All inputs and outputs use SI units.
 export const models = {
+  ...(typeof apparentModel!=="undefined" && {apparent_depth:apparentModel}),
+  ...(typeof oscillatorModel!=="undefined" && {spring_oscillator:oscillatorModel}),
+  ...(typeof prismModel!=="undefined" && {prism:prismModel}),
+  // The legacy inline renderer removes imports. Each custom lab instead
+  // bundles its own evaluator and controls.
+  ...(typeof inclineModel!=="undefined" && {incline_forces:inclineModel}),
+  ...(typeof electrostaticModel!=="undefined" && {point_charges:electrostaticModel}),
   magnetic_channel: {
     title:"匀强磁场中的轴向飞行与管壁反弹",
     assumption:"取圆管的轴向平面。粒子沿轴线射入，洛伦兹力在该平面内，碰管壁只反转法向速度。管两端开口，相切不发生反弹。长管观察上限为 81 次有效边界事件。",

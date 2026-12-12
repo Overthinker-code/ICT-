@@ -47,6 +47,9 @@ function calculation(u,f) {
 // An isolated converging thin lens, with a real object on its left.
 export function lensLesson(question) {
   const q=question.normalize("NFKC").toLowerCase().replace(/\s/g,"")
+    .replace(/(?:蜡烛|物体|烛焰|物块|小灯泡)(?:由|从)(?=\d)/g,"物距从")
+    .replace(/(?:推|拉|挪|靠近)到(?=\d)/g,"移到")
+    .replace(/像(?:会|将)?(?:怎样|怎么|如何)(?:变化|变)/g,"成像变化")
     .replace(/(?<![.\d])2倍焦距/g,"两倍焦距").replace(/(?<![.\d])1倍焦距/g,"一倍焦距")
     .replace(/(?:物距|u)(?:=|为|是|等于)(?:2f|焦距的[两二]倍)(?![\d.a-z])/g,"物体在两倍焦距处")
     .replace(/(?:物距|u)=f(?![a-z\d])/g,"物距等于焦距")

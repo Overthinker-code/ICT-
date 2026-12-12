@@ -156,8 +156,9 @@ export function functionDomains(h) {
     return left.part.f(x)===f&&right.part.f(x)===f&&dl===dr ? dl:undefined;
   }
   function run(type,p,inputs,opts={}){
-    assertKeys(inputs,type==="piecewise_linear"?["domain","relation","pieces"]:type==="reciprocal"?["domain","relation","focus"]:["domain","relation"]);
+    assertKeys(inputs,type==="piecewise_linear"?["domain","relation","pieces"]:type==="reciprocal"?["domain","relation","focus","compareSides"]:["domain","relation"]);
     const asymptoteView=type==="reciprocal"&&inputs.focus==="asymptotes";
+    if(inputs.compareSides!==undefined && (typeof inputs.compareSides!=="boolean"||!asymptoteView))throw Error("请在渐近线视图中确认是否比较两侧。");
     if(inputs.focus!==undefined&&!asymptoteView)throw Error("请确认要观察的渐近线。");
     const op=inputs.relation??"eq";if(!Object.hasOwn(signs,op))throw Error("比较方式应为 eq、gt、ge、lt 或 le。");
     const spec={quadratic:polynomial,reciprocal:rational,log_ratio:logRatio,piecewise_linear:piecewise}[type](p,inputs);
@@ -171,7 +172,7 @@ export function functionDomains(h) {
     const answer=normalize(solved.flatMap(s=>s.solution)),active=pieces.find(({d})=>admits(d,p.probe));
     const slope=actualSlope(active,pieces,p.probe,type);
     const f0=active?.part.f(p.probe);
-    let [xmin,xmax]=spec.width;
+    let [xmin,xmax]=asymptoteView&&inputs.compareSides?[p.h-2.5,p.h+2.5]:spec.width;
     if(Number.isFinite(requested.lo)&&Number.isFinite(requested.hi)){
       const pad=Math.max(.1,(requested.hi-requested.lo)*.09);xmin=requested.lo-pad;xmax=requested.hi+pad;
     }
@@ -199,9 +200,13 @@ export function functionDomains(h) {
     values.sort((a,b)=>a-b);
     const q=n=>values.length?values[Math.floor(n*(values.length-1))]:0;
     const displayedLevel=asymptoteView?p.k:p.level;
-    const ymin=Math.min(q(.06),displayedLevel,0),ymax=Math.max(q(.94),displayedLevel,0),pad=Math.max(.6,(ymax-ymin)*.14);
+    const probeGap=Math.abs(p.probe-p.h);
+    const sideSpan=inputs.compareSides&&probeGap>0?Math.abs(p.a/probeGap):0;
+    const ymin=Math.min(q(.06),displayedLevel,0,...(Number.isFinite(sideSpan)&&sideSpan>0?[p.k-sideSpan]:[]));
+    const ymax=Math.max(q(.94),displayedLevel,0,...(Number.isFinite(sideSpan)&&sideSpan>0?[p.k+sideSpan]:[]));
+    const pad=Math.max(.6,(ymax-ymin)*.14);
     if(active){
-      marks.push(marker(p.probe,f0,"T",{color:"amber",dragX:"probe"}));
+      marks.push(marker(p.probe,f0,inputs.compareSides?(p.probe<p.h?"左 T":"右 T"):"T",{color:"amber",dragX:"probe"}));
       const w=(xmax-xmin)*.16;
       if(!asymptoteView&&Number.isFinite(slope)) paths.push(line([[p.probe-w,f0-w*slope],[p.probe+w,f0+w*slope]],"amber",{dash:true}));
     }
@@ -209,14 +214,25 @@ export function functionDomains(h) {
       const guides=[];
       if(p.a!==0 && requested.lo<=p.h && p.h<=requested.hi)guides.push({axis:"x",value:p.h,label:"x = "+format(p.h),name:"竖直渐近线",color:"dim"});
       if(p.a!==0 && (!Number.isFinite(requested.lo)||!Number.isFinite(requested.hi)))guides.push({axis:"y",value:p.k,label:"y = "+format(p.k),name:"水平渐近线",color:"rose"});
+      const pairs=[];
+      if(inputs.compareSides){
+        const gap=Math.abs(p.probe-p.h),l=p.h-gap,r=p.h+gap;
+        pairs.push(reading("sideGap","距竖线的横向距离",gap));
+        if(gap>0&&l!==p.h&&r!==p.h&&admits(requested,l)&&admits(requested,r)){
+          const lv=p.k-p.a/gap,rv=p.k+p.a/gap;
+          pairs.push(reading("leftX","左探针 x",l),reading("leftValue","左侧函数值",lv),reading("rightX","右探针 x",r),reading("rightValue","右侧函数值",rv));
+          if(l!==p.probe)marks.push(marker(l,lv,"左",{color:"blue"}));
+          if(r!==p.probe)marks.push(marker(r,rv,"右",{color:"blue"}));
+        }
+      }
       const summary=p.a===0?"当 x ≠ "+format(p.h)+" 时，曲线与 y = "+format(p.k)+" 重合。x = "+format(p.h)+" 处是空点。":
         guides.length?guides.map(g=>g.name+" "+g.label).join("，")+"。":"当前定义域不能趋近分母的零点或无穷远处。";
       return {formula:spec.formula,summary:summary+(!active?" 当前探针位于定义域外。":""),details:spec.details,
         exact:spec.exact,roots,solution:answer.map(i=>({...i,lo:Number.isFinite(i.lo)?i.lo:null,hi:Number.isFinite(i.hi)?i.hi:null})),
-        controls:["a","h","k","probe"],readings:[...guides.map(g=>reading(g.axis==="x"?"verticalAsymptote":"horizontalAsymptote",g.name+" "+g.axis,g.value)),
+        controls:["a","h","k","probe"],readings:[...pairs,...guides.map(g=>reading(g.axis==="x"?"verticalAsymptote":"horizontalAsymptote",g.name+" "+g.axis,g.value)),
           reading("probePosition","探针横坐标",p.probe),...(Number.isFinite(f0)?[reading("functionValue","探针函数值",f0)]:[])],
         diagram:plot([xmin,xmax,ymin-pad,ymax+pad],paths,marks,{asymptotes:guides}),
-        legend:[["mint","函数图像"],...guides.map(g=>[g.color,g.name+" "+g.label])],zoom:true};
+        legend:[["mint","函数图像"],...guides.map(g=>[g.color,g.name+" "+g.label]),...(inputs.compareSides?[["blue","等距的另一侧"]]:[])],zoom:true};
     }
     for(const r of roots)marks.push(marker(r,p.level,"",{color:"rose"}));
     paths.unshift(line([[xmin,p.level],[xmax,p.level]],"rose",{dash:true}));

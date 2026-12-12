@@ -36,8 +36,7 @@ export function StudyPlan({
       {items.slice(0, !compact && expanded ? items.length : 1).map((item) => (
         <article key={item.id}>
           <div>
-            <small>{item.topic}</small>
-            <h3>{item.title}</h3>
+            {compact ? <><small>{item.topic}</small><h3>{item.title}</h3></> : <h3>{item.topic}</h3>}
             <p>{item.reason}</p>
             <details>
               <summary>为什么推荐</summary>
@@ -53,7 +52,7 @@ export function StudyPlan({
               <Clock3 size={12} />约 {item.minutes} 分钟
             </small>
             <button className="primary" onClick={() => begin(item)}>
-              {item.unfinished ? "继续作答" : "开始"} <ArrowUpRight size={13} />
+              {item.unfinished ? "继续作答" : compact ? "开始" : item.action==="transfer" ? "换个情境验证" : "练一道变式"} <ArrowUpRight size={13} />
             </button>
             <button onClick={() => later(item)}>明天再提醒</button>
           </div>
@@ -73,7 +72,7 @@ export function EvidenceList({ items = [] }) {
       {items.map((item) => (
         <div key={item.topic}>
           <strong>{item.topic}</strong>
-          <small>{item.tried} 次作答 · 答对 {item.passed} 次，其中独立通过判题 {item.independent} 次</small>
+          <small>{item.tried} 次作答 · 答对 {item.passed} 次 · 独立答对 {item.independent} 次</small>
         </div>
       ))}
     </details>

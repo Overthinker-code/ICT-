@@ -353,7 +353,7 @@ export default function CanvasPane({
         const { index, locate } = e.data;
         if (data.server === "visual" && Number.isInteger(index) && index >= 0 && index < (steps?.length ?? 0)) {
           if (["sequence","division","cellMap","transformer","network"].includes(data.tool)) manualControl();
-          if (["sequence","division","cellMap","leaf","ecology","binary","recursion","signal","transformer","network"].includes(data.tool)) {
+          if (["sequence","division","cellMap","leaf","ecology","binary","recursion","signal","sorting","journey","transformer","network"].includes(data.tool)) {
             clearClock();
             setPlayback("manual");
             setCue({ index, ticket: ++nextTicket.current, local: true, applied: true, locate });

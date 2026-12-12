@@ -9,7 +9,8 @@ function parseFlight(question) {
     .replaceAll("−","-").replace(/\\(?:mathrm|text)\{([^{}]+)\}/g,"$1")
     .replace(/\\,|\$/g,"").replace(/\^?\{?\\circ\}?/g,"°")
     .replace(/(?:忽略|不计|不考虑|无)(?:空气的?|风的?)?阻力(?:的影响)?/g,"")
-    .replace(/(?:不计|忽略|不考虑)空气影响/g,"");
+    .replace(/(?:不计|忽略|不考虑)空气影响/g,"")
+    .replace(/斜向上抛/g,"斜抛").replace(/(m\/s|米每秒)的初速度(?=斜抛)/g,"$1");
   if (/(?:最高点|最高处|顶点|落点|着地点|障碍物|门槛)(?:的)?(?:离地|距地|高)|只(?:告诉|需|求|看)|仅(?:求|需|画)|别给|别说|着地.{0,5}速|落地.{0,5}速|曲率|轨迹方程|曲线方程|切线|夹角变化|半径|出一道|变式/.test(q)) return null;
   q=q.replace(/(\d+(?:\.\d+)?)\s*(?:km\/h|千米每小时|公里每小时)/g,(_,n)=>String(Number(n)/3.6)+"m/s")
     .replace(/(\d+(?:\.\d+)?)(毫米|厘米|分米|mm|cm|dm)(?![a-z每/])/g,(_,n,u)=>
@@ -32,7 +33,9 @@ function parseFlight(question) {
   const angle=take(/(?:仰角|抛射角|发射角|与水平(?:方向|面|线)(?:的)?(?:成|夹角|呈)?)(?:为|是|=|:)?(\d+(?:\.\d+)?)(?:°|度)/)
     ??take(/(\d+(?:\.\d+)?)(?:°|度)(?:的)?(?:仰角|抛射角)/)
     ??(horizontal ? 0 : null);
-  const same=/等高|同一高度|同高|同一水平(?:面|线)|相同高度|从(?:水平)?地面|在(?:水平)?地面(?:上)?(?:以|向|抛|斜抛)/.test(q);
+  const assumed=/斜抛/.test(q)&&/射程/.test(q)&&/拖|调节|演示|动画/.test(q)&&
+    !/台|离地|距地|高度|高处|下落|山|楼|墙|地面|落地|水面|斜面|落点|悬崖|竖直|等高/.test(q);
+  const same=assumed||/等高|同一高度|同高|同一水平(?:面|线)|相同高度|从(?:水平)?地面|在(?:水平)?地面(?:上)?(?:以|向|抛|斜抛)/.test(q);
   const height=take(/(?:离地(?:面)?(?:高度)?|距地(?:面)?(?:高度)?|初始高度|抛出(?:点)?高度|起始高度|从高|从高度|台高|楼高|h=)(?:为|=|是|:)?(\d+(?:\.\d+)?)(?:米|m)(?![a-z\/每])/)
     ??take(/(?:从|在)(\d+(?:\.\d+)?)(?:米|m)高(?:的|处|台)/)
     ??(same?0:null);
@@ -46,7 +49,7 @@ function parseFlight(question) {
     const value=parameters[key];
     if(!Number.isFinite(value)||value<field.min||value>field.max)return null;
   }
-  return {parameters,v,angle};
+  return {parameters,v,angle,assumed};
 }
 
 export function throwLesson(question) {
@@ -60,7 +63,7 @@ export function throwLesson(question) {
   if(readings.some(n=>!Number.isFinite(n)||n>0&&n<.005))return null;
   const f=n=>String(Number(n.toFixed(2)));
   const body=[
-    "最高点约为 $("+f(apex.x)+", "+f(apex.y)+")$，落点约为 $("+f(landing.x)+", 0)$，坐标单位为米。飞行时间约为 "+f(end)+" 秒。",
+    (flight.assumed?"为比较不同角度的射程，演示假设起落点等高。高度不同时结论会改变。":"")+"最高点约为 $("+f(apex.x)+", "+f(apex.y)+")$，落点约为 $("+f(landing.x)+", 0)$，坐标单位为米。飞行时间约为 "+f(end)+" 秒。",
     "取"+(height?"抛出点正下方的地面":"抛出点")+"为原点，水平向前为 $x$ 轴正向，竖直向上为 $y$ 轴正向。忽略空气阻力，取 $g="+g+"\\,\\mathrm{m/s^2}$。",
     "**分解初速度**",
     "初速"+(Number(f(v))===v?"为 ":"约为 ")+f(v)+" 米每秒，与水平方向夹角为 "+angle+"°。水平方向匀速，竖直方向只受重力作用。",

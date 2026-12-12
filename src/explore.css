@@ -1,0 +1,44 @@
+/* The question and its optional starting points share one reading column. */
+.welcome:not(.project-home):has(.explore) .hero {max-width:794px}
+.welcome:not(.project-home):has(.explore) {padding-block:clamp(18px,3vh,58px) clamp(28px,8vh,112px)}
+.explore {transition:opacity .16s; margin-top:clamp(18px,3vh,34px)}
+.explore[aria-hidden="true"] {visibility:hidden;opacity:0}
+.explore-head {display:flex;align-items:center;justify-content:space-between;margin:0 0 8px}
+.explore-head button,.quick-nav button {
+  display:flex;align-items:center;gap:6px;padding:6px 9px;background:transparent;
+  color:#556c69;font-size:13px;line-height:20px;border-radius:9px;white-space:nowrap
+}
+.explore-head button:first-child {font-weight:620;font-size:14px;color:#365553;margin-left:-6px;gap:2px}
+.explore-head button:last-child {margin-right:-5px}
+.explore-head button:hover,.quick-nav button:hover {color:#005d54;background:var(--accent-wash)}
+.explore .explore-prompts {margin-top:0;gap:14px}
+.explore .explore-prompts button {
+  display:grid;grid-template-columns:minmax(0,1fr) auto;grid-template-rows:minmax(0,1fr) auto;
+  padding:0 14px 13px;gap:10px 4px;min-height:112px;font-weight:560;color:#193e3d;
+  border-radius:15px;background:linear-gradient(170deg,#ebf6f1,#f8fbfa);border-color:#deece6;overflow:hidden;
+  transition:transform .2s ease,box-shadow .2s ease,border-color .15s
+}
+.explore .explore-prompts button:nth-child(2) {background:linear-gradient(145deg,#ebf4fc,#f8fafc);border-color:#e0eaf0}
+.explore .explore-prompts button:nth-child(3) {background:linear-gradient(160deg,#faf1df,#fdfaf5);border-color:#f1e8d8}
+.explore .explore-prompts button:hover {border-color:#9fc3bb;box-shadow:0 6px 14px #244a420b}
+.explore .explore-prompts .mini-scene {width:calc(100% + 28px);height:clamp(80px,11vh,121px);margin:0 -14px;grid-column:1/-1}
+.quick-nav {display:flex;align-items:center;gap:5px;padding-left:14px}
+.quick-nav kbd {border:1px solid #deebea;color:#607876;border-radius:5px;padding:1px 4px;font:11px/1.3 system-ui}
+dialog.find-study {margin:clamp(52px,15vh,150px) auto auto;color:var(--ink);border:1px solid #d3e1df;border-radius:20px;background:white;padding:0;width:min(94vw,590px);box-shadow:0 25px 100px #012e2c29;max-height:80vh}
+dialog.find-study::backdrop {background:rgba(7,32,33,.22);backdrop-filter:blur(4px)}
+.find-query,.find-list [role="option"],.find-study footer {display:flex;align-items:center;gap:12px}
+.find-query {color:#627d79;padding:13px 17px;border-bottom:1px solid var(--border)}
+.find-query input {min-width:0;flex:1;background:none;border:none;outline:none;font:inherit;box-shadow:none;color:var(--ink)}
+.find-study .find-list {padding:8px;max-height:min(51vh,450px);overflow:auto;overscroll-behavior:contain}
+.find-list [role="option"] {cursor:pointer;padding:12px 14px;border-radius:10px;font-size:14px}
+.find-list svg {flex:none;color:#567675}
+.find-list [role="option"] span {white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.find-list [role="option"] small {margin-left:auto;font-size:12px;white-space:nowrap;color:#647b78}
+.find-list [role="option"]:hover {background:#f3f6f5}
+.find-list [aria-selected="true"] {background:var(--accent-wash);color:#005c54;font-weight:580}
+.find-list [role="option"]:not([aria-selected="true"]) svg:last-child {visibility:hidden}
+.find-study footer {border-top:1px solid var(--border);font-size:12px;padding:11px 21px;color:#617371;justify-content:space-between}
+.find-list p {text-align:center;margin:42px auto;color:var(--muted);font-size:14px}
+@media(max-width:1020px) {.quick-nav kbd{display:none}.explore .explore-prompts button{padding-inline:10px;font-size:13px}}
+@media(max-width:740px) {.quick-nav{display:none}.explore .explore-prompts{gap:6px}.explore .explore-prompts button{grid-template-columns:76px 1fr auto;grid-template-rows:1fr;gap:8px;min-height:0;padding:5px 10px}.explore .explore-prompts .mini-scene{grid-column:1;height:36px;width:76px;margin:0}}
+@media(prefers-reduced-motion:reduce){.explore .explore-prompts button:hover{transform:none}}

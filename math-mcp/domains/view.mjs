@@ -4,13 +4,20 @@ export function mountDomain(config,family,h) {
   const primary=get("plot"), secondary=get("secondary"), controls=new Map();
   const p={...config.initial};
   const camera={scale:1,x:0,y:0};
+  const cuboid=config.type==="cuboid_surface_path";
+  let foldYaw=0,foldPitch=0,foldHit,foldGesture;
   const pointers=new Map();
-  let current,activePlot,drag=null,animation=0,shouldSend=false,focus=null;
+  let current,activePlot,secondaryPlot,drag=null,animation=0,shouldSend=false,focus=null;
   let timeline=null,groupReveal=null;
   const animate=get("animate");
   get("title").textContent=model.title;
   if(parent!==window)document.documentElement.dataset.embedded="true";
   function fitRange(spec,val,key) {
+    if(cuboid&&["side","length","width","height"].includes(key))return [0,Math.min(spec.max,Math.max(val,config.initial[key])*3)];
+    if(config.type==="polynomial_monotonicity"&&key==="probe"){
+      const [left,right]=current?.exact.window??config.inputs.domain??[-Math.max(5,Math.abs(val)),Math.max(5,Math.abs(val))];
+      return [Math.max(spec.min,left),Math.min(spec.max,right)];
+    }
     if(config.type==="stopping_distance"&&key==="time")return [0,Math.min(spec.max,Math.max(.1,val,(p.v===0?0:p.reaction+p.v/p.decel)*1.12))];
     if(config.type==="parabola_line"&&key==="b"){
       const critical=p.a?-p.m*p.m/(4*p.a):0;
@@ -30,9 +37,10 @@ export function mountDomain(config,family,h) {
     num.value=String(p[k]);
     if(range){
       const [lo,hi]=fitRange(model.fields[k],p[k],k);
-      if((config.type==="stopping_distance"&&k==="time")||(config.type==="parabola_line"&&k==="b")||p[k]<Number(range.min)||p[k]>Number(range.max)||range.min===""){
+      if((config.type==="polynomial_monotonicity"&&k==="probe")||(config.type==="stopping_distance"&&k==="time")||(config.type==="parabola_line"&&k==="b")||p[k]<Number(range.min)||p[k]>Number(range.max)||range.min===""){
         range.min=lo;range.max=hi;
       }
+      if(cuboid&&["side","length","width","height"].includes(k))range.step=String(Math.max(Number.MIN_VALUE,(hi-lo)/180));
       range.value=p[k];
       const fraction=(Number(range.value)-Number(range.min))/(Number(range.max)-Number(range.min)||1);
       range.style.setProperty("--progress",fraction*100+"%");
@@ -158,7 +166,7 @@ export function mountDomain(config,family,h) {
   }
   function drawPlot(canvas,d){
     const s=surface(canvas);if(!s)return;
-    const {ctx,w,hh}=s,left=w<230?27:37,right=w-12,top=12,bottom=hh-22;
+    const {ctx,w,hh}=s,left=w<230?27:37,right=w-12,top=d.ylabel?20:12,bottom=hh-22;
     let [x0,x1,y0,y1]=d.bounds;
     if(d.equal) {
       const units=Math.max((x1-x0)/(right-left),(y1-y0)/(bottom-top));
@@ -271,6 +279,8 @@ export function mountDomain(config,family,h) {
     }
     ctx.textAlign="left";
     if(d.xlabel)text(ctx,right,hh-6,d.xlabel,"dim","right");
+    if(d.ylabel)text(ctx,left,top-6,d.ylabel,"dim","left","10px system-ui");
+    if(canvas===secondary)secondaryPlot={x:value=>x0+(value-left)/sx};
     if(canvas===primary)activePlot={handles,bounds:[x0,x1,y0,y1],sx,sy,
       world:(x,y)=>[x0+(x-left)/sx,y0+(bottom-y)/sy]};
   }
@@ -377,11 +387,49 @@ export function mountDomain(config,family,h) {
     ctx.restore();
     if(d.total>0){path([[x,56],[x-3,60],[x+3,60]],null,color("mint"));}
   }
+  let signTable,signLayout="";
+  if(config.type==="polynomial_monotonicity"){
+    signTable=document.createElement("nav");signTable.className="sign-table";signTable.setAttribute("aria-label","导数符号表，选择区间或驻点");
+    get("plots").before(signTable);
+  }
+  const areaTime=config.type==="velocity_integral";
+  if(signTable||areaTime){
+    const linkedKey=areaTime?"time":"probe";
+    secondary.tabIndex=0;secondary.classList.add("derivative-plot");
+    secondary.setAttribute("aria-label",areaTime?"位移和路程图，拖动或用方向键移动观察时刻":"导函数图，拖动或用左右键移动切点");
+    const scrub=e=>{
+      if(!secondaryPlot||!current)return;
+      stopPlayback();set(linkedKey,secondaryPlot.x(e.clientX-secondary.getBoundingClientRect().left));schedule(true);
+    };
+    secondary.onpointerdown=e=>{secondary.setPointerCapture(e.pointerId);scrub(e);};
+    secondary.onpointermove=e=>{if(secondary.hasPointerCapture(e.pointerId))scrub(e);};
+    secondary.onkeydown=e=>{
+      if(!["ArrowLeft","ArrowRight","Home","End"].includes(e.key)||!activePlot)return;
+      e.preventDefault();stopPlayback();
+      const [lo,hi]=activePlot.bounds;
+      const at=e.key==="Home"?lo:e.key==="End"?hi:p[linkedKey]+(e.key==="ArrowLeft"?-1:1)*(hi-lo)/60;
+      set(linkedKey,at);schedule(true);
+    };
+  }
+  function updateSigns(chips){
+    if(!signTable)return;
+    const signature=chips.map(c=>c.text+"@"+c.probe).join("|");
+    if(signature!==signLayout){
+      signLayout=signature;
+      signTable.replaceChildren(...chips.map(item=>{
+        const btn=document.createElement("button");btn.type="button";btn.textContent=item.text;
+        btn.dataset.sign=item.sign===undefined?"root":item.sign>0?"increase":item.sign<0?"decrease":"constant";
+        btn.onclick=()=>{stopPlayback();set("probe",item.probe);schedule(true);};
+        return btn;
+      }));
+    }
+    [...signTable.children].forEach((b,i)=>b.setAttribute("aria-pressed",String(chips[i].selected)));
+  }
   let solutionKey;
   function draw(){
     animation=0;const transmit=shouldSend;shouldSend=false;
     const pixels=Math.max(300,primary.clientWidth);
-    const key=JSON.stringify([p,focus,pixels,document.documentElement.dataset.theme]);
+    const key=JSON.stringify([p,focus,pixels,document.documentElement.dataset.theme,...(signTable||areaTime?[camera.scale,camera.x]:[])]);
     // Panning and wheel zoom only change the camera, not the solution or the controls.
     if(current && key===solutionKey && current.diagram.kind==="plot"){
       drawPlot(primary,current.diagram);
@@ -392,28 +440,39 @@ export function mountDomain(config,family,h) {
       return;
     }
     try{
-      current=model.solve(h.readParams(model.fields,p),config.inputs,{focus,pixels});
+      current=model.solve(h.readParams(model.fields,p),config.inputs,{focus,pixels,viewport:camera});
       solutionKey=key;
-    }catch(e){current=null;if(road)road.panel.hidden=true;activePlot=null;surface(primary);surface(secondary);get("metrics").replaceChildren();get("basis").replaceChildren();get("problem").textContent=e.message;get("problem").classList.add("error");if(transmit)parent.postMessage({type:"learning:config",valid:false},"*");return;}
+    }catch(e){
+      current=null;activePlot=null;secondaryPlot=null;stopPlayback();
+      if(signTable){signTable.replaceChildren();signLayout="";}
+      if(road)road.panel.hidden=true;
+      surface(primary);surface(secondary);
+      for(const id of ["metrics","basis","legend","formula"])get(id).replaceChildren();
+      get("secondary-panel").hidden=true;get("zoom").hidden=true;animate.hidden=true;
+      get("problem").textContent=e.message;get("problem").classList.add("error");
+      if(transmit)parent.postMessage({type:"learning:config",valid:false},"*");return;
+    }
     const d=current.diagram;activePlot=null;
     if(road){
       road.panel.hidden=false;drawRoad(d.drive);
       updateControl("time");
     }
     if(config.type==="parabola_line")updateControl("b");
+    if(signTable){updateControl("probe");updateSigns(d.signChips);}
     for(const [key,{row}] of controls)row.hidden=current.controls?!current.controls.includes(key):false;
     get("secondary-panel").hidden=!current.secondary;
     get("secondary-label").textContent=current.secondary?.caption??"";
     get("plots").classList.toggle("pair",!!current.secondary);
-    if(d.kind==="plot")drawPlot(primary,d);else if(d.kind==="bars")drawBars(d);else drawTiles(d);
+    if(d.kind==="plot")drawPlot(primary,d);else if(d.kind==="bars")drawBars(d);
+    else if(d.kind==="cuboid")foldHit=model.paint(primary,d,foldYaw,foldPitch,camera.scale,get("theme").value==="ink");else drawTiles(d);
     if(current.secondary)drawPlot(secondary,current.secondary);
     get("formula").textContent=current.formula;get("problem").textContent=current.summary;get("problem").classList.remove("error");
-    const mainReading={signed:["positive","negative"],rectangles:["riemann","error"],secant:["interval","secant"],
+    const mainReading={faces:["routeLength"],unfold:["turn","fromCreaseStart"],compare:["routeLength","shortest"],direction:["velocity","timeNow"],displacement:["displacement","finalDisplacement"],slope:["derivative","tangentIntercept"],signs:["derivative","xNow"],extrema:["extremumCount","functionValue"],signed:["positive","negative"],rectangles:["riemann","error"],secant:["interval","secant"],
       tangent:["leftRate","rightRate","derivative"],foci:["c"],radii:["r1","r2"],sum:["sum","twiceA"],
-      delta:["delta"],tangency:["critical"],count:["count"],reaction:["reactionDistance"],braking:["brakingDistance"],
-      distance:["total","stopTime"],rotation:["radians","completeTurns"],projection:["cosine","sine"],
+      delta:["delta"],tangency:["critical","slopeMagnitude"],count:["count","delta"],reaction:["reactionDistance"],braking:["brakingDistance"],
+      distance:areaTime?["distance","totalDistance"]:["total","stopTime"],rotation:["radians","completeTurns"],projection:["cosine","sine"],
       wave:["remainderDegrees"],period:["period","referencePeriod"],shift:["phaseRadians","relativeShiftPi"],
-      probe:["functionValue","referenceValue","valueDifference"],pole:["rootCount"],limit:["functionValue","derivative"],
+      probe:["functionValue","referenceValue","valueDifference"],pole:["verticalAsymptote","sideGap"],limit:["leftValue","rightValue","sideGap","functionValue"],
       asymptote:["level","functionValue"]}[focus]??[];
     const metrics=current.readings.map(r=>{
       const div=document.createElement("div"),small=document.createElement("small"),b=document.createElement("b");
@@ -426,18 +485,18 @@ export function mountDomain(config,family,h) {
     get("legend").replaceChildren(...current.legend.map(([c,label])=>{const t=document.createElement("span"),icon=document.createElement("i");icon.style.setProperty("--color",color(c));t.append(icon,document.createTextNode(label));return t;}));
     const plan=motionPlan();
     animate.hidden=!plan; if(plan&&!timeline)animate.textContent="▶ "+plan.label;
-    get("zoom").hidden=!activePlot;get("scale").textContent=Math.round(camera.scale*100)+"%";
-    primary.classList.toggle("plot-surface",!!activePlot);
+    get("zoom").hidden=!activePlot&&!cuboid;get("scale").textContent=Math.round(camera.scale*100)+"%";
+    primary.classList.toggle("plot-surface",!!activePlot||cuboid);
     if(transmit)report();
   }
   function report(){
     const reads=current.readings.filter(r=>Number.isFinite(r.value));
     parent.postMessage({type:"learning:config",values:{...p},
-      camera:{kind:"plot",...camera,focus},
+      camera:{kind:"plot",...camera,focus,...(cuboid&&{foldYaw,foldPitch})},
       measurements:Object.fromEntries(reads.map(r=>[r.key,r.value]))},"*");
   }
   function schedule(send=false){shouldSend||=send;if(!animation)animation=requestAnimationFrame(draw);}
-  function set(k,v){const f=model.fields[k];v=Math.max(f.min,Math.min(f.max,f.integer?Math.round(v):v));p[k]=config.type==="parabola_line"||(config.type==="stopping_distance"&&k==="time"&&v===p.reaction+p.v/p.decel)?v:Number(v.toPrecision(9));updateControl(k);}
+  function set(k,v){const f=model.fields[k];v=Math.max(f.min,Math.min(f.max,f.integer?Math.round(v):v));p[k]=config.type==="polynomial_monotonicity"||config.type==="parabola_line"||(config.type==="stopping_distance"&&k==="time"&&v===p.reaction+p.v/p.decel)?v:Number(v.toPrecision(9));updateControl(k);}
   const local=e=>{const r=primary.getBoundingClientRect();return [e.clientX-r.left,e.clientY-r.top];};
   function adjustZoom(factor,x=primary.clientWidth/2,y=primary.clientHeight/2){
     if(!activePlot)return;
@@ -493,7 +552,7 @@ export function mountDomain(config,family,h) {
       set(drag.dragAngle,next);
     }else{
       if(drag.dragX)set(drag.dragX,x-(drag.originX??0));
-      if(drag.dragY)set(drag.dragY,y);
+      if(drag.dragY)set(drag.dragY,(y-(drag.originY??0))/(drag.scaleY??1));
     }
     schedule(true);
   };
@@ -518,13 +577,38 @@ export function mountDomain(config,family,h) {
   get("in").onclick=()=>adjustZoom(1.4);
   get("out").onclick=()=>adjustZoom(1/1.4);
   get("fit").onclick=fit;
+  if(cuboid){
+    primary.setAttribute("aria-label","长方体表面路径：横拖金色终点展开或折回，拖动空白处旋转");
+    const resetView=()=>{foldYaw=0;foldPitch=0;camera.scale=1;schedule(true);};
+    const zoomFold=delta=>{camera.scale=Math.max(.4,Math.min(3,camera.scale*delta));schedule(true);};
+    get("in").onclick=()=>zoomFold(1.25);get("out").onclick=()=>zoomFold(.8);get("fit").onclick=resetView;
+    primary.onpointerdown=e=>{
+      if(e.button!==0||!foldHit)return;stopPlayback();primary.setPointerCapture(e.pointerId);
+      const box=primary.getBoundingClientRect(),x=e.clientX-box.left,y=e.clientY-box.top;
+      foldGesture={id:e.pointerId,x:e.clientX,y:e.clientY,start:p.unfold,yaw:foldYaw,pitch:foldPitch,
+        handle:Math.hypot(x-foldHit.tip[0],y-foldHit.tip[1])<27,width:box.width};
+    };
+    primary.onpointermove=e=>{
+      if(!foldGesture||foldGesture.id!==e.pointerId)return;
+      const dx=e.clientX-foldGesture.x,dy=e.clientY-foldGesture.y;
+      if(foldGesture.handle)set("unfold",Math.max(0,Math.min(100,foldGesture.start+100*dx/(foldGesture.width*.38))));
+      else {foldYaw=foldGesture.yaw+dx*.012;foldPitch=Math.max(-1.2,Math.min(1.2,foldGesture.pitch+dy*.008));}
+      schedule(true);
+    };
+    primary.onpointerup=primary.onpointercancel=primary.onlostpointercapture=()=>{foldGesture=null;};
+    primary.onkeydown=e=>{
+      if(e.key==="ArrowLeft"||e.key==="ArrowRight"){e.preventDefault();stopPlayback();set("unfold",p.unfold+(e.key==="ArrowLeft"?-5:5));schedule(true);}
+      else if(e.key==="0")resetView();
+    };
+    primary.addEventListener("wheel",e=>{e.preventDefault();zoomFold(Math.exp(-Math.max(-150,Math.min(150,e.deltaY))*.003));},{passive:false});
+  }
   function setTheme(value){
     get("theme").value=value==="ink"?"ink":"paper";
     document.documentElement.dataset.theme=get("theme").value;
     schedule();
   }
   get("theme").onchange=e=>{setTheme(e.target.value);parent.postMessage({type:"learning:appearance",theme:e.target.value},"*");};
-  get("reset").onclick=()=>{stopPlayback();focus=null;Object.assign(p,config.initial);for(const k of controls.keys())updateControl(k);fit();schedule(true);};
+  get("reset").onclick=()=>{stopPlayback();focus=null;if(cuboid){foldYaw=0;foldPitch=0;camera.scale=1;}Object.assign(p,config.initial);for(const k of controls.keys())updateControl(k);fit();schedule(true);};
   addEventListener("message",e=>{
     if(e.source!==parent)return;
     const data=e.data;
@@ -533,6 +617,7 @@ export function mountDomain(config,family,h) {
       const saved=data.camera;
       if(saved?.kind==="plot"&&[saved.x,saved.y,saved.scale].every(Number.isFinite)&&saved.scale>=.18&&saved.scale<=40){
         Object.assign(camera,{x:saved.x,y:saved.y,scale:saved.scale});
+        if(cuboid&&Number.isFinite(saved.foldYaw)&&Number.isFinite(saved.foldPitch)){foldYaw=saved.foldYaw;foldPitch=saved.foldPitch;}
         focus=model.lessonTargets?.some(item=>item.action.key===saved.focus)?saved.focus:null;
       }
       for(const [k,f] of Object.entries(model.fields))if(Number.isFinite(v[k])&&v[k]>=f.min&&v[k]<=f.max&&(!f.integer||Number.isInteger(v[k])))set(k,v[k]);
@@ -547,6 +632,26 @@ export function mountDomain(config,family,h) {
     if(allowed||!data.actions?.length){
       focus=allowed?target.key:null;
       const animateCue=allowed&&(data.playing||data.automatic)&&!matchMedia("(prefers-reduced-motion: reduce)").matches;
+      if(config.type==="polynomial_monotonicity"&&allowed&&current){
+        if(focus==="extrema"&&current.exact.stationary.length)set("probe",current.exact.stationary.find(r=>r.kind!=="edge")?.x??current.exact.stationary[0].x);
+        else if(focus==="slope")set("probe",config.initial.probe);
+        else if(focus==="signs"&&animateCue)startMotion(motionPlan(),4200);
+      }
+      if(cuboid&&allowed){
+        if(focus==="faces")set("unfold",0);
+        if(focus==="unfold"){if(animateCue&&data.playing){set("unfold",0);startMotion(motionPlan(),3500);}else set("unfold",100);}
+        if(focus==="compare"){set("unfold",100);set("route",0);}
+      }
+      if(areaTime&&allowed&&current){
+        const [l,r]=config.inputs.interval;
+        const turn=current.exact.events.find(e=>e.turn);
+        set("time",focus==="direction"?(turn?.t??(l+r)/2):r);
+        if(animateCue&&data.playing&&focus!=="distance")startMotion(motionPlan(),3600);
+      }
+      if(config.type==="parabola_line"&&config.inputs.variable==="m"&&focus==="tangency"&&current?.exact.criticalSlopeMagnitude!==null){
+        const m=current?.exact.criticalSlopeMagnitude;
+        if(Number.isFinite(m)&&m<=model.fields.m.max)set("m",m);
+      }
       if(config.type==="stopping_distance" && allowed){
         const end=p.v===0?0:p.reaction+p.v/p.decel;
         const start=focus==="braking"&&end?p.reaction:0,stop=focus==="reaction"?Math.min(p.reaction,end):end;
@@ -563,7 +668,7 @@ export function mountDomain(config,family,h) {
             :{key:"k",from:y,to:config.initial.k},1800);
         } else { set("h",config.initial.h);set("k",horizontal?y:config.initial.k); }
       }
-      if(animateCue&&["rectangles","tangent","strip","radii","count","distance","wave","probe"].includes(focus)){
+      if(animateCue&&(!areaTime||data.playing)&&["rectangles","tangent","strip","radii","count","distance","wave","probe"].includes(focus)){
         const plan=motionPlan();
         if(plan)startMotion(plan,focus==="radii"?6000:3300);
       }
@@ -572,13 +677,19 @@ export function mountDomain(config,family,h) {
     parent.postMessage({type:"learning:cue-result",ticket:data.ticket,applied:!!allowed||!data.actions?.length},"*");
   });
   function motionPlan(){
+    if(config.type==="polynomial_monotonicity"&&current){const [from,to]=current.exact.window;return {label:"扫过单调区间",key:"probe",from,to};}
+    if(cuboid)return p.unfold>=100?{label:"折回立体",key:"unfold",from:100,to:0}:{label:"展开两面",key:"unfold",from:p.unfold,to:100};
+    if(areaTime)return {label:"观察整个时段",key:"time",from:config.inputs.interval[0],to:config.inputs.interval[1]};
     if(config.type==="ellipse_foci")return {label:"沿椭圆移动",key:"angle",from:0,to:360};
     if(config.type==="stopping_distance")return p.v?{label:"回看全程",key:"time",from:0,to:p.reaction+p.v/p.decel}:null;
     if(config.type==="parabola_line" && p.a){
       const critical=-p.m*p.m/(4*p.a);
       if(config.inputs.variable==="m"){
         const threshold=2*Math.sqrt(Math.max(0,-p.a*p.b));
-        if(threshold<model.fields.m.max)return {label:"转动直线",key:"m",from:-Math.min(model.fields.m.max,threshold+2),mid:threshold,to:Math.min(model.fields.m.max,threshold+2)};
+        if(threshold<model.fields.m.max){
+          const edge=Math.min(model.fields.m.max,threshold+2);
+          return {label:"转动直线",key:"m",from:-edge,to:edge,stops:[[0,-edge],[.18,-threshold],[.27,-threshold],[.5,0],[.73,threshold],[.82,threshold],[1,edge]]};
+        }
       }else if(critical>=model.fields.b.min&&critical<=model.fields.b.max)return {label:"经过相切位置",key:"b",from:Math.max(model.fields.b.min,critical-1.5),mid:critical,to:Math.min(model.fields.b.max,critical+1.5)};
     }
     if(config.type==="calculus"){
@@ -619,6 +730,10 @@ export function mountDomain(config,family,h) {
         timeline.last=now;
         let v=plan.from+(plan.to-plan.from)*part;
         if(plan.mid!==undefined) v=part<.42?plan.from+(plan.mid-plan.from)*part/.42:part>.58?plan.mid+(plan.to-plan.mid)*(part-.58)/.42:plan.mid;
+        if(plan.stops){
+          const i=Math.max(1,plan.stops.findIndex(s=>s[0]>=part)),[t0,lo]=plan.stops[i-1],[t1,hi]=plan.stops[i];
+          v=lo+(hi-lo)*(part-t0)/(t1-t0);
+        }
         if(plan.origin){
           const {x,y}=plan.origin;
           const ease=t=>t*t*(3-2*t);

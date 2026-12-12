@@ -19,7 +19,7 @@ export function compareReadings(a, b, quantities) {
     if(quantities.duality && ["panel","duality"].includes(key))return [];
     const before = first[key], after = second[key];
     if (!Number.isFinite(before) && !Number.isFinite(after)) return [];
-    const delta = Number.isFinite(before) && Number.isFinite(after)
+    const delta = !field.states && Number.isFinite(before) && Number.isFinite(after)
       ? (key === "positive" || key === "negative" ? measurementDifference : difference)(after, before) : null;
     return [{ key, ...field, before, after, delta }];
   });

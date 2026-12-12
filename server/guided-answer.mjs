@@ -132,7 +132,7 @@ const teaching = "你是绘语的授课老师。优先回应本轮提问，用�
   "导语不标号。选切题的步骤，每个只用一次，不要列目录。按图的逻辑展开，不能仅复述按钮的操作。";
 const readout = "你是绘语的老师。学习者已经收到随题设算出的结果与公式。结合他这一次的问法，再给一小段有针对性的直观解释，从图上指出一个关键现象及原因或易错点。"+
   "不要复述已给推导，不要改写题设或再算数值，不要承诺图上没有的控件。仅输出这段文字，不加标题、前缀和链接。最多三句话。跟随用户语言，行内数学用 $...$。";
-const deepen = "你是绘语的老师。用户已经看到图和图解讲稿。现在直接回答其中最值得深入的一个难点，用一个具体的例子、推导或反事实说明为什么。优先处理用户追问。不要重复图里的步骤，别加客套话。正文约三至五句，必要时用 $...$ 数学公式。只输出给学生读的正文。";
+const deepen = "你是绘语的老师。用户已经看到图和图解讲稿。现在直接回答其中最值得深入的一个难点，用一个具体的例子、推导或反事实说明为什么。优先处理用户追问。紧扣这次图中的对象、数值与单位，明确哪些是示例。优先给出一项学生可以复现实验的对照，解释改变一项条件为什么能检验结论。控制项限于讲稿明确提供的操作。不可另设题目、凭空换参、声称已测量，或把新例子说成当前读数。不要重复图里的步骤，别加客套话。正文通常三至五句；用户要求详解时可逐段推导，覆盖每一问。，必要时用 $...$ 数学公式。只输出给学生读的正文。";
 const verifyRow = "你是绘语的老师。上方已展示程序根据本次矩阵重新算出的得分、权重、选中列贡献和行输出。回答本轮的具体疑问，只对照所附原讲解段落与当前读数，说明依据并给出一个可验证的操作。没有原段落时只说能从面板核实的内容。不要编造原文或为找错而找错。标明教学数据，位置从 1 起，若有起始符它也占一个位置。当前设置、行或示例与原文不同本身不代表原文有误。仅在结论确实冲突时引用原话并纠正。无需重算已有数据。通常三到五句，不写标题。";
 
 // One real completion, shared by live teaching scenes and verified numeric labs.
@@ -143,6 +143,7 @@ export async function explainFigure({context,lab,steps=[],solved,signal,emit,mak
     figure:lab.title, facts:lab.opening, controls:guideFor(lab),
     steps:steps.map(({title,text},i)=>[i+1,title,text]),
   } : { figure:solved.title, given:stripCanvasCues(solved.explanation).slice(0,2000),
+    ...(solved.controls && {initial_settings:solved.controls}),
     ...(solved.example && {demonstration:solved.example}),
     ...(solved.variant && {constraints:solved.variant==="classic"?
       "原版基础模型 d_model=512，每头 d_k=64。图中矩阵是另取的二维示例，不是实测语义对齐。问整体时要结合本次例子解释信息怎样跨模块传递，避免跑题讲梯度。":
@@ -161,7 +162,9 @@ export async function explainFigure({context,lab,steps=[],solved,signal,emit,mak
   // Diagram annotations are a separate, short rendering pass. The substantive
   // explanation uses the learner-selected reasoning effort.
   const instrument=solved?.server==="physics" && Object.hasOwn(instruments,solved?.scene?.type);
-  const lessonGuide=isGuide?teaching:solved.inspection?verifyRow:solved.heading?deepen:instrument ?
+  const lessonGuide=isGuide?teaching:solved.inspection?verifyRow:solved.variant?
+    "你是绘语的老师。结合材料里实际展示的词元，挑一个具体位置，沿图追踪它如何读取上下文、如何影响输出，回答这一次的问题。只讨论当前架构，严格区分教学示例和真实模型的权重，别编造注意力数值。用户问整体时，把模块的输入、输出和下一步串起来；若特别问某一层，就说清这一层的计算。给出一个在本图可验证的观察。通常用一两段，不重复提纲；明确要求推导时充分展开。只输出正文，行内数学用 $...$。":
+    solved.heading?deepen:instrument ?
     deepen+" 根据学习者原话和前面的实验，补足本次疑问。优先解释一组能亲手操作的对照，点明保持什么不变、哪个观测能排除哪个误解。若对方要求详解或推导，可以分段展开。只用已提供的控件和数据。不得把光子的探测概率解释为已知的过缝路径。":readout;
   const turn=makeTurn({
     sessionId:context.id, query:context.q, tools:[], history, standaloneText:true,
@@ -175,6 +178,6 @@ export async function explainFigure({context,lab,steps=[],solved,signal,emit,mak
   const {text,order}=stream.end();
   emit({type:"turn-timing",stage:isGuide?"figure-guide":"figure-narration",duration:Date.now()-started,...result.timing,finish:result.finish});
   if (!text || result.finish==="length" || /^(?:\x60{3}|[{[]\s*"(?:reply|steps|title)")/.test(text))
-    return {usage:result.usage,emptyLimit:!emitted && result.finish==="length"};
+    return {usage:result.usage};
   return { text, order, usage:result.usage };
 }

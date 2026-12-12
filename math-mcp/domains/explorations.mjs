@@ -56,12 +56,15 @@ export function explorationDomains(h) {
     const turningX=flat?0:m/(2*a);
     const xs=[0,...roots,turningX],ys=[0,b,...roots.map(x=>m*x+b),a*turningX**2];
     if(![...xs,...ys].every(Number.isFinite))throw Error("交点坐标超出数值精度，请缩放坐标单位。");
+    const handleX=roots.some(x=>Math.abs(x-1)<.08)?-1:1;
+    if(fixed){xs.push(handleX);ys.push(m*handleX+b);}
     const xpad=Math.max(2,(Math.max(...xs)-Math.min(...xs))*.22);
     const ypad=Math.max(3,(Math.max(...ys)-Math.min(...ys))*.25);
     const lo=Math.min(...xs)-xpad,hi=Math.max(...xs)+xpad;
     const bounds=[lo,hi,Math.min(...ys)-ypad,Math.max(...ys)+ypad];
     const marks=roots.map((x,i)=>mark(x,m*x+b,roots.length===1&&!flat?"T":i?"B":"A",{color:"blue"}));
-    marks.push(mark(0,b,"b",{dragY:"b",color:"amber"}));
+    marks.push(mark(0,b,"b",fixed?{color:"amber"}:{dragY:"b",color:"amber"}));
+    if(fixed)marks.push(mark(handleX,m*handleX+b,"转动直线",{dragY:"m",originY:b,scaleY:handleX,color:"amber"}));
     const series=[line(sample(x=>[x,a*x*x],lo,hi),"mint"),line([[lo,m*lo+b],[hi,m*hi+b]],"amber")];
     if(!flat&&focus==="tangency"&&delta!==0){
       const tangents=fixed?(mag===null?[]:[...new Set([-mag,mag])].map(s=>[s,b])):[[m,critical]];
@@ -69,15 +72,15 @@ export function explorationDomains(h) {
     }
     const lineFormula=m===0?f(b):polynomialTerm(m,"x")+(b===0?"":(b<0?" − ":" + ")+f(Math.abs(b)));
     const exact={roots,coincident:infinite,criticalIntercept:critical,criticalSlopeMagnitude:mag};
-    const readings=[...(!flat?[read("delta","判别式 Δ",delta),read("critical","相切时的 b",critical)]:[]),
+    const readings=[...(!flat?[read("delta","判别式 Δ",delta),...(fixed?[read("fixedIntercept","固定截距 b",b)]:[read("critical","相切时的 b",critical)])]:[]),
       ...(fixed&&mag!==null?[read("slopeMagnitude","相切时 |m|",mag)]:[]),
       ...(!infinite?[read("count","交点数",roots.length)]:[])];
     const summary=infinite?"两条直线均为 y = 0，所有点都重合，有无穷多个交点。":roots.length?
       "交点　"+roots.map(x=>"("+f(x)+", "+f(m*x+b)+")").join("、"):flat?"两条水平线平行，没有交点。":"Δ < 0，两条曲线没有实交点。";
-    return {diagram:plot(bounds,series,marks),readings,exact,formula:"y = "+polynomialTerm(a,"x²")+"　　y = "+lineFormula,summary,
+    return {diagram:plot(bounds,series,marks),...(fixed&&{controls:["m","a"]}),readings,exact,formula:"y = "+polynomialTerm(a,"x²")+"　　y = "+lineFormula,summary,
       details:flat?["a = 0 时第一条曲线成为横轴。用 mx+b=0 求两条直线的交点。"]:
         [fixed?"改变斜率 m，观察直线绕纵轴截距旋转。":"拖动纵轴截距 b，观察直线平移。","联立得到 ax²−mx−b=0，判别式 Δ=m²+4ab。"],
-      legend:[["mint",flat?"横轴 y = 0":"抛物线"],["amber","直线与截距"],["blue","交点"]]};
+      legend:[["mint",flat?"横轴 y = 0":"抛物线"],["amber",fixed?"拖动金点改变斜率":"直线与截距"],["blue","交点"]]};
   }
   function timeAtDistance(p,position) {
     const reactionDistance=p.v*p.reaction,brakingDistance=p.v*p.v/(2*p.decel);

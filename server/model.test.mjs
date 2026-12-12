@@ -463,3 +463,15 @@ test("逐段积分讲解删除与求解结果冲突的纯数值等式，保留�
   assert.equal(checkCalculusArithmetic([bad, good, badDisplay, rounded].join("\n\n")),
     [good, rounded].join("\n\n"));
 });
+
+test("画布后续解释保留最高档，一次推理可用完整讲解预算",async()=>{
+  const bodies=[];
+  const next=maasTurn({...context,standaloneText:true,lessonGuide:"沿图给出解释",effort:"max"},async (_,request)=>{
+    bodies.push(JSON.parse(request.body));return packet({content:"完整解释"});
+  });
+  await next([]);
+  assert.equal(bodies.length,1);
+  assert.equal(bodies[0].reasoning_effort,"max");
+  assert.equal(bodies[0].thinking.type,"enabled");
+  assert.equal(bodies[0].max_tokens,12288);
+});

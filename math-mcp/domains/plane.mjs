@@ -130,7 +130,7 @@ export function planeDomains(h,sceneInputs={}) {
       diagram:plot([xmin-pad,xmax+pad,ymin-pad,ymax+pad],paths,marks,{equal:true}),legend:[["mint",r>0?"原圆 / 圆心":"给定点"],["blue","原直线"],["amber","垂距 OH"]]};
   }
   function prepareSine(parameters,inputs) {
-    assertKeys(inputs,["extrema","gap","gapPi","omegaSign","reference"]);
+    assertKeys(inputs,["extrema","gap","gapPi","omegaSign","reference","transformation"]);
     if(inputs.reference!==undefined && parameters.phase!==undefined){
       const {phase, ...rest}=parameters;
       if(!Number.isFinite(phase) || (rest.phasePi!==undefined && Math.abs(phase-Math.PI*rest.phasePi)>1e-10))throw Error("请核对弧度 phase 与 π 倍数 phasePi 的取值。");
@@ -174,6 +174,7 @@ export function planeDomains(h,sceneInputs={}) {
   }
   function compareSines(p,inputs) {
     const ref=inputs.reference;
+    if(inputs.transformation!==undefined&&typeof inputs.transformation!=="boolean")throw Error("请确认是否展示正弦图像变换。");
     assertKeys(ref,["amplitude","omega","phase","offset"]);
     if(!["amplitude","omega","phase","offset"].every(k=>Number.isFinite(ref[k]))||Math.abs(ref.amplitude)>100||Math.abs(ref.offset)>100||Math.abs(ref.phase)>50||Math.abs(ref.omega)>1000)
       throw Error("请给出参照曲线的 amplitude、omega、phase（弧度）和 offset，并核对取值范围。");
@@ -217,15 +218,29 @@ export function planeDomains(h,sceneInputs={}) {
       }
       details.push("取相同正弦自变量 ωx＋φ，可求得横坐标差 (φ蓝−φ绿)/ω。正弦函数有周期，图中保留滑杆当前选择的相位分支。");
     }
+    let correspondence=false,transformSummary="";
+    if(inputs.transformation&&target.omega&&ref.omega&&ref.amplitude){
+      const scaleX=ref.omega/target.omega,shiftX=(ref.phase-target.phase)/target.omega;
+      const scaleY=target.amplitude/ref.amplitude,shiftY=target.offset-scaleY*ref.offset;
+      transformSummary="横坐标乘 "+format(scaleX)+(shiftX===0?"，无横移":"，再向"+(shiftX<0?"左":"右")+"移 "+piAngle(Math.abs(shiftX)))+"。纵坐标乘 "+format(scaleY)+(shiftY===0?"，无竖移。":"，再向"+(shiftY<0?"下":"上")+"移 "+format(Math.abs(shiftY))+"。");
+      readings.push(reading("horizontalScale","横坐标倍率",scaleX),reading("horizontalShiftPi","再横移（右为正）",shiftX/Math.PI,"π"),reading("verticalScale","纵坐标倍率",scaleY),reading("verticalShift","再竖移（上为正）",shiftY));
+      const refX=(Math.PI/2-ref.phase)/ref.omega,newX=scaleX*refX+shiftX;
+      if([refX,newX].every(x=>x>=lo&&x<=hi)){
+        const G=[refX,ref.offset+ref.amplitude],F=[newX,target.offset+target.amplitude];
+        lines.push(line([G,F],"amber",{dash:true}));marks.push(marker(...G,"G₁",{color:"blue"}),marker(...F,"F₁",{color:"mint"}));correspondence=true;
+      }
+      details.push("比较同一正弦自变量的点：绿线横坐标 = "+format(scaleX)+" × 蓝线横坐标 + ("+piAngle(shiftX)+")；绿线纵坐标 = "+format(scaleY)+" × 蓝线纵坐标 + ("+format(shiftY)+")。");
+    }
     return {formula:"f(x) = "+sineLabel(target)+"　·　g(x) = "+sineLabel(ref),
-      summary:"绿线初相 "+piAngle(target.phase)+"。"+(sameOmega?shiftText(shift):"改变绿线初相，观察两个探针读数。"),
+      summary:transformSummary||"绿线初相 "+piAngle(target.phase)+"。"+(sameOmega?shiftText(shift):"改变绿线初相，观察两个探针读数。"),
       details,exact:{targetPhase:piAngle(target.phase),referencePhase:piAngle(ref.phase),...(shift!==null&&{relativeShift:piAngle(shift)})},readings,
       diagram:plot([lo,hi,yMin-pad,yMax+pad],lines,marks,{xlabel:"x / rad",piTicks:true}),
-      legend:[["mint","f · 可调曲线"],["blue","g · 固定参照"],...(visibleShift?[["amber","同相位点横移"]]:[])]};
+      legend:[["mint","f · 可调曲线"],["blue","g · 固定参照"],...(correspondence?[["amber","相位 π/2 的对应点"]]:visibleShift?[["amber","同相位点横移"]]:[])]};
   }
   function sine(p,inputs) {
-    assertKeys(inputs,["extrema","gap","gapPi","omegaSign","reference"]);
+    assertKeys(inputs,["extrema","gap","gapPi","omegaSign","reference","transformation"]);
     if(inputs.reference!==undefined)return compareSines(p,inputs);
+    if(inputs.transformation)throw Error("图像变换需要一条确定的参照曲线。");
     const {amplitude:A,omega:w,phase,offset,probe}=p,
       evaluate=x=>A*Math.sin(w*x+phase)+offset,diff=x=>A*w*Math.cos(w*x+phase);
     const period=w!==0&&A!==0?2*Math.PI/Math.abs(w):null;

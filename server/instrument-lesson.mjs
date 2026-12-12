@@ -22,6 +22,7 @@ export function instrumentIntent(text,previous) {
   if (/全反射|光.{0,6}折射|折射角|斯涅尔|折射率|折射定律|^折射[？?]?$/.test(q))return "refraction";
   if (/偏振|马吕斯|检偏器/.test(q))return "polarization";
   if (/活塞.{0,10}(?:回复力|简谐)|绝热活塞|活塞.{0,8}平衡/.test(q))return "piston";
+  if (/打气筒|压缩气体|压缩空气/.test(q) && /快|急|迅速/.test(q) && /慢|缓慢|缓缓/.test(q) && /热|温度|升温|发烫/.test(q))return "gas";
   if (/绝热.{0,14}(?:压缩|膨胀|气体|等温)|等温.{0,12}绝热|气体.{0,12}绝热/.test(q))return "gas";
   if (/简谐横波|一列横波|横波.{0,12}(?:质点|传播)|简谐行波|行波.{0,10}传播|绳.{0,24}(?:波峰|横波|波形)|波峰.{0,17}绳/.test(q)&&!/叠加|驻波|干涉|反射|波包|脉冲|边界/.test(q))return "wave";
   if (isLight(previous?.type) && /上面|这个|前面|刚才|再|也|继续|换|调|变|搭建/.test(q) && /光子|缝距|波长|条纹|光源|光频率|光强|路径标记|电子逸出/.test(q))
@@ -162,7 +163,7 @@ export function instrumentBody(scene) {
       period:"经过 $T=1/f="+f(1/p.frequency)+"\\,\\mathrm{s}$，标记回到原来的位置和运动状态。波峰已经向右走过一个波长，质点的水平位移仍为零。"};
   }else if(type==="gas"){
     parts={initial:"两只气缸从相同的压强 "+f(p.pressure/1000)+" kPa、体积 "+f(p.volume*1000)+" L 出发。上方与恒温热源接触，下方绝热。",
-      process:"改变同样的体积，等温过程通过交换热量保持温度不变。绝热过程没有热量交换，"+(p.ratio<1?"外界压缩气体做功，气体升温，同体积下压强更高。":"气体膨胀对外做功，气体降温，同体积下压强更低。"),
+      process:"快速压缩时，热量较难及时传出，气体更接近绝热升温。缓慢压缩且气缸散热良好时，过程更接近等温。图中把两种理想极限并排比较。改变同样的体积，等温过程通过交换热量保持温度不变。绝热过程没有热量交换，"+(p.ratio<1?"外界压缩气体做功，气体升温，同体积下压强更高。":"气体膨胀对外做功，气体降温，同体积下压强更低。"),
       final:"理想气体准静态等温时 $pV$ 不变，可逆绝热时 $pV^\\gamma$ 不变。末体积 "+f(end.volume*1000)+" L 时，等温压强为 "+f(end.isothermal/1000)+" kPa，绝热压强约为 "+f(end.adiabatic/1000)+" kPa。"};
   }else if(type==="piston"){
     parts={equilibrium:"活塞静止时，气体压力与外部载荷平衡。以向外为正，忽略摩擦，合力为 $F=(p-p_0)S$。",

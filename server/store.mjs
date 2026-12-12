@@ -369,7 +369,11 @@ export function dashboard(id) {
       id,
     ),
     attempts: rows(
-      "SELECT id,chat,topic,prompt,correct,created FROM exercises WHERE user=? AND chat IN (SELECT id FROM chats WHERE deleted=0 AND project NOT IN (SELECT id FROM projects WHERE deleted>0) OR deleted=0 AND project IS NULL) AND submitted IS NOT NULL ORDER BY created DESC LIMIT 40",
+      `SELECT e.id,e.chat,e.topic,e.prompt,e.correct,e.created,e.practice_kind,e.graded_at
+       FROM exercises e JOIN chats c ON c.id=e.chat LEFT JOIN projects p ON p.id=c.project
+       WHERE e.user=? AND c.user=e.user AND c.deleted=0 AND coalesce(p.deleted,0)=0
+         AND e.submitted IS NOT NULL AND e.import_key IS NULL
+       ORDER BY COALESCE(e.graded_at,e.created) DESC,e.rowid DESC LIMIT 40`,
       id,
     ),
   };
@@ -471,7 +475,7 @@ function skillEvidence(owner) {
     sum(a.status='correct' AND a.hinted=0 AND a.grader_version=1 AND NOT EXISTS(SELECT 1 FROM step_entries se WHERE se.exercise=e.id AND se.status!='correct')) AS independent,max(a.at) AS updated
     FROM exercise_attempts a JOIN exercises e ON e.id=a.exercise JOIN chats c ON c.id=e.chat
     JOIN messages m ON m.id=e.message JOIN users u ON u.id=e.user LEFT JOIN projects p ON p.id=c.project
-    WHERE e.user=? AND a.status!='check' AND m.can_learn=1 AND u.auto=1 AND c.deleted=0 AND coalesce(p.deleted,0)=0
+    WHERE e.user=? AND a.owner=e.user AND e.import_key IS NULL AND a.status!='check' AND m.can_learn=1 AND u.auto=1 AND c.deleted=0 AND coalesce(p.deleted,0)=0
     GROUP BY e.topic ORDER BY updated DESC LIMIT 8`,
     owner,
   );

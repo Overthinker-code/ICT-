@@ -15,7 +15,12 @@ import { renderLight } from "./studio/light.mjs";
 import { instruments } from "../shared/instrument-scenes.mjs";
 import { renderProcess } from "./studio/processes.mjs";
 import { renderRays } from "./studio/rays.mjs";
+import { renderPrism } from "./studio/prism.mjs";
+import { renderOscillator } from "./studio/oscillator.mjs";
+import { renderApparent } from "./studio/apparent.mjs";
 import { renderStress } from "./studio/stress.mjs";
+import { renderIncline } from "./studio/incline.mjs";
+import { renderElectrostatic } from "./studio/electrostatic.mjs";
 import { instrument, signalPlot } from "./studio/diagrams.mjs";
 
 const solvers = readFileSync(new URL("./models.mjs", import.meta.url), "utf8")
@@ -833,6 +838,11 @@ function mount({type, parameters, points, network, original}) {
 }
 
 export function render(scene, presentation) {
+  if(scene.type==="apparent_depth")return renderApparent(scene);
+  if(scene.type==="spring_oscillator")return renderOscillator(scene);
+  if(scene.type==="prism")return renderPrism(scene);
+  if (scene.type==="incline_forces")return renderIncline(scene);
+  if (scene.type==="point_charges")return renderElectrostatic(scene);
   const studio={light:renderLight,rays:renderRays,process:renderProcess,stress:renderStress}[instruments[scene.type]?.view];
   if (studio) return studio(scene);
   if (scene.type==="projectile") return renderProjectile(scene);

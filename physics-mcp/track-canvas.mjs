@@ -98,7 +98,7 @@ function mountTrack(spec, initial, initialTime, captureFields, springRamp) {
     return "motion";
   }
   function trackReason() {
-    if (spec.scale==="slope") {
+    if (spec.scale==="slope" && result.incline && result.bodies.length===2 && spec.collision) {
       const q=result.bodies[1];
       if (q.frictionRatio<1) return q.id+" 的静摩擦不足以抵消沿斜面的重力分力，因而不会停在斜面上。";
       const collisions=result.events.filter(event=>event.label.endsWith(" 碰撞"));
