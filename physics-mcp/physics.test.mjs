@@ -148,7 +148,9 @@ test("示例画布的播放、暂停和单步实际更新画面", () => {
     return { get, advance: now => pending(now) };
   }
 
-  for (const args of [replay.doubleSlit,replay.polarization,replay.circuit,replay.piston,replay.examRail]) {
+  // The double slit now uses Canvas2D instead of SVG. Its playback and drawing
+  // commands are exercised by studio/light.test.mjs.
+  for (const args of [replay.polarization,replay.circuit,replay.piston,replay.examRail]) {
     const canvas = mountCanvas(args);
     const play = canvas.get("play");
     const clock = canvas.get("clock");

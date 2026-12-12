@@ -11,13 +11,19 @@ import { renderLanding } from "./measured_track.mjs";
 import { renderCircuit } from "./circuit-view.mjs";
 import { renderSpring } from "./studio/spring.mjs";
 import { renderProjectile } from "./studio/projectile.mjs";
-import { instrument, lightPattern, signalPlot } from "./studio/diagrams.mjs";
+import { renderLight } from "./studio/light.mjs";
+import { instruments } from "../shared/instrument-scenes.mjs";
+import { renderProcess } from "./studio/processes.mjs";
+import { renderRays } from "./studio/rays.mjs";
+import { renderStress } from "./studio/stress.mjs";
+import { instrument, signalPlot } from "./studio/diagrams.mjs";
 
 const solvers = readFileSync(new URL("./models.mjs", import.meta.url), "utf8")
   .replace(/^import .*\n/gm, "").replace(/^export /gm, "");
 
 function mount({type, parameters, points, network, original}) {
   const inputValues = new Map();
+  let circuitFocus=null;
   function showParameter(input, value) {
     if(input.name==="staticFriction"&&value==null){
       inputValues.delete(input);input.value="";return;
@@ -38,9 +44,9 @@ function mount({type, parameters, points, network, original}) {
   const ns = "http://www.w3.org/2000/svg";
   const stage = instrument(svg);
   const syncPlot = signalPlot(byId("sync-chart"));
-  const optical = byId("light-pattern");
+
   const timeUnit = model.timeUnit || "s";
-  let notifyFrame = 0, opticalExtent;
+  let notifyFrame = 0;
   const doubleRod = type === "induction_same_landing";
   const gapOrbit = type === "magnetic_gap";
   const fieldTrajectory = gapOrbit || type === "field_stages" || type === "magnetic_channel";
@@ -127,22 +133,6 @@ function mount({type, parameters, points, network, original}) {
     element("text",{x:16,y:203,fill:"#244553","font-size":12},caption);
   }
 
-  function drawPiston(current, displacement) {
-    const target=byId("apparatus");
-    target.replaceChildren();
-    const pistonX=106+45*Math.tanh(current.relativeVolume/50);
-    const label=(x,y,text)=>element("text",{x,y,fill:"#244553","font-size":13},text,target);
-    element("rect",{x:26,y:30,width:pistonX-26,height:48,fill:"#d3edf7"},null,target);
-    element("path",{d:"M161 30H26V78H161",fill:"none",stroke:"#244553","stroke-width":2},null,target);
-    element("line",{x1:106,x2:106,y1:32,y2:76,stroke:"#78909c","stroke-dasharray":"4 4"},null,target);
-    element("rect",{x:pistonX-3,y:29,width:7,height:50,fill:"#126e99"},null,target);
-    element("line",{x1:pistonX+4,x2:pistonX+20,y1:54,y2:54,stroke:"#126e99","stroke-width":3},null,target);
-    label(26,19,"气缸（虚线为平衡位置）");
-    label(186,33,"位移 "+format(displacement)+" cm");
-    label(186,55,"压强 "+format(current.pressure/1000)+" kPa");
-    label(186,77,"回复力 "+format(current.force)+" N");
-  }
-
   function drawCircuit({closed,total,terminal,i1,i2,meter}) {
     byId("switch").textContent=closed?"断开开关":"闭合开关";
     showParameter(inputs.elements.namedItem("closed"),closed);
@@ -153,6 +143,11 @@ function mount({type, parameters, points, network, original}) {
     const short=n=>String(Number(n.toPrecision(5)));
     const amps=n=>n&&n<.000001?short(n*1e9)+" nA":n&&n<.001?short(n*1e6)+" μA":n&&n<.1?short(n*1000)+" mA":short(n)+" A";
     const first=voltmeter?142:163,second=voltmeter?233:310,last=voltmeter?329:second;
+    if(circuitFocus==="branch")for(const x of [first,second])
+      element("rect",{x:x-33,y:6,width:66,height:177,rx:9,fill:"#e2f3ef"});
+    if(circuitFocus==="voltage")for(const y of [40,154])
+      element("rect",{x:first-6,y:y-5,width:last-first+12,height:10,rx:5,fill:"#bee8e1"});
+    if(circuitFocus==="total")element("circle",{cx:first,cy:154,r:10,fill:"#fbe3bf",stroke:"#b67826","stroke-width":1.5});
     // Long plate on the positive side. The upper and lower rails end at the last branch.
     path("M32 80V40H56 M91 40H"+last+"V154H32V91 M19 80H45 M25 91H39");
     label(12,78,"+");label(13,98,"−");
@@ -203,26 +198,6 @@ function mount({type, parameters, points, network, original}) {
         const state = states[progress >= 0.5 ? 1 : 0];
         return {reading:state, text:state.closed?"闭合":"断开"};
       }};
-    }
-    if (type === "polarization") {
-      return {label:"检偏器夹角", initial:sceneParameters.angle/360, at(progress) {
-        const angle = 360*progress;
-        const transmitted = solution.intensityAt(angle);
-        return {reading:{...solution.at(0), transmitted}, point:[angle,transmitted], text:format(angle)+"°"};
-      }};
-    }
-    if (type === "double_slit" || type === "piston") {
-      const line = solution.lines[0];
-      const low = line[0][0], high = line.at(-1)[0];
-      const piston = type === "piston";
-      return {label:piston?"活塞位移":"屏上扫描位置",
-        initial:((piston?sceneParameters.displacement:0)-low)/(high-low), at(progress) {
-          const x = low+(high-low)*progress;
-          const reading = piston ? solution.atDisplacement(x) : solution.at(0);
-          const value = piston ? reading.force : solution.intensityAt(x);
-          return {reading, point:[x,value], text:piston ? format(x)+" cm"
-            : format(x)+" mm · 相对光强 "+format(value)};
-        }};
     }
   }
 
@@ -341,6 +316,9 @@ function mount({type, parameters, points, network, original}) {
     byId("clock").textContent = scan?.text ?? (solution.timeLabel ? formatTime(frame) : format(frame)+" "+timeUnit);
     byId("readings").replaceChildren(...Object.entries(model.metrics).map(([key,{label,unit}])=>{
       const item = document.createElement("li");
+      if(type==="circuit" && ({voltage:["terminal"],branch:["i1","i2"],total:["total"]}[circuitFocus]??[]).includes(key)){
+        item.style.background="#d6eee8";item.style.fontWeight="650";item.dataset.focus=circuitFocus;
+      }
       item.textContent = label+" "+(type==="circuit"?String(Number(current[key].toPrecision(8))):format(current[key]))+(current[key]==null || !unit ? "" : " "+unit);
       return item;
     }));
@@ -354,7 +332,7 @@ function mount({type, parameters, points, network, original}) {
         item.append(label,value);return item;
       }));
     }
-    if (type === "double_slit" || type === "polarization") lightPattern(optical,type,sceneParameters,current,scan?.point,solution);
+
     const diagramView=byId("view").value;
     const landing=isLanding();
     const tabletop=doubleRod && diagramView==="tabletop";
@@ -450,38 +428,15 @@ function mount({type, parameters, points, network, original}) {
     const blue="#26745f", orange="#b97136";
     const curve = points => ({points,color:blue});
     if (type === "circuit") return drawCircuit(current);
-    if (type === "piston") {
-      const x=scan.point[0];
-      drawPiston(current,x);
-      if (byId("piston-curve").value==="pressure") {
-        const pressurePoints=solution.lines[0].map(([position])=>
-          [position,solution.atDisplacement(position).pressure/1000]);
-        return plot([curve(pressurePoints)],[{point:[x,current.pressure/1000],color:orange}],
-          "位移 / cm · 压强 / kPa");
-      }
-      return plot([curve(solution.lines[0]),{points:solution.lines[1],color:orange,dash:"5 4"}],
-        [{point:[x,current.force],color:blue},{point:[x,current.linear],color:orange}],
-        "位移 / cm · 回复力 / N（蓝实线：绝热；橙虚线：线性）");
-    }
     if (solution.position && byId("view").value === "position") {
       const pairs = [solution.position.slice(0,2),solution.position.slice(2)].filter(p=>p.length);
       const series=pairs.map(([x,y],i)=>({points:samples.map(s=>[s[x],s[y]]),color:i?orange:blue}));
       return plot(series,pairs.map(([x,y],i)=>({point:[current[x],current[y]],color:i?orange:blue})),type==="induction"?"轨迹 / m（绿 P，橙 Q）":type==="spring_rebound_scaled"?"横轴 x/(v₀T) · 纵轴 y/h":"轨迹 / m", true);
     }
-    if (solution.compare) {
-      const [x,y,z]=solution.compare;
-      return plot([curve(samples.map(s=>[s[x],s[y]])),{points:samples.map(s=>[s[x],s[z]]),color:orange}],
-        [{point:[current[x],current[y]],color:blue},{point:[current[x],current[z]],color:orange}],"P–V（蓝等温，橙绝热）");
-    }
     if (solution.lines) {
-      const caption = {double_slit:"屏上位置 / mm · 相对光强",polarization:"夹角 / ° · 透射光强 / (W/m²)",refraction:"入射、反射与折射光线",photoelectric:"光频率 / 10¹⁴ Hz · 最大初动能 / eV",experiment:"时间 / s · 位置 / m（橙色实测点）"};
-      const lines=solution.lines.map(curve);
-      if (type==="refraction") lines.push({points:[[-1,0],[1,0]],color:"#849ca7"},{points:[[0,-1],[0,1]],color:"#849ca7"});
-      const markers = scan?.point ? [scan.point] : solution.points || [];
-      return plot(lines,markers.map(point=>({point,color:orange})),solution.curveCaption || caption[type] || model.title,type==="refraction");
+      const label=type==="experiment"?"时间 / s · 位置 / m（橙色实测点）":model.title;
+      return plot(solution.lines.map(curve),(solution.points||[]).map(point=>({point,color:orange})),solution.curveCaption||label);
     }
-    if (solution.profile && byId("view").value === "position")
-      return plot([curve(solution.profile(frame))],[],"当前波形 · 位置 / m");
     const key=selector.value;
     return plot([curve(samples.flatMap(s=>s[key]==null?[]:[[s.t,s[key]]]))],current[key]==null?[]:[{point:[frame,current[key]],color:orange}],model.metrics[key].label+" / "+model.metrics[key].unit+" · 时间 / "+timeUnit);
   }
@@ -506,12 +461,6 @@ function mount({type, parameters, points, network, original}) {
         next[key]=value;
       }
       solution=model.solve(next,points,network);
-      if(type==="double_slit") {
-        opticalExtent ??= solution.lines[0].at(-1)[0];
-        solution.lines[0]=Array.from({length:481},(_,i)=>{
-          const x=opticalExtent*(i/240-1);return [x,solution.intensityAt(x)];
-        });
-      }
       sceneParameters=next;
       sweep=makeSweep();
       const sampleTimes=Array.from({length:steps+1},(_,i)=>start+(solution.end-start)*i/steps);
@@ -559,7 +508,7 @@ function mount({type, parameters, points, network, original}) {
       for (const id of ["readings","events","chart"]) byId(id).replaceChildren();
       byId("sync-chart").setAttribute("hidden","");
       flight.disabled=true;
-      if (type==="piston") byId("apparatus").replaceChildren();
+
       time.disabled=true;
       for (const id of ["play","step"]) byId(id).disabled=true;
     }
@@ -618,7 +567,7 @@ function mount({type, parameters, points, network, original}) {
   inputs.addEventListener("submit",e=>e.preventDefault());
   inputs.addEventListener("input",()=>{recalculate();reportState()});
   for (const [key,{label}] of Object.entries(model.metrics)) selector.add(new Option(label,key));
-  byId("view").hidden=!fieldTrajectory && !seekSimple && !["projectile","spring_rebound_scaled","magnetic_cylinder","collision_1d","induction","induction_same_landing","wave"].includes(type);
+  byId("view").hidden=!fieldTrajectory && !seekSimple && !["projectile","spring_rebound_scaled","magnetic_cylinder","collision_1d","induction","induction_same_landing"].includes(type);
   selector.hidden=byId("view").hidden;
   if(type==="induction" || type==="induction_same_landing") {
     selector.value="current";
@@ -636,7 +585,7 @@ function mount({type, parameters, points, network, original}) {
     byId("view").options[0].textContent="装置与读数";
   }
   if(fieldTrajectory || type==="magnetic_cylinder") selector.value="speed";
-  if(type==="piston") byId("piston-curve").onchange=draw;
+
   byId("view").onchange=()=>{stop();draw();reportState();};
   flight.oninput=()=>{stop();draw();};
   if (fieldTrajectory) {
@@ -847,6 +796,12 @@ function mount({type, parameters, points, network, original}) {
     if((horizontalSpring || carts)&&data?.type==="learning:pause-demo"){stop();return;}
     if(data?.type==="learning:cue" && Array.isArray(data.actions)) {
       const actions=data.actions;
+      if(type==="circuit"){
+        const cue=actions.find(a=>a.kind==="plot"&&["voltage","branch","total"].includes(a.key));
+        if(cue){circuitFocus=cue.key;draw();}
+        parent.postMessage({type:"learning:cue-result",ticket:data.ticket,applied:!!cue},"*");
+        return;
+      }
       const events=carts && solution?.events?.length
         ? [{t:0,label:"碰前"},...solution.events,{t:solution.end,label:"碰后"}] : solution?.events;
       const time=eventCueTime(events,actions[0]);
@@ -878,6 +833,8 @@ function mount({type, parameters, points, network, original}) {
 }
 
 export function render(scene, presentation) {
+  const studio={light:renderLight,rays:renderRays,process:renderProcess,stress:renderStress}[instruments[scene.type]?.view];
+  if (studio) return studio(scene);
   if (scene.type==="projectile") return renderProjectile(scene);
   if (scene.type==="coupled_spring_collision") return renderCoupledSpring(scene);
   if (["spring_vertical_track","water_jet","water_jet_scaled"].includes(scene.type)) return renderTrack(scene);
@@ -890,7 +847,7 @@ export function render(scene, presentation) {
   const data = JSON.stringify({type:scene.type,parameters:scene.parameters,points:scene.points,network:scene.network,original:scene.original}).replaceAll("<","\\u003c");
   return `<!doctype html><html lang="zh-CN" data-paper-canvas data-instrument-version="2"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <style>
-:root{font:15px system-ui,"PingFang SC",sans-serif;color:#243d30;background:#fff}*{box-sizing:border-box}body{margin:0}section{max-width:980px;margin:auto}h1,p{margin:0}h1{font-size:1.04rem}p{font-size:.79rem;color:#4a5f50;line-height:1.5}header{padding:9px 12px}input,button,select{font:inherit}button,select,input[type=number]{border:1px solid #bfcebf;border-radius:5px;background:#fff;color:#284936}button{cursor:pointer;padding:4px 9px}button:disabled{opacity:.45}button:focus-visible,summary:focus-visible,input:focus-visible,select:focus-visible{outline:3px solid #b67a43;outline-offset:2px}label{display:grid;gap:3px}input[type=range]{accent-color:#387c57;min-width:24px;width:100%}input[type=number]{width:100%;min-width:0;padding:5px}form{display:grid;grid-template-columns:repeat(auto-fit,minmax(115px,1fr));gap:8px;font-size:.8rem}svg{display:block;width:100%}#chart{height:clamp(174px,32vh,320px);background:#fff}#light-pattern,#apparatus{height:clamp(72px,14vh,116px)}#sync-chart{height:clamp(52px,9vh,78px)}nav,#events,.ribbon{display:flex;gap:5px;align-items:center;flex-wrap:wrap}nav,#events,.ribbon,details{padding:6px 12px;font-size:.8rem}nav{border-top:1px solid #d4e0d1}#play{background:#215b43;color:#fff;border-color:#215b43}#events button{font-size:.74rem;background:#eef3e9}.ribbon input{flex:1}.ribbon output{font-variant-numeric:tabular-nums}details{border-top:1px solid #d3dece}summary{cursor:pointer;color:#3a634a}form,ul{margin:7px 0}ul{list-style:none;display:grid;grid-template-columns:repeat(auto-fit,minmax(118px,1fr));gap:4px;padding:0}li{font-size:.77rem}footer{padding:4px 12px 9px}#status{color:#855822}[hidden]{display:none!important}
+:root{font:15px system-ui,"PingFang SC",sans-serif;color:#243d30;background:#fff}*{box-sizing:border-box}body{margin:0}section{max-width:980px;margin:auto}h1,p{margin:0}h1{font-size:1.04rem}p{font-size:.79rem;color:#4a5f50;line-height:1.5}header{padding:9px 12px}input,button,select{font:inherit}button,select,input[type=number]{border:1px solid #bfcebf;border-radius:5px;background:#fff;color:#284936}button{cursor:pointer;padding:4px 9px}button:disabled{opacity:.45}button:focus-visible,summary:focus-visible,input:focus-visible,select:focus-visible{outline:3px solid #b67a43;outline-offset:2px}label{display:grid;gap:3px}input[type=range]{accent-color:#387c57;min-width:24px;width:100%}input[type=number]{width:100%;min-width:0;padding:5px}form{display:grid;grid-template-columns:repeat(auto-fit,minmax(115px,1fr));gap:8px;font-size:.8rem}svg{display:block;width:100%}#chart{height:clamp(174px,32vh,320px);background:#fff}#sync-chart{height:clamp(52px,9vh,78px)}nav,#events,.ribbon{display:flex;gap:5px;align-items:center;flex-wrap:wrap}nav,#events,.ribbon,details{padding:6px 12px;font-size:.8rem}nav{border-top:1px solid #d4e0d1}#play{background:#215b43;color:#fff;border-color:#215b43}#events button{font-size:.74rem;background:#eef3e9}.ribbon input{flex:1}.ribbon output{font-variant-numeric:tabular-nums}details{border-top:1px solid #d3dece}summary{cursor:pointer;color:#3a634a}form,ul{margin:7px 0}ul{list-style:none;display:grid;grid-template-columns:repeat(auto-fit,minmax(118px,1fr));gap:4px;padding:0}li{font-size:.77rem}footer{padding:4px 12px 9px}#status{color:#855822}[hidden]{display:none!important}
 .induction-lab{max-width:860px;padding:10px 12px 4px;margin:auto}
 .induction-lab header{padding:10px 2px 12px}
 .induction-lab h1{font-size:clamp(15px,2.6vw,20px);letter-spacing:.01em}
@@ -930,8 +887,8 @@ export function render(scene, presentation) {
 .spring-slide #parameters input,.spring-slide .quick-controls input{margin-inline:0}
 .spring-slide #events button{font-size:.75rem}
 </style><section class="${sectionClass}"><header><h1>${models[scene.type].title}</h1></header>
-${["double_slit","polarization"].includes(scene.type)?'<svg id="light-pattern" role="img" aria-label="光强示意" viewBox="0 0 376 96"></svg>':''}
-${scene.type==="piston"?'<svg id="apparatus" role="img" aria-label="气缸与活塞位置" viewBox="0 0 376 92"></svg><label>曲线<select id="piston-curve"><option value="force">回复力随位移变化</option><option value="pressure">压强随位移变化</option></select></label>':''}
+
+
 <svg id="chart" role="img" aria-label="实验示意与曲线" viewBox="0 0 376 215"></svg><svg id="sync-chart" hidden role="img" aria-label="同一时刻的读数曲线" viewBox="0 0 376 58"></svg>
 <dl id="rail-measures" hidden>
 <div><dt>P 水平速度</dt><dd><output id="rail-reading-pv" aria-live="off"></output><small>v₀</small></dd></div>
@@ -946,5 +903,5 @@ ${["faraday_half_loop","spring_friction_track","magnetic","collision_1d"].includ
 <div id="flight-controls" hidden><label class="ribbon"><span>各自离轨后的时间</span><input id="flight" type="range" min="0" max="1" step=".005" value="0"><output id="flight-clock"></output></label><footer><p>P、Q 离轨时刻不同。滑杆比较两棒各自离轨后的同一段飞行时间，T 为从同一高度落地所需的时间。</p></footer></div>
 <div id="events"></div><div id="quick-controls" class="quick-controls" hidden></div><details ${["spring_friction_track","faraday_half_loop","collision_1d"].includes(scene.type)?"":"open"}><summary>更改题设参数</summary><form id="parameters"></form></details><details><summary>全部实验读数与显示设置</summary><ul id="readings"></ul><label>画布字号<input id="size" type="range" min="12" max="22" value="15"></label></details>
 <footer><p id="status" role="status"></p><p>${models[scene.type].assumption}</p></footer></section>
-<script>${eventCueTime}\n${formatNumber.toString()}\n${solveMagneticGap}\n${solveMagneticChannel}\n${solvers}\n${instrument.toString()}\n${signalPlot.toString()}\n${lightPattern.toString()}\n${createScenePlayback}\n(${mount.toString()})(${data});</script></html>`;
+<script>${eventCueTime}\n${formatNumber.toString()}\n${solveMagneticGap}\n${solveMagneticChannel}\n${solvers}\n${instrument.toString()}\n${signalPlot.toString()}\n${createScenePlayback}\n(${mount.toString()})(${data});</script></html>`;
 }

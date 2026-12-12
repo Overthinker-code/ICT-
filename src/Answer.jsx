@@ -14,30 +14,7 @@ const fractionMacros = {
   "\\tfrac": "\\genfrac{}{}{0.115em}{1}{#1}{#2}",
 };
 
-import { prepareMarkdown, streamingTail } from "./markdown.js";
-function bindCanvasCues() {
-  return function visit(node) {
-    if (!node.children) return;
-    if (["paragraph", "heading"].includes(node.type)) {
-      const keys = [];
-      while (node.children[0]?.type === "link") {
-        const link = node.children[0];
-        const id = /^#canvas-([a-z0-9-]{1,75})$/.exec(link.url)?.[1];
-        if (!id || link.children?.[0]?.value !== "看图") break;
-        keys.push(id);
-        node.children.shift();
-        const next = node.children[0];
-        if (next?.type === "text") {
-          next.value = next.value.trimStart();
-          if (!next.value) node.children.shift();
-        }
-      }
-      if (keys.length)
-        node.data = { ...node.data, hProperties: { ...node.data?.hProperties, "data-narration-key": keys.join(" ") } };
-    }
-    node.children.forEach(visit);
-  };
-}
+import { bindCanvasCues, prepareMarkdown, streamingTail } from "./markdown.js";
 function containInvalidMath() {
   function visit(node) {
     if (node.properties?.className?.includes("katex-error")) {

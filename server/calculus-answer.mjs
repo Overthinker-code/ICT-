@@ -26,9 +26,9 @@ export function calculusOpening({
     const pieces = regions.map(({ from, to, area }) =>
       "在 $[" + number(from) + ", " + number(to) + "]$ 上，有向面积约为 $" + number(area) + "$");
     return opening + "\n\n" + canvasCue(artifactId + "-" + signed.id) +
-      "**按函数的正负分段。** " + pieces.join("。") + "。" +
+      "**按函数的正负分段。** " + (b<a?"先从左往右计算，最后把分段和取反。":"") + pieces.join("。") + "。" +
       "上方区域的面积合计约为 $" + number(positive) + "$，下方区域的面积大小合计约为 $" +
-      number(negative) + "$，几何总面积约为 $" + number(positive + negative) + "$。由原函数上下限的差或逐段有向面积相加，都应得到画布的参考积分 $" +
+      number(negative) + "$，几何总面积约为 $" + number(positive + negative) + "$。按题目的积分方向计算，参考积分约为 $" +
       number(integral) + "$。";
   }
   if (mode === "derivative" && allFinite(x0, secant)) {
@@ -56,7 +56,7 @@ function readLesson(result, key, text) {
   return (target ? canvasCue(result.artifactId + "-" + target.id) : "") + text;
 }
 
-function polynomialPrimitive(expression, variable) {
+function polynomialTerms(expression) {
   const terms = expression.replace(/\^\+/g, "^").match(/[+-]?[^+-]+/g);
   if (!terms || terms.join("") !== expression.replace(/\^\+/g, "^")) return null;
   const powers = new Map();
@@ -68,6 +68,12 @@ function polynomialPrimitive(expression, variable) {
     const coefficient = (match[1] === "-" ? -1 : 1) * Number(match[4] ?? match[2] ?? 1);
     powers.set(degree, (powers.get(degree) ?? 0) + coefficient);
   }
+  return powers;
+}
+
+function polynomialPrimitive(expression, variable) {
+  const powers=polynomialTerms(expression);
+  if (!powers) return null;
   let primitive = "";
   for (const [degree, coefficient] of [...powers].sort((a, b) => b[0] - a[0])) {
     if (!coefficient) continue;
@@ -86,6 +92,24 @@ export function verifiedCalculusLesson(result, plan) {
   const opening = calculusOpening(result);
   if (!opening) return;
   const finite = (...values) => values.every(Number.isFinite);
+  if (mode === "derivative") {
+    const powers=polynomialTerms(expression);
+    if(!powers || !finite(m.derivative,m.secant,m.interval))return;
+    let derivative="", slope=0;
+    for(const [n,c] of [...powers].sort((a,b)=>b[0]-a[0])){
+      if(!n || !c)continue;
+      const k=n*c;
+      slope+=k*p.x0**(n-1);
+      derivative+=(k<0?"-":derivative?"+":"")+(Math.abs(k)===1&&n>1?"":number(Math.abs(k)))+
+        (n===1?"":n===2?"x":"x^{"+(n-1)+"}");
+    }
+    if(!finite(slope) || Math.abs(slope-m.derivative)>1e-5*Math.max(1,Math.abs(slope)))return;
+    const at=number(p.x0);
+    return [
+      readLesson(result,"secant","**先看两点之间。** 固定 $P$ 的横坐标 $x_0="+at+"$，把 $Q$ 放在右侧 $h="+number(m.interval)+"$ 处。图中割线斜率 $\\frac{f(x_0+h)-f(x_0)}{h}$ 约为 $"+number(m.secant)+"$，它描述这段区间的平均变化率。"),
+      readLesson(result,"tangent","**让两点靠近。** 对每项用幂法则 $(x^n)'=n x^{n-1}$，常数项的导数为零。于是 $f'(x)="+(derivative||"0")+"$，代入得 $f'("+at+")\\approx "+number(slope)+"$。分别从两侧将 Q 拖近 P，观察割线斜率趋向这个值。两点重合时差商本身没有定义。")
+    ].join("\n\n");
+  }
   if (mode === "integral") {
     const regions = result.verified.signedRegions;
     if (!regions?.length || !finite(m.positive, m.negative, m.integral, m.riemann, m.error)) return;
@@ -94,7 +118,7 @@ export function verifiedCalculusLesson(result, plan) {
       ? "画布用适应曲线变化的数值积分作参考。分段数值只给到读数精度。"
       : "逐项找原函数 $F(" + v + ")=" + primitive + "$。各段用右端点的 $F$ 值减左端点的 $F$ 值，整个有向积分是 $F(" + number(p.b) + ")-F(" + number(p.a) + ")\\approx " + number(m.integral) + "$。";
     const signed = readLesson(result, "signed",
-      "**按过零点分段。** " + (regions.length === 1 ? "这个区间内没有需要分开的变号点。" : "") + regions.map(({from, to, area}) =>
+      "**按过零点分段。** " + (p.a>p.b?"以下各段先按从左到右算，按题设反向积分时再将总和取反。":"") + (regions.length === 1 ? "这个区间内没有需要分开的变号点。" : "") + regions.map(({from, to, area}) =>
         "$[" + number(from) + "," + number(to) + "]$ 的积分 $\\approx " + number(area) + "$").join("，") +
       "。\n\n" + pText + " 正面积约为 $" + number(m.positive) + "$，负面积的大小约为 $" + number(m.negative) +
       "$。几何总面积把它们相加，约为 $" + number(m.positive+m.negative) + "$；有向积分按区间方向求差，约为 $" + number(m.integral) + "$。" +

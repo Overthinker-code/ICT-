@@ -100,18 +100,23 @@ export function independentExplanation(text) {
 // Keep subject solvers for calculations, even when the answer must be text.
 export function toolsForPrompt(context) {
   const { q, enabled } = context;
-  if (context.labDisplay !== "text" || context.mode !== "explain" ||
+  const brief=context.labDisplay==="auto" && shortAnswerRequested(q);
+  if ((!brief && context.labDisplay !== "text") || context.mode !== "explain" ||
       context.scope !== null || context.origin || context.experiment || context.image ||
       context.files.length || context.history.length || context.user.instructions ||
       q.length > 160 || /工具|核对|核算|验证|检验|验算|建模|测量|求|算|推导|证明|公式|概率|多少|几何|MCP|[=＝+\d]/i.test(q))
     return enabled;
-  if (!translationRequest(q) && !/(?:[一两三几]句|简短|简要|通俗|简明|简洁|一句话).{0,12}(?:说清|解释|介绍|说明|讲清|概括|定义)/.test(q))
+  if (!brief && !translationRequest(q) && !/(?:[一两三几]句|简短|简要|通俗|简明|简洁|一句话).{0,12}(?:说清|解释|介绍|说明|讲清|概括|定义)/.test(q))
     return enabled;
   return enabled.filter(tool => !tool.builtin || !Object.hasOwn(subjects, tool.id));
 }
 export function presentationIntent(query) {
   // “别只用文字” asks for something visual. Preserve any later ban on drawings.
   return String(query || "").replace(/(?:不要|别|不能|不想)(?:只|仅)(?:给我|给|用|有|看|输出)?(?:纯)?文字/g, "");
+}
+// “模型怎么生成一句话” describes the object of study, not a length limit.
+export function shortAnswerRequested(query) {
+  return /(?:用|限|不超过|控制在|只需|只要|只说|最多|请|^)[一两二三123]句|[一两二三123]句话?(?:就行|就好|即可|足够|之内|以内|概括|介绍|解释|说明|讲清|说清|回答)/.test(query);
 }
 export function presentationMode(query, preference = "auto") {
   const text = presentationIntent(query);

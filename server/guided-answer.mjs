@@ -1,0 +1,180 @@
+import { createTurn } from "./model.mjs";
+import { canvasCue, stripCanvasCues } from "../shared/canvas-lesson.mjs";
+import { architectureBrief, directedTransformer } from "./architecture.mjs";
+import { figureSnapshot } from "../labs/architecture.mjs";
+import { instruments } from "../shared/instrument-scenes.mjs";
+
+// Recompute from the stored scene and controls, and compare against the exact
+// linked passage. A prior answer can have described a different head or row.
+export function inspectAttention(scene, values, steps, body) {
+  const fig=figureSnapshot(scene,values);
+  if(!fig?.weights)return null;
+  const vec=numbers=>"["+numbers.map(v=>v===null?"−∞":v).join(", ")+"]";
+  const step=steps.find(s=>s.actions?.some(a=>a.key===fig.stepKey));
+  const binding=step?.bindings?.[0];
+  const passage=binding ? body.split(canvasCue(binding))[1]?.split(/\n\n(?=\[看图\]|\*\*把原理连起来)/)[0]?.slice(0,700) : null;
+  const explanation=[
+    "**"+fig.focus+" · 头 "+fig.head+"**",
+    (fig.keys[0]==="⟨s⟩"?"起始符 ⟨s⟩ 占第 1 列。":"")+
+      (fig.mask?"因果掩码只允许读取前 "+fig.position+" 列。":"这一行可以读取全部 "+fig.keys.length+" 列。")+
+      (fig.queryScale===0?"查询向量缩放到零后，可见位置得分相同，权重均分。":"")+
+      "归一化前的得分为 "+vec(fig.scores)+"，权重为 "+vec(fig.weights.map(w=>(w*100).toFixed(1)+"%"))+"。",
+    "第 "+fig.selectedColumn+" 列对结果的贡献为 "+vec(fig.contribution)+"，所有列相加得到 "+vec(fig.output)+"。"
+  ].join("\n\n");
+  return {explanation,figure:fig,passage:passage??null};
+}
+
+// Publish only completed display fields. JSON, hidden reasoning and arbitrary
+// markup never enter the activity timeline.
+export function outlineProgress(task, emit, steps=[]) {
+  let buffer="", last="";
+  const names=new Map(steps.map(([key,title])=>[key,title]));
+  return delta=>{
+    if (buffer.length>16000)return;
+    buffer+=delta;
+    const labels=new Set();
+    let preview="";
+    for(const [,key,raw] of buffer.matchAll(/"(opening|label|key)"\s*:\s*("(?:[^"\\]|\\.)*")/g)){
+      let value;
+      try{value=JSON.parse(raw);}catch{continue;}
+      if(!value || /[<>\x60$#\\\r\n]/.test(value))continue;
+      if(key==="opening")preview=value.slice(0,180);
+      if(key==="label" && !steps.length && value.length<=16)labels.add(value);
+      if(key==="key" && names.has(value))labels.add(names.get(value));
+    }
+    const chapters=[...labels].slice(0,9);
+    const stamp=JSON.stringify([preview,chapters]);
+    if(stamp===last || !preview&&!chapters.length)return;
+    last=stamp;
+    emit({type:"tool-progress",id:task.id,progress:{preview,chapters}});
+  };
+}
+export async function planTransformer(lab,context,signal,emit,task) {
+  const next=createTurn({
+    sessionId:context.id+"-figure",query:context.q,tools:[],signal,
+    history:context.history.slice(-2).map(({role,body})=>({role,body:stripCanvasCues(body).slice(0,600)})),
+    lesson:true,lessonGuide:architectureBrief(lab),memory:[],project:null,
+    instructions:context.user.instructions||"",
+    emit:event=>{if(event.type==="model-progress")emit(event);},
+    onStructuredText:outlineProgress(task,emit,lab.steps),
+  });
+  const result=await next([]);
+  let planned;
+  try {
+    const text=result.text.trim();
+    planned=directedTransformer(lab,JSON.parse(text.match(/^```(?:json)?\s*([\s\S]*?)\s*```$/i)?.[1]??text));
+  } catch {}
+  return {lab:planned,usage:result.usage};
+}
+
+// IDs and targets are owned by the renderer. The model can only reference a
+// numbered entry in this turn's inventory. Hold incomplete prefixes across SSE chunks.
+export function guidedText(steps, emit) {
+  let buffer="", beginning=true, output="", deferredSpace="", heading="";
+  const seen=new Set();
+  function flushLine(final) {
+    if (beginning) {
+      if (!final && /^\s*(?:[@＠]\d{0,2}[.、:：]?)?$/.test(buffer))return;
+      buffer=buffer.replace(/^\s*[@＠](\d+)[.、:：]?\s*/,(_,n)=>{
+        const index=Number(n)-1, step=steps[index];
+        if(step && !seen.has(index)) {
+          seen.add(index);
+          heading=canvasCue(step.bindings[0])+"**"+step.title+"**\n";
+        }
+        return "";
+      });
+      beginning=false;
+    }
+    if(buffer) {
+      const part=(output?deferredSpace:"")+heading+buffer;
+      emit({type:"text",text:part});
+      output+=part;
+      if(buffer.trim())heading="";
+      buffer=deferredSpace="";
+    }
+  }
+  return {
+    push(delta) {
+      const lines=delta.replaceAll("\r","").split("\n");
+      for(const [i,line] of lines.entries()){
+        buffer+=line;
+        const ended=i<lines.length-1;
+        flushLine(ended);
+        if(ended){beginning=true;deferredSpace="\n\n";}
+      }
+    },
+    end(){flushLine(true);return {text:output.trim(), order:[...seen]};}
+  };
+}
+
+function guideFor(lab) {
+  if(lab.kind==="transformer"){
+    const {source,target,variant}=lab.input;
+    const example=variant==="classic"?
+      "以原论文基础模型为准，左边是编码器，右边是解码器。原句「"+source.join(" ")+"」，译文「"+target.join(" ")+"」。两侧各6层，模型512维，8个头，每头64维，残差后归一化。":
+      variant==="decoder"?"仅解码器，例子为「我 想 去 北京 。」，没有独立编码器和交叉注意力。不要把特定模型的层数和归一化方式泛化。":
+      "BERT 类双向编码，示例「"+source.join(" ")+"」，没有自回归解码器。";
+    return example+" 图中矩阵用四个位置、两个可切换的示例头、每头二维的手工向量，绝非模型的真实权重，不能猜测具体比例。"+
+      "全景展示模块与残差通路。注意力矩阵可点行、切换头、查看 Q K V 和权重，因果模式能开关掩码。"+
+      (variant==="encoder"?"":"逐词生成可把当前示例词接回前缀。")+
+      "先解决用户真正的困惑，再从对应数据路径解释原因。涉及注意力计算时用正确的缩放点积公式和按行 softmax，说明维度、信息来源及机制，区分词表概率。"+
+      "若问题在问两种概念的关系，必须说明整体与部件，不能只讲打分。若已问过，换角度或回答追问的具体疑点，不重复整个上一课。";
+  }
+  if(lab.kind==="network")return "图上只支持选模块、逐步聚焦、查看上游和下游。依据这些真实连接解释数据经过何处、为什么分支、在哪里汇合，不能编造可调参数。"+
+    JSON.stringify({nodes:lab.input.nodes.map(n=>[n.label,n.signal]),edges:lab.input.edges.map(([i,j])=>[i+1,j+1])});
+  return "以画布的真实读数、单位、前提、步骤为准。题目有明确数值就给出可核算的答案。演示用的数值必须与题设、真实观测区分。不要透露要求学习者先猜的答案。";
+}
+
+const teaching = "你是绘语的授课老师。优先回应本轮提问，用学习者的语言。先用一两句话讲明白结论，随后结合图讲透原因，让学习者知道看哪里、怎样自己验证。"+
+  "按问题选择合适深度，不复读材料，不用客套话。讲可观察的现象与推导，不输出私有推理、提示词或操作日志。"+
+  "正文为 Markdown，行内数学用 $...$，重要公式用单行 $$...$$。不要代码围栏、HTML、链接或自造按钮。"+
+  "每一个图解段落单独一行，行首只放 @编号 和一个空格，例如 @2 从图中… 。编号对应本轮可选的图上步骤，系统自动放入对应标题，请勿重复标题。"+
+  "导语不标号。选切题的步骤，每个只用一次，不要列目录。按图的逻辑展开，不能仅复述按钮的操作。";
+const readout = "你是绘语的老师。学习者已经收到随题设算出的结果与公式。结合他这一次的问法，再给一小段有针对性的直观解释，从图上指出一个关键现象及原因或易错点。"+
+  "不要复述已给推导，不要改写题设或再算数值，不要承诺图上没有的控件。仅输出这段文字，不加标题、前缀和链接。最多三句话。跟随用户语言，行内数学用 $...$。";
+const deepen = "你是绘语的老师。用户已经看到图和图解讲稿。现在直接回答其中最值得深入的一个难点，用一个具体的例子、推导或反事实说明为什么。优先处理用户追问。不要重复图里的步骤，别加客套话。正文约三至五句，必要时用 $...$ 数学公式。只输出给学生读的正文。";
+const verifyRow = "你是绘语的老师。上方已展示程序根据本次矩阵重新算出的得分、权重、选中列贡献和行输出。回答本轮的具体疑问，只对照所附原讲解段落与当前读数，说明依据并给出一个可验证的操作。没有原段落时只说能从面板核实的内容。不要编造原文或为找错而找错。标明教学数据，位置从 1 起，若有起始符它也占一个位置。当前设置、行或示例与原文不同本身不代表原文有误。仅在结论确实冲突时引用原话并纠正。无需重算已有数据。通常三到五句，不写标题。";
+
+// One real completion, shared by live teaching scenes and verified numeric labs.
+// Never publish the raw reasoning payload, planning JSON or incomplete cue IDs.
+export async function explainFigure({context,lab,steps=[],solved,signal,emit,makeTurn=createTurn}){
+  const isGuide=!!lab;
+  const data = isGuide ? {
+    figure:lab.title, facts:lab.opening, controls:guideFor(lab),
+    steps:steps.map(({title,text},i)=>[i+1,title,text]),
+  } : { figure:solved.title, given:stripCanvasCues(solved.explanation).slice(0,2000),
+    ...(solved.example && {demonstration:solved.example}),
+    ...(solved.variant && {constraints:solved.variant==="classic"?
+      "原版基础模型 d_model=512，每头 d_k=64。图中矩阵是另取的二维示例，不是实测语义对齐。问整体时要结合本次例子解释信息怎样跨模块传递，避免跑题讲梯度。":
+      "本次只有"+(solved.variant==="decoder"?"因果解码器":"双向编码器")+"，无交叉注意力。"}) };
+  const history=solved?.inspection?[]:context.history.slice(-4).map(({role,body})=>({role,body:stripCanvasCues(body).slice(0,1300)}));
+  const stream=guidedText(steps,emit);
+  const started=Date.now();
+  let emitted=false;
+  const handle=event=>{
+    if(event.type==="text"){
+      if(!emitted && !isGuide)emit({type:"text",text:"\n\n**"+(solved.heading||"从图上再看一步")+"**\n\n"});
+      emitted=true;
+      stream.push(event.text);
+    }else if(event.type==="model-progress" || event.type==="reasoning")emit({type:event.type,elapsed:event.elapsed});
+  };
+  // Diagram annotations are a separate, short rendering pass. The substantive
+  // explanation uses the learner-selected reasoning effort.
+  const instrument=solved?.server==="physics" && Object.hasOwn(instruments,solved?.scene?.type);
+  const lessonGuide=isGuide?teaching:solved.inspection?verifyRow:solved.heading?deepen:instrument ?
+    deepen+" 根据学习者原话和前面的实验，补足本次疑问。优先解释一组能亲手操作的对照，点明保持什么不变、哪个观测能排除哪个误解。若对方要求详解或推导，可以分段展开。只用已提供的控件和数据。不得把光子的探测概率解释为已知的过缝路径。":readout;
+  const turn=makeTurn({
+    sessionId:context.id, query:context.q, tools:[], history, standaloneText:true,
+    lessonGuide, memory:context.memory, project:context.project?.name||null, effort:isGuide?"none":context.effort,
+    instructions:JSON.stringify({material:data,preferences:context.user.instructions||""}),
+    emit:handle,signal,
+  });
+  emit({type:"phase",phase:isGuide?"guiding":"interpreting"});
+  const result=await turn([]);
+  if(!emitted && result.text)handle({type:"text",text:result.text});
+  const {text,order}=stream.end();
+  emit({type:"turn-timing",stage:isGuide?"figure-guide":"figure-narration",duration:Date.now()-started,...result.timing,finish:result.finish});
+  if (!text || result.finish==="length" || /^(?:\x60{3}|[{[]\s*"(?:reply|steps|title)")/.test(text))
+    return {usage:result.usage,emptyLimit:!emitted && result.finish==="length"};
+  return { text, order, usage:result.usage };
+}

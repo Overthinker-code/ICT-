@@ -9,7 +9,7 @@ function canDisplay(text) {
 export async function readCompletion(
   response,
   emit,
-  { progress, signal } = {},
+  { progress, signal, onStructuredText } = {},
 ) {
   const decoder = new TextDecoder(),
     calls = new Map();
@@ -47,6 +47,10 @@ export async function readCompletion(
     }
     if (delta.content) {
       content += delta.content;
+      if (onStructuredText) {
+        onStructuredText(delta.content);
+        return;
+      }
       // Wait for the first nonblank character to distinguish a private exercise envelope.
       if (visible) emit({ type: "text", text: delta.content });
       else if (canDisplay(content)) {

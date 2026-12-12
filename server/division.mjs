@@ -17,7 +17,14 @@ export function divisionLesson(query) {
       meiosis && /根尖|根部|皮肤|口腔|表皮|叶肉|体细胞.{0,5}(?:会|进行|做|能)|细胞板|分裂沟|第一次.*第二次.*(?:前期|中期|后期|末期)/.test(q))return null;
   const input=q.replace(/第1次/g,"第一次").replace(/第2次/g,"第二次").replace(/G1期?/gi,"复制前").replace(/G2期?/gi,"复制后");
   const given=input.match(/(?:^|[^0-9a-z])((2?n)(?:=|为|是|:)(\d+)(?:条)?|(\d+)(条|对)(?:同源)?染色体|染色体(?:总数|数量|数目|数)?(?:为|有|是|:|=)?(\d+)(条|对|(?=[,。;？?]|$)))/i);
-  const leftover=given?input.replace(given[1],""):input;
+  let leftover=given?input.replace(given[1],""):input;
+  // An anaphase count in a "why" question is a claim to verify, not a
+  // second initial karyotype. Only consume the count if it checks out.
+  if (mitosis && !meiosis && given?.[2]?.toLowerCase()==="2n") {
+    const count=Number(given[3]);
+    leftover=leftover.replace(/后期(?:为什么|为何|怎么)?(?:暂时|会|变为|出现|变成|有|是|达到|变成了|增加到)*(\d+)条(?:染色体)?/,
+      (all,value)=>Number(value)===count*2?"后期":all);
+  }
   if (/\d|[零一二两三四五六七八九十百]+(?:条|对|组|倍体)|[+-][nN]|[=±]/.test(leftover.replaceAll("二倍体","").replace(/\b[24][nNcC]\b/g,""))) return null;
   if (given && !given[2] && /后期|子细胞|分裂后|减[ⅠⅡ]|减数第/.test(input.slice(0,given.index+1))) return null;
   const human=/人类|人体|人的(?:皮肤|口腔|体细胞|有丝分裂|减数分裂)/.test(input);

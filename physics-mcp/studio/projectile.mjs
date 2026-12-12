@@ -151,8 +151,11 @@ function mountProjectile({current,original,fields,metrics},solve){
   }
   function report(){
     if(parent===window)return;
+    const label=t===model.end?"落地":t===0?"起点":t===model.top?"最高点":null;
     parent.postMessage({type:"learning:config",valid:validForm,values:{...p,fontSize:Number(el("size").value)},
-      measurements:{...model.at(t),t},trackState:{time:t,graph:view.value,metric:metric.value,overlay:compare.checked}},"*");
+      measurements:{...model.at(t),t},trajectory:{events:["起点",...(model.top>0?["最高点"]:[]),"落地"]},
+      trackState:{time:t,graph:view.value,metric:metric.value,overlay:compare.checked,
+        focus:label?{kind:"event",label,occurrence:0}:null}},"*");
   }
   function pause(){clock.stop();text("play",t===model.end&&t>0?"重播":"播放");}
   function seek(u){t=clamp(u,0,model.end);pause();draw();report();}

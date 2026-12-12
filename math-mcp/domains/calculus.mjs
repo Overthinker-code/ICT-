@@ -140,8 +140,11 @@ export function calculusDomain(h, inputs, lessonTargets) {
       }
       if (Math.abs(sum)<sumMagnitude*Number.EPSILON*p.n) sum=0;
       if (p.b < p.a) sum = -sum;
-      const exact = integral(f, p.a, p.b);
+      const raw = integral(f, p.a, p.b);
       const magnitude = integral(x => Math.abs(f(x)), start, end);
+      // Discard only floating-point cancellation noise relative to the area.
+      // A tiny positive function must keep its nonzero integral.
+      const exact = Number.isFinite(magnitude) && Math.abs(raw) <= 16 * Number.EPSILON * magnitude ? 0 : raw;
       const oriented = Math.sign(p.b - p.a) * exact;
       add("riemann", "黎曼和", sum);
       add("integral", "参考积分", exact);

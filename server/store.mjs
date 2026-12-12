@@ -31,6 +31,7 @@ CREATE INDEX IF NOT EXISTS by_user_chat ON chats(user,created);
 CREATE INDEX IF NOT EXISTS by_chat_message ON messages(chat,id);`);
 for (const [table, columns] of Object.entries({
   artifacts: {
+    bookmarked_at: "INTEGER NOT NULL DEFAULT 0",
     lesson: "TEXT",
     scene: "TEXT",
     parent_artifact: "TEXT",
@@ -109,8 +110,10 @@ export const defaults = {
   reduceMotion: false,
   readingSize: "standard",
   studyMode: "explain",
+  weeklyDays: 0,
 };
 db.exec(`
+  CREATE INDEX IF NOT EXISTS artifacts_by_message ON artifacts(message);
   CREATE TABLE IF NOT EXISTS experiment_readings(
     artifact TEXT NOT NULL REFERENCES artifacts(id) ON DELETE CASCADE,
     id TEXT NOT NULL, captured INTEGER NOT NULL, snapshot TEXT NOT NULL, PRIMARY KEY(artifact,id));

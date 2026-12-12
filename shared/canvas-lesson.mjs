@@ -1,3 +1,5 @@
+import { instrumentSteps } from "./instrument-scenes.mjs";
+
 export function eventCueTime(events, action) {
   if (action?.kind !== "event" || typeof action.label !== "string" || !Number.isInteger(action.occurrence) || action.occurrence < 0) return null;
   const match = events?.filter(event => event.label === action.label)[action.occurrence];
@@ -8,6 +10,19 @@ export function lessonTargets(scene, events) {
   const targets = [];
   function add(label, action, detail) {
     targets.push({ id: "v" + (targets.length + 1), label, action, ...(detail && { detail }) });
+  }
+  const steps=instrumentSteps(scene)??{
+    unit_circle:[["rotation","定位角度","沿圆周拖动点 P，比较终边。"],["projection","比较投影","横坐标是余弦，纵坐标是正弦。"],["wave","观察周期","对照下方曲线和当前角度。"]],
+    reciprocal:[["pole","找出间断点","观察竖直渐近线与曲线的间隙。"],["limit","比较两侧","拖动探针，从两侧靠近间断点。"],["asymptote","远处趋势","逐渐移远探针，比较读数与水平渐近线。"]],
+    ...(scene?.inputs?.reference && {sine_wave:[["period","比较周期","测量两条曲线的周期。"],["shift","找同相位点","对照初相和横移的正负。"],["probe","移动探针","在同一横坐标比较两条曲线的值。"]]}),
+    circuit:[["voltage","并联电压","两条支路接在同一对节点上。"],["branch","支路电流","分别查看两个电阻及支路电流。"],["total","汇合处","闭合开关，核对支路电流与总电流。"]],
+    ellipse_foci:[["foci","定位焦点","长轴方向决定焦点坐标。"],["radii","拖动焦半径","拖动点 P，观察蓝线和红线的长度。"],["sum","核对两段之和","对照两段之和与长轴长。"]],
+    parabola_line:[["delta","联立求交","观察判别式的符号。"],["tangency","找到临界位置","虚线是同斜率下的相切位置。"],["count","移动直线","拖动 b，比较交点数的变化。"]],
+    stopping_distance:[["reaction","反应阶段","读出匀速时的矩形面积。"],["braking","制动阶段","速度降到零时，三角形面积表示制动距离。"],["distance","合计路程","改变初速度，比较反应距离与制动距离。"]]
+  }[scene?.type];
+  if(Array.isArray(steps)){
+    for(const [key,title,guidance] of steps)add(title,{kind:"plot",key},{guidance});
+    return targets;
   }
   if(scene?.type==="solid_section") {
     add("定位截平面",{kind:"plot",key:"section"},{guidance:"转动几何体，先找截平面穿过的棱。橙色区域表示截面。"});

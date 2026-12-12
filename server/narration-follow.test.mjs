@@ -79,3 +79,18 @@ test("验证过的物理解答携带与步骤 ID 一致的段落标记", () => {
   const guide = bandedTrackGuide(lessonTargets({type:bandedTrackType},result.events));
   for (const step of guide) assert.ok(result.explanation.includes("#canvas-"+step.bindings[0]));
 });
+
+test("模型将看图链接和标题一起加粗时仍然联动画布，正文和代码示例不绑定", async () => {
+  const [{ default: Markdown }, {createElement}, {renderToStaticMarkup}, {bindCanvasCues,prepareMarkdown}]=await Promise.all([
+    import("react-markdown"),import("react"),import("react-dom/server"),import("../src/markdown.js"),
+  ]);
+  const html=text=>renderToStaticMarkup(createElement(Markdown,{remarkPlugins:[bindCanvasCues]},prepareMarkdown(text)));
+  const cue="[看图](#canvas-f6d-v1)";
+  for(const str of [cue+" **转动检偏器**","**"+cue+" 转动检偏器**","## **"+cue+" 转动检偏器**","**"+cue+"** 转动检偏器"]){
+    const out=html(str);
+    assert.match(out,/data-narration-key="f6d-v1"/);
+    assert.match(out,/转动检偏器/);assert.doesNotMatch(out,/<a /);
+  }
+  for(const str of ["正文中的 "+cue,"**示例 "+cue+"**","[另一页](#canvas-f6d-v1)","[看图](https://example.org)","\x60"+cue+"\x60"])
+    assert.doesNotMatch(html(str),/data-narration-key/);
+});

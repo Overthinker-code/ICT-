@@ -5,7 +5,7 @@ COPY package.json package-lock.json ./
 RUN npm ci --omit=dev
 
 COPY server/agent.mjs server/calculus-answer.mjs server/calculus-arithmetic.mjs server/grading.mjs server/methods.mjs server/model.mjs server/steps.mjs server/stream.mjs server/subject-tools.mjs server/tools.mjs server/turn.mjs server/visual-answer.mjs server/
-COPY shared/canvas-lesson.mjs shared/
+COPY shared/canvas-lesson.mjs shared/instrument-scenes.mjs shared/
 COPY math-mcp/scalar-expression.mjs math-mcp/
 COPY runtime/hosted-agent.mjs runtime/tutor.txt runtime/
 

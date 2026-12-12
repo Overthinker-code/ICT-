@@ -4,7 +4,7 @@ import { presentationMode } from "./subject-tools.mjs";
 const decimal = "[+-]?(?:\\d+(?:\\.\\d+)?|\\.\\d+)";
 const bound = "(?:" + decimal + "(?:pi|π)?|[+-]?(?:pi|π))(?:/\\d+)?";
 const bracket = new RegExp("\\[\\s*(" + bound + ")\\s*[,，]\\s*(" + bound + ")\\s*\\]");
-const span = new RegExp("(?:从|在|由|[，。；;])\\s*(" + bound + ")\\s*(?:秒\\s*)?(?:到|至)\\s*(" + bound + ")(?=\\s*(?:秒|内|之间|上|的|[，。,.；;！!？?]|$))");
+const span = new RegExp("(?:从|在|由|[，。；;])\\s*(" + bound + ")\\s*(?:秒\\s*)?(?:到|至)\\s*(" + bound + ")(?=\\s*(?:秒|内|之间|上|的|积分|[，。,.；;！!？?]|$))");
 const interval = new RegExp(bracket.source + "|" + span.source, "g");
 const limits = "(?:\\{\\s*(" + bound + ")\\s*\\}|(" + bound + ")(?![\\d.]))";
 const integralSign = new RegExp("∫\\s*_\\s*" + limits + "\\s*\\^\\s*" + limits +
@@ -63,10 +63,12 @@ function integralData(q) {
     variable = differential;
     raw = expression;
   } else {
-    if (!/定积分|黎曼和|有向面积|净流入.{0,22}总(?:流量|量)|流过的总量/.test(q)) return null;
-    const formula = /\b[a-z][a-z0-9_]*\(([xt])\)\s*[=＝]\s*([^，。！？；;\n]+?)(?=在|从|由|对|关于|于|[,，。！？；;\n]|$)/.exec(q);
+    if (!/积分|黎曼和|有向面积|净流入.{0,22}总(?:流量|量)|流过的总量/.test(q) ||
+        /不定积分|积分方程|二重积分|分部积分|换元|导数|求导|旋转体|围成|两条曲线/.test(q)) return null;
+    const formula = /\b(?:[a-z][a-z0-9_]*\(([xt])\)|y)\s*[=＝]\s*([^，。！？；;\n]+?)(?=在|从|由|对|关于|于|[,，。！？；;\n]|$)/.exec(q);
     if (!formula || (q.match(/[=＝]/g) ?? []).length !== 1) return null;
     [, variable, raw] = formula;
+    variable ??= "x";
   }
   if (!intervals.length) return null;
   const [a, b] = intervals[0];
@@ -77,8 +79,27 @@ function integralData(q) {
 }
 
 function build(mode, expression, domain, parameters, variable = "x", flow = false) {
-  const title = { integral: flow ? "净流入与总流量" : "定积分与正负面积", accumulation: "累积面积的变化率", relationship: "微积分的基本原理" }[mode];
+  const title = { integral: flow ? "净流入与总流量" : "定积分与正负面积", accumulation: "累积面积的变化率", relationship: "微积分的基本原理", derivative:"从割线到切线" }[mode];
   return { variable, flow, args: { type: "calculus", output: "canvas", inputs: { mode, expression, domain, title }, parameters } };
+}
+
+// A point and a polynomial fully determine this construction. Leave extra
+// constraints, non-smooth functions and unspecified points to model planning.
+function derivativeData(q) {
+  if (!/导数|割线|切线斜率|瞬时变化率/.test(q) ||
+      /积分|方程|极值|最值|单调|参数|分段|切点坐标|[<>≤≥\[\]]/.test(q) ||
+      (q.match(/[=＝]/g)??[]).length!==2) return null;
+  const formula=/\b(?:[a-z]\(x\)|y)\s*[=＝]\s*([0-9x^*+.\s-]+)(?=在|当|的|[,，。！？；;\n]|$)/.exec(q);
+  const at=new RegExp("\\bx\\s*[=＝]\\s*("+decimal+")(?=\\s*(?:附近|处|点|时|上|的|[,，。！？；;]|$))").exec(q);
+  if (!formula || !at || /\d/.test(q.replace(formula[0],"").replace(at[0],"")))return null;
+  const expression=expressionOf(formula[1],"x"), x0=Number(at[1]);
+  if(!expression || Math.abs(x0)>50 || !/x/.test(expression))return null;
+  const terms=expression.match(/[+-]?[^+-]+/g);
+  if (!terms || terms.join("")!==expression ||
+    !terms.every(t=>/^[+-]?(?:(?:\d{1,4}\*)?x(?:\^[1-8])?|\d{1,4})$/.test(t)))return null;
+  const f=scalarCompiler({})(expression,true);
+  if([x0-2,x0,x0+2].some(x=>Math.abs(f({},x))>1e8))return null;
+  return build("derivative",expression,[x0-2,x0+2],{x0,h:.5});
 }
 
 export function directCalculus(query) {
@@ -86,6 +107,8 @@ export function directCalculus(query) {
   if (/(?:只要|只用|仅用)文字|不要画|别画|不画图|严格|证明|符号积分|求原函数|逐项|极限定义|反常积分|分段函数|积分中值|额外|另外|同时.{0,8}(?:证明|再画)|路程|位移|第[一二三四1-4]问|上一(?:题|轮|个)|再(?:用|做|问|给|求|比较)|(?:分割|划分|分成|分为)\s*\d|\d+\s*(?:个|块)(?:小)?矩形|用(?:左端点|中点|右端点)|(?:左端点|中点|右端点)(?:法|取样|矩形)|n\s*=|取样(?:为|取)/.test(query)) return null;
   const q = normalize(query.trim());
   if (overview.test(q)) return build("relationship", "x^2", [-2, 2], { a: 0, b: 1.5, x0: 1, h: .5 });
+  const derivative=derivativeData(q);
+  if(derivative)return derivative;
   if (/基本定理/.test(q) && /累积|积累|条带/.test(q)) {
     const match = accumulation.exec(q);
     const expression = match && expressionOf(match[1], "x");

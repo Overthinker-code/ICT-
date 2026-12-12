@@ -18,6 +18,7 @@ import { springRampRequest, springRampIntent, springRampExplanation } from "./sp
 import { formatNumber } from "./format.mjs";
 import { springSurface, springStaticCoefficient, springConflict } from "./statement-plans.mjs";
 import { render } from "./canvas.mjs";
+import { isLight, lightMetadata } from "./studio/light.mjs";
 
 const springRampFields={
   incoming:{label:"B 的入射速率",min:.01,max:120},
@@ -77,13 +78,15 @@ const sceneSchema = snapshotSchema.extend({
 const common = {
   quality:z.enum(["interactive","studio"]).optional().describe("仅当用户明确要求 Blender 高清定帧时用 studio，并配合 canvas；默认实时交互。"),
   presentation:z.enum(["auto","schematic","apparatus"]).optional().describe("auto 根据物理模型选择。强调轨迹、场、原题示意构图用 schematic；有实体弹簧或台架且需要观察碰撞、装置关系时可用 apparatus。两种都实时交互；仅支持模型已有的视图。"),
-  output: z.enum(["compute","canvas"]).default("compute").describe("只讲解或检查用 compute；明确要求互动图时用 canvas"),
+  output: z.enum(["compute","canvas"]).default("compute").describe("讲现象、装置、过程或探索参数用 canvas。只需核算数值或明确纯文字才用 compute。"),
   time: z.number().nonnegative().optional().describe("通常用秒；有刻度归一化的时间单位见模型说明。静态模型使用 0。默认取初态、观测终点与关键事件。"),
 };
 
 const descriptions = Object.entries(models).map(([type,model]) =>
-  type+" "+model.title+"："+Object.entries(model.fields).map(([key,{label,unit,min,max,values,defaultValue,optional}])=>key+"("+label+(unit?" / "+unit:"")+") "+(values?values.join("|"):"["+min+", "+max+"]")+(defaultValue===undefined?(optional?"，可选":""):"，默认 "+defaultValue)).join("，")
+  type+" "+model.title+"："+Object.entries(model.fields).filter(([key,field])=>!isLight(type)||!field.optional||
+    (type==="photoelectric"?["reverse","brightness"]:["marked","panel","duality"]).includes(key)).map(([key,{label,unit,min,max,values,defaultValue,optional}])=>key+"("+label+(unit?" / "+unit:"")+") "+(values?values.join("|"):"["+min+", "+max+"]")+(defaultValue===undefined?(optional?"，可选":""):"，默认 "+defaultValue)).join("，")
 ).join("\n") + "\nmagnetic_gap 适用左右两个同向出纸面磁区、中间无场、正粒子从左区平行边界向上发射。offset 是发射点到左边界距离除以左半径 mv₀/(qB)，fieldRatio 是右磁场除以左磁场，题设有回到 O 或周期条件时用 gap=0 反求通道。"
+  + "\n双缝和光电效应共用光学台。光的波粒二象性用 double_slit、duality=1，光电管有给定条件时同时传入 work、frequency。单光子探测用 panel=1，路径能完全区分用 marked=1。只演示光电管用 photoelectric。概念演示可用注明的示例参数，求解时不要补造缺失题设。"
   + "\n简单两电阻并联用 circuit。题目没有仪表且忽略电源内阻时只传 voltage、r1、r2。没有电压表或电压表理想时省略 voltmeter，不得用大电阻代替。circuit_network 的电表省略 resistance 时视为理想。"
   + "\n沿长圆管轴线射入、管外是末端开口而不是返回侧孔时，用 magnetic_channel。明确给出垂直撞管壁且初速沿轴线时可传 parameters.normalIncidence=1 从 a、q、B、v 反求质量。符号量用可说明的比例，无需确认等比演示取值。"
   + "\nfield_stages 的竖直分区 vertical=1 时，vx、ex 指向下方为正，vy、ey 指纸面右方为正，测量仍用纸面向右 x、向上 y。电场与磁场相邻时 gap=0，静止释放时 vx=vy=0；相切时以求解器返回的相切事件为准，切点不发生穿越。题给符号时推导要保留符号，画布可标明演示单位后按相同的比例构建。"
@@ -346,10 +349,10 @@ function focusedLabExplanation(type, p, solved) {
     ].join("\n\n");
   }
   if (type==="faraday_half_loop") return [
-    "在 **"+f(solved.initial)+" s**，安培力大小约为 **"+f(Math.abs(value.force))+" N**"+(value.force ? "，方向向"+(value.force>0?"上":"下") : "")+"。从开始到该时刻产生的焦耳热为 **"+f(value.heat)+" J**。",
-    "半个正方形在磁场里，有效面积是 $a^2/2$，总电阻为 $R=4a\\lambda$。取纸外为正，感应电流 $$I=-\\frac{a^2}{2R}\\frac{dB}{dt}.$$ 电流读数为正表示逆时针。",
-    "磁场内只有线框下半部。两段导线受力的水平分量相消，竖直分量相加。取向上为正，$$F_y=-B(t)I\\sqrt{2}a,\\qquad Q(t)=I^2Rt.$$",
-    "拖动线框旁的时间滑杆。观察磁场减弱时，电流仍保持恒定，力箭头变短，热量继续累积。把变化率改成零，再看电流、安培力和热量。",
+    "感应电流大小为 **"+f(Math.abs(value.current))+" A**"+(value.current?"，方向为"+(value.current>0?"逆时针":"顺时针"):"")+"。整个 "+f(solved.end)+" s 内产生的焦耳热为 **"+f(solved.at(solved.end).heat)+" J**。",
+    "半个正方形在磁场里，有效面积是 $a^2/2="+f(p.edge**2/2)+"\\,\\mathrm{m^2}$，总电阻为 $R=4a\\lambda="+f(4*p.edge*p.resistancePerMeter)+"\\,\\Omega$。取纸外为正，感应电流 $$I=-\\frac{a^2}{2R}\\frac{dB}{dt}.$$ 电流读数为正表示逆时针。",
+    "磁场内只有线框下半部。两段导线受力的水平分量相消，竖直分量相加。取向上为正，$$F_y=-B(t)I\\sqrt{2}a.$$ 在 **"+f(solved.initial)+" s**，$B="+f(value.field)+"\\,\\mathrm{T}$，安培力大小约为 **"+f(Math.abs(value.force))+" N**"+(value.force ? "，方向向"+(value.force>0?"上":"下") : "")+"。"+(solved.initial!==solved.end?"此时累计焦耳热为 **"+f(value.heat)+" J**。":""),
+    "把时间滑杆拖到 "+f(solved.end)+" s。磁场随时间线性变化，电流恒定，所以 $Q(t)=I^2Rt$。从起点到终点累计产生的热量为 **"+f(solved.at(solved.end).heat)+" J**。安培力的大小随磁感应强度的绝对值变化。可把变化率改为零，再看电流、安培力和热量。",
   ].join("\n\n");
 }
 
@@ -470,6 +473,11 @@ export function evaluate(args) {
       const presentation = spring && args.presentation !== "schematic" ? "apparatus" : "schematic";
       Object.assign(result,{presentation,parameterKeys:Object.keys(model.fields),...(Object.keys(optionalParameters).length?{optionalParameters}:{}),defaults:{...defaults,fontSize:15},preferenceKeys:["fontSize"],
         measurements:{...measurements,t:initialTime,...launch},measurementKeys:[...Object.keys(metrics),"t",...Object.keys(launch)],quantities,html:render(scene,presentation)});
+      if (isLight(type)) {
+        Object.assign(result, lightMetadata(scene));
+        if(scene.parameters.duality)result.title="光的波粒二象性";
+        else if(scene.parameters.panel===1)result.title="单光子双缝干涉";
+      }
       if (type === "magnetic_gap") result.explanation = magneticGapExplanation(scene.parameters, solution.observables);
       result.explanation ??= focusedLabExplanation(type,scene.parameters,solution);
       if (type === "field_stages" && !args.scene) {

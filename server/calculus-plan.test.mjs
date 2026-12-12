@@ -110,3 +110,29 @@ test("几何总面积与积分差额，交换上下限后按新的方向核对",
     assert.ok(lesson.includes("相差约 $"+Number(expected.toPrecision(6))+"$"));
   }
 });
+
+test("曲线记号、反向区间和浮点抵消都与读数一致",()=>{
+  const area=solve("画一下 y=x²−4 在 [-3,3] 上的定积分，用能调的矩形解释为什么几何总面积不是这个数。");
+  const m=area.result.measurements;
+  assert.ok(Math.abs(m.integral+6)<1e-9 && Math.abs(m.positive+m.negative-46/3)<1e-9);
+  const reverse=solve("从 2 到 -1 积分，f(x)=x，为什么交换积分上下限会变号？带我看图。");
+  assert.equal(reverse.result.measurements.integral,-1.5);
+  assert.match(reverse.lesson,/总和取反/);
+  assert.equal(solve("帮我可视化定积分 ∫₀² (x-1) dx。").result.measurements.integral,0);
+  assert.ok(solve("定积分 y=0.0000000000000001 在 [0,1] 上有多大？").result.measurements.integral>0);
+});
+test("单点多项式导数先算差商，再把符号结果和数值求导对齐",()=>{
+  for(const [prompt,expected,formula] of [
+    ["画出 y=x³-3x，在 x=2 附近拖动割线，看看它怎么变成切线。此处导数是多少？",9,"3x^{2}-3"],
+    ["函数 f(x)=-2x^2+5x-7 在 x=-1 处的导数画一下。",9,"-4x+5"],
+    ["画图说明 x=0 时 y=x^4-8x 的切线斜率。",-8,"4x^{3}-8"]
+  ]){
+    const {result,lesson}=solve(prompt);
+    assert.equal(result.scene.inputs.mode,"derivative");
+    assert.ok(lesson.includes(formula));
+    assert.ok(Math.abs(result.measurements.derivative-expected)<1e-6);
+    assert.ok(lesson.includes("test-v1") && lesson.includes("test-v2"));
+  }
+  for(const q of ["画 y=abs(x) 在 x=0 处导数","画 y=x^2 在 x=2 处的切线方程","画 y=x² 和 y=x³ 在 x=3 处的导数","求 f(x)=x^2 在 x=1/2 的导数","算 y=x 的不定积分，在 [0,1] 验证"])
+    assert.equal(directCalculus(q),null,q);
+});

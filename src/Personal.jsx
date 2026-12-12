@@ -8,7 +8,6 @@ import {
   Search,
   Pencil,
   FileText,
-  ArrowUpRight,
   Plus,
   X,
 } from "lucide-react";
@@ -24,7 +23,7 @@ function memoryText(m) {
 }
 import { Sheet } from "./Materials.jsx";
 import "./study-experience.css";
-import { StudyPlan, EvidenceList } from "./StudyPlan.jsx";
+import StudyHome from "./StudyHome.jsx";
 import Answer from "./AnswerView.jsx";
 export function Profile({
   studyActions,
@@ -37,7 +36,9 @@ export function Profile({
   logout,
   review,
   resume,
-  initialTab = 0,
+  initialTab = 3,
+  openStudyPrompt,
+  openFigure,
 }) {
   const [tab, setTab] = useState(initialTab),
     [note, setNote] = useState(""),
@@ -75,6 +76,7 @@ export function Profile({
         !c.archived &&
         (!goal?.project || c.project === goal.project),
     );
+  React.useEffect(()=>setTab(initialTab),[initialTab]);
   const [search, setSearch] = useState("");
   const [remove, setRemove] = useState(null);
   const [scope, setScope] = useState("");
@@ -91,18 +93,17 @@ export function Profile({
     ? m.paused : mode === "已到期" ? expired(m) : category(m) === mode);
   const visible = matching.filter(m => inCategory(m, filter));
   return (
-    <section className="page study-profile">
-      <h1>个人主页</h1>
+    <section className="page study-profile" data-profile={tab}>
       <div className="accountrow">
         <span className="avatar big">
-          <UserRound />
+          {state.user.name?.slice(0,1)||<UserRound />}
         </span>
         <div>
-          <h3>{state.user.name || "访客空间"}</h3>
+          <h1>{state.user.name || "访客空间"}</h1>
           <small>
             {state.user.name
               ? "个人学习账号"
-              : "创建账号可保留此空间里的学习记录"}
+              : "注册后，可保留当前的对话与学习记录"}
             {activeProjects.length > 0 && " · " + activeProjects.length + " 个课题"}
           </small>
         </div>
@@ -110,17 +111,8 @@ export function Profile({
           {state.user.name ? "退出账号" : "登录 / 注册"}
         </button>
       </div>
-      {(goal || latest) && (
-        <div className="study-focus">
-          <div>
-            <small>{goal ? "当前学习目标" : "最近的对话"}</small>
-            <strong>{goal?.value || latest?.title}</strong>
-          </div>
-          {latest && <button onClick={() => resume(latest)}>继续学习 <ArrowUpRight size={15} /></button>}
-        </div>
-      )}
       <div className="tabs study-tabs" aria-label="学习记录和偏好">
-        {["学习记忆", "个人错题本", "学习指令"].map((t, i) => (
+        {[[3,"学习概览"],[1,"个人错题本"],[0,"学习记忆"],[2,"学习指令"]].map(([i,t]) => (
           <button
             key={t}
             aria-label={t}
@@ -134,26 +126,11 @@ export function Profile({
           </button>
         ))}
       </div>
-      {tab === 0 ? (
-        <>
-          <StudyPlan items={state.today} {...studyActions} />
-          {!state.today.length &&
-            !state.reviewCounts.total &&
-            !state.learningEvidence.length && (
-              <div className="first-practice">
-                <div>
-                  <b>从一道自测题开始</b>
-                  <p>
-                    提交作答后，可以在这里查看练过的知识点
-                    {state.user.auto ? "和下一次复习建议" : ""}。
-                  </p>
-                </div>
-                <button className="chip" onClick={studyActions.startPractice}>
-                  选择自测主题
-                </button>
-              </div>
-            )}
-          <EvidenceList items={state.learningEvidence} />
+      {tab===3 ? (
+        <StudyHome state={state} mutate={mutate} actions={studyActions} select={setTab}
+          {...{goal,latest,resume,openStudyPrompt,openFigure}}/>
+      ) : tab === 0 ? (
+        <section className="personal-memory">
           {state.guidanceSuggestions?.map((s) => (
             <details className="study-suggestion" key={s.key}>
               <summary>调整「{s.topic}」的讲解方式</summary>
@@ -243,6 +220,16 @@ export function Profile({
               <button className="primary" disabled={saving || !note.trim()}>
                 保存
               </button>
+            </div>
+            <div className="memory-starters" aria-label="常用学习偏好">
+              {[
+                ["对照图与公式","讲数学时，把公式里的量和图上的点、线或面积一一对应。"],
+                ["先判断受力","讲物理题先说明研究对象和正方向，再画受力图、列方程。"],
+                ["让我先试","每次只提示最关键的一步，等我自己试过再继续。"]
+              ].map(([label,text])=><button type="button" key={label} disabled={saving || !!note.trim()}
+                title={text} onClick={()=>{setNote(text);document.getElementById("preference")?.focus();}}>
+                <Plus size={13}/>{label}
+              </button>)}
             </div>
           </form>
           <div className="book-search">
@@ -449,17 +436,19 @@ export function Profile({
               }}>确认删除</button>
             </footer>
           </Sheet>}
-        </>
+        </section>
       ) : tab === 2 ? (
         <section className="instruction-sheet">
           <FileText size={21} />
           <h2>我的学习指令</h2>
           <p>
-            告诉助手你的学习目标、已有基础，以及希望它怎样给提示。保存后，从下一次提问起生效。
+            写下你的基础、学习目标和希望采用的讲解方式。指令会从下一次提问开始生效，关闭自动记忆后仍然有效。
           </p>
           <label htmlFor="learn-rules">长期讲解要求</label>
           <div className="rule-presets" aria-label="添加常用指令">
             {[
+              ["数学推导", "解释数学题时，先说清定义域和所求量，再给出推导，并用图或一个边界值核对结论。"],
+              ["物理建模","讲物理时请标出研究对象、运动阶段与单位，区分题给量、演示参数和测量结果。"],
               ["先给提示", "解题时先给我一个提示，等我作答后再讲下一步。"],
               ["先预测再验证", "做实验时先让我预测改变参数的结果，再用实际读数和我的预测对照。"],
               ["讲清易错点", "遇到错误时，指出我从哪一步开始出错，再给一个反例。"],
@@ -480,7 +469,7 @@ export function Profile({
               setInstruction(e.target.value);
               setFeedback("");
             }}
-            placeholder="例如：我在学高中物理。遇到受力题，先让我画受力图，再给下一步提示。"
+            placeholder="我在学高中物理。遇到受力题，先让我画受力图，再给下一步提示。"
           />
           <div className="instruction-foot">
             <input
@@ -505,6 +494,7 @@ export function Profile({
               }}
             />
             <button onClick={() => md.current.click()}>导入 Markdown</button>
+            {instruction!==(state.user.instructions||"") && <button onClick={()=>{setInstruction(state.user.instructions||"");setFeedback("已撤销本次编辑");}}>撤销修改</button>}
             <small>{instruction.length} / 2000</small>
             <button
               className="primary"

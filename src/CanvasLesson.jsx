@@ -19,7 +19,7 @@ export function LessonLinks({ lesson, select }) {
   </nav>;
 }
 
-export default function CanvasLesson({ steps, active, jump, unavailable, unavailableSteps, reason, preparing, playback, play, pause, following, toggleFollow, practicing, isTrack }) {
+export default function CanvasLesson({ steps, active, jump, unavailable, unavailableSteps, reason, preparing, playback, play, pause, following, toggleFollow, practicing, isTrack, compact }) {
   if (!steps?.length) return preparing ? <div className="canvas-lesson lesson-preparing" role="status">
     <span className="lesson-pulse" aria-hidden="true" />逐问讲解准备中，画布可以先操作
   </div> : null;
@@ -62,7 +62,7 @@ export default function CanvasLesson({ steps, active, jump, unavailable, unavail
           </option>)}
         </select>
       </label>
-      {!unavailable && <div className="lesson-copy" aria-live="polite">
+      {!unavailable && (!compact || playing) && <div className="lesson-copy" aria-live="polite">
         <Answer text={lesson?.text ?? "拖动物块或下方曲线回看运动，选中讲解步骤可以回到对应时刻。"} />
       </div>}
       {!unavailable && checkpoint && <div className="lesson-checkpoint" role="status"><Hand size={13} />动手试一试，准备好后继续讲解</div>}

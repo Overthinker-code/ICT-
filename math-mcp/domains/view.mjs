@@ -1,5 +1,5 @@
 export function mountDomain(config,family,h) {
-  const model=family[config.type];
+  const model={...family[config.type],lessonTargets:config.targets??[]};
   const get=id=>document.getElementById(id);
   const primary=get("plot"), secondary=get("secondary"), controls=new Map();
   const p={...config.initial};
@@ -11,6 +11,14 @@ export function mountDomain(config,family,h) {
   get("title").textContent=model.title;
   if(parent!==window)document.documentElement.dataset.embedded="true";
   function fitRange(spec,val,key) {
+    if(config.type==="stopping_distance"&&key==="time")return [0,Math.min(spec.max,Math.max(.1,val,(p.v===0?0:p.reaction+p.v/p.decel)*1.12))];
+    if(config.type==="parabola_line"&&key==="b"){
+      const critical=p.a?-p.m*p.m/(4*p.a):0;
+      const reachable=critical>=spec.min&&critical<=spec.max?critical:0;
+      const low=Math.min(0,config.initial.b,reachable,val),high=Math.max(0,config.initial.b,reachable,val);
+      const margin=Math.max(3,(high-low)*.24);
+      return [Math.max(spec.min,low-margin),Math.min(spec.max,high+margin)];
+    }
     if(key==="seed")return [0,Math.max(100,val)];
     if(key==="trials")return [1,10000];
     if(spec.integer || spec.max-spec.min<=80 || key==="angle") return [spec.min,spec.max];
@@ -22,7 +30,7 @@ export function mountDomain(config,family,h) {
     num.value=String(p[k]);
     if(range){
       const [lo,hi]=fitRange(model.fields[k],p[k],k);
-      if(p[k]<Number(range.min)||p[k]>Number(range.max)||range.min===""){
+      if((config.type==="stopping_distance"&&k==="time")||(config.type==="parabola_line"&&k==="b")||p[k]<Number(range.min)||p[k]>Number(range.max)||range.min===""){
         range.min=lo;range.max=hi;
       }
       range.value=p[k];
@@ -192,7 +200,7 @@ export function mountDomain(config,family,h) {
     for(const fill of d.fills??[]){
       const points=fill.points.map(([x,y])=>[X(x),Y(y)]);
       ctx.beginPath();ctx.moveTo(...points[0]);for(const point of points.slice(1))ctx.lineTo(...point);ctx.closePath();
-      ctx.fillStyle=color(fill.color)+"44";ctx.fill();
+      ctx.fillStyle=color(fill.color)+(fill.alpha??"44");ctx.fill();
     }
     for(const ln of d.series){
       const pts=ln.points.map(v=>v?.every(Number.isFinite)?[X(v[0]),Y(v[1])]:null);
@@ -301,6 +309,74 @@ export function mountDomain(config,family,h) {
       else if(group>=0)text(ctx,x+size*.5,y+size*.86,"组 "+(group+1),c,"center","9px system-ui");
     }
   }
+  // This road uses the solver's distance, phase and time. Scrubbing the road uses
+  // its inverse distance law, so it controls the same observation point as the graph.
+  let road=null;
+  if(config.type==="stopping_distance"){
+    const panel=document.createElement("section"),status=document.createElement("output"),canvas=document.createElement("canvas");
+    panel.setAttribute("aria-label","停车过程");panel.style.cssText="margin:4px 12px 0;padding:8px 10px 5px;background:var(--wash);border:1px solid var(--line);border-radius:10px";
+    status.style.cssText="display:block;font-size:12px;color:var(--ink);font-variant-numeric:tabular-nums";
+    canvas.id="driving-road";canvas.tabIndex=0;canvas.setAttribute("role","slider");canvas.setAttribute("aria-label","拖动汽车回看停车过程");
+    canvas.setAttribute("aria-valuemin","0");canvas.setAttribute("aria-orientation","horizontal");
+    canvas.style.cssText="display:block;width:100%;height:96px;touch-action:none;cursor:ew-resize";
+    panel.append(status,canvas);get("plots").before(panel);road={panel,status,canvas};
+    const scrub=e=>{
+      if(!current?.diagram.drive)return;
+      const {total}=current.diagram.drive,r=canvas.getBoundingClientRect();
+      const ratio=Math.min(1,Math.max(0,(e.clientX-r.left-27)/Math.max(1,r.width-54)));
+      stopPlayback();set("time",model.timeAtDistance(p,total*ratio));schedule(true);
+    };
+    canvas.onpointerdown=e=>{canvas.setPointerCapture(e.pointerId);scrub(e);};
+    canvas.onpointermove=e=>{if(canvas.hasPointerCapture(e.pointerId))scrub(e);};
+    canvas.onkeydown=e=>{
+      const d=current?.diagram.drive;if(!d||!["Home","End","ArrowLeft","ArrowRight"].includes(e.key))return;
+      e.preventDefault();stopPlayback();
+      const at=e.key==="Home"?0:e.key==="End"?d.end:p.time+(e.key==="ArrowLeft"?-1:1)*d.end/50;
+      set("time",Math.max(0,Math.min(d.end,at)));schedule(true);
+    };
+  }
+  function drawRoad(d) {
+    if(!road || !d)return;
+    const sheet=surface(road.canvas);if(!sheet)return;
+    const {ctx,w}=sheet,left=27,right=w-27;
+    const position=x=>left+(right-left)*(d.total?x/d.total:0);
+    const boundary=position(d.reactionDistance),x=position(d.distance);
+    const display=d.phase+"　"+h.format(d.time)+" s　·　"+h.format(d.distance)+" m　·　"+h.format(d.speed)+" m/s";
+    road.status.textContent=display;road.canvas.setAttribute("aria-valuemax",String(d.end));
+    road.canvas.setAttribute("aria-valuenow",String(Math.min(d.time,d.end)));
+    road.canvas.setAttribute("aria-valuetext",display);
+    ctx.lineCap="round";
+    const path=(a,strokeColor,fillColor,width=1)=>{
+      ctx.beginPath();a.forEach(([px,py],i)=>i?ctx.lineTo(px,py):ctx.moveTo(px,py));
+      if(fillColor){ctx.closePath();ctx.fillStyle=fillColor;ctx.fill();}
+      if(strokeColor){ctx.strokeStyle=strokeColor;ctx.lineWidth=width;ctx.stroke();}
+    };
+    const label=(s,xx,y,align,ink)=>{ctx.font="11px system-ui";ctx.textAlign=align;ctx.fillStyle=color(ink);ctx.fillText(s,xx,y);};
+    ctx.fillStyle=color("grid");ctx.fillRect(0,44,w,18);
+    path([[0,44],[w,44]],color("dim"),null,1.3);
+    ctx.setLineDash([9,10]);path([[0,55],[w,55]],color("paper"),null,1.5);ctx.setLineDash([]);
+    if(d.reactionDistance>0)path([[left,69],[boundary,69]],color("blue"),null,4);
+    if(d.brakingDistance>0)path([[boundary,69],[right,69]],color("rose"),null,4);
+    for(const pos of [left,boundary,right])path([[pos,63],[pos,75]],color("dim"),null,1);
+    label("起点",left,89,"left","dim");label("停车点",right,89,"right","dim");
+    if(boundary-left>52 && right-boundary>49)label("开始制动",boundary,89,"center","rose");
+    if(boundary>left+5 && boundary<right-5){ctx.setLineDash([2,3]);path([[boundary,40],[boundary,65]],color("rose"),null);ctx.setLineDash([]);}
+    path([[right,22],[right,43]],color("dim"),null,1.5);
+    path([[right,21],[right+10,23],[right+8,29],[right,27]],null,color("rose"));
+    const distanceTag=h.format(Number(d.distance.toFixed(2)))+" m";
+    label(distanceTag,Math.min(right-3,Math.max(left+3,x)),13,"center","mint");
+    ctx.save();ctx.translate(x,44);ctx.scale(1.16,1.16);ctx.translate(0,-44);
+    path([[-21,38],[-19,31],[-12,29],[-6,23],[6,23],[13,29],[20,31],[22,36],[20,39],[-20,39]],color("ink"),color("mint"),1.2);
+    path([[-9,29],[-5,25],[0,25],[0,29]],null,color("paper"));
+    path([[2,29],[2,25],[6,25],[11,29]],null,color("paper"));
+    path([[-16,34],[-2,34],[12,32]],color("paper")+"88",null,1);
+    path([[17,33],[21,33]],color("amber"),null,2.5);
+    if(d.phase==="制动阶段")path([[-20,33],[-17,33]],color("rose"),null,3);
+    for(const wheel of [-13,13]){ctx.beginPath();ctx.arc(wheel,39,4.6,0,2*Math.PI);ctx.fillStyle=color("ink");ctx.fill();
+      ctx.beginPath();ctx.arc(wheel,39,1.9,0,2*Math.PI);ctx.fillStyle=color("paper");ctx.fill();}
+    ctx.restore();
+    if(d.total>0){path([[x,56],[x-3,60],[x+3,60]],null,color("mint"));}
+  }
   let solutionKey;
   function draw(){
     animation=0;const transmit=shouldSend;shouldSend=false;
@@ -309,6 +385,7 @@ export function mountDomain(config,family,h) {
     // Panning and wheel zoom only change the camera, not the solution or the controls.
     if(current && key===solutionKey && current.diagram.kind==="plot"){
       drawPlot(primary,current.diagram);
+      if(road)drawRoad(current.diagram.drive);
       if(current.secondary)drawPlot(secondary,current.secondary);
       get("scale").textContent=Math.round(camera.scale*100)+"%";
       if(transmit)report();
@@ -317,8 +394,13 @@ export function mountDomain(config,family,h) {
     try{
       current=model.solve(h.readParams(model.fields,p),config.inputs,{focus,pixels});
       solutionKey=key;
-    }catch(e){current=null;activePlot=null;surface(primary);surface(secondary);get("metrics").replaceChildren();get("basis").replaceChildren();get("problem").textContent=e.message;get("problem").classList.add("error");if(transmit)parent.postMessage({type:"learning:config",valid:false},"*");return;}
+    }catch(e){current=null;if(road)road.panel.hidden=true;activePlot=null;surface(primary);surface(secondary);get("metrics").replaceChildren();get("basis").replaceChildren();get("problem").textContent=e.message;get("problem").classList.add("error");if(transmit)parent.postMessage({type:"learning:config",valid:false},"*");return;}
     const d=current.diagram;activePlot=null;
+    if(road){
+      road.panel.hidden=false;drawRoad(d.drive);
+      updateControl("time");
+    }
+    if(config.type==="parabola_line")updateControl("b");
     for(const [key,{row}] of controls)row.hidden=current.controls?!current.controls.includes(key):false;
     get("secondary-panel").hidden=!current.secondary;
     get("secondary-label").textContent=current.secondary?.caption??"";
@@ -326,7 +408,13 @@ export function mountDomain(config,family,h) {
     if(d.kind==="plot")drawPlot(primary,d);else if(d.kind==="bars")drawBars(d);else drawTiles(d);
     if(current.secondary)drawPlot(secondary,current.secondary);
     get("formula").textContent=current.formula;get("problem").textContent=current.summary;get("problem").classList.remove("error");
-    const mainReading=focus==="signed"?["positive","negative"]:focus==="rectangles"?["riemann","error"]:[];
+    const mainReading={signed:["positive","negative"],rectangles:["riemann","error"],secant:["interval","secant"],
+      tangent:["leftRate","rightRate","derivative"],foci:["c"],radii:["r1","r2"],sum:["sum","twiceA"],
+      delta:["delta"],tangency:["critical"],count:["count"],reaction:["reactionDistance"],braking:["brakingDistance"],
+      distance:["total","stopTime"],rotation:["radians","completeTurns"],projection:["cosine","sine"],
+      wave:["remainderDegrees"],period:["period","referencePeriod"],shift:["phaseRadians","relativeShiftPi"],
+      probe:["functionValue","referenceValue","valueDifference"],pole:["rootCount"],limit:["functionValue","derivative"],
+      asymptote:["level","functionValue"]}[focus]??[];
     const metrics=current.readings.map(r=>{
       const div=document.createElement("div"),small=document.createElement("small"),b=document.createElement("b");
       div.dataset.reading=r.key;
@@ -349,7 +437,7 @@ export function mountDomain(config,family,h) {
       measurements:Object.fromEntries(reads.map(r=>[r.key,r.value]))},"*");
   }
   function schedule(send=false){shouldSend||=send;if(!animation)animation=requestAnimationFrame(draw);}
-  function set(k,v){const f=model.fields[k];v=Math.max(f.min,Math.min(f.max,f.integer?Math.round(v):v));p[k]=Number(v.toPrecision(9));updateControl(k);}
+  function set(k,v){const f=model.fields[k];v=Math.max(f.min,Math.min(f.max,f.integer?Math.round(v):v));p[k]=config.type==="parabola_line"||(config.type==="stopping_distance"&&k==="time"&&v===p.reaction+p.v/p.decel)?v:Number(v.toPrecision(9));updateControl(k);}
   const local=e=>{const r=primary.getBoundingClientRect();return [e.clientX-r.left,e.clientY-r.top];};
   function adjustZoom(factor,x=primary.clientWidth/2,y=primary.clientHeight/2){
     if(!activePlot)return;
@@ -398,7 +486,11 @@ export function mountDomain(config,family,h) {
     if(!drag){pan(at[0]-before[0],at[1]-before[1]);return;}
     const [x,y]=activePlot.world(at[0]-(drag.offsetX??0),at[1]-(drag.offsetY??0));
     if(drag.dragAngle){
-      let next=Math.atan2(y,x)*180/Math.PI;next+=Math.round((p[drag.dragAngle]-next)/360)*360;set(drag.dragAngle,next);
+      const [rx,ry]=drag.radii??[1,1];
+      let next=Math.atan2(y/ry,x/rx)*180/Math.PI;
+      if(drag.radii)next=(next+360)%360;
+      else next+=Math.round((p[drag.dragAngle]-next)/360)*360;
+      set(drag.dragAngle,next);
     }else{
       if(drag.dragX)set(drag.dragX,x-(drag.originX??0));
       if(drag.dragY)set(drag.dragY,y);
@@ -455,6 +547,12 @@ export function mountDomain(config,family,h) {
     if(allowed||!data.actions?.length){
       focus=allowed?target.key:null;
       const animateCue=allowed&&(data.playing||data.automatic)&&!matchMedia("(prefers-reduced-motion: reduce)").matches;
+      if(config.type==="stopping_distance" && allowed){
+        const end=p.v===0?0:p.reaction+p.v/p.decel;
+        const start=focus==="braking"&&end?p.reaction:0,stop=focus==="reaction"?Math.min(p.reaction,end):end;
+        set("time",focus==="distance"?end:(start+stop)/2);
+        if(animateCue&&focus!=="distance"&&stop>start)startMotion({key:"time",label:"回看阶段",from:start,to:stop},2300);
+      }
       if(allowed && config.type==="constructed_plot" && config.inputs.translation) {
         const {x,y}=config.inputs.translation;
         const horizontal=focus==="horizontal", vertical=focus==="vertical";
@@ -465,12 +563,24 @@ export function mountDomain(config,family,h) {
             :{key:"k",from:y,to:config.initial.k},1800);
         } else { set("h",config.initial.h);set("k",horizontal?y:config.initial.k); }
       }
-      if(animateCue&&(focus==="rectangles"||focus==="tangent"||focus==="strip"))startMotion(motionPlan(),2800);
+      if(animateCue&&["rectangles","tangent","strip","radii","count","distance","wave","probe"].includes(focus)){
+        const plan=motionPlan();
+        if(plan)startMotion(plan,focus==="radii"?6000:3300);
+      }
       schedule(true);
     }
     parent.postMessage({type:"learning:cue-result",ticket:data.ticket,applied:!!allowed||!data.actions?.length},"*");
   });
   function motionPlan(){
+    if(config.type==="ellipse_foci")return {label:"沿椭圆移动",key:"angle",from:0,to:360};
+    if(config.type==="stopping_distance")return p.v?{label:"回看全程",key:"time",from:0,to:p.reaction+p.v/p.decel}:null;
+    if(config.type==="parabola_line" && p.a){
+      const critical=-p.m*p.m/(4*p.a);
+      if(config.inputs.variable==="m"){
+        const threshold=2*Math.sqrt(Math.max(0,-p.a*p.b));
+        if(threshold<model.fields.m.max)return {label:"转动直线",key:"m",from:-Math.min(model.fields.m.max,threshold+2),mid:threshold,to:Math.min(model.fields.m.max,threshold+2)};
+      }else if(critical>=model.fields.b.min&&critical<=model.fields.b.max)return {label:"经过相切位置",key:"b",from:Math.max(model.fields.b.min,critical-1.5),mid:critical,to:Math.min(model.fields.b.max,critical+1.5)};
+    }
     if(config.type==="calculus"){
       if(focus==="secant"||focus==="tangent"||focus==="strip"||!Object.hasOwn(p,"n")){
         const span=(model.fields.x0.max-model.fields.x0.min);
@@ -501,11 +611,11 @@ export function mountDomain(config,family,h) {
   function startMotion(plan,duration=5000){
     if(!plan)return;
     animate.textContent="Ⅱ 暂停";animate.setAttribute("aria-pressed","true");
-    timeline={start:performance.now(),last:-Infinity,frame:0};
+    timeline={start:performance.now(),last:-Infinity,lastReport:-Infinity,frame:0};
     const tick=now=>{
       if(!timeline)return;
       const part=Math.min(1,(now-timeline.start)/duration);
-      if(now-timeline.last>=(plan.origin?22:64)||part===1){
+      if(now-timeline.last>=(plan.origin||config.type==="stopping_distance"?22:64)||part===1){
         timeline.last=now;
         let v=plan.from+(plan.to-plan.from)*part;
         if(plan.mid!==undefined) v=part<.42?plan.from+(plan.mid-plan.from)*part/.42:part>.58?plan.mid+(plan.to-plan.mid)*(part-.58)/.42:plan.mid;
@@ -516,7 +626,9 @@ export function mountDomain(config,family,h) {
           const dx=ease(both?Math.min(1,v/.47):v),dy=ease(both?Math.max(0,(v-.53)/.47):v);
           set("h",x+(config.initial.h-x)*dx);set("k",y+(config.initial.k-y)*dy);
         } else if(plan.key)set(plan.key,v);else groupReveal=Math.round(v);
-        schedule(config.type==="calculus"||part===1);
+        const reportRoad=config.type==="stopping_distance"&&now-timeline.lastReport>160;
+        if(reportRoad)timeline.lastReport=now;
+        schedule(config.type==="calculus"||reportRoad||part===1);
       }
       if(part>=1){stopPlayback();schedule(true);}else timeline.frame=requestAnimationFrame(tick);
     };

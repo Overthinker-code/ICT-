@@ -532,6 +532,19 @@
   padding: 2px;
 }
 
+.experiment-context:has(.figure-followups) {
+  max-width:calc(100% - 8px);
+}
+.experiment-context:has(.figure-followups) > :not(span) {flex-shrink:0}
+.figure-followups {
+  display:flex;
+  border-left:1px solid #cdded8;
+  padding-left:5px;
+  gap:2px;
+}
+.figure-followups button {padding:3px 6px;border-radius:5px;color:#075f56;font-weight:550}
+.figure-followups button:is(:hover,:focus-visible) {background:white}
+
 .canvas-foot button:hover,
 .sent-experiment:hover {
   background: #dcebe0;
@@ -661,3 +674,21 @@
     min-height: 32px;
   }
 }
+
+.figure-build {padding: 8px 0 3px; color:#32554e}
+.figure-build p {font-size:14px; line-height:1.8; margin:0 0 9px; text-wrap:pretty}
+.figure-build ol {display:flex; gap:6px; flex-wrap:wrap; list-style:none; margin:0; padding:0}
+.figure-build li {font-size:12px; line-height:1.6; background:#eff6f3; color:#285e54; padding:3px 9px; border-radius:6px}
+.turn-tools[data-active=true] .turn-group-label {font-weight:600}
+@media(prefers-reduced-motion:no-preference) {
+  .figure-build li,.figure-build p {animation:run-detail-in .22s ease-out both}
+  .turn-tools[data-active=true] .turn-group-label {
+    background:linear-gradient(103deg,#26594f 30%,#709f93 47%,#26594f 65%) 140% 0/260% 100%;
+    background-clip:text; color:transparent; animation:figure-shimmer 2.25s ease-in-out infinite
+  }
+  .turn-prose[data-writing=true] .answer>p:last-child:after {
+    content:""; display:inline-block; height:.88em; width:3px; margin-inline-start:.18em; border-radius:2px;
+    vertical-align:-.04em; background:#258776; animation:run-pulse 1.2s ease-in-out infinite
+  }
+}
+@keyframes figure-shimmer {to{background-position:-30% 0}}

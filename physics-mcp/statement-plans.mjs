@@ -119,6 +119,7 @@ export function physicsStatementPlan(statement, expectedKind) {
     const horizon = read(q,"(?:到|~|至|-)t?=?"+number+"s");
     const focus = read(q,"t="+number+"s时");
     if (!field || !resistance || inside===outside || !/下方|下半/.test(q)) return null;
+    if (focus!==undefined && (focus<0||focus>horizon)) return null;
     const sign=inside?-1:1;
     parameters = { edge:read(q,"边长(?:为|l=|=)?"+number+"m"), resistancePerMeter:Number(resistance[1])*10**Number(resistance[2]??0),
       fieldStart:sign*Number(field[1]),fieldRate:sign*Number(field[2]),duration:horizon,

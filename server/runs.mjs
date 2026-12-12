@@ -15,6 +15,7 @@ CREATE TABLE IF NOT EXISTS chat_runs(
   reason TEXT, usage TEXT, UNIQUE(owner,request_key)
 );
 CREATE UNIQUE INDEX IF NOT EXISTS active_by_chat ON chat_runs(chat) WHERE status='running';
+CREATE INDEX IF NOT EXISTS runs_activity ON chat_runs(owner,created) WHERE status='done';
 CREATE INDEX IF NOT EXISTS runs_by_chat ON chat_runs(chat,reply);
 CREATE INDEX IF NOT EXISTS active_by_lease ON chat_runs(lease) WHERE status='running';
 CREATE TABLE IF NOT EXISTS chat_events(

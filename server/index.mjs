@@ -14,15 +14,23 @@ import { registry, connectTools, scalars, validExercise } from "./tools.mjs";
 import { readSpringGraph, readSpringSetup } from "./graph-reading-review.mjs";
 import { renderSpatial } from "../math-mcp/spatial.mjs";
 import { solidHTML } from "../math-mcp/solid-canvas.mjs";
+import { explainFigure, planTransformer, outlineProgress, inspectAttention } from "./guided-answer.mjs";
+import { visualGoal } from "./architecture.mjs";
+import { figureSnapshot } from "../labs/architecture.mjs";
 import { impactLesson } from "./impact-lesson.mjs";
 import { circuitLesson } from "./circuit-lesson.mjs";
 import { throwLesson, angleRevision } from "./throw-lesson.mjs";
 import { sectionLesson } from "./section-lesson.mjs";
 import { sineLesson } from "./sine-lesson.mjs";
+import { plotLesson } from "./plot-lesson.mjs";
 import { translationLesson } from "./translation-lesson.mjs";
 import { reciprocalLesson } from "./reciprocal-lesson.mjs";
 import { domainTypes, renderDomain } from "../math-mcp/domains/index.mjs";
 import { evaluate as evaluatePhysics } from "../physics-mcp/service.mjs";
+import { instruments, lightObservation } from "../shared/instrument-scenes.mjs";
+import { models as benchModels } from "../physics-mcp/models.mjs";
+import { isLight, lightMetadata, lightDefaults, lightReadings } from "../physics-mcp/studio/light.mjs";
+import { instrumentIntent, instrumentPlan, instrumentBody } from "./instrument-lesson.mjs";
 import { physicsStatementKind, physicsStatementPlan } from "../physics-mcp/statement-plans.mjs";
 import { applySpringGraphReview, checkedCommonSpeed, springGraphLabels, springGraphReview } from "../physics-mcp/spring-ramp-source.mjs";
 import express from "express";
@@ -68,9 +76,9 @@ import { prefs } from "./store.mjs";
 import { runTurn } from "./turn.mjs";
 import { bandedTrackGuide, canvasGuideFromTargets, focusedPhysicsGuide, frustumGuide, planCanvasLesson, springRampGuide } from "./canvas-lesson.mjs";
 import { checkCanvasClaims } from "./visual-answer.mjs";
-import { validParameter } from "../shared/lab-parameters.mjs";
-import { calculusMode, chatTool, independentExplanation, presentationMode, toolsForPrompt, translationRequest } from "./subject-tools.mjs";
-import { canvasCue } from "../shared/canvas-lesson.mjs";
+import { labViewSnapshot, validParameter } from "../shared/lab-parameters.mjs";
+import { calculusMode, chatTool, independentExplanation, presentationMode, shortAnswerRequested, toolsForPrompt, translationRequest } from "./subject-tools.mjs";
+import { canvasCue, lessonTargets } from "../shared/canvas-lesson.mjs";
 import { sceneDetails, recentScene, subjectRequest } from "./scene-history.mjs";
 import {
   chatRun,
@@ -459,6 +467,18 @@ function artifact(uid, id) {
   );
   if (!a) throw bad(404, "实验不存在");
   ownedChat(uid, a.chat);
+  if (a.server==="physics" && a.scene && a.html) {
+    const scene=JSON.parse(a.scene);
+    if (isLight(scene.type)) {
+      const meta=lightMetadata(scene);
+      for(const [key,value] of Object.entries(meta)){
+        const column=key.replace(/[A-Z]/g,c=>"_"+c.toLowerCase());
+        a[column]=JSON.stringify(value);
+      }
+    }
+    if(!a.lesson && Object.hasOwn(instruments,scene.type))
+      a.lesson=JSON.stringify(canvasGuideFromTargets(lessonTargets(scene),a.id));
+  }
   return a;
 }
 function experimentValues(
@@ -483,7 +503,12 @@ function currentObservation(item, body) {
   );
   if (!Object.keys(values).length && !Object.keys(measurements).length)
     throw bad(400, "还没有可以引用的参数或读数");
-  return { values, measurements };
+  if(item.server==="physics" && item.scene && isLight(JSON.parse(item.scene).type)){
+    const base=JSON.parse(item.scene);
+    const state=lightDefaults({...base,parameters:{...base.parameters,...values}});
+    return {values:lightObservation(state),measurements:lightReadings(state),...labViewSnapshot(body)};
+  }
+  return { values, measurements, ...labViewSnapshot(body) };
 }
 function readingView(r) {
   return { id: r.id, captured: r.captured, ...JSON.parse(r.snapshot) };
@@ -551,7 +576,7 @@ function currentCanvasView(artifact) {
       }
     } catch { return html; }
   }
-  const legacyView = (scene.type === "projectile" && !html.includes('data-projectile="2"')) ||
+  const legacyView = Object.hasOwn(instruments,scene.type) || (scene.type === "projectile" && !html.includes('data-projectile="2"')) ||
     (scene.type === "circuit_network" && !html.includes('data-circuit-network="2"')) ||
     (["circuit","spring_friction_track","collision_1d"].includes(scene.type) && !html.includes('data-instrument-version="2"'));
   if (!legacyView && html.includes("data-paper-canvas") && (!html.includes('<canvas id="track"') || html.includes('data-track-version="4"'))) return html;
@@ -563,6 +588,38 @@ function currentCanvasView(artifact) {
   } catch { return html; } // Old scenes can predate the current solver's schema.
 }
 
+// Only project the metadata here. Fetching the HTML for a full account can
+// otherwise transfer hundreds of bundled teaching widgets for one list.
+app.get("/api/figures", (req,res)=>{
+  const filters=["c.user=?","c.deleted=0","c.archived=0","COALESCE(p.deleted,0)=0",
+    "COALESCE(p.archived,0)=0","a.html IS NOT NULL"];
+  const args=[req.user.id];
+  const saved=req.query.saved==="1";
+  if(saved)filters.push("a.bookmarked_at>0");
+  const query=String(req.query.q??"").trim().slice(0,150);
+  for(const word of query.split(/\s+/).filter(Boolean).slice(0,8)){
+    filters.push("instr(lower(a.title || ' ' || coalesce(c.title,'') || ' ' || coalesce(p.name,'') || ' ' || coalesce(q.body,'')),lower(?))>0");
+    args.push(word);
+  }
+  const offset=Math.max(0,Math.min(1000000,parseInt(req.query.offset,10)||0));
+  const items=rows(`SELECT a.id,a.title,a.server,a.tool,a.bookmarked_at AS saved,a.message,
+    c.id AS chat,c.title AS chatTitle,p.name AS project,substr(q.body,1,200) AS question,
+    coalesce(r.created,c.created) AS created,
+    (SELECT count(*) FROM experiment_readings er WHERE er.artifact=a.id) AS readings
+    FROM chats c JOIN messages m ON m.chat=c.id JOIN artifacts a ON a.message=m.id
+    LEFT JOIN projects p ON c.project=p.id LEFT JOIN chat_runs r ON r.reply=m.id AND r.owner=c.user
+    LEFT JOIN messages q ON q.id=r.question AND q.chat=c.id
+    WHERE ${filters.join(" AND ")}
+    ORDER BY ${saved?"a.bookmarked_at DESC,":""} m.id DESC,a.rowid DESC LIMIT 25 OFFSET ?`,...args,offset);
+  res.json({items:items.slice(0,24),more:items.length>24});
+});
+app.put("/api/artifacts/:id/bookmark",(req,res)=>{
+  const a=artifact(req.user.id,req.params.id);
+  if(typeof req.body?.saved!=="boolean" || !a.html)throw bad(400,"无法更新图解收藏");
+  const saved=req.body.saved ? a.bookmarked_at || Date.now() : 0;
+  run("UPDATE artifacts SET bookmarked_at=? WHERE id=?",saved,a.id);
+  res.json({id:a.id,saved});
+});
 app.get("/api/artifacts/:id", (req, res) => {
   const a = artifact(req.user.id, req.params.id);
   const config =
@@ -576,6 +633,7 @@ app.get("/api/artifacts/:id", (req, res) => {
       defaults[k] = saved[k];
   res.json({
     id: a.id,
+    saved: a.bookmarked_at,
     ...(a.lesson && { lesson: JSON.parse(a.lesson) }),
     ...sceneDetails(req.user.id, a),
     title: a.title,
@@ -773,6 +831,30 @@ app.post("/api/study/guidance/:id", (req, res) => {
 app.get("/api/study/today", (req, res) => {
   const project = ownedProject(req.user.id, req.query.project ?? null);
   res.json(studyToday(req.user.id, project?.id ?? null));
+});
+// An activity day records completed conversations or submitted work only.
+// Opening the homepage, partial answers and repeated page views do not count.
+app.get("/api/study/week", (req,res)=>{
+  const today=new Date();
+  today.setHours(0,0,0,0);
+  const days=Array.from({length:7},(_,i)=>{
+    const d=new Date(today);
+    d.setDate(d.getDate()+i-6);
+    return {start:d.getTime(),questions:0,attempts:0};
+  });
+  const ts=days[0].start, owner=req.user.id;
+  const events=rows(
+    `WITH activity AS (
+       SELECT r.created at, r.chat, 'questions' kind FROM chat_runs r
+       WHERE r.owner=? AND r.status='done' AND r.created>=?
+       UNION ALL
+       SELECT a.at, e.chat, 'attempts' FROM exercise_attempts a JOIN exercises e ON a.exercise=e.id
+       WHERE a.owner=? AND a.at>=? AND e.import_key IS NULL
+     )
+     SELECT a.at,a.kind FROM activity a JOIN chats c ON c.id=a.chat LEFT JOIN projects p ON p.id=c.project
+     WHERE c.user=? AND c.deleted=0 AND coalesce(p.deleted,0)=0 AND a.at<=?`,owner,ts,owner,ts,owner,Date.now());
+  for(const {at,kind} of events)days.findLast(day=>day.start<=at)[kind]++;
+  res.json({days});
 });
 app.post("/api/mistakes/:id/later", (req, res) => {
   ownedMistake(req.user.id, req.params.id);
@@ -1310,6 +1392,8 @@ function prepareTurn(user, body, continued) {
       title: item.title,
       ...(item.scene && { server: item.server, version: JSON.parse(item.scene).version }),
       ...observation,
+      ...(item.server==="visual" && ["transformer","network"].includes(item.tool) &&
+        {figure:figureSnapshot(readConceptScene(item.html),observation.values)}),
       quantities: JSON.parse(item.quantities),
     };
   }
@@ -1322,7 +1406,11 @@ function prepareTurn(user, body, continued) {
     throw bad(400, "学习方式无效");
   const display = body.labDisplay ?? "auto";
   if (!["auto", "text", "canvas"].includes(display)) throw bad(400, "实验展示选项无效");
-  const labDisplay = presentationMode(q, display);
+  // A figure cited from a canvas-first lesson is already on screen. Only
+  // build another one if this follow-up asks for it.
+  const readingFigure=experiment?.figure && display==="canvas" && mode==="explain" &&
+    !body.image && !body.files?.length && body.tools==null;
+  const labDisplay = presentationMode(q,readingFigure?"auto":display);
   const reviewKind = origin ? (body.reviewKind ?? "variant") : "original";
   if (origin && !["transfer", "variant"].includes(reviewKind))
     throw bad(400, "复习方式无效");
@@ -1499,7 +1587,7 @@ function canBuildConcept(context, continued) {
   return !continued && context.mode === "explain" && context.labDisplay !== "text" && independentExplanation(context.q)
     && context.scope === null && !context.origin && !context.experiment
     && !context.image && !context.files.length
-    && !/可评分|自测题|等我作答|只要结论|一句话|不要讲解/.test(context.q);
+    && !/可评分|自测题|等我作答|只要结论|不要讲解/.test(context.q) && !shortAnswerRequested(context.q);
 }
 
 async function answer(context, entry, runtime, continued) {
@@ -1508,17 +1596,27 @@ async function answer(context, entry, runtime, continued) {
   let previous;
   const priorMessage=context.history.at(-1);
   if (canVisualize && priorMessage?.role==="assistant" &&
-      /沿用|继续|接着|刚才|上面|上次|上一|前一|换成|改成|改为|换为|改到|调到|调成|保持|保留|不变|更新|剩余|剩下|还剩|降至|降到|观察|同一|同样|还是|之前|列表|原来|same (?:array|list)/i.test(context.q)) {
+      /沿用|继续|接着|刚才|上面|上次|上一|前一|换成|改成|改为|换为|改到|调到|调成|保持|保留|不变|更新|剩余|剩下|还剩|降至|降到|观察|同一|同样|还是|之前|列表|原来|same (?:array|list)|这[个张里一]|注意力|QKV|归一化|残差|掩码|前馈|编码器|解码器|位置编码|因果遮|偷看未来|未来词|遮住后面|预测下一个词|下一词|多头|箭头/i.test(context.q)) {
     const prior = row(
       "SELECT a.html,a.server FROM artifacts a JOIN messages m ON a.message=m.id JOIN chats c ON m.chat=c.id WHERE m.chat=? AND c.user=? AND m.id=? AND a.server='visual' ORDER BY a.rowid DESC LIMIT 1",
       context.id, context.user.id, priorMessage.id,
     );
     if (prior?.server==="visual") previous=readConceptScene(prior.html);
   }
-  const knownLab = canVisualize ? conceptLab(context.q,previous) : null;
+  const physical=canVisualize && provider!=="offline" && context.enabled.some(s=>s.id==="physics") &&
+    !wantsRelatedPapers(context.q);
+  let priorBench;
+  if(physical && priorMessage?.role==="assistant" && /继续|再|刚才|上[面个]|这个|那种|同样|保持|换|调/.test(context.q)){
+    const prior=row("SELECT a.scene FROM artifacts a JOIN messages m ON a.message=m.id JOIN chats c ON m.chat=c.id WHERE m.chat=? AND c.user=? AND m.id=? AND a.server='physics' ORDER BY a.rowid DESC LIMIT 1",
+      context.id,context.user.id,priorMessage.id);
+    if(prior?.scene)priorBench=JSON.parse(prior.scene);
+  }
+  const instrument=physical && instrumentIntent(context.q,priorBench);
+  if(instrument)context={...context,labDisplay:"canvas",instrument,priorBench};
+  const knownLab = canVisualize && !instrument ? conceptLab(context.q,previous) : null;
   const calculus = canVisualize && supportsEffort && !context.user.instructions && !context.memory.length && !context.history.length
     && context.enabled.some(server => server.id === "math") && !wantsRelatedPapers(context.q) ? directCalculus(context.q) : null;
-  const wantsDiagram = canVisualize && !calculus && supportsEffort && diagramCandidate(context.q, context.labDisplay);
+  const wantsDiagram = canVisualize && !instrument && !calculus && supportsEffort && diagramCandidate(context.q, context.labDisplay);
   const discoverEarly = !knownLab && !wantsDiagram && !continued && provider !== "offline" && context.mode === "explain" &&
     context.labDisplay === "canvas" && context.enabled.length > 0;
   const discovery = discoverEarly ? timedPreparation(emit, "mcp_discovery", () => connectTools(context.enabled, signal)) : null;
@@ -1637,12 +1735,12 @@ async function writeAnswer(context, entry, { signal, emit, checkpoint }, continu
     if (!result.lessonTargets?.length || context.mode !== "explain" || studentTest || lookup) return;
     currentLesson?.abort();
     const artifact = result.artifactId;
-    const exactGuide = focusedCalculus && result.scene?.type === "calculus" ? canvasGuideFromTargets(result.lessonTargets, artifact)
+    const exactGuide = (focusedCalculus && result.scene?.type === "calculus" || result.server==="physics" && Object.hasOwn(instruments,result.scene?.type)) ? canvasGuideFromTargets(result.lessonTargets, artifact)
       : !result.explanation ? [] : result.server === "math" ? (
         (result.lessonTargets.some(target=>target.action.key==="footDistance") || result.explanation.includes("#canvas-" + artifact + "-v")) ? canvasGuideFromTargets(result.lessonTargets, artifact) : frustumGuide(result.lessonTargets))
       : result.scene?.type === "spring_ramp_return" ? springRampGuide(result.lessonTargets)
       : result.scene?.type === "banded_friction_track" ? bandedTrackGuide(result.lessonTargets)
-      : result.scene?.type === "mechanics_track" ? canvasGuideFromTargets(result.lessonTargets, artifact)
+      : ["mechanics_track","circuit"].includes(result.scene?.type) ? canvasGuideFromTargets(result.lessonTargets, artifact)
         : focusedPhysicsGuide(result.scene?.type,result.lessonTargets,artifact,result.scene?.parameters);
     if (exactGuide.length) {
       run("UPDATE artifacts SET lesson=? WHERE id=? AND message=?", JSON.stringify(exactGuide), artifact, entry.reply);
@@ -1686,15 +1784,62 @@ async function writeAnswer(context, entry, { signal, emit, checkpoint }, continu
   }
   const clarification=evidence.clarification || supplied?.clarification;
   let rejectedExercise=false;
-  let lab = knownLab;
-  const planningDiagram = !lab && !calculus && !discovery && canBuildConcept(context, continued) && !evidence.selected.length && !lookup &&
+  let lab = knownLab, suggestedBench;
+  async function liveFigure(options) {
+    try {
+      const answer=await explainFigure({context,emit,signal,...options});
+      if(answer.usage)lessons.push(Promise.resolve(answer.usage));
+      if(answer.emptyLimit && options.solved && !options.retry){
+        // No prose reached the learner. Narrow the follow-up to a verifiable
+        // observation, keeping the exact solver result and selected effort.
+        signal.throwIfAborted();
+        emit({type:"phase",phase:"recovering"});
+        return liveFigure({...options,retry:true,context:{...context,history:[],
+          q:context.q+"\n只解释最关键的一项观察，用两三句话说明怎样从当前条件验证它。读数已复算，直接引用。"}});
+      }
+      return answer.text;
+    } catch (error) {
+      signal.throwIfAborted();
+      emit({type:"turn-timing",stage:"figure-narration",finish:error.name==="TimeoutError"?"timeout":"failed"});
+      return null;
+    }
+  }
+  const planningDiagram = !context.instrument && !lab && !calculus && !discovery && canBuildConcept(context, continued) && !evidence.selected.length && !lookup &&
     supportsEffort && diagramCandidate(q, context.labDisplay);
+  let directed=false;
+  if (lab?.kind==="transformer" && provider==="maas" && !evidence.selected.length && !lookup) {
+    const task={id:"figure-design",server:"visual",name:"teaching_path",label:"设计架构图与演示路径",started:Date.now(),
+      input:lab.input.variant==="classic"?"选择翻译示例，安排编码、注意力和预测的演示顺序":"选择与问题对应的模块和观察顺序"};
+    emit({type:"tool-start",...task});
+    const plan=await timedPreparation(emit,"architecture-plan",()=>planTransformer(
+      lab,context,AbortSignal.any([signal,AbortSignal.timeout(14000)]),emit,task
+    )).catch(()=>{signal.throwIfAborted();return {};});
+    if(plan.usage)lessons.push(Promise.resolve(plan.usage));
+    if(plan.lab){lab=plan.lab;directed=true;}
+    const record={...task,duration:Date.now()-task.started,status:directed?"done":"skipped",
+      details:{summary:directed?"已将 "+lab.steps.length+" 个讲解步骤与图中模块对应。":"未采用该路径，按可用模块现场讲解。"}};
+    trace.push(record);
+    emit({...record,type:"tool-end"});
+  }
   if (planningDiagram) {
     emit({ type: "phase", phase: "planning" });
+    const network = visualGoal(q)==="network";
+    const design={id:"figure-plan",server:"visual",name:"figure_plan",started:Date.now(),
+      label:network?"梳理模块与数据流":"选择图解形式与观察步骤"};
+    emit({type:"tool-start",...design});
     const planned = await timedPreparation(emit, "visual_plan", () => planDiagram(q, context, AbortSignal.any([
-      signal, AbortSignal.timeout(12000),
-    ]))).catch(() => { signal.throwIfAborted(); return {}; });
+      signal, AbortSignal.timeout(network?30000:21000),
+    ]),outlineProgress(design,emit),()=>emit({type:"tool-progress",id:design.id,
+      progress:{message:network?"正在复核模块编号与连线":"正在核对比较对象与维度"}}))).catch(() => { signal.throwIfAborted(); return {}; });
+    if(planned.repairUsage)lessons.push(Promise.resolve(planned.repairUsage));
     lab = planned.lab;
+    suggestedBench=planned.bench;
+    const summary = suggestedBench ? "已匹配物理装置，接下来核算实验参数" :
+      lab?.kind==="network" ? lab.input.nodes.length+" 个模块 · "+lab.input.edges.length+" 条连接，已检查连通性"
+      : lab ? lab.title+" · "+lab.steps.length+" 个观察步骤" : "未得到可验证的图解，改用文字讲解。";
+    const designed={...design,status:lab||suggestedBench?"done":"skipped",duration:Date.now()-design.started,details:{summary}};
+    trace.push(designed);
+    emit({type:"tool-end",...designed});
     const metered = planned.usage;
     if (Number.isSafeInteger(metered?.prompt_tokens) && Number.isSafeInteger(metered?.completion_tokens)) {
       usage = { input: metered.prompt_tokens, output: metered.completion_tokens, requests: 1,
@@ -1705,23 +1850,62 @@ async function writeAnswer(context, entry, { signal, emit, checkpoint }, continu
     focusedCalculus && !user.instructions && !studentTest && !lookup && !experiment &&
     !evidence.selected.length && !clarification && !supplied?.exercise &&
     coordinateUpdate(history.findLast(m => m.role === "user")?.body, q);
-  if (lab && !evidence.selected.length && !lookup) {
+  const verifyMatrix=provider==="maas" && !continued && experiment?.figure?.weights && context.scope===null &&
+    context.mode==="explain" && !studentTest && !lookup && !files.length && !image && !evidence.selected.length &&
+    context.labDisplay!=="canvas" && /核对|核实|复算|验算|检查.{0,5}(?:这|数值|图|权重)|读数.{0,5}(?:对吗|正确)/.test(q) &&
+    !shortAnswerRequested(q) && independentExplanation(q);
+  if (verifyMatrix) {
+    const task={id:"check-attention",server:"visual",name:"check_attention",label:"复算所选注意力行",started:Date.now()};
+    emit({...task,type:"tool-start"});
+    const a=artifact(user.id,experiment.id);
+    const body=row("SELECT body FROM messages WHERE id=? AND chat=?",a.message,id)?.body??"";
+    const check=inspectAttention(readConceptScene(a.html),experiment.values,JSON.parse(a.lesson||"[]"),body);
+    const record={...task,duration:Date.now()-task.started,status:"done",
+      details:{summary:check.figure.focus+" · 已按当前掩码和倍率复算权重与加权输出"}};
+    trace.push(record);
+    emit({...record,type:"tool-end"});
+    text=check.explanation;
+    emit({type:"text",text:text});
+    const heading=check.passage?"对照原讲解":"如何验证";
+    const more=await liveFigure({solved:{title:a.title,explanation:text,heading,inspection:true,
+      example:{current:check.figure,originalPassage:check.passage}}});
+    text+=more?"\n\n**"+heading+"**\n\n"+more:"\n\n已复算当前行，模型未能返回进一步解释。";
+    reportedTopic=a.title;
+  } else if (lab && !evidence.selected.length && !lookup) {
     signal.throwIfAborted();
-    const started = Date.now(), action = { id: "concept-canvas", server: "visual", name: lab.kind, label: "绘制交互讲解", started };
+    const started = Date.now(), action = { id: "concept-canvas", server: "visual", name: lab.kind, label: "绘制"+lab.title, started };
     emit({ ...action, type:"tool-start" });
     const result = buildConceptArtifact(lab);
     const ref = storeArtifact(entry.reply, result, {});
     result.artifactId = ref;
     const lesson = conceptLesson(lab, ref);
+    result.displaySummary=lesson.steps.map(step=>step.title).join(" → ");
     run("UPDATE artifacts SET lesson=? WHERE id=?", JSON.stringify(lesson.steps), ref);
     const record={...action,status:"done",view:true,duration:Date.now()-started,details:toolOutput(action,result)};
     trace.push(record);
     results.push(result);
     emit({...record,type:"tool-end"});
     emit({type:"canvas-lesson",artifact:ref,pending:false,steps:lesson.steps,guideFrom:"solver"});
-    text = lesson.answer;
     reportedTopic = lab.title;
-    emit({ type: "answer", text });
+    if (provider==="maas") {
+      emit({type:"model-step",step:1,canvasAnswer:true});
+      if(!knownLab || directed) {
+        text=lesson.answer;
+        emit({type:"text",text});
+      } else {
+        text=await liveFigure({lab,steps:lesson.steps});
+        if(!text){
+          text="图解标注未完成，先显示画布自带的操作说明。\n\n"+lesson.answer;
+          emit({type:"answer",text});
+        }
+      }
+      const heading=lab.kind==="transformer"?"把原理连起来":"再想一步";
+      const more=await liveFigure({solved:{title:lab.title,explanation:text,heading,
+        variant:lab.kind==="transformer"?lab.input.variant:null,
+        ...(lab.kind==="transformer" && lab.input.variant==="classic" &&
+          {example:{source:lab.input.source,target:lab.input.target}})}});
+      if(more)text+="\n\n**"+heading+"**\n\n"+more;
+    } else text=lesson.answer;
   } else if (updatedDistance) {
     text = updatedDistance;
     publish({type:"text",text});
@@ -1733,7 +1917,9 @@ async function writeAnswer(context, entry, { signal, emit, checkpoint }, continu
     reportedTopic=supplied.exercise.topic;
   } else if (provider !== "offline") {
     const needsAllTools = studentTest || lookup || evidence.selected.length || evidence.scoped;
-    const servers = needsAllTools ? enabled : toolsForPrompt(context);
+    const diagramOnly=planningDiagram && !suggestedBench && ["network","compare"].includes(visualGoal(q));
+    const servers = needsAllTools ? enabled : diagramOnly || experiment?.figure && context.labDisplay!=="canvas" && context.scope===null
+      ? enabled.filter(item=>!item.builtin) : toolsForPrompt(context);
     const clients = await (discovery ?? timedPreparation(emit, "mcp_discovery", () =>
       connectTools(hasPriorWork ? [] : servers, signal)));
     const sceneContext = enabled.filter((s) => ["math", "physics"].includes(s.id))
@@ -1802,8 +1988,12 @@ async function writeAnswer(context, entry, { signal, emit, checkpoint }, continu
         !studentTest && !lookup && !history.length && canBuildConcept(context,continued) &&
         !evidence.selected.length && !user.instructions;
       const mathPlan = freshScene && clients.menu.some(t=>t.server==="math" && t.name==="math_build") &&
-        (reciprocalLesson(q) ?? translationLesson(q) ?? sineLesson(q) ?? sectionLesson(q));
-      const physicsPlan = freshScene && !mathPlan && clients.menu.some(t=>t.server==="physics" && t.name==="physics_build") && (throwLesson(q) ?? circuitLesson(q) ?? impactLesson(q));
+        (reciprocalLesson(q) ?? translationLesson(q) ?? sineLesson(q) ?? sectionLesson(q) ?? plotLesson(q));
+      const benchPlan=(context.instrument || suggestedBench) && !evidence.selected.length && !lookup && !studentTest &&
+        !hasPriorWork && !photo && !experiment && clients.menu.some(t=>t.server==="physics" && t.name==="physics_build") &&
+        !/只给提示|不要直接|不揭晓|先让我|不要.{0,4}(?:作图|画图|实验|可视化)/.test(user.instructions||"") &&
+        (suggestedBench || instrumentPlan(q,context.priorBench));
+      const physicsPlan = benchPlan || (freshScene && !mathPlan && clients.menu.some(t=>t.server==="physics" && t.name==="physics_build") && (throwLesson(q) ?? circuitLesson(q) ?? impactLesson(q)));
       let revision;
       if(history.length && !mathPlan && !physicsPlan && !directPhysics && !directPlane && !directLesson &&
           !studentTest && !lookup && canBuildConcept(context,continued) && focusedCalculus && !evidence.selected.length &&
@@ -1847,6 +2037,8 @@ async function writeAnswer(context, entry, { signal, emit, checkpoint }, continu
         : "";
       const next = createTurn({
         sessionId: id,
+        ...(experiment?.figure && !clients.menu.length && !needsAllTools && !files.length && !image && !hasPriorWork &&
+          {lessonGuide:"你是绘语的学习助手。根据随问题附带的画布快照回答这个具体疑问。按要求换例子或核对已选模块，结合当前读数解释最直接的原因，再给一个可复验的操作。权重和输出已由程序按当前参数算好，只有明确要求推导时才展开算式。不要重讲整节课，不要编造图外数值。数学式用 $...$。"}),
         standaloneText: servers.length < enabled.length && !clients.menu.length,
         resuming: hasPriorWork,
         image,
@@ -1864,11 +2056,13 @@ async function writeAnswer(context, entry, { signal, emit, checkpoint }, continu
         learnerInstructions: user.instructions,
         instructions: [
           user.instructions,
+          experiment?.figure ? "用户带入了某一步图解。请以 experiment_parameters.figure 中的具体模块、词元、教学向量和已核对的读数说明原因。行号、头号从 1 开始。仅用提供的数据，不得说这是大模型的真实权重。" : "",
           translationRequest(q) ?
             "这是翻译请求。直接按用户指定的目标语言给出译文。要求一句时只输出那一句，不能把中文原句改写成中文。" : "",
           !independentExplanation(q) && !translationRequest(q) ? "尊重用户对提示、出题或暂不揭晓的要求，别提前给出解答。只询问缺失条件时直接给出简短的缺项。" : "",
           calculusPlan,
-          planningDiagram ? "本次未构建出适合题意的短图。直接给出完整讲解，可采用表格呈现对照。不要承诺画布或询问学习者是否需要已要求的图。" : "",
+          context.instrument ? "本题适用的实验候选为 "+(context.instrument==="duality"?"double_slit，设置 duality=1，用同一光学台验证双缝和光电效应":context.instrument)+"。按完整问题核对适用条件；多种独立装置或不适用时按题设决定。": "",
+          planningDiagram && !benchPlan ? "本次未构建出适合题意的短图。直接给出完整讲解。不要承诺画布或询问学习者是否需要已要求的图。" : "",
           context.labDisplay === "text" ? "本轮只作文字讲解。需要核算时使用 compute。"
             : context.labDisplay === "canvas" ? "学习者要自己操作。题意明确时，用已启用的学科工具生成 canvas；关键条件模糊时先确认。能由运动方向、相切或相似等已知约束推出的量属于建模结果。把等比演示单位写入 scaleNote，不把推得的方向、位置或演示比例列为 uncertainties。" : "",
           context.labDisplay === "canvas" && clients.menu.some((tool) => tool.server === "math" || tool.server === "physics") ?
@@ -1937,6 +2131,9 @@ async function writeAnswer(context, entry, { signal, emit, checkpoint }, continu
         resumed: hasPriorWork ? retained : null,
         onObservation: saveEvidence,
         onCanvas: prepareLesson,
+        interpret: provider==="maas" && firstCall && !studentTest && !photo && !lookup &&
+          !/只要答案|只要结论|只给结果|不要讲解|只画图/.test(q)
+          ? solved=>liveFigure({solved}) : undefined,
         onTiming: emit,
         firstCall,
         focusedCalculus,
@@ -1954,6 +2151,16 @@ async function writeAnswer(context, entry, { signal, emit, checkpoint }, continu
           : toolOutput,
         describe(call) {
           if (call.server === literatureTool.server) return "检索公开论文";
+          if (call.server==="physics" && call.name==="physics_build") {
+            const subject=call.arguments?.type;
+            if (call.arguments?.output==="compute")return "核算物理量";
+            if (call.arguments?.parameters?.duality)return "搭建双缝和光电管实验";
+            if (Object.hasOwn(benchModels,subject))return "搭建"+benchModels[subject].title;
+            return "搭建物理实验";
+          }
+          if(call.server==="math" && call.name==="math_build")
+            return call.arguments?.output==="compute"?"核算数学结果":"构造图形并核对读数";
+          if(["physics_revise","math_revise"].includes(call.name))return "用新条件重新计算";
           if (call.server !== "whatif.library") {
             const tool = clients.menu.find(
               (t) => t.server === call.server && t.name === call.name,
@@ -2078,14 +2285,18 @@ async function writeAnswer(context, entry, { signal, emit, checkpoint }, continu
               result.defaults.angle === circle.value) result.explanation = circle.text;
           if (directPlane && call===firstCall && result.artifactId && result.verified && result.scene?.type==="spatial_construction")
             result.explanation=coordinatePlaneLesson(directPlane,result);
-          const plan=mathPlan || physicsPlan || revision;
+          const plan=mathPlan || physicsPlan || revision || (circle?.render && {args:firstCall.arguments,body:circle.text});
           if (plan && call===firstCall && result.artifactId && result.verified && result.scene?.type===plan.args.type &&
               Object.entries(plan.args.parameters).every(([key,value])=>Number.isFinite(result.defaults[key]) &&
                 Math.abs(result.defaults[key]-value)<=1e-9*Math.max(1,Math.abs(value)))) {
-            const paragraphs=plan.body.split("\n\n");
+            const paragraphs=(plan.instrument?instrumentBody(result.scene):plan.body).split("\n\n");
             for(const [i,target] of (result.lessonTargets??[]).entries()) {
-              const at=revision || plan.args.type==="collision_1d"?i+1:plan.args.type==="projectile"?[2,6,9][i]:plan.args.inputs?.translation?i:plan.sectionNames?i+1:undefined;
-              if(at!==undefined && paragraphs[at]) paragraphs[at]=canvasCue(result.artifactId+"-"+target.id)+paragraphs[at];
+              const at=plan.args.type==="circuit"?[1,3,6][i]:plan.args.type==="projectile"?(revision?i+1:[2,6,9][i]):
+                plan.args.type==="collision_1d"||plan.sectionNames?i+1:i;
+              if(at!==undefined && paragraphs[at]){
+                const heading=plan.linkedPlot?"**"+target.label+"**\n":"";
+                paragraphs[at]=canvasCue(result.artifactId+"-"+target.id)+heading+paragraphs[at];
+              }
             }
             result.explanation=paragraphs.join("\n\n");
           }

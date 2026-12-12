@@ -15,6 +15,8 @@ test("简短译文和口头定义省去内置场景参数，纯文字验算和�
   const q = "给我两句文字说清凸透镜成实像的条件，不要图。";
   assert.deepEqual(toolsForPrompt({ ...context,q }),[custom]);
   assert.deepEqual(toolsForPrompt({ ...context,q:"把这句翻成英文，只给译文。" }),[custom]);
+  assert.deepEqual(toolsForPrompt({ ...context,labDisplay:"auto",q:"用一句话解释大模型怎么生成一句话。" }),[custom]);
+  assert.equal(toolsForPrompt({ ...context,labDisplay:"auto",q:"只用一句话告诉我光程差怎么计算。" }),enabled);
   for (const override of [
     {q:"只用文字简要说明怎么算折射角"}, {q:"翻成英文并用工具核对"},
     {labDisplay:"canvas"}, {history:[{}]}, {files:[{}]}, {experiment:{}},
@@ -100,6 +102,13 @@ test("真实 MCP 发现、原题版本、测量引用与账号边界", async (t)
   const a = learner(base), other = learner(base);
   const boot = await a("boot");
   await other("boot");
+  const week=async request=>(await request("study/week")).days;
+  assert.equal((await week(a)).length,7);
+  assert.ok((await week(a)).every(d=>d.questions===0 && d.attempts===0));
+  assert.equal((await a("preferences","PUT",{weeklyDays:4})).preferences.weeklyDays,4);
+  await a("preferences","PUT",{weeklyDays:8},400);
+  await a("preferences","PUT",{weeklyDays:2.5},400);
+  assert.equal((await other("boot")).preferences.weeklyDays,0);
   assert.deepEqual(boot.tools.map((s) => [s.id, s.installed]), [["math", true], ["physics", true]]);
   const [math, status] = await Promise.all([a("tools/math/sample", "POST", {}),
     a("tools/physics/status")]);
@@ -139,6 +148,24 @@ test("真实 MCP 发现、原题版本、测量引用与账号边界", async (t)
   assert.equal(adjustedFigure.measurements.firstRange, 5);
   assert.equal(adjustedFigure.previous.visible, true);
   await other("artifacts/" + adjusted.active, "GET", undefined, 404);
+  const savePath="artifacts/"+adjusted.active+"/bookmark";
+  await other(savePath,"PUT",{saved:true},404);
+  await a(savePath,"PUT",{saved:"yes"},400);
+  const favorite=await a(savePath,"PUT",{saved:true});
+  assert.ok(favorite.saved);
+  assert.equal((await a(savePath,"PUT",{saved:true})).saved,favorite.saved);
+  const library=await a("figures?saved=1");
+  assert.deepEqual(library.items.map(item=>item.id),[adjusted.active]);
+  assert.equal(library.items[0].chat,text.id);
+  assert.equal(Object.hasOwn(library.items[0],"html"),false);
+  assert.equal((await other("figures?saved=1")).items.length,0);
+  assert.equal((await a("figures?saved=1&q=notmatching")).items.length,0);
+  await a("chats/"+text.id,"PATCH",{archived:true});
+  assert.equal((await a("figures?saved=1")).items.length,0);
+  await a("chats/"+text.id,"PATCH",{archived:false});
+  assert.equal((await a("figures?saved=1")).items.length,1);
+  await a(savePath,"PUT",{saved:false});
+  assert.equal((await a("figures?saved=1")).items.length,0);
 
   nextCall.arguments = { sceneRef: adjusted.active, changes: { height: .2 } };
   const separate = await other("chat", "POST", { query: "继续上一版", labDisplay: "canvas" });
@@ -152,6 +179,25 @@ test("真实 MCP 发现、原题版本、测量引用与账号边界", async (t)
   const restored = await a("artifacts/" + reset.active);
   assert.equal(restored.defaults.compression, .2);
   assert.equal(restored.measurements.firstRange, 2);
+  const spring=await a("chat","POST",{query:"A 质量 m=0.5 kg，在光滑水平面，B 与轻质弹簧连接，v0=6 m/s，t=0.1s 两块共速，v1=5m/s，xA=0.18m。0.2s 时分离。A 经过粗糙斜面返回再次碰撞，两次最高点相同，sin37°=0.6。画出压缩、反弹和再次碰撞的过程。"});
+  assert.ok(spring.active);
+  const returned=await a("artifacts/"+spring.active);
+  assert.ok(Math.abs(returned.measurements.exactCompression-.384)<1e-8);
+  assert.ok(Math.abs(returned.measurements.firstSpringEnergy-7.5)<1e-8);
+  assert.ok(returned.lesson.some(step=>step.actions.some(action=>action.label==="第二次接触")));
+  assert.ok((await week(a)).at(-1).questions>=3);
+  assert.equal((await week(other)).at(-1).questions,1);
+  const light=await a("chat","POST",{query:"给我展示一下光的波粒二象性。"});
+  const bench=await a("artifacts/"+light.active);
+  assert.match(bench.html,/data-light-lab/);
+  assert.deepEqual(bench.lesson.map(s=>s.actions[0].key),["slits","hits","marker","eject","stop"]);
+  const capture={id:"evidence-light-01234",values:{...bench.defaults,panel:2,frequency:7,work:2,reverse:1.4},
+    measurements:{energy:999,collected:1}};
+  const captured=await a("artifacts/"+light.active+"/readings","POST",capture);
+  assert.equal(captured.values.separation,undefined);
+  assert.equal(captured.measurements.collected,0);
+  assert.ok(Math.abs(captured.measurements.energy-.8949674)<1e-6);
+  await other("artifacts/"+light.active+"/readings","POST",capture,404);
   await a("tools/physics", "PUT", { enabled: false });
   assert.equal((await a("boot")).tools.find((s) => s.id === "physics").installed, false);
 });

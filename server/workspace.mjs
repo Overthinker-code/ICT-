@@ -39,6 +39,7 @@ export function workspaceRoutes(app) {
       const valid =
         options[k]?.includes(x) ||
         (k === "quota" && Number.isInteger(x) && x >= 1 && x <= 1024) ||
+        (k === "weeklyDays" && Number.isInteger(x) && x >= 0 && x <= 7) ||
         (k === "reduceMotion" && typeof x === "boolean");
       if (!valid) throw fail(400, "请检查设置值");
       p[k] = x;

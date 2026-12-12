@@ -98,6 +98,7 @@ export function maasTurn(
     learnerInstructions = "",
     resuming = false,
     standaloneText = false,
+    onStructuredText,
     lesson = false,
     lessonGuide = "",
     effort = "none",
@@ -152,6 +153,7 @@ export function maasTurn(
   ];
   const experimentParameters = experiment && {
     title: experiment.title,
+    ...(experiment.figure && {figure:experiment.figure}),
     ...(experiment.version && { sceneRef: experiment.id, version: experiment.version }),
     values: experiment.values,
     measurements: experiment.measurements,
@@ -514,19 +516,20 @@ export function maasTurn(
                 else emit?.(event);
               }
             },
-            { progress, signal: attemptSignal },
+            { progress, signal: attemptSignal, onStructuredText:lesson ? onStructuredText : undefined },
           )
         : res.json();
     };
-    // A stalled short translation can otherwise spend the full first-frame
-    // timeout in a queue. Cancel the silent stream before one identical retry.
+    // A stalled short translation or diagram plan can otherwise spend the full
+    // first-frame timeout in a queue. Cancel the silent stream before one retry.
     // Keep the original overall deadlines and never replay tools or partial text.
     async function requestCompletion() {
-      if (!standaloneText || sdk || !emit || practice || lesson || resuming || final ||
+      const planning = lesson && typeof onStructuredText === "function";
+      if ((!planning && (!standaloneText || lesson || final)) || sdk || !emit || practice || resuming ||
           tools.length || observations.length || image || images.length || reading)
         return receive(active);
       const silent = new AbortController();
-      const windowMs = timeoutConfig("MAAS_TEXT_RETRY_MS", 12000);
+      const windowMs = planning ? timeoutConfig("MAAS_PLAN_RETRY_MS", 5000) : timeoutConfig("MAAS_TEXT_RETRY_MS", 12000);
       retryTimer = setTimeout(() => silent.abort(), windowMs);
       try {
         return await receive(AbortSignal.any([active, silent.signal]));

@@ -46,6 +46,7 @@ import { Dialog } from "./Dialogs.jsx";
 import { useDraft, forgetDraft } from "./drafts.js";
 import WorkspaceNav from "./WorkspaceNav.jsx";
 import { SettingsPage, ToolCenter } from "./WorkspacePages.jsx";
+import { diagramPrompts } from "./DiagramCatalog.jsx";
 import {
   useQueue,
   FileQueue,
@@ -65,6 +66,7 @@ import TurnActivity, { RunTimeline } from "./TurnActivity.jsx";
 import { applyTurnEvent, emptyTurn } from "../shared/turn-state.mjs";
 import ExplorePrompts from "./ExplorePrompts.jsx";
 import "./learning-space.css";
+import "./personal-space.css";
 
 const sections = {
   settings: "设置",
@@ -258,6 +260,7 @@ function Recall({ refs, memories }) {
 }
 function routeChat(chat, pending) {
   const url = new URL(location.href);
+  url.searchParams.delete("example");
   if (chat) url.searchParams.set("chat", chat);
   else url.searchParams.delete("chat");
   if (pending) url.searchParams.set("pending", pending);
@@ -349,7 +352,12 @@ function App() {
   // WebKit may scroll when the old lesson collapses before the next reply
   // mounts. A layout change is not a request to stay on the old question.
   const followSubmission = useRef(false);
-  function readEarlier() { followSubmission.current = false; }
+  function readEarlier() {
+    followSubmission.current=false;
+    const viewport=threadViewport.current;
+    if(viewport && viewport.scrollHeight-viewport.scrollTop-viewport.clientHeight>=90)
+      followTail.current=false;
+  }
   const panelChoice = useRef(0);
   const narrationOwner = useRef(null);
   function followCanvas(id) {
@@ -377,6 +385,11 @@ function App() {
     openArtifact(id);
     followCanvas(null);
     setRequestedStep({ id, index });
+  }
+  function reopenReading(reading) {
+    openArtifact(reading.id);
+    followCanvas(null);
+    setRequestedStep({id:reading.id,reading});
   }
   useEffect(() => {
     if (open && open !== "sample") {
@@ -421,6 +434,7 @@ function App() {
     if (viewport) viewport.scrollTop = viewport.scrollHeight;
   }
   function followLatest() {
+    followSubmission.current = false;
     followTail.current = true;
     setScrolledBack(false);
     scrollToLatest();
@@ -429,9 +443,15 @@ function App() {
     if ((!followTail.current && !followSubmission.current) || focusExercise.current) return;
     const viewport = threadViewport.current;
     const reply = viewport?.querySelector(".bubble.assistant:last-of-type");
-    if (open && companionLesson?.length && reply && !activeRun && !submitting && openMessage === messages.at(-1)) {
+    // A complete set of annotations can arrive in one frame. Keep its first
+    // paragraph visible instead of letting auto-scroll choose a random module.
+    const readingGuide = followSubmission.current && liveGuide?.steps?.length &&
+      live?.parts.some(part=>part.tools?.some(tool=>tool.server==="visual" && tool.details?.artifact===open));
+    if (open && companionLesson?.length && reply && (readingGuide ||
+        !activeRun && !submitting && openMessage === messages.at(-1) && followSubmission.current)) {
       const top=reply.getBoundingClientRect().top - viewport.getBoundingClientRect().top;
       viewport.scrollTop = Math.min(viewport.scrollHeight - viewport.clientHeight, viewport.scrollTop + top - 16);
+      setScrolledBack(viewport.scrollHeight-viewport.scrollTop-viewport.clientHeight>=90);
     } else scrollToLatest();
     if (followSubmission.current && !activeRun && !submitting) {
       followSubmission.current = false;
@@ -439,7 +459,7 @@ function App() {
       followTail.current = !away;
       setScrolledBack(away);
     }
-  }, [live, messages, view, activeRun, submitting]);
+  }, [live, messages, view, activeRun, submitting, open, liveGuide]);
   useLayoutEffect(() => {
     const field = input.current;
     if (!field || CSS.supports("field-sizing", "content")) return;
@@ -464,7 +484,7 @@ function App() {
     [toolScope, setToolScope] = useState(null),
     [labDisplay, setLabDisplay] = useState("auto"),
     [experiment, setExperiment] = useState(null),
-    [profileTab, setProfileTab] = useState(0),
+    [profileTab, setProfileTab] = useState(3),
     [sample, setSample] = useState(null),
     [drag, setDrag] = useState(false);
   const [projectTasks, setProjectTasks] = useState(null);
@@ -590,7 +610,18 @@ function App() {
           }
           void postSubmission(pending, s.accountKey);
         } else if (selected) void history(selected, null, s.supportsEffort, null, s.accountKey);
-        else routeChat(null);
+        else {
+          // An example is an editable prompt, never a stored answer or an
+          // automatic charge. Ignore anything outside the built-in catalog.
+          const prompt=diagramPrompts.find(t=>t.id===url.searchParams.get("example"));
+          if(prompt){
+            setDiagramDraft({id:prompt.id,sample:prompt.sample});
+            setQuery(prompt.sample);
+            setStudyMode("explain");
+            setLabDisplay("canvas");
+          }
+          routeChat(null);
+        }
       })
       .catch((e) => setFatal(e.message));
     return () => clearTimeout(timer.current);
@@ -764,7 +795,8 @@ function App() {
     window.addEventListener("keydown", shortcut);
     return () => window.removeEventListener("keydown", shortcut);
   }, [view]);
-  function navigate(v) {
+  function navigate(v,personalTab=3) {
+    if(v==="profile")setProfileTab(personalTab);
     if (v === "settings" && view !== "settings") previousView.current = view;
     setView(v);
     setMobile(false);
@@ -783,6 +815,7 @@ function App() {
     supports = state?.supportsEffort,
     messageId = null,
     account = state?.accountKey,
+    requestedArtifact = null,
   ) {
     reset("home", c.project);
     focusExercise.current = exerciseId
@@ -801,7 +834,10 @@ function App() {
       if (epoch.current === seq) {
         setMessages(rows);
         const savedPane = readLab(labKey(account, c.id));
-        if (!focusExercise.current && rows.some(message => message.artifacts?.some(artifact => artifact.id === savedPane)))
+        if (requestedArtifact && rows.some(message => message.artifacts?.some(artifact => artifact.id===requestedArtifact))) {
+          followCanvas(null);
+          setOpen(requestedArtifact);
+        } else if (!focusExercise.current && rows.some(message => message.artifacts?.some(artifact => artifact.id === savedPane)))
           setOpen(savedPane);
         const active = rows.findLast((m) => m.run?.status === "running")?.run;
         if (active) {
@@ -980,6 +1016,9 @@ function App() {
           id: experiment.id,
           values: experiment.values,
           measurements: experiment.measurements,
+          ...(experiment.view && {view:experiment.view}),
+          ...(experiment.camera && {camera:experiment.camera}),
+          ...(experiment.step!=null && {step:experiment.step}),
           ...(experiment.readingIds && { readingIds: experiment.readingIds }),
         },
       }),
@@ -1268,7 +1307,7 @@ function App() {
                 .join(" · ")}
             >
               {experiment.title} ·{" "}
-              {readingText(experiment, experiment.quantities) || "当前参数"}
+              {experiment.figureLabel || readingText(experiment, experiment.quantities) || "当前参数"}
             </span>
           )}
           <button
@@ -1278,6 +1317,17 @@ function App() {
           >
             <X size={13} />
           </button>
+          {experiment.figureLabel && !query && !queue.items.length && studyMode==="explain" &&
+            <div className="figure-followups" role="group" aria-label="围绕当前图解提问">
+              {[
+                ["换个例子","这一步我还没懂。能用一个不同的日常例子讲清它的作用，再对应回我选中的图解吗？"],
+                ["核对这一步","帮我核对选中的这一步和之前的讲解。结合当前图里的数据或连线，指出哪些能验证、哪里可能有误，给出依据。"]
+              ].map(([label,prompt])=><button type="button" key={label} title={prompt}
+                onClick={()=>{
+                  setQuery(prompt);
+                  input.current?.focus({preventScroll:true});
+                }}>{label}</button>)}
+            </div>}
         </div>
       )}
       {!useMemory && <small className="memory-off">本轮停用自动记忆</small>}
@@ -1566,8 +1616,7 @@ function App() {
                       <button
                         className="chip"
                         onClick={() => {
-                          setProfileTab(1);
-                          navigate("profile");
+                          navigate("profile",1);
                         }}
                       >
                         返回错题本
@@ -1648,10 +1697,11 @@ function App() {
                                 title={Object.entries(m.experiment.values)
                                   .map(([key, value]) => key + " = " + value)
                                   .join(" · ")}
-                                onClick={() => openArtifact(m.experiment.id)}
+                                onClick={() => reopenReading(m.experiment)}
                               >
                                 <Box size={13} aria-hidden="true" />{" "}
-                                {m.experiment.title} · 实验参数
+                                {m.experiment.title} · {m.experiment.figure?.focus ||
+                                  (m.experiment.view ? "回到 "+Number(m.experiment.view.time.toFixed(3))+" s" : "恢复参数")}
                               </button>
                             )
                           )}
@@ -1789,7 +1839,8 @@ function App() {
                         className="jump-latest"
                         onClick={followLatest}
                       >
-                        <ArrowDown size={14} /> 回到最新
+                        {activeRun && <span className="turn-pulse" aria-hidden="true" />}
+                        <ArrowDown size={14} /> {activeRun ? "查看生成进度" : "回到最新"}
                       </button>
                     </div>
                   )}
@@ -1948,15 +1999,18 @@ function App() {
                 archive={() => openBucket("archive")}
                 back={() => navigate(previousView.current)}
                 runtime={() => setDialog({ type: "runtime" })}
-                profile={(i) => {
-                  setProfileTab(i);
-                  navigate("profile");
-                }}
+                profile={(i) => navigate("profile",i)}
               />
             )}
             {view === "tools" && (
               <ToolCenter
+                key={state.accountKey}
                 tools={state.tools}
+                resumeFigure={item=>{
+                  const entry=state.chats.find(c=>c.id===item.chat);
+                  if (!entry) return notify("原对话已不可用，请刷新图解列表。");
+                  void history(entry,null,state.supportsEffort,item.message,state.accountKey,item.id);
+                }}
                 {...{ mutate, notify }}
                 sample={(s) => {
                   setSample(s);
@@ -2002,6 +2056,19 @@ function App() {
                 key={state.user.name || "guest"}
                 state={state}
                 initialTab={profileTab}
+                openStudyPrompt={(id,sample)=>{
+                  reset();
+                  setDiagramDraft({id,sample});
+                  setQuery(sample);
+                  setStudyMode("explain");
+                  setLabDisplay("canvas");
+                  requestAnimationFrame(()=>input.current?.focus());
+                }}
+                openFigure={item=>{
+                  const c=state.chats.find(chat=>chat.id===item.chat);
+                  if(!c)return notify("未找到原对话，请刷新后再试。");
+                  void history(c,null,state.supportsEffort,item.message,state.accountKey,item.id);
+                }}
                 mutate={mutate}
                 resume={(...args) => {
                   void history(...args);

@@ -43,6 +43,13 @@ test("half-loop force direction and heat reflect actual field/time readings",()=
   close(artifact.measurements.heat,.0135);
   const extended=models.faraday_half_loop.solve({...plan.parameters,fieldRate:0});
   assert.ok(extended.at(2).current===0 && extended.at(2).force===0);
+  assert.match(artifact.explanation,/0\.75 A/);
+  assert.match(artifact.explanation,/0\.0135 J/);
+  assert.match(artifact.explanation,/0\.027 J/);
+  assert.equal(physicsStatementPlan(q.replace("t=2.0s","t=8.0s")),null);
+  const reversed=evaluate({...plan,parameters:{...plan.parameters,fieldStart:-.4,fieldRate:.05},output:"canvas"});
+  assert.match(reversed.explanation,/方向为顺时针/);
+  assert.match(reversed.explanation,/0\.027 J/);
 });
 
 test("rough surface starts at release; the same numbers give different speeds if friction starts later",()=>{

@@ -5,7 +5,8 @@ export function emptyTurn(created = Date.now()) {
 export function applyTurnEvent(turn, event) {
   switch (event.type) {
     case "phase":
-      return { ...turn, phase: event.phase, since: event.at };
+      return { ...turn, phase: event.phase, since: event.at,
+        figurePhase:["guiding","interpreting"].includes(event.phase)?event.phase:undefined };
     case "coverage":
       return {
         ...turn,
@@ -21,6 +22,7 @@ export function applyTurnEvent(turn, event) {
       return {
         ...turn,
         step: event.step,
+        figurePhase:undefined,
         phase: event.repair ? "repairing" : event.planCanvas ? "building" : event.canvasAnswer ? "explaining"
           : event.final ? "synthesizing" : "waiting",
         since: event.at,

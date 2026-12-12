@@ -1,12 +1,45 @@
 import { solveCoupledSpring } from "./coupled-spring.mjs";
 import { solveMagneticGap } from "./magnetic-gap.mjs";
 import { solveMagneticChannel } from "./magnetic-channel.mjs";
+import { stressReading } from "./studio/stress.mjs";
 
 const defaultGravity = 9.8;
 const metric = (label, unit) => ({ label, unit });
 const parameter = (label, unit, min, max) => ({ label, unit, min, max });
 
 const gravity = { ...parameter("重力加速度 g","m/s²",0.01,100), defaultValue: defaultGravity };
+
+// Both experiments can be on the same bench. Only the active solver's input
+// is required. Keep the original key order for saved scene fingerprints.
+export const opticalFields = {
+  wavelength: parameter("波长","nm",380,780),
+  separation: parameter("双缝间距","mm",0.01,10),
+  distance: parameter("缝屏距离","m",0.1,20),
+  work: parameter("逸出功","eV",0.1,10),
+  frequency: parameter("光频率","10¹⁴ Hz",0,50),
+  reverse: parameter("反向电压大小","V",0,25),
+  brightness: parameter("相对光子通量","%",0,100),
+  panel: {...parameter("观察模式（0 双缝、1 单光子、2 光电管）","",0,2),integer:true},
+  marked: {...parameter("路径标记（1 开启）","",0,1),integer:true},
+  hits: {...parameter("探测事件数","次",0,12000),integer:true},
+  probe: parameter("探测位置","mm",-1000,1000),
+  duality: {...parameter("波粒对照（1 同时讲解）","",0,1),integer:true},
+};
+const opticalInputs=required=>Object.fromEntries([...required,...Object.keys(opticalFields).filter(k=>!required.includes(k))]
+  .map(k=>[k,required.includes(k)?opticalFields[k]:{...opticalFields[k],optional:true}]));
+
+// Serialized into the isolated lab as well. No energy or stopping voltage is
+// measured below threshold. The collector uses a uniform retarding field.
+export function readLight(p) {
+  const h=6.62607015e-34/1.602176634e-19;
+  const photon=h*p.frequency*1e14, threshold=p.work/h;
+  const delta=photon-p.work;
+  const energy=delta < -1e-12 ? null : Math.abs(delta)<1e-12 ? 0 : delta;
+  const arrival=energy!==null && energy-(p.reverse??0)>1e-12 && (p.brightness??100)>0;
+  const spacing=p.wavelength*.001*p.distance/p.separation;
+  const intensity=p.marked ? .5 : Math.cos(Math.PI*(p.probe??0)/spacing)**2;
+  return {photon,threshold,energy,stopping:energy,arrival,spacing,intensity};
+}
 
 // Solvers also run inside the offline canvas. All inputs and outputs use SI units.
 export const models = {
@@ -642,13 +675,12 @@ export const models = {
   },
   photoelectric: {
     title: "光电效应", assumption: "采用爱因斯坦光电方程，忽略接触电势。逸出功以 eV 输入。",
-    fields: { work: parameter("逸出功","eV",0.1,10), frequency: parameter("光频率（单位 10¹⁴ Hz）","",0,50) },
-    metrics: { threshold: metric("截止频率","Hz"), energy: metric("最大初动能","eV"), stopping: metric("遏止电压","V") },
-    solve({work,frequency}) {
-      const h=6.62607015e-34/1.602176634e-19;
-      const energy=h*frequency*1e14-work;
-      return { end:0, at(){return { threshold:work/h,energy:energy>=0?energy:null,stopping:energy>=0?energy:null };},
-        lines:[[[work/h/1e14,0],[Math.max(work/h/1e14,frequency),Math.max(0,energy)]]] };
+    fields: opticalInputs(["work","frequency"]),
+    metrics: { threshold: metric("截止频率","Hz"), photon:metric("光子能量","eV"), energy: metric("最大初动能","eV"), stopping: metric("遏止电压","V"), collected:metric("可到达收集极（1 是）","") },
+    solve(p) {
+      const {threshold,photon,energy,stopping,arrival}=readLight(p);
+      return { end:0, at(){return { threshold,photon,energy,stopping,collected:Number(arrival) };},
+        lines:[[[threshold/1e14,0],[Math.max(threshold/1e14,p.frequency),energy??0]]] };
     },
   },
   spring_launch: {
@@ -693,16 +725,12 @@ export const models = {
   double_slit: {
     title: "双缝干涉",
     assumption: "理想等强窄缝，采用小角度近似，忽略单缝衍射包络。光强以中央亮纹为 1。",
-    fields: {
-      wavelength: parameter("波长","nm",380,780),
-      separation: parameter("双缝间距","mm",0.01,10),
-      distance: parameter("屏到双缝距离","m",0.1,20),
-    },
+    fields: opticalInputs(["wavelength","separation","distance"]),
     metrics: { spacing: metric("相邻亮纹间距","mm") },
-    solve({wavelength,separation,distance}) {
+    solve({wavelength,separation,distance,marked}) {
       const spacing = wavelength*1e-3*distance/separation;
       const extent = Math.min(5*spacing,50*distance);
-      const intensityAt = x => Math.cos(Math.PI*x/spacing)**2;
+      const intensityAt = x => marked ? .5 : Math.cos(Math.PI*x/spacing)**2;
       return {end:0,at(){return {spacing};}, intensityAt, lines:[
         Array.from({length:241},(_,i)=>{
           const x = extent*(i/120-1);
@@ -710,6 +738,14 @@ export const models = {
         }),
       ]};
     },
+  },
+  stress_optics: {
+    title:"透明薄片在偏振光下的颜色",
+    assumption:"理想线偏振器之间放双折射薄片，起偏器轴为 0°，通过起偏器后的各色光强归一为 1。用三种波长示意，不反推实际应力或颜色。",
+    fields:{axis:parameter("薄片主轴","°",0,180),analyzer:parameter("检偏器方向","°",0,180),
+      retardation:parameter("光程差","nm",0,2000)},
+    metrics:{red:metric("650 nm 透射比",""),green:metric("530 nm 透射比",""),blue:metric("460 nm 透射比","")},
+    solve(parameters){return {end:0,at(){return stressReading(parameters);}};},
   },
   polarization: {
     title: "偏振片与马吕斯定律",

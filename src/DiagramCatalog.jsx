@@ -4,6 +4,9 @@ import { ArrowUpRight, ChevronRight } from "lucide-react";
 // These are editable questions. Generating the diagram follows the same path
 // as typing it in chat, independent of which MCP tools have been installed.
 export const diagramPrompts = [
+  ["light", "物理", "光的波粒二象性", "用实验讲解光的波粒二象性。能让我一个一个发射光子，看双缝条纹怎样出现，再用光电效应验证吗？", "双缝干涉 单光子 光电效应 遏止电压 光学"],
+  ["polarized", "物理", "偏振片与应力色带", "为什么把透明塑料放在两片偏振片之间，转一转就能看到彩色条纹？我想亲手试试。", "双折射 光弹性 塑料板 光程差 色彩"],
+  ["transformer", "信息技术", "Transformer 架构", "讲解一下 Transformer 和 Attention？", "注意力 架构图 QKV 交叉注意力 解码器 原论文"],
   ["mitosis", "生物", "有丝分裂", "画出有丝分裂各期，后期染色体数为什么会加倍？", "细胞 染色单体 DNA"],
   ["lens", "物理", "凸透镜成像", "凸透镜焦距 10 厘米，物体多远能成倒立等大的实像？画个光路图。", "透镜 光学 折射 物距 像距 虚像"],
   ["cell", "生物", "动植物细胞", "动物细胞和植物细胞的结构有什么区别？画标注图，让我遮住名称认一认。", "细胞核 叶绿体 线粒体 细胞壁"],
@@ -26,6 +29,30 @@ const subjects = [...new Set(diagramPrompts.map(item => item.subject))];
 function plate(id) {
   const blue = "#3873a9", gold = "#c07532", teal = "#147e6f";
   switch (id) {
+    case "polarized":
+      return <>
+        <circle cx="20" cy="24" r="15" fill="#f0f7f8" stroke={blue}/>
+        <circle cx="52" cy="24" r="15" fill="#f0f7f8" stroke={teal}/>
+        <path d="M20 12V36M40 24H64" stroke={blue} strokeWidth="2"/>
+        {["#cc5875","#e6a541","#189780","#6880bc"].map((c,i)=>
+          <path key={c} d={"M"+(24+i*5)+" 34l12 -20"} stroke={c} strokeWidth="4"/>)}
+      </>;
+    case "light":
+      return <>
+        <rect x="2" y="20" width="11" height="8" rx="2" fill="#b4cbdd" stroke={blue}/>
+        <path d="M14 24L24 16M14 24L24 32" stroke={teal}/>
+        <path d="M24 5V13M24 19V29M24 35V43" stroke="#58717b" strokeWidth="3"/>
+        {[8,16,24,32].map(r=><path key={r} d={"M28 7Q"+(28+r)+" 24 28 41"} stroke={teal} opacity={1-r/56}/>)}
+        {[6,12,18,24,30,36,42].map(y=><path key={y} d={"M56 "+y+"h12"} stroke={teal} strokeWidth="3"/>)}
+      </>;
+    case "transformer":
+      return <>
+        <path d="M16 6v30h19V22h18M54 6v36" stroke={teal}/>
+        <path d="M31 22h8l-3-3m3 3-3 3" stroke={blue}/>
+        {[5,19,33].map((y,i)=><rect key={y} x="42" y={y} width="24" height="9" rx="2.5" stroke={i===1?blue:teal} fill={i===1?"#e8efff":"#e4f4ef"}/>)}
+        {[7,21].map(y=><rect key={y} x="4" y={y} width="24" height="9" rx="2.5" stroke={y===7?teal:gold} fill={y===7?"#e4f4ef":"#ffefd9"}/>)}
+        <circle cx="16" cy="36" r="2.5" fill={teal}/>
+      </>;
     case "mitosis":
     case "meiosis":
     case "compare":

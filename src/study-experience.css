@@ -198,3 +198,29 @@
 @media (max-width: 540px) {
   .study-answer-pair { grid-template-columns: minmax(0,1fr); }
 }
+
+.bookmark-figure[aria-pressed=true] {color:#087b69;background:#e6f5ef}
+.figure-library-bar,.figure-library-bar button,.figure-library nav,.figure-library-empty button {display:flex;align-items:center;gap:7px}
+.figure-library-bar {justify-content:space-between;flex-wrap:wrap;margin:0 0 15px}
+.figure-library-bar .diagram-subjects {margin:0}
+.figure-library-bar svg {width:15px;height:15px}
+.figure-library-bar span,.figure-library-empty p {color:var(--muted);font-size:13px}
+.figure-library-grid {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(270px,100%),1fr));gap:14px}
+.figure-library-grid article {position:relative;border:1px solid #dbe6e3;border-radius:14px;background:white;max-width:540px;transition:border-color .18s,box-shadow .18s}
+.figure-library-grid article:hover {border-color:#a8c9c2;box-shadow:0 5px 14px #1d4d4209}
+.figure-library-grid .bookmark-figure {position:absolute;top:10px;right:12px}
+.figure-resume {display:flex;flex-direction:column;gap:9px;width:100%;height:100%;padding:17px 19px 13px;color:#193a36;text-align:left}
+.figure-query,.figure-resume strong {display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;overflow-wrap:anywhere}
+.figure-resume strong {font-weight:620;font-size:16px;line-height:1.6}
+.figure-query {font-size:13px;line-height:1.65;color:#536966;margin-bottom:9px}
+.figure-category,.figure-meta {display:flex;gap:7px;align-items:center;font-size:12px;font-weight:540;color:#067469}
+[data-tone=math] .figure-category {color:#43699b}
+[data-tone=physics] .figure-category {color:#986335}
+[data-tone=network] .figure-category {color:#62599d}
+.figure-meta {width:100%;margin-top:auto;border-top:1px solid #ecf1ef;padding-top:10px;color:#6b817d;overflow-wrap:anywhere}
+.figure-meta svg {margin-left:auto;flex:none}
+.figure-library-empty {padding:74px 14px;text-align:center;color:#385b53}
+.figure-library-empty h2 {font-size:18px;margin:13px 0 6px}
+.figure-library-empty button,.figure-library nav button {padding:8px 12px;border:1px solid #d0dfdb;color:#1d5c51;border-radius:9px;font-size:13px}
+.figure-library-empty button {margin:18px auto 0}
+.figure-library nav {justify-content:center;padding-top:22px;gap:16px;font-size:13px}

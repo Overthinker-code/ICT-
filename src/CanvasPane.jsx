@@ -6,12 +6,14 @@ import {
   Minimize2,
   Box,
   CornerDownLeft,
+  Bookmark,
 } from "lucide-react";
 import { ReadingComparison, readingText } from "./Observation.jsx";
+import { lightObservation } from "../shared/instrument-scenes.mjs";
 import { api } from "./api.js";
 import { readLab, saveLab, readLabProgress, saveLabProgress } from "./lab-session.js";
 import CanvasLesson from "./CanvasLesson.jsx";
-import { validParameter } from "../shared/lab-parameters.mjs";
+import { labViewSnapshot, validParameter } from "../shared/lab-parameters.mjs";
 
 const policy =
   "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; media-src blob: data:; connect-src 'none'; form-action 'none'; base-uri 'none'";
@@ -83,6 +85,20 @@ function CanvasDivider({ wide, onResize }) {
     aria-valuenow={Math.round((wide ? .67 : width)*100)} onPointerDown={begin} onPointerMove={move}
     onPointerUp={end} onPointerCancel={end} onLostPointerCapture={end} onKeyDown={keydown}
     onDoubleClick={() => commit(.52)} />;
+}
+function BookmarkFigure({id, initial, notify}) {
+  const [saved, setSaved]=useState(!!initial), [busy,setBusy]=useState(false);
+  const label=saved?"取消收藏图解":"收藏图解";
+  return <button className="icon bookmark-figure" title={label} aria-label={label} aria-pressed={saved}
+    disabled={busy} onClick={async()=>{
+      if(busy)return;
+      setBusy(true);
+      try{
+        const result=await api("artifacts/"+id+"/bookmark","PUT",{saved:!saved});
+        setSaved(!!result.saved);
+        notify(result.saved?"已收藏到工具中心的「我的图解」":"已取消收藏");
+      }catch(error){notify(error.message);}finally{setBusy(false);}
+    }}><Bookmark fill={saved?"currentColor":"none"}/></button>;
 }
 function canMeasure(data, values, measurements) {
   return (data.parameterKeys ?? data.preferenceKeys ?? []).some((key) => Object.hasOwn(values, key))
@@ -198,7 +214,7 @@ export default function CanvasPane({
     else setPlayback("playing");
   }
   useEffect(() => {
-    if (!requestedStep || !data || (requestedStep.automatic && (!following || manualTimeline))) return;
+    if (!requestedStep || requestedStep.reading || !data || (requestedStep.automatic && (!following || manualTimeline))) return;
     jump(requestedStep.index, false, requestedStep.automatic);
   }, [requestedStep, data?.id, manualTimeline]);
   useEffect(() => {
@@ -336,8 +352,8 @@ export default function CanvasPane({
       if (e.source === frame.current?.contentWindow && e.data?.type === "learning:select-step") {
         const { index, locate } = e.data;
         if (data.server === "visual" && Number.isInteger(index) && index >= 0 && index < (steps?.length ?? 0)) {
-          if (["sequence","division","cellMap"].includes(data.tool)) manualControl();
-          if (["sequence","division","cellMap","leaf","ecology","binary","recursion","signal"].includes(data.tool)) {
+          if (["sequence","division","cellMap","transformer","network"].includes(data.tool)) manualControl();
+          if (["sequence","division","cellMap","leaf","ecology","binary","recursion","signal","transformer","network"].includes(data.tool)) {
             clearClock();
             setPlayback("manual");
             setCue({ index, ticket: ++nextTicket.current, local: true, applied: true, locate });
@@ -466,17 +482,34 @@ export default function CanvasPane({
         .filter((k) => Object.hasOwn(values.current, k))
         .map((k) => [k, values.current[k]]),
     );
-    return { values: valuesToUse, measurements: { ...measurements.current } };
+    const active=data.server==="physics" && data.quantities?.duality ? lightObservation(valuesToUse) : valuesToUse;
+    return { values: active, measurements: { ...measurements.current },
+      ...labViewSnapshot({view:trackView.current,camera:cameraView.current,step:activeIndex}) };
   }
-  function restoreReading(reading) {
+  const restoredRequest=useRef(null);
+  useEffect(()=>{
+    if (!requestedStep?.reading || !loaded || data?.id!==id || !frame.current ||
+        restoredRequest.current===requestedStep) return;
+    restoredRequest.current=requestedStep;
+    restoreReading(requestedStep.reading,true);
+  },[requestedStep,loaded,data?.id,id]);
+  function restoreReading(reading,fromChat=false) {
     if (!loaded || !frame.current) return;
     pause(false);
     manualControl();
-    const restored = Object.fromEntries(Object.entries(reading.values).filter(([key,value]) =>
-      Object.hasOwn(data.defaults,key) && Number.isFinite(value)));
+    const restored = Object.fromEntries(Object.entries(reading.values??{}).filter(([key,value]) =>
+      (data.parameterKeys??data.preferenceKeys).includes(key) && validParameter(data.defaults,data.optionalParameters??{},key,value)));
+    const position=labViewSnapshot(reading);
+    if(position.step!=null && steps?.[position.step])
+      setCue({index:position.step,ticket:++nextTicket.current,local:true,applied:true,locate:false});
+    else setCue(null);
+    const parameters={...data.defaults,...restored};
+    if(fromChat && !position.view && Number.isFinite(reading.measurements?.t))
+      position.view={time:reading.measurements.t};
     frame.current.contentWindow.postMessage({type:"learning:pause-demo"},"*");
-    frame.current.contentWindow.postMessage({type:"learning:init", values:{ ...data.defaults,...restored }},"*");
-    setNotice("已恢复这次测量的参数");
+    frame.current.contentWindow.postMessage({type:"learning:init",values:parameters,...position,
+      theme:savedPreference(themeKey)??"paper",reduceMotion:document.documentElement.dataset.reduceMotion==="true"},"*");
+    setNotice(fromChat?"已恢复提问时的实验参数":"已恢复这次测量的参数");
   }
   async function record() {
     if (recording) return;
@@ -506,16 +539,25 @@ export default function CanvasPane({
     }
   }
   const pickedReadings = picked.map(key => saved.find(reading => reading.id === key)).filter(Boolean);
-  const diagram = data?.server === "visual" && ["sequence","cellMap"].includes(data.tool);
+  const diagram = data?.server === "visual" && ["sequence","cellMap","transformer","network"].includes(data.tool);
+  const structure = data?.server==="visual" && ["network","transformer"].includes(data.tool);
   function cite() {
     const readings = pickedReadings;
+    const current=snapshot();
+    const {panel,mode,row,head,token}=current.values;
+    let figureLabel=activeStep?.title||"当前图解";
+    if (data.tool==="transformer") {
+      if(panel===1)figureLabel=["编码自注意力","因果自注意力","交叉注意力"][mode]+" · 头 "+(head+1)+" · 第 "+(row+1)+" 行";
+      else if(panel===2)figureLabel="逐词生成 · 第 "+(token+1)+" 步";
+    }
     onUse({
       id,
       title: data.title,
+      ...(structure && {figureLabel}),
       quantities: data.quantities,
       ...(readings.length
         ? { values: {}, measurements: {}, readingIds: picked, readings }
-        : snapshot()),
+        : current),
     });
     setEdited(false);
   }
@@ -526,6 +568,7 @@ export default function CanvasPane({
       <header>
         <Box size={17} aria-hidden="true" />
         <h2 title={data?.title}>{data?.title || "互动画布"}</h2>
+        {!sample && data?.id && <BookmarkFigure key={data.id} id={data.id} initial={data.saved} notify={setNotice} />}
         {data?.sourceDocument &&
           <button type="button" className="chip source-compare" aria-pressed={compareSource}
             onClick={() => setCompareSource(!compareSource)}>原图对照</button>}
@@ -583,7 +626,7 @@ export default function CanvasPane({
             <button type="button" className="chip canvas-read-lesson" onClick={() => onReadStep(Math.max(activeIndex, 0))}>查看对应讲解</button>
           )}
           {!manualTimeline && <CanvasLesson steps={steps} active={activeIndex} jump={manualJump} following={following} toggleFollow={() => onFollow?.(!following)} unavailable={unavailable}
-            isTrack={!!data?.html?.includes("data-track-version=")}
+            compact={structure} isTrack={!!data?.html?.includes("data-track-version=")}
             unavailableSteps={unavailableSteps} reason={trajectory?.reason} practicing={practicing}
             preparing={preparingLesson} playback={playback} play={play} pause={pause} />}
           {!steps?.length && trajectory?.reason && <p role="status" className="lab-notice">{trajectory.reason}</p>}
@@ -626,6 +669,16 @@ export default function CanvasPane({
               实验显示遇到问题，可以重新载入。已保存的测量仍可引用。
             </p>
           )}
+          {onUse && !sample && structure && (
+            <div className="figure-question">
+              {selected && !edited ? <span>已附在输入框，直接提问即可</span> : data.tool==="transformer"
+                ? <a href="https://arxiv.org/pdf/1706.03762#page=3" target="_blank" rel="noopener noreferrer">Transformer 原论文 · 图 1 ↗</a>
+                : <span>可引用当前模块与图中读数</span>}
+              <button type="button" className="chip" disabled={frameFailed || !loaded} onClick={cite}>
+                <CornerDownLeft size={14}/>{selected ? "更新引用" : "追问这一步"}
+              </button>
+            </div>
+          )}
           {onUse && !sample && !diagram && (
             <div className="lab-readings">
               {saved.length > 0 && (
@@ -658,7 +711,7 @@ export default function CanvasPane({
                           {readingText(r, data.quantities)}
                         </span>
                       </label>
-                      {data.server==="visual" && r.values && <button type="button" className="restore-reading"
+                      {(data.server==="visual" || data.server==="physics" && data.quantities?.duality) && r.values && <button type="button" className="restore-reading"
                         aria-label={"恢复第 "+(i+1)+" 次测量的参数"} disabled={!loaded || frameFailed}
                         onClick={()=>restoreReading(r)}>恢复</button>}
                       </div>

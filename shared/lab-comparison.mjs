@@ -14,7 +14,9 @@ function measurementDifference(after, before) {
 export function compareReadings(a, b, quantities) {
   const points = [a, b].map(reading => ({ ...reading?.values, ...reading?.measurements }));
   const [first, second] = points;
+  if(quantities.duality && (first.panel===2)!==(second.panel===2))return [];
   const rows = Object.entries(quantities).flatMap(([key, field]) => {
+    if(quantities.duality && ["panel","duality"].includes(key))return [];
     const before = first[key], after = second[key];
     if (!Number.isFinite(before) && !Number.isFinite(after)) return [];
     const delta = Number.isFinite(before) && Number.isFinite(after)

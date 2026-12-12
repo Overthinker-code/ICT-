@@ -7,7 +7,7 @@ RUN npm ci --omit=dev
 COPY chord-studio.mjs conic-hit.mjs ./
 COPY math-mcp/ math-mcp/
 COPY physics-mcp/ physics-mcp/
-COPY shared/canvas-lesson.mjs shared/scene-playback.mjs shared/
+COPY shared/canvas-lesson.mjs shared/scene-playback.mjs shared/instrument-scenes.mjs shared/
 COPY runtime/subject-mcp.mjs runtime/
 
 ENV NODE_ENV=production

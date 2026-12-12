@@ -14,6 +14,11 @@ export function readingText(reading, fields = {}) {
   return Object.entries({ ...reading.values, ...reading.measurements })
     .filter(([key]) => key !== "seed" && key !== "sampleSeed")
     .map(([key, value]) => {
+      if(fields.duality){
+        if(key==="panel")return ["双缝干涉","单光子累积","光电效应"][value];
+        if(key==="collected")return value?"可到达收集极":"收集极无电流";
+        if(key==="marked")return value?"路径有标记":"路径无标记";
+      }
       const field = fields[key];
       return (
         (field?.label || key) +

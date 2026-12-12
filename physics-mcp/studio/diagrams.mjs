@@ -309,49 +309,6 @@ export function instrument(svg) {
   return {rail,carts,cylinder,regions,landing};
 }
 
-export function lightPattern(svg,type,params,reading,sweepPoint,solution) {
-  if(!['double_slit','polarization'].includes(type))return;
-  const NS='http://www.w3.org/2000/svg';
-  const key=type+':'+[params.wavelength,params.intensity,params.separation,params.distance].join(':');
-  const item=(tag,attrs,txt='')=>{const n=document.createElementNS(NS,tag);for(const [k,v] of Object.entries(attrs))n.setAttribute(k,v);if(txt)n.textContent=txt;svg.append(n);return n};
-  const make=(key,tag,attrs)=>{const n=item(tag,attrs);svg.nodes[key]=n;return n};
-  if(svg.setupKey!==key){
-    svg.replaceChildren();svg.setupKey=key;svg.nodes={};
-    item('rect',{x:0,y:0,width:376,height:96,fill:'#11251f',rx:4});
-    if(type==='double_slit'){
-      const stops=[[380,92,24,167],[440,95,83,252],[488,15,186,245],[530,70,221,137],[575,235,225,72],[620,254,133,66],[720,237,59,59],[780,129,28,40]];
-      const index=stops.findIndex((a,i)=>i>0&&params.wavelength<=a[0]),a=stops[Math.max(0,index-1)],b=stops[Math.max(1,index)];
-      const u=(params.wavelength-a[0])/(b[0]-a[0]),rgb=a.slice(1).map((v,i)=>Math.round(v+u*(b[i+1]-v)));
-      const series=solution.lines[0],low=series[0][0],high=series.at(-1)[0];
-      const spacing=reading.spacing;
-      for(let i=0;i<240;i++){
-        const x=low+(high-low)*i/239,pixel=(high-low)/240;
-        const val=.5+.5*Math.cos(2*Math.PI*x/spacing)*(Math.sin(Math.PI*pixel/spacing)/(Math.PI*pixel/spacing));
-        item('rect',{x:10+356*i/240,y:16,width:1.6,height:48,fill:'rgb('+rgb.join(',')+')',opacity:val});
-      }
-      make('scan','line',{y1:10,y2:69,stroke:'#fff','stroke-width':1.6});
-      item('text',{x:11,y:85,fill:'#c3d6c6','font-size':10},'屏上条纹 · 光强与下图曲线来自同一个双缝模型');
-    }else{
-      for(const [x,color] of [[108,'#77aa94'],[260,'#94d4c2']]){
-        item('circle',{cx:x,cy:43,r:29,fill:'#203f32',stroke:color,'stroke-width':1.5});
-      }
-      item('line',{x1:108,x2:108,y1:18,y2:68,stroke:'#abd7b5','stroke-width':2});
-      make('axis','line',{stroke:'#f3c083','stroke-width':2});
-      make('light','circle',{cx:260,cy:43,r:21,fill:'#a4e4c8',opacity:0});
-      item('text',{x:74,y:84,fill:'#bed6c4','font-size':11},'参考偏振方向');
-      item('text',{x:222,y:84,fill:'#bed6c4','font-size':11},'检偏器与透射光');
-    }
-  }
-  if(type==='double_slit'){
-    const line=solution.lines[0],pos=sweepPoint?.[0]??0;
-    const x=10+356*(pos-line[0][0])/(line.at(-1)[0]-line[0][0]||1);svg.nodes.scan.setAttribute('x1',x);svg.nodes.scan.setAttribute('x2',x);
-  }else{
-    const a=(sweepPoint?.[0]??params.angle)*Math.PI/180,dx=Math.sin(a)*25,dy=Math.cos(a)*25;
-    for(const [k,v] of Object.entries({x1:260-dx,y1:43+dy,x2:260+dx,y2:43-dy}))svg.nodes.axis.setAttribute(k,v);
-    svg.nodes.light.setAttribute('opacity',params.intensity ? 0.9*reading.transmitted/params.intensity : 0);
-  }
-}
-
 // A second synchronized plot lets the learner watch the apparatus and its reading together.
 export function signalPlot(svg) {
   const ns='http://www.w3.org/2000/svg';

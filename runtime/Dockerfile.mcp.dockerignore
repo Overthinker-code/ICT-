@@ -9,6 +9,7 @@
 !physics-mcp/**
 !shared/
 !shared/canvas-lesson.mjs
+!shared/instrument-scenes.mjs
 !shared/scene-playback.mjs
 !runtime/
 !runtime/subject-mcp.mjs

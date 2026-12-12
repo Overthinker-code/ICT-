@@ -24,6 +24,7 @@ import "./study-experience.css";
 import { Sheet, sizeLabel } from "./Materials.jsx";
 import { effortLevels } from "./EffortPicker.jsx";
 import { DiagramCatalog } from "./DiagramCatalog.jsx";
+import FigureLibrary from "./FigureLibrary.jsx";
 
 export function SettingsPage({
   state,
@@ -402,7 +403,7 @@ function ToolGroup({ item, search, found, showAll, selected, launch, loading }) 
   );
 }
 
-export function ToolCenter({ tools, mutate, sample, usePrompt, notify }) {
+export function ToolCenter({ tools, mutate, sample, usePrompt, notify, resumeFigure }) {
   const [q, setQ] = useState(""),
     [tab, setTab] = useState("all"),
     [id, setId] = useState(null),
@@ -439,7 +440,7 @@ export function ToolCenter({ tools, mutate, sample, usePrompt, notify }) {
     } finally { setLoading(null); }
   }
   const search = q.toLowerCase().trim().split(/\s+/).filter(Boolean);
-  const list = tab === "diagrams" ? [] : tools.filter(t => tab !== "mine" || t.installed)
+  const list = ["diagrams","library"].includes(tab) ? [] : tools.filter(t => tab !== "mine" || t.installed)
     .map(item => matchTool(item,search)).filter(Boolean);
   const count = list.reduce((sum, group) => sum + group.found.length, 0);
   return (
@@ -447,7 +448,7 @@ export function ToolCenter({ tools, mutate, sample, usePrompt, notify }) {
       <h1>工具中心</h1>
       <div className="catalog-bar">
         <div className="tabs" role="group" aria-label="工具分类">
-          {[["all","全部工具"],["diagrams","原生图解"],["mcp","MCP 实验"],["mine","我的工具"]].map(([key,label]) => (
+          {[["all","全部工具"],["library","我的图解"],["diagrams","原生图解"],["mcp","MCP 实验"],["mine","我的工具"]].map(([key,label]) => (
             <button
               className={tab === key ? "selected" : ""}
               aria-pressed={tab === key}
@@ -462,7 +463,7 @@ export function ToolCenter({ tools, mutate, sample, usePrompt, notify }) {
           <Search size={15} />
           <input
             aria-label="搜索工具和实验"
-            placeholder="搜索图解、实验或学科"
+            placeholder={tab==="library"?"搜索原问题、课题或图解":"搜索图解、实验或学科"}
             value={q}
             onChange={(e) => setQ(e.target.value)}
             onKeyDown={e => { if (e.key === "Escape") setQ(""); }}
@@ -471,6 +472,8 @@ export function ToolCenter({ tools, mutate, sample, usePrompt, notify }) {
         </div>
       </div>
       <div className="study-catalog-list">
+        {tab==="library"&&<FigureLibrary query={q.trim()} resume={resumeFigure} notify={notify}
+          discover={()=>setTab("diagrams")}/>}
         {(tab === "all" || tab === "diagrams") && <DiagramCatalog key={tab} search={search}
           showAll={tab === "diagrams"} expand={() => setTab("diagrams")} choose={usePrompt} loading={loading !== null} />}
         {list.length > 0 && <div className="catalog-heading">

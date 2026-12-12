@@ -19,6 +19,8 @@ import Answer from "./AnswerView.jsx";
 const empty = [];
 const phaseLabels = {
   planning: "正在组织可视化讲解",
+  guiding: "正在为图中步骤写讲解",
+  interpreting: "正在结合问题核对和补充解释",
   preparing: "正在准备资料",
   sourceReview: "正在读原图并核对速度曲线",
   building: "正在按题设搭建实验",
@@ -95,6 +97,7 @@ function actionLabel(tool) {
 
 function liveLabel(tool) {
   const label = actionLabel(tool);
+  if (tool.server === "visual") return "正在"+label;
   if (label.startsWith("正在")) return label;
   return /^(?:检索|搜索|查询|读取|查阅|生成|绘制|计算|创建|核对|整理|打开|分析)/.test(
     label,
@@ -340,7 +343,9 @@ const ToolGroup = memo(function ToolGroup({
         : cached
           ? CopyCheck
           : ListChecks;
-  const summary = running ? liveLabel(running) : resultSummary(tools);
+  const summary = running ? liveLabel(running) :
+    latestArtifact?.artifactTitle && !failure && !stopped
+      ? "已绘制 · "+latestArtifact.artifactTitle : resultSummary(tools);
   const single = tools.length === 1 ? tools[0] : null;
   const progress = progressOf(running);
   const context =
@@ -399,7 +404,12 @@ const ToolGroup = memo(function ToolGroup({
       </div>
       {running && (
         <div className="turn-live-detail">
-          {context && (
+          {(running.progress?.preview || running.progress?.chapters?.length>0) ? (
+            <div className="figure-build" role="status">
+              {running.progress.preview && <p>{running.progress.preview}</p>}
+              <ol>{running.progress.chapters.map(label=><li key={label}>{label}</li>)}</ol>
+            </div>
+          ) : context && (
             <span key={running.id + context} title={context}>
               {context}
             </span>
@@ -427,7 +437,7 @@ const ToolGroup = memo(function ToolGroup({
                   ? "课题资料"
                   : single.server === "whatif.literature"
                     ? "公开文献"
-                    : "工具中心"}{" "}
+                    : single.server==="visual" ? "教学图解" : "工具中心"}{" "}
                 · {statusLabels[single.status] || "已完成"}
               </small>
               {single.input && <p>{single.input}</p>}
@@ -460,7 +470,7 @@ const Prose = memo(function Prose({
   showSource,
 }) {
   return (
-    <div className="turn-prose" data-turn-part={part.id}>
+    <div className="turn-prose" data-turn-part={part.id} data-writing={streaming}>
       <Answer
         text={part.text}
         showSource={showSource}
@@ -496,6 +506,8 @@ export function RunTimeline({
   }, [turn?.sources, citations]);
   const wording = reconnecting
     ? "正在恢复生成进度"
+    : phase === "reasoning" && turn?.figurePhase
+      ? phaseLabels[turn.figurePhase]
     : phase === "reasoning" && turn?.coverage
       ? "正在分析已读资料"
       : phaseLabels[phase] || phaseLabels.working;
@@ -546,7 +558,7 @@ export function RunTimeline({
           <span>
             {runningTool && !reconnecting ? liveLabel(runningTool) : wording}
           </span>
-          {run.effort && run.effort !== "none" && (
+          {run.effort && run.effort !== "none" && !runningTool && turn?.figurePhase!=="guiding" && (
             <small>{effortLabels[run.effort]}强度</small>
           )}
           <Clock

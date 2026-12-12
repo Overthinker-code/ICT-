@@ -8,10 +8,13 @@ import {
   Search,
   X,
   Eye,
+  Check,
+  ArrowUpRight,
 } from "lucide-react";
 import { Sheet, upload, accept } from "./Materials.jsx";
 import { api } from "./api.js";
 import Answer from "./AnswerView.jsx";
+import "./recall.css";
 
 function ImportMistake({ projects, save, close, done }) {
   const [busy, setBusy] = useState(false);
@@ -106,41 +109,123 @@ function ImportMistake({ projects, save, close, done }) {
 function RecallSheet({ items, close, repeat }) {
   const [index, setIndex] = useState(0);
   const [revealed, setRevealed] = useState(false);
-  const item = items[index];
-  function move(next) {
+  // These are private self-assessments for this dialog, never exercise attempts.
+  const [marks, setMarks] = useState(() => new Map());
+  const [round, setRound] = useState(null);
+  const [summary, setSummary] = useState(false);
+  const anchor = React.useRef(null);
+  const answers = React.useRef(null);
+  const retry = items.filter(item => marks.get(item.id) === "retry");
+  const unset = items.filter(item => !marks.has(item.id));
+  const questions = round ? items.filter(item => round.ids.has(item.id)) : items;
+  const item = questions[index];
+
+  React.useLayoutEffect(() => {
+    const dialog = anchor.current?.closest("dialog");
+    if (dialog) dialog.scrollTop = 0;
+    anchor.current?.focus({ preventScroll: true });
+  }, [item.id, summary, round]);
+  React.useLayoutEffect(() => {
+    const solution = answers.current;
+    if (!revealed || !solution) return;
+    solution.focus({ preventScroll: true });
+    const dialog = solution.closest("dialog");
+    if (!dialog) return;
+    const box = solution.getBoundingClientRect();
+    const view = dialog.getBoundingClientRect();
+    if (box.bottom > view.bottom && box.top > view.top + view.height / 2) {
+      dialog.scrollTop += box.top - view.top - dialog.querySelector("header").offsetHeight - 12;
+    }
+  }, [revealed]);
+  function move(next, list = round) {
+    setSummary(false);
+    setRound(list);
     setRevealed(false);
     setIndex(next);
   }
+  // Keep the current list stable even when a learner revises their choice.
+  function startRound(list, title) {
+    if (list.length) move(0, { ids: new Set(list.map(row => row.id)), title });
+  }
+  function mark(choice) {
+    setMarks(current => {
+      const next = new Map(current);
+      if (next.get(item.id) === choice) next.delete(item.id);
+      else next.set(item.id, choice);
+      return next;
+    });
+  }
   return (
     <Sheet title="逐题回想" close={close}>
-      <div className="recall-progress">
-        <span>{item.topic}</span>
-        <small aria-live="polite">本页第 {index + 1} / {items.length} 题</small>
-      </div>
-      <progress className="recall-bar" max={items.length} value={index + 1} aria-label="复习进度" />
-      <div className="recall-prompt" key={item.id}>
-        <Answer text={item.prompt} />
-      </div>
-      {revealed ? (
-        <section className="recall-solution" aria-label="答案与笔记">
-          <div className="study-answer-pair">
-            <div><small>我的作答</small><Answer text={item.submitted} /></div>
-            <div><small>参考答案</small><Answer text={String(item.reference)} /></div>
+      <div className="recall-session">
+        <small className="recall-hint">自评不影响判分和复习安排，关闭后清空。</small>
+        {summary ? (
+          <section className="recall-result" ref={anchor} tabIndex={-1} aria-label="本次自评">
+            <h3>本次自评</h3>
+            <dl>
+              <div><dt>再练一次</dt><dd>{retry.length}</dd></div>
+              <div><dt>想起来了</dt><dd>{marks.size - retry.length}</dd></div>
+              <div><dt>未标记</dt><dd>{unset.length}</dd></div>
+            </dl>
+            <div className="recall-result-actions">
+              {retry.length > 0 && <button type="button" className="recall-primary"
+                onClick={() => startRound(retry, "再练")}>只重看再练题 · {retry.length}</button>}
+              {unset.length > 0 && <button type="button"
+                onClick={() => startRound(unset, "未标记")}>继续未标记题 · {unset.length}</button>}
+            </div>
+            <footer className="recall-nav">
+              <button className="recall-secondary" onClick={() => move(0, null)}>从头回看本页</button>
+              <button onClick={close}>返回错题本</button>
+            </footer>
+          </section>
+        ) : <>
+          <div className="recall-progress" ref={anchor} tabIndex={-1}>
+            <span>{item.topic}</span>
+            <small aria-live="polite">{round ? round.title + " · " : "本页"}第 {index + 1} / {questions.length} 题</small>
           </div>
-          {item.note && <p>错因笔记 · {item.note}</p>}
-          {!item.recycled && <button className="chip" onClick={() => repeat(item)}>重做原题</button>}
-        </section>
-      ) : (
-        <button type="button" className="recall-reveal" onClick={() => setRevealed(true)}>
-          <Eye size={16} /> 核对答案
-        </button>
-      )}
-      <footer>
-        <button disabled={!index} onClick={() => move(index - 1)}>上一题</button>
-        {index + 1 < items.length
-          ? <button onClick={() => move(index + 1)}>下一题</button>
-          : <button onClick={close}>返回错题本</button>}
-      </footer>
+          <div className="recall-track" aria-hidden="true">
+            {questions.map((row, i) => <span key={row.id} data-mark={marks.get(row.id)}
+              aria-current={index === i ? "step" : undefined} />)}
+          </div>
+          <div className="recall-prompt" key={item.id}>
+            <Answer text={item.prompt} />
+          </div>
+          {revealed ? (
+            <section className="recall-solution" aria-label="答案与笔记" tabIndex={-1} ref={answers}>
+              <div className="study-answer-pair">
+                <div><small>我的作答</small><Answer text={item.submitted} /></div>
+                <div><small>参考答案</small><Answer text={String(item.reference)} /></div>
+              </div>
+              {item.note && <p>错因笔记 · {item.note}</p>}
+              <div className="recall-actions" role="group" aria-label="给这道题做自评">
+                <button type="button" aria-pressed={marks.get(item.id) === "retry"} onClick={() => mark("retry")}>
+                  <RotateCcw size={15} />再练一次
+                </button>
+                <button type="button" aria-pressed={marks.get(item.id) === "remembered"} onClick={() => mark("remembered")}>
+                  <Check size={16} />想起来了
+                </button>
+              </div>
+            </section>
+          ) : (
+            <button type="button" className="recall-reveal" onClick={() => setRevealed(true)}>
+              <Eye size={16} /> 核对答案
+            </button>
+          )}
+          <div className="recall-count">
+            <span role="status">本页已自评 {marks.size} / {items.length} 题 · 再练 {retry.length} 题</span>
+            {revealed && !item.recycled && <button className="recall-secondary" onClick={() => repeat(item)}
+              title="进入正式练习，离开本次回想">重做原题 <ArrowUpRight size={12} /></button>}
+          </div>
+          <footer className="recall-nav">
+            {round ? <button className="recall-secondary" onClick={() => move(items.indexOf(item), null)}>回到全部</button>
+              : retry.length > 0 && <button className="recall-secondary" onClick={() => startRound(retry, "再练")}>只看再练题</button>}
+            <button disabled={!index} onClick={() => move(index - 1)}>上一题</button>
+            {index + 1 < questions.length
+              ? <button className="recall-primary" onClick={() => move(index + 1)}>下一题</button>
+              : <button className="recall-primary" onClick={() => setSummary(true)}>查看自评</button>}
+          </footer>
+        </>}
+      </div>
     </Sheet>
   );
 }
@@ -306,7 +391,12 @@ function MistakeCard({ item, onReview, onOriginal, onSaved, repeat, notify }) {
   );
 }
 
-export default function MistakeBook({
+export default function MistakeBook(props) {
+  // Remount the request, filters and dialog together when an account changes.
+  return <AccountMistakes key={props.accountKey} {...props} />;
+}
+
+function AccountMistakes({
   accountKey,
   counts,
   review,
@@ -421,7 +511,8 @@ export default function MistakeBook({
         </button>
       </div>
       {recall && data?.items.length > 0 && (
-        <RecallSheet items={data.items} repeat={repeat} close={() => setRecall(false)} />
+        <RecallSheet key={JSON.stringify(data.items.map(row => row.id))} items={data.items}
+          repeat={repeat} close={() => setRecall(false)} />
       )}
       {adding && (
         <ImportMistake

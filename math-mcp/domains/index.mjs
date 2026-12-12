@@ -4,6 +4,7 @@ import { functionDomains } from "./functions.mjs";
 import { probabilityDomains } from "./probability.mjs";
 import { discreteDomains } from "./discrete.mjs";
 import { planeDomains } from "./plane.mjs";
+import { explorationDomains } from "./explorations.mjs";
 import { scalarCompiler } from "../scalar-expression.mjs";
 import { constructionDomain } from "./construction.mjs";
 import { calculusDomain } from "./calculus.mjs";
@@ -11,7 +12,7 @@ import { mountDomain } from "./view.mjs";
 import { lessonTargets } from "../../shared/canvas-lesson.mjs";
 
 const helpers=domainUtilities();
-const families=[functionDomains,probabilityDomains,discreteDomains,planeDomains];
+const families=[functionDomains,probabilityDomains,discreteDomains,planeDomains,explorationDomains];
 const domains={},factoryByType={};
 for(const make of families){
   const models=make(helpers);
@@ -21,6 +22,9 @@ for(const make of families){
 const configurable = { constructed_plot: constructionDomain, calculus: calculusDomain };
 export const domainTypes=[...Object.keys(domains), ...Object.keys(configurable)];
 const specs={
+  ellipse_foci:"中心在原点、长轴沿坐标轴的椭圆，rx、ry 分别为 x、y 方向半轴长，angle 为参数角（度）。拖动 P 观察焦半径之和。",
+  parabola_line:"y=ax² 与 y=mx+b 的交点及判别式，给 a,m,b。可拖动截距。",
+  stopping_distance:"先匀速再匀减速至停止的速度图。v 初速（米每秒），reaction 反应秒数，decel 减速度正值，time 观察时刻。",
   quadratic:"f=ax²+bx+c。必填 a,b,c。",
   reciprocal:"f=a/(x−h)+k。必填 a,h,k，x=h 永远排除。",
   log_criteria:"对 ln[x/(L−x)]+ax+b(x−L/2)³ 反求参数。当 f(x)>h 当且仅当 L/2<x<L 时，必填 target=h，width=L 默认为2。返回必需 a 及 b 范围，也给出 b=0 时 f′≥0 的最小 a。不必猜未知 a、b。",

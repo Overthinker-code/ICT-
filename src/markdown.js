@@ -195,3 +195,41 @@ function inlineProse(value) {
         "$" + formula.replace(/(?<!\\)\|/g, "\\vert ") + "$"))
     .replace(/【([SR]\d+)】/g, "[【$1】](#source-$1)");
 }
+
+// A model may emphasize either the title or the entire annotated heading.
+// Consume leading lesson links, never ordinary links, prose, or code samples.
+export function bindCanvasCues() {
+  function consume(nodes, keys) {
+    while (nodes.length) {
+      const child = nodes[0];
+      if (child.type === "link") {
+        const id = /^#canvas-([a-z0-9-]{1,75})$/.exec(child.url)?.[1];
+        if (!id || child.children?.length!==1 || child.children[0].value!=="看图") return;
+        keys.push(id);
+      } else if (child.type === "strong" || child.type === "emphasis") {
+        const count=keys.length;
+        consume(child.children,keys);
+        if (keys.length===count || child.children.length) return;
+      } else return;
+      nodes.shift();
+      if(nodes[0]?.type==="text"){
+        nodes[0].value=nodes[0].value.trimStart();
+        if(!nodes[0].value)nodes.shift();
+      }
+    }
+  }
+  return function visit(node) {
+    if (!node.children) return;
+    if (node.type==="paragraph" || node.type==="heading") {
+      const keys=[];
+      consume(node.children,keys);
+      if (keys.length) {
+        // A later bold measurement must not become the title.
+        const titled=node.children[0]?.type==="strong";
+        node.data = { ...node.data, hProperties: { ...node.data?.hProperties,
+          "data-narration-key":keys.join(" "), ...(titled && {"data-narration-title":"true"}) } };
+      }
+    }
+    node.children.forEach(visit);
+  };
+}

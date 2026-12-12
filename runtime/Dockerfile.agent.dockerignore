@@ -16,6 +16,7 @@
 !server/visual-answer.mjs
 !shared/
 !shared/canvas-lesson.mjs
+!shared/instrument-scenes.mjs
 !math-mcp/
 !math-mcp/scalar-expression.mjs
 !runtime/

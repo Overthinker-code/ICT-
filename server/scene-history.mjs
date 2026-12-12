@@ -189,7 +189,10 @@ export function subjectRequest(call, { owner, chat, experiment, mode, confirmed,
     }
     if (/沿.{0,6}轴线.{0,12}(?:射入|进入)/.test(question) && /管壁/.test(question) && /(?:管道|圆管).{0,42}(?:另一端|长度)|从另一端/.test(question) && args.type !== "magnetic_channel")
       return { repairCanvas:true, error:"按长管的轴向平面建模，用 magnetic_channel 保留两端开口与管壁反弹；圆形横截面内的侧孔轨迹不符合此题。" };
-    const repeatedSlope = /斜面/.test(question) && /碰撞|正碰/.test(question) && /挡板|反弹/.test(question) &&
+    // A block returning to the spring can also be described as “反弹”.
+    // That does not add a wall to an already identified spring mechanism.
+    const returningToSpring=args.type===springRampType && expectedType===springRampType && !/挡板|墙壁|撞墙/.test(question);
+    const repeatedSlope = !returningToSpring && /斜面/.test(question) && /碰撞|正碰/.test(question) && /挡板|反弹/.test(question) &&
       /多次|再次|第\s*(?:n|二|2|三)\s*次|反复/.test(question);
     if (repeatedSlope) {
       const normalized = symbolicInclineRig(query) ?? symbolicInclineRig(question);

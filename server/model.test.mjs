@@ -109,6 +109,24 @@ test("用户取消或题目需要工具时不自动重发", async t => {
   assert.equal(calls,2);
 });
 
+test("图解规划只重试未到首帧的连接，返回的 JSON 不显示到正文",async t=>{
+  const previous=process.env.MAAS_PLAN_RETRY_MS;
+  process.env.MAAS_PLAN_RETRY_MS="20";
+  t.after(()=>{if(previous===undefined)delete process.env.MAAS_PLAN_RETRY_MS;else process.env.MAAS_PLAN_RETRY_MS=previous;});
+  const parts=[],events=[];
+  let calls=0;
+  const next=maasTurn({...context,lesson:true,lessonGuide:"设计图解",onStructuredText:s=>parts.push(s),emit:e=>events.push(e)},
+    async (_,{signal})=>{
+      if(++calls===1)await pause(600,undefined,{signal});
+      const chunk={choices:[{delta:{content:'{"title":"交叉注意力"}'},finish_reason:"stop"}]};
+      return new Response("data: "+JSON.stringify(chunk)+"\n\n",{headers:{"content-type":"text/event-stream"}});
+    });
+  const answer=await next([],{final:true});
+  assert.equal(calls,2);
+  assert.equal(answer.text,parts.join(""));
+  assert.equal(events.some(e=>e.type==="text"),false);
+});
+
 test("教学图规划使用自己的指令并保留结构化结果", async () => {
   const lessonGuide = "只返回教学图 JSON";
   const diagram = { layout: "flow", steps: [{ label: "开始", text: "检查初始状态。" }] };

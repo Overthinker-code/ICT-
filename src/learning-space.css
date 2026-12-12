@@ -92,11 +92,11 @@
 .assistantname { font: 600 14px/1.5 "PingFang SC",sans-serif; color: #075f58; margin-bottom: 10px; }
 .assistantname .glyph { width: 24px; height: 24px; }
 .thread .answer [data-narration-key] { margin-block: 14px; }
-.thread .answer [data-narration-key] > strong:first-child { display:block; color: #213b39; margin-bottom: 3px; }
+.thread .answer [data-narration-title] > strong:first-child { display:block; color: #213b39; margin-bottom: 3px; }
 .thread .answer [data-narration-index] { padding: 9px 12px; border-radius: 9px; margin-inline: -4px; transition: background .18s; }
 .thread .answer [data-narration-index]:hover { text-decoration: none; background: #f4f8f7; }
 .thread .answer .narration-current { background: #eff8f6; box-shadow: inset 3px 0 #278a79; }
-.thread .answer [data-narration-number]:has(> strong:first-child)::before {
+.thread .answer [data-narration-number][data-narration-title]::before {
   content: attr(data-narration-number); float: left; display: grid; place-items: center;
   min-width: 21px; height: 21px; margin: 3px 7px 0 0; border-radius: 50%;
   background: #e5efec; color: #215854; font-size: 12px; font-weight: 600;
@@ -193,3 +193,12 @@
 }
 .answer .katex-display:has(.tag) > .katex { width:max-content; max-width:none; white-space:nowrap; }
 .answer .katex-display:has(.tag) > .katex > .katex-html { white-space:nowrap; }
+.figure-question {
+  flex:none;display:flex;align-items:center;justify-content:space-between;gap:8px;
+  border-top:1px solid #e2eae7;padding:9px 16px;background:white;color:#607870;font-size:12px
+}
+.figure-question .chip {background:#e8f4f0;color:#145d53;font-weight:550;padding:6px 10px;border-radius:8px}
+.figure-question .chip:hover {background:#d7ede6}
+
+.figure-question a {color:#276b64;text-decoration:none}
+.figure-question a:hover {text-decoration:underline}

@@ -36,6 +36,7 @@ export async function runTurn({
   details,
   onObservation,
   onCanvas,
+  interpret,
   onTiming,
   requestCanvas = false,
   finishCanvas = false,
@@ -90,7 +91,7 @@ export async function runTurn({
       ...(repairNext && { repair:true }), ...(canvasAnswer && { canvasAnswer:true }) });
     const modelStarted = performance.now();
     let response;
-    const cueOptions = (requestCanvas || calculusAnswer) && !reading && observations.findLast(item => item.has_view)?.canvasCues;
+    const cueOptions = !reading && observations.findLast(item => item.has_view)?.canvasCues;
     const cueNote = cueOptions?.length ? " 按语义选择少量正确的画布标记，原样放在对应段落开头或标题文字前面，并留一个空格。摘要不要加标记。可用标记：" +
       cueOptions.map(({ marker, label }) => marker + label).join("、") : "";
     const note = canvasAnswer ? canvasPrompt : final ? terminalPrompt : recoveryNext ? canvasRecovery : repairNext
@@ -278,7 +279,7 @@ export async function runTurn({
         tool: call.name,
         summary: result.summary,
         has_view: !!result.html,
-        ...((requestCanvas || (focusedCalculus && result.scene?.type === "calculus")) && result.html && result.artifactId && result.lessonTargets?.length && {
+        ...((requestCanvas || finishCanvas || (focusedCalculus && result.scene?.type === "calculus")) && result.html && result.artifactId && result.lessonTargets?.length && {
           canvasCues: result.lessonTargets.map(({ id, label }) => ({
             marker: canvasCue(result.artifactId + "-" + id), label,
           })),
@@ -299,6 +300,13 @@ export async function runTurn({
         return { calls: [], text: result.summary, finish: "stop", trace, results, usage };
       }
       if ((requestCanvas || localPlan || finishCanvas) && !reading && response.calls.length === 1 && entry.view && !result.error && result.explanation) {
+        if (localPlan && interpret) {
+          emit?.({type:"text",text:result.explanation});
+          const hint=await interpret(result);
+          signal.throwIfAborted();
+          const text=result.explanation+(hint?"\n\n**从图上再看一步**\n\n"+hint:"");
+          return {calls:[],text,finish:"stop",trace,results,usage};
+        }
         emit?.({ type: "answer", text: result.explanation });
         return { calls: [], text: result.explanation, finish: "stop", trace, results, usage };
       }
