@@ -445,7 +445,7 @@ export default function WorkspaceNav({
           .map((c) => row(c, "chats"))}
         {!cs.length && (
           <small>
-            {bucket === "active" ? "还没有匹配的对话" : "这里暂无对话"}
+            {search ? "没有匹配的对话" : bucket === "active" ? "暂无对话" : "这里暂无对话"}
           </small>
         )}
       </div>

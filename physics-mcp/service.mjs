@@ -16,6 +16,7 @@ import { parallelFieldExplanation, physicalQuestion } from "./source-evidence.mj
 import { springRampType, springRampTitle, solveSpringRamp } from "./spring-ramp.mjs";
 import { springRampRequest, springRampIntent, springRampExplanation } from "./spring-ramp-source.mjs";
 import { formatNumber } from "./format.mjs";
+import { springSurface, springStaticCoefficient, springConflict } from "./statement-plans.mjs";
 import { render } from "./canvas.mjs";
 
 const springRampFields={
@@ -83,11 +84,12 @@ const common = {
 const descriptions = Object.entries(models).map(([type,model]) =>
   type+" "+model.title+"："+Object.entries(model.fields).map(([key,{label,unit,min,max,values,defaultValue,optional}])=>key+"("+label+(unit?" / "+unit:"")+") "+(values?values.join("|"):"["+min+", "+max+"]")+(defaultValue===undefined?(optional?"，可选":""):"，默认 "+defaultValue)).join("，")
 ).join("\n") + "\nmagnetic_gap 适用左右两个同向出纸面磁区、中间无场、正粒子从左区平行边界向上发射。offset 是发射点到左边界距离除以左半径 mv₀/(qB)，fieldRatio 是右磁场除以左磁场，题设有回到 O 或周期条件时用 gap=0 反求通道。"
+  + "\n简单两电阻并联用 circuit。题目没有仪表且忽略电源内阻时只传 voltage、r1、r2。没有电压表或电压表理想时省略 voltmeter，不得用大电阻代替。circuit_network 的电表省略 resistance 时视为理想。"
   + "\n沿长圆管轴线射入、管外是末端开口而不是返回侧孔时，用 magnetic_channel。明确给出垂直撞管壁且初速沿轴线时可传 parameters.normalIncidence=1 从 a、q、B、v 反求质量。符号量用可说明的比例，无需确认等比演示取值。"
   + "\nfield_stages 的竖直分区 vertical=1 时，vx、ex 指向下方为正，vy、ey 指纸面右方为正，测量仍用纸面向右 x、向上 y。电场与磁场相邻时 gap=0，静止释放时 vx=vy=0；相切时以求解器返回的相切事件为准，切点不发生穿越。题给符号时推导要保留符号，画布可标明演示单位后按相同的比例构建。"
   + "\nbanded_friction_track 适用两块短时正碰后进入周期性粗糙防滑带，P 初静止在第一条带左缘。按题给 massP、massQ、incoming（Q 碰前速率）、outgoingP（P 碰后速率）、gap（光滑段净宽）、width（防滑带宽）、friction、g 填写；Q 碰后速率和各区边界由工具计算。"
   + "\nspring_ramp_return 用于单根弹簧只在接触时压缩，两块第一次在光滑水平面上分离，A 上粗糙斜面并滑回，与仍在水平面的 B 再次弹性接触。直接填速度图或题干中的原始观测：incoming=B 入射，common=第一次速度图交点的共速，peakTime=接触到共速，travelA=这期间 A 的位移，slopeSin=斜面正弦。题给数值用 SI，并填 A 质量 mass；符号题用 m、v0、t0 为基准填系数，symbolic=1。attached=0 弹簧在 A、attached=1 在 B。模型由观测反求质量比、弹簧与摩擦，勿先猜。题给两次最高点高度之比用 peakRatio=第二次最高点高度/第一次最高点高度，两次等高则填 1。不得把坡脚距离、弹簧自然长度或符号单位当成缺失条件。";
-const trackDescription = "\nmechanics_track 可组合一维同轨运动。若现有专用解法与题设不符，按题组成 rig。支持任意若干物体、固定端或体间弹簧、不同轨道区段、墙和物体碰撞。给出 SI 值；物体位置和弹簧长度均按质心/固定端坐标；radius 是参与碰撞的半宽，按质点时省略。zones 的 resistance 为动摩擦力 N（若题给 μ，按法向力换算），加速度可叠加，左/右边界与碰撞各设恢复系数。斜面多物块采用 rig.incline={angle,gravity}，上坡向右；在各 body 独立填 frictionRatio=μ/tanθ，无摩擦为 0，摩擦等于沿斜面重力分力为 1。rig 自行计入斜面重力，不再填写相同的 acceleration。compression 弹簧只在压缩时作用。任意标量可引用 parameters 内的自定义数值，rig.controls 同名项目指定范围、标签和单位。固定题设数值可直接写在 rig 中。只建题目确认过的约束。";
+const trackDescription = "\nspring_friction_track 适用水平面上物块从静止释放，与弹簧接触但不固定。全程粗糙用 roughFromStart=1，仅过原长后才粗糙用 0。分界位置不明时先确认。\nmechanics_track 可组合一维同轨运动。若现有专用解法与题设不符，按题组成 rig。支持任意若干物体、固定端或体间弹簧、不同轨道区段、墙和物体碰撞。给出 SI 值；物体位置和弹簧长度均按质心/固定端坐标；radius 是参与碰撞的半宽，按质点时省略。zones 的 resistance 为动摩擦力 N（若题给 μ，按法向力换算），加速度可叠加，左/右边界与碰撞各设恢复系数。斜面多物块采用 rig.incline={angle,gravity}，上坡向右；在各 body 独立填 frictionRatio=μ/tanθ，无摩擦为 0，摩擦等于沿斜面重力分力为 1。rig 自行计入斜面重力，不再填写相同的 acceleration。compression 弹簧只在压缩时作用。任意标量可引用 parameters 内的自定义数值，rig.controls 同名项目指定范围、标签和单位。固定题设数值可直接写在 rig 中。只建题目确认过的约束。";
 
 function snapshotHash(snapshot, version = solverVersion) {
   return createHash("sha256").update(JSON.stringify([version,snapshot])).digest("hex").slice(0,24);
@@ -302,12 +304,35 @@ function launchReadings(type,solution) {
 function focusedLabExplanation(type, p, solved) {
   const f = value => value == null ? "—" : Number(value.toPrecision(6)).toString();
   const value = solved.at(solved.initial ?? 0);
-  if (type==="spring_friction_track") return [
-    "离开弹簧时速度为 **"+f(value.exitSpeed)+" m/s**。"+(value.stopDistance===null ? "当前摩擦为零，物块离开弹簧后保持匀速。":"进入粗糙面后滑行 **"+f(value.stopDistance)+" m** 停下。"),
-    "光滑段只有弹簧做功。设弹簧的压缩量为 $x_0$，则 $$\\tfrac12 kx_0^2=\\tfrac12 mv^2,\\qquad v=x_0\\sqrt{k/m}.$$",
-    "进入粗糙水平面后，滑动摩擦力为 $\\mu mg$。当 $\\mu>0$ 时，摩擦力消耗全部动能，$$\\mu mgd=\\tfrac12 mv^2,\\qquad d=\\frac{kx_0^2}{2\\mu mg}.$$",
-    "先把时间拨到「弹簧恢复原长」，确认弹性势能转成动能。再看物块停下的位置。增大压缩量会同时改变离开速度和停下距离，调摩擦只会改变离开后的滑行。",
-  ].join("\n\n");
+  if (type==="spring_friction_track") {
+    const {mass,stiffness,compression,friction,g=9.8,roughFromStart}=p;
+    const force=mass*friction*g;
+    const setup="取原长处为 $x=0$，向右为正。初始压缩量 $x_0="+f(compression)+"\\,\\mathrm{m}$。"+solved.assumption;
+    if(solved.held)return [
+      compression?"物块保持静止，没有分离。":"弹簧没有初始压缩，物块保持静止。",
+      setup,
+      "释放时弹力为 "+f(stiffness*compression)+" N，没有超过最大静摩擦力 "+f(solved.maxStatic)+" N。没有滑动，摩擦耗散为 0 J。"
+    ].join("\n\n");
+    const last=solved.at(solved.end);
+    if(!solved.separates)return [
+      solved.reaches?"物块恰好在原长处停下，没有继续向右分离。":
+        "物块还没到原长就停下了，弹簧仍压缩 **"+f(-last.x)+" m**。没有分离速度。",
+      setup,
+      "从释放到再次静止，设滑行路程为 $s$。计入剩余弹性势能，有 $\\tfrac12 k[x_0^2-(x_0-s)^2]=\\mu mgs$。",
+      "非零解 $s=2(x_0-\\mu mg/k)$，代入得到 **"+f(last.totalDistance)+" m**。停点坐标为 "+f(last.x)+" m，剩余弹性势能 "+f(last.springEnergy)+" J，摩擦耗散 "+f(last.heat)+" J。"
+    ].join("\n\n");
+    const leave=solved.at(solved.contactEnd);
+    return [
+      "分离速度为 **"+f(value.exitSpeed)+" m/s**。"+(value.stopDistance===null?"离开后无摩擦，物块保持匀速，没有有限停点。":
+        "停在原长位置右侧 **"+f(value.stopDistance)+" m**，从释放处算共走 **"+f(value.totalDistance)+" m**。"),
+      setup,
+      (roughFromStart?"恢复原长的过程中，摩擦力也做负功。到分离时，$$\\tfrac12 mv^2=\\tfrac12 kx_0^2-\\mu mgx_0.$$":
+        "光滑段只有弹簧做功。到分离时，$$\\tfrac12 mv^2=\\tfrac12 kx_0^2.$$")+"\n"+
+      "原有弹性势能 "+f(value.springEnergy)+" J，分离前摩擦耗散 "+f(leave.heat)+" J，分离时动能为 "+f(leave.kinetic)+" J。由 $v=\\sqrt{2E_k/m}$ 得到 "+f(value.exitSpeed)+" m/s。",
+      ...(force>0?["分离后动能全部转化为内能。摩擦力大小为 "+f(force)+" N，分离后滑距 $d=E_k/(\\mu mg)$。从释放点算起的总路程还要加上 $x_0$。"]:[]),
+      "点击「弹簧恢复原长」核对动能和摩擦耗散。"+(roughFromStart?"增大摩擦，分离速度也会降低，甚至无法到达原长。":"改变原长之后的摩擦因数，分离速度保持不变。"),
+    ].join("\n\n");
+  }
   if (type==="magnetic" && p.turnAngle > 0) {
     const omega = p.charge*p.field/p.mass;
     const direction = Math.sign(-omega);
@@ -354,6 +379,17 @@ export function evaluate(args) {
       scene = makeScene(canonical({...base,network,rig:args.rig??base.rig,parameters:{...base.parameters,...args.changes},
         points:args.points??base.points, source:args.source??base.source}),prior.original);
     } else {
+      if(type==="spring_friction_track"){
+        const text=[args.source?.originalText,args.question].filter(Boolean).join(" ");
+        const conflict=springConflict(text);
+        if(conflict)return question(conflict);
+        const staticFriction=springStaticCoefficient(text);
+        if(staticFriction!==undefined)args={...args,parameters:{...args.parameters,staticFriction}};
+        const surface=springSurface(text);
+        if(text && /弹簧/.test(text) && /粗糙|光滑|水平|摩擦|μ/.test(text) && surface===undefined)
+          return question("请确认弹簧恢复原长前的水平段是否也有摩擦，以及粗糙部分从哪里开始。");
+        if(surface!==undefined)args={...args,parameters:{...args.parameters,roughFromStart:surface}};
+      }
       if (type===springRampType) {
         const resolved=springRampRequest(args,args.question);
         if (resolved?.needsNumbers) return question("请核对速度图中的 B 入射速度、第一次共速、压缩时间及单位。");
@@ -382,10 +418,14 @@ export function evaluate(args) {
       : [args.time];
     const samples=times.map(t=>({t,...solution.at(t)}));
     const summarySamples=samples.length>8 ? [...samples.slice(0,3),samples[samples.length-1]] : samples;
+    const metrics=type==="circuit" && scene.parameters.voltmeter===undefined
+      ? Object.fromEntries(Object.entries(model.metrics).filter(([key])=>key!=="meter")) : model.metrics;
+    const showReading=(type==="circuit"||type==="circuit_network")
+      ? n=>n==null?"未定":String(Number(n.toPrecision(8))) : format;
     const descriptions = summarySamples.map(({t,...values})=>
       (solution.end ? "t="+format(t)+" "+timeUnit+"，" : "")+
-      Object.entries(model.metrics).map(([key,{label,unit}])=>
-        label+" "+format(values[key])+(unit&&values[key]!==null?" "+unit:"")).join("，"));
+      Object.entries(metrics).filter(([key])=>type!=="circuit_network" || key!=="sourceLoss" || scene.parameters.internalResistance>0).map(([key,{label,unit}])=>
+        label+" "+showReading(values[key])+(unit&&values[key]!=null?" "+unit:"")).join("，"));
     const gravity = model.fields.g;
     const setup = gravity ? ["重力加速度 g = "+format(scene.parameters.g ?? gravity.defaultValue)+" m/s²"] : [];
     const formulas=[...(equations[type] || [])];
@@ -398,9 +438,16 @@ export function evaluate(args) {
         +(cycleTime === null ? "这组参数无法闭合。" : "闭合周期 "+format(cycleTime)+" m/(qB)。"),
       );
     }
-    const result={title,topic:"physics",status:"ok",summary:[model.assumption,...setup,...formulas,...descriptions].join("\n"),
+    const assumptions=[model.assumption,...(type==="spring_friction_track"?[solution.assumption]:[])];
+    if(type==="circuit"){
+      const {sourceResistance,ammeter,voltmeter}=scene.parameters;
+      if(sourceResistance)assumptions.push("电源内阻 "+sourceResistance+" Ω。");
+      if(ammeter)assumptions.push("第一支路串入内阻 "+ammeter+" Ω 的电流表。");
+      if(voltmeter)assumptions.push("电压表内阻 "+voltmeter+" Ω，其分流计入总电流。");
+    }
+    const result={title,topic:"physics",status:"ok",summary:[...assumptions,...setup,...formulas,...descriptions].join("\n"),
       ...(formulas.length?{equations:formulas}:{}),...(solution.observables?{observables:solution.observables}:{}),
-      scene,solverVersion,assumptions:[model.assumption],metrics:model.metrics,timeUnit,
+      scene,solverVersion,assumptions,metrics,timeUnit,
       duration:solution.end, events:(solution.events||[]).slice().sort((a,b)=>a.t-b.t),samples,
       ...(solution.topology?{topology:solution.topology}:{}),...(solution.residuals ? {residuals:solution.residuals} : {})};
     if(args.output==="canvas") {
@@ -412,8 +459,8 @@ export function evaluate(args) {
         emf:null,current:null,flux:null,force:null,heat:0,
       });
       const launch=launchReadings(type,solution);
-      const measurements=Object.fromEntries(Object.keys(model.metrics).filter(k=>Number.isFinite(readings[k])).map(k=>[k,readings[k]]));
-      const quantities={...model.fields,...model.metrics,t:{label:"实验时刻",unit:timeUnit}};
+      const measurements=Object.fromEntries(Object.keys(metrics).filter(k=>Number.isFinite(readings[k])).map(k=>[k,readings[k]]));
+      const quantities={...model.fields,...metrics,t:{label:"实验时刻",unit:timeUnit}};
       for(const name of Object.keys(launch)) {
         const units={firstRange:"v₀T",exitSpeed:"v₀",launchHeight:"h"};
         quantities[name]={...reboundQuantities[name],unit:type==="spring_rebound_scaled"?units[name]:reboundQuantities[name].unit};
@@ -422,7 +469,7 @@ export function evaluate(args) {
       const spring = ["spring_launch","spring_rebound","spring_rebound_scaled"].includes(type);
       const presentation = spring && args.presentation !== "schematic" ? "apparatus" : "schematic";
       Object.assign(result,{presentation,parameterKeys:Object.keys(model.fields),...(Object.keys(optionalParameters).length?{optionalParameters}:{}),defaults:{...defaults,fontSize:15},preferenceKeys:["fontSize"],
-        measurements:{...measurements,t:initialTime,...launch},measurementKeys:[...Object.keys(model.metrics),"t",...Object.keys(launch)],quantities,html:render(scene,presentation)});
+        measurements:{...measurements,t:initialTime,...launch},measurementKeys:[...Object.keys(metrics),"t",...Object.keys(launch)],quantities,html:render(scene,presentation)});
       if (type === "magnetic_gap") result.explanation = magneticGapExplanation(scene.parameters, solution.observables);
       result.explanation ??= focusedLabExplanation(type,scene.parameters,solution);
       if (type === "field_stages" && !args.scene) {

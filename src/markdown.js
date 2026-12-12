@@ -110,7 +110,7 @@ export function streamingTail(markdown) {
 
 // Unclosed display math only owns consecutive formula lines. A new paragraph,
 // list or heading must remain Markdown even when the model omitted a delimiter.
-const proseLine = /^[ \t]*(?:#{1,6}(?:[ \t]+\S|[ \t]*$)|[-*+][ \t]+\S|\d+[.)、][ \t]+\S|>[ \t]+\S|\*\*\S|__\S|[-*_]{3,}[ \t]*$|\|.+\||[（(【「“]*[\p{Script=Han}]|(?:[A-Za-z]{2,}[ \t]+){2,}[A-Za-z]{2,})/u;
+const proseLine = /^[ \t]*(?:#{1,6}(?:[ \t]+\S|[ \t]*$)|[-*+][ \t]+\S|\d+[.)、][ \t]+\S|>[ \t]+\S|\*\*\S|__\S|[-*_]{3,}[ \t]*$|[（(【「“]*[\p{Script=Han}]|(?:[A-Za-z]{2,}[ \t]+){2,}[A-Za-z]{2,})/u;
 function firstProseLine(fragment) {
   const lines = fragment.split("\n");
   let index = lines[0].length + 1, depth = 0;
@@ -121,7 +121,11 @@ function firstProseLine(fragment) {
     }
   }
   countBraces(lines[0]);
-  for (const line of lines.slice(1)) {
+  for (let row=1;row<lines.length;row++) {
+    const line=lines[row];
+    // A Markdown table needs a separator row. Absolute values and norms can
+    // also begin and end with bars, even in fully delimited display equations.
+    if (/^\s*\|.*\|\s*$/.test(line) && /^\s*\|(?:\s*:?-+:?\s*\|)+\s*$/.test(lines[row+1]??""))return index;
     // Explicit Markdown markers are boundaries even if a stray brace was left open.
     const strong = /^[ \t]*(?:#{1,6}[ \t]+\S|[-*+][ \t]+\S|\d+[.)、][ \t]+\S|>[ \t]+\S)/.test(line);
     if (strong || (!depth && proseLine.test(line))) return index;

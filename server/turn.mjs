@@ -49,7 +49,7 @@ export async function runTurn({
   const prior = new Map();
   let usage = null,
     count = 0;
-  function metering(value) {
+  function metering({ usage: value, timing }) {
     const { prompt_tokens, completion_tokens } = value || {};
     const cached =
       value?.prompt_tokens_details?.cached_tokens ??
@@ -62,7 +62,8 @@ export async function runTurn({
     usage ??= { input: 0, output: 0, requests: 0 };
     usage.input += prompt_tokens;
     usage.output += completion_tokens;
-    usage.requests++;
+    // Count transport attempts, but only add tokens actually reported by the provider.
+    usage.requests += timing?.attempts ?? 1;
     if (Number.isSafeInteger(cached))
       usage.cachedInput = (usage.cachedInput || 0) + cached;
   }
@@ -108,7 +109,7 @@ export async function runTurn({
     }
     recoveryNext = false;
     repairNext = false;
-    metering(response.usage);
+    metering(response);
     if (!response.calls.length) {
       if (observations.some((item) => item.has_view)) {
         if (calculusAnswer && ["length", "reasoning-deadline"].includes(response.finish)) {
@@ -124,7 +125,7 @@ export async function runTurn({
               final: true, canvasAnswer: false, synthesize: true, calculusAnswer, opening, completed,
               note: canvasPrompt + cueNote,
             });
-            metering(continuation.usage);
+            metering(continuation);
             if (!continuation.calls.length && continuation.text) {
               const text = [opening, completed, continuation.text].filter(Boolean).join("\n\n");
               return { ...continuation, text, closingText: continuation.text, trace, results, usage };
@@ -149,7 +150,7 @@ export async function runTurn({
                 ? "基于已经核验的画布，直接写清学习者提出的概念、关键公式与对应操作。保留多问的必要结论。控制在约600字以内，以实际画布和工具读数为准。"
                 : "画布已经生成。用中文逐问给出结论和关键公式，再用一句话说明如何操作画布。以已取得的题设和工具测量为准。") + cueNote,
             });
-            metering(concise.usage);
+            metering(concise);
             if (!concise.calls.length && concise.finish !== "length" && concise.text)
               return { ...concise, trace, results, usage };
           } catch {
@@ -169,7 +170,7 @@ export async function runTurn({
             final:true,synthesize:true,
             note:"请先用文字直接给出结论和关键推导。只使用已明确的题设与资料。若用户要图但当前没有画布，明确给出能讲解的范围。",
           });
-          metering(recovered.usage);
+          metering(recovered);
           if (!recovered.calls.length && recovered.text?.trim()) {
             return {...recovered,text:withoutCanvas(recovered.text,requestCanvas),trace,results,usage};
           }

@@ -20,6 +20,12 @@ test("讲解去掉外层 Markdown，包括同宽的内层代码围栏", () => {
   assert.equal(prepareMarkdown(old, false, true), old);
   assert.equal(prepareMarkdown(old + "\n其他").trim(), old + "\n其他");
 });
+test("两个绝对值的竖线不能把行间公式拆成表格", () => {
+  const math = "$$\n|x|+|y|\n$$";
+  for (const partial of [true, false]) {
+    assert.equal(prepareMarkdown(math, partial).trim(), math);
+  }
+});
 test("保留真正的代码、货币及明确请求的源文件", () => {
   const snippet = "`\\(x\\)` 与 \\(x+1\\)\n\n```js\nconst price = '$5';\n```";
   assert.match(prepareMarkdown(snippet), /`\\\(x\\\)` 与 \$x\+1\$/);
@@ -94,4 +100,14 @@ test("模型漏写单位时，以题干的明确要求核对；不明确时交�
     gold: 6,
     policy: "auto",
   });
+});
+
+test("magnification and absolute values stay inside display math, a following table remains Markdown",()=>{
+  const block="$$\n|m|=\\frac{v}{u}=1 \\quad\\Rightarrow\\quad v=u\n$$";
+  const table="| 物距 | 像距 |\n|---|---|\n| 20 | 20 |";
+  for (const streaming of [true,false]) {
+    const result=prepareMarkdown("放大率\n\n"+block+"\n\n"+table,streaming);
+    assert.ok(result.includes(block));
+    assert.ok(result.includes(table));
+  }
 });

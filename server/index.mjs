@@ -1,4 +1,5 @@
-import { buildConceptArtifact, conceptLab, conceptLesson, diagramCandidate, planDiagram } from "./concept-lab.mjs";
+import { buildConceptArtifact, conceptLab, conceptLesson, diagramCandidate, planDiagram, readConceptScene, refreshConceptView } from "./concept-lab.mjs";
+import { circleRevision, localMathLesson } from "../local-math.mjs";
 import { crossCheckExercise, sourceExercise } from "./source-practice.mjs";
 import { bindQuestions, ownedQuestions } from "./question-selections.mjs";
 import { checkPart, finishParts, progress } from "./steps.mjs";
@@ -12,6 +13,15 @@ import {
 import { registry, connectTools, scalars, validExercise } from "./tools.mjs";
 import { readSpringGraph, readSpringSetup } from "./graph-reading-review.mjs";
 import { renderSpatial } from "../math-mcp/spatial.mjs";
+import { solidHTML } from "../math-mcp/solid-canvas.mjs";
+import { impactLesson } from "./impact-lesson.mjs";
+import { circuitLesson } from "./circuit-lesson.mjs";
+import { throwLesson, angleRevision } from "./throw-lesson.mjs";
+import { sectionLesson } from "./section-lesson.mjs";
+import { sineLesson } from "./sine-lesson.mjs";
+import { translationLesson } from "./translation-lesson.mjs";
+import { reciprocalLesson } from "./reciprocal-lesson.mjs";
+import { domainTypes, renderDomain } from "../math-mcp/domains/index.mjs";
 import { evaluate as evaluatePhysics } from "../physics-mcp/service.mjs";
 import { physicsStatementKind, physicsStatementPlan } from "../physics-mcp/statement-plans.mjs";
 import { applySpringGraphReview, checkedCommonSpeed, springGraphLabels, springGraphReview } from "../physics-mcp/spring-ramp-source.mjs";
@@ -40,7 +50,7 @@ import {
 } from "./store.mjs";
 import { createTurn, provider, supportsEffort } from "./model.mjs";
 import { directCalculus } from "./calculus-plan.mjs";
-import { coordinatePlaneLesson, coordinatePlanePlan } from "./coordinate-plane.mjs";
+import { coordinatePlaneLesson, coordinatePlanePlan, coordinateUpdate } from "./coordinate-plane.mjs";
 import { verifiedCalculusLesson } from "./calculus-answer.mjs";
 
 import {
@@ -59,7 +69,7 @@ import { runTurn } from "./turn.mjs";
 import { bandedTrackGuide, canvasGuideFromTargets, focusedPhysicsGuide, frustumGuide, planCanvasLesson, springRampGuide } from "./canvas-lesson.mjs";
 import { checkCanvasClaims } from "./visual-answer.mjs";
 import { validParameter } from "../shared/lab-parameters.mjs";
-import { calculusMode, chatTool, presentationMode } from "./subject-tools.mjs";
+import { calculusMode, chatTool, independentExplanation, presentationMode, toolsForPrompt, translationRequest } from "./subject-tools.mjs";
 import { canvasCue } from "../shared/canvas-lesson.mjs";
 import { sceneDetails, recentScene, subjectRequest } from "./scene-history.mjs";
 import {
@@ -457,10 +467,11 @@ function experimentValues(
   keys = JSON.parse(a.parameter_keys ?? a.preference_keys),
 ) {
   const defaults = JSON.parse(a.defaults), optional = JSON.parse(a.optional_parameters || "{}");
-  return Object.fromEntries(
-    Object.entries(scalars(values)).filter(([key, value]) =>
-      keys.includes(key) && validParameter(defaults, optional, key, value)),
-  );
+  if (!values || typeof values !== "object" || Array.isArray(values)) return {};
+  // Iterate this scene's declared inputs first. Multi-head attention can contain
+  // 8 × 12 scores, which the generic tool payload limit would silently truncate.
+  const declared=keys.filter(key=>Object.hasOwn(values,key)&&validParameter(defaults,optional,key,values[key]));
+  return scalars(Object.fromEntries(declared.map(key=>[key,values[key]])),a.server==="visual"?100:28);
 }
 function currentObservation(item, body) {
   const values = experimentValues(item, body.values);
@@ -526,14 +537,30 @@ function artifactConfig(owner, a) {
 }
 function currentCanvasView(artifact) {
   const { html } = artifact;
-  if (!artifact.scene || !html || html.includes("data-paper-canvas")) return html;
+  if (!artifact.scene || !html) return html;
+  if (artifact.server === "visual") return refreshConceptView(html);
   const scene = JSON.parse(artifact.scene);
-  if (artifact.server === "math" && scene.type === "spatial_construction" && html.includes('<canvas id="spatial"'))
-    return renderSpatial(scene.parameters, scene.inputs);
-  if (artifact.server !== "physics" || !/<(?:canvas id="track"|svg id="(?:chart|bench|diagram)")/.test(html)) return html;
+  if (artifact.server === "math") {
+    try {
+      if (html.includes('<canvas id="solid"') && !html.includes('data-solid-version="2"')) return solidHTML(scene);
+      if (scene.type === "spatial_construction" && html.includes('<canvas id="spatial"'))
+        return renderSpatial(scene.parameters, scene.inputs);
+      if (domainTypes.includes(scene.type) && html.includes('<canvas id="plot"')) {
+        const view=renderDomain(scene.type,scene.parameters,scene.inputs);
+        return typeof view==="string"?view:view.html;
+      }
+    } catch { return html; }
+  }
+  const legacyView = (scene.type === "projectile" && !html.includes('data-projectile="2"')) ||
+    (scene.type === "circuit_network" && !html.includes('data-circuit-network="2"')) ||
+    (["circuit","spring_friction_track","collision_1d"].includes(scene.type) && !html.includes('data-instrument-version="2"'));
+  if (!legacyView && html.includes("data-paper-canvas") && (!html.includes('<canvas id="track"') || html.includes('data-track-version="4"'))) return html;
+  if (artifact.server !== "physics" || (!legacyView && !/<(?:canvas id="track"|svg id="(?:chart|bench|diagram)")/.test(html))) return html;
   const { t } = JSON.parse(artifact.measurements);
-  const updated = evaluatePhysics({ scene, time: Number.isFinite(t) && t >= 0 ? t : undefined, output: "canvas" });
-  return updated.html ?? html;
+  try {
+    const updated = evaluatePhysics({ scene, time: Number.isFinite(t) && t >= 0 ? t : undefined, output: "canvas" });
+    return updated.html ?? html;
+  } catch { return html; } // Old scenes can predate the current solver's schema.
 }
 
 app.get("/api/artifacts/:id", (req, res) => {
@@ -1123,7 +1150,7 @@ function acceptRun(user, body) {
         "INSERT INTO chats(id,user,title,created,project) VALUES(?,?,?,?,?)",
         id,
         user.id,
-        origin ? "复习 · " + origin.topic : q.slice(0, 26),
+        origin ? "复习 · " + origin.topic : q.length > 38 ? Array.from(q).slice(0, 36).join("").replace(/[，、。 ]+$/,"") + "…" : q,
         Date.now(),
         project?.id ?? null,
       );
@@ -1309,7 +1336,7 @@ function prepareTurn(user, body, continued) {
   )
     throw bad(400, "当前模型不支持该推理强度");
   const history = rows(
-    "SELECT role,body,image FROM messages WHERE chat=? AND id<? AND length(body)>0 ORDER BY id DESC LIMIT 10",
+    "SELECT id,role,body,image FROM messages WHERE chat=? AND id<? AND length(body)>0 ORDER BY id DESC LIMIT 10",
     id,
     continued?.question ?? Number.MAX_SAFE_INTEGER,
   ).reverse();
@@ -1469,7 +1496,7 @@ async function timedPreparation(emit, stage, work) {
 }
 
 function canBuildConcept(context, continued) {
-  return !continued && context.mode === "explain" && context.labDisplay !== "text"
+  return !continued && context.mode === "explain" && context.labDisplay !== "text" && independentExplanation(context.q)
     && context.scope === null && !context.origin && !context.experiment
     && !context.image && !context.files.length
     && !/可评分|自测题|等我作答|只要结论|一句话|不要讲解/.test(context.q);
@@ -1478,7 +1505,17 @@ function canBuildConcept(context, continued) {
 async function answer(context, entry, runtime, continued) {
   const { signal, emit } = runtime;
   const canVisualize = canBuildConcept(context, continued);
-  const knownLab = canVisualize ? conceptLab(context.q) : null;
+  let previous;
+  const priorMessage=context.history.at(-1);
+  if (canVisualize && priorMessage?.role==="assistant" &&
+      /沿用|继续|接着|刚才|上面|上次|上一|前一|换成|改成|改为|换为|改到|调到|调成|保持|保留|不变|更新|剩余|剩下|还剩|降至|降到|观察|同一|同样|还是|之前|列表|原来|same (?:array|list)/i.test(context.q)) {
+    const prior = row(
+      "SELECT a.html,a.server FROM artifacts a JOIN messages m ON a.message=m.id JOIN chats c ON m.chat=c.id WHERE m.chat=? AND c.user=? AND m.id=? AND a.server='visual' ORDER BY a.rowid DESC LIMIT 1",
+      context.id, context.user.id, priorMessage.id,
+    );
+    if (prior?.server==="visual") previous=readConceptScene(prior.html);
+  }
+  const knownLab = canVisualize ? conceptLab(context.q,previous) : null;
   const calculus = canVisualize && supportsEffort && !context.user.instructions && !context.memory.length && !context.history.length
     && context.enabled.some(server => server.id === "math") && !wantsRelatedPapers(context.q) ? directCalculus(context.q) : null;
   const wantsDiagram = canVisualize && !calculus && supportsEffort && diagramCandidate(context.q, context.labDisplay);
@@ -1606,7 +1643,7 @@ async function writeAnswer(context, entry, { signal, emit, checkpoint }, continu
       : result.scene?.type === "spring_ramp_return" ? springRampGuide(result.lessonTargets)
       : result.scene?.type === "banded_friction_track" ? bandedTrackGuide(result.lessonTargets)
       : result.scene?.type === "mechanics_track" ? canvasGuideFromTargets(result.lessonTargets, artifact)
-        : focusedPhysicsGuide(result.scene?.type,result.lessonTargets,artifact);
+        : focusedPhysicsGuide(result.scene?.type,result.lessonTargets,artifact,result.scene?.parameters);
     if (exactGuide.length) {
       run("UPDATE artifacts SET lesson=? WHERE id=? AND message=?", JSON.stringify(exactGuide), artifact, entry.reply);
       emit({ type: "canvas-lesson", artifact, pending: false, steps: exactGuide, guideFrom: "solver" });
@@ -1664,6 +1701,10 @@ async function writeAnswer(context, entry, { signal, emit, checkpoint }, continu
         cachedInput: metered.prompt_tokens_details?.cached_tokens ?? metered.prompt_cache_hit_tokens ?? 0 };
     }
   }
+  const updatedDistance = context.labDisplay === "text" && context.mode === "explain" &&
+    focusedCalculus && !user.instructions && !studentTest && !lookup && !experiment &&
+    !evidence.selected.length && !clarification && !supplied?.exercise &&
+    coordinateUpdate(history.findLast(m => m.role === "user")?.body, q);
   if (lab && !evidence.selected.length && !lookup) {
     signal.throwIfAborted();
     const started = Date.now(), action = { id: "concept-canvas", server: "visual", name: lab.kind, label: "绘制交互讲解", started };
@@ -1681,6 +1722,9 @@ async function writeAnswer(context, entry, { signal, emit, checkpoint }, continu
     text = lesson.answer;
     reportedTopic = lab.title;
     emit({ type: "answer", text });
+  } else if (updatedDistance) {
+    text = updatedDistance;
+    publish({type:"text",text});
   } else if (clarification) {
     text=clarification;
     publish({type:"text",text});
@@ -1688,7 +1732,10 @@ async function writeAnswer(context, entry, { signal, emit, checkpoint }, continu
     exercises.push(supplied.exercise);
     reportedTopic=supplied.exercise.topic;
   } else if (provider !== "offline") {
-    const clients = await (discovery ?? timedPreparation(emit, "mcp_discovery", () => connectTools(hasPriorWork ? [] : enabled, signal)));
+    const needsAllTools = studentTest || lookup || evidence.selected.length || evidence.scoped;
+    const servers = needsAllTools ? enabled : toolsForPrompt(context);
+    const clients = await (discovery ?? timedPreparation(emit, "mcp_discovery", () =>
+      connectTools(hasPriorWork ? [] : servers, signal)));
     const sceneContext = enabled.filter((s) => ["math", "physics"].includes(s.id))
       .map((s) => recentScene(user.id, id, s.id)).filter(Boolean);
     const confirmed = evidence.refs.filter((ref) => ref.confirmedQuestion && ref.source);
@@ -1734,16 +1781,42 @@ async function writeAnswer(context, entry, { signal, emit, checkpoint }, continu
         ? calculusMode(q) : null;
       const directLesson = calculus && focusedCalculus && !evidence.selected.length && !lookup
         && clients.menu.some(tool => tool.server === "math" && tool.name === "math_build") ? calculus : null;
-      const subjectPhysics = !studentTest && !hasPriorWork && !lookup && !experiment && context.labDisplay==="canvas" &&
+      const circle = !directLesson && focusedCalculus && !lookup && canBuildConcept(context, continued)
+        && !user.instructions && !evidence.selected.length && !history.length
+        && clients.menu.some(tool => tool.server === "math" && tool.name === "math_build")
+        && /单位圆/.test(q) && !/证明|推导|比较|为什么|tan|正切|反三角|相位|方程/.test(q)
+        ? localMathLesson(q) : null;
+      const subjectPhysics = !studentTest && independentExplanation(q) && !hasPriorWork && !lookup && !experiment && context.labDisplay==="canvas" &&
         clients.menu.some(tool => tool.server==="physics" && tool.name==="physics_build") && physicsStatementKind(q);
       const focusPhysics = subjectPhysics || photo && context.labDisplay==="canvas" &&
         clients.menu.some(tool=>tool.server==="physics"&&tool.name==="physics_build") &&
         /磁场/.test(q) && /安培力/.test(q) && /焦耳热/.test(q);
       const directPhysics = subjectPhysics && !photo && !evidence.scoped && !evidence.selected.length &&
         !user.instructions && physicsStatementPlan(q,subjectPhysics);
-      const directPlane = !directLesson && focusedCalculus && !studentTest && !lookup && !experiment &&
-        !evidence.selected.length && context.labDisplay==="canvas" && !user.instructions &&
+      const directPlane = !directLesson && independentExplanation(q) && focusedCalculus && !studentTest && !lookup && !experiment &&
+        !evidence.selected.length && (context.labDisplay==="canvas" || canBuildConcept(context,continued) && !history.length) && !user.instructions &&
         clients.menu.some(tool=>tool.server==="math"&&tool.name==="math_build") && coordinatePlanePlan(q);
+      // Only a self-contained first question can bypass model planning. Every
+      // constructed scene still goes through the enabled subject's MCP solver.
+      const freshScene = !directLesson && !directPlane && !circle && !directPhysics && focusedCalculus &&
+        !studentTest && !lookup && !history.length && canBuildConcept(context,continued) &&
+        !evidence.selected.length && !user.instructions;
+      const mathPlan = freshScene && clients.menu.some(t=>t.server==="math" && t.name==="math_build") &&
+        (reciprocalLesson(q) ?? translationLesson(q) ?? sineLesson(q) ?? sectionLesson(q));
+      const physicsPlan = freshScene && !mathPlan && clients.menu.some(t=>t.server==="physics" && t.name==="physics_build") && (throwLesson(q) ?? circuitLesson(q) ?? impactLesson(q));
+      let revision;
+      if(history.length && !mathPlan && !physicsPlan && !directPhysics && !directPlane && !directLesson &&
+          !studentTest && !lookup && canBuildConcept(context,continued) && focusedCalculus && !evidence.selected.length &&
+          !user.instructions && /角|θ/.test(q)){
+        for (const prior of sceneContext) {
+          const method=prior.type==="projectile" && prior.server==="physics" ? angleRevision
+            : prior.type==="unit_circle" && prior.server==="math" ? circleRevision : null;
+          if(!method || !clients.menu.some(t=>t.server===prior.server && t.name===prior.server+"_revise"))continue;
+          const stored=artifact(user.id,prior.sceneRef);
+          const change=method(q,history.findLast(m=>m.role==="user")?.body,JSON.parse(stored.scene),prior.sceneRef);
+          if(change){revision={...change,server:prior.server};break;}
+        }
+      }
       let photoSpringReview;
       if (photo && context.mode === "explain" && context.labDisplay === "canvas" && !studentTest &&
           !hasPriorWork && !experiment && !lookup && !user.instructions &&
@@ -1761,7 +1834,11 @@ async function writeAnswer(context, entry, { signal, emit, checkpoint }, continu
       }
       const photoSpring = photoSpringReview?.plan;
       const firstCall = directLesson ? { id:"verified-calculus",server:"math",name:"math_build",arguments:directLesson.args }
+        : circle?.render ? { id:"unit-circle",server:"math",name:"math_build",arguments:{type:"unit_circle",output:"canvas",parameters:{angle:circle.value}} }
         : directPlane ? { id:"verified-plane",server:"math",name:"math_build",arguments:directPlane.args }
+        : mathPlan ? { id:"verified-"+mathPlan.args.type,server:"math",name:"math_build",arguments:mathPlan.args }
+        : revision ? {id:"verified-scene-revision",server:revision.server,name:revision.server+"_revise",arguments:revision.revision}
+        : physicsPlan ? { id:"verified-"+physicsPlan.args.type,server:"physics",name:"physics_build",arguments:physicsPlan.args }
         : directPhysics || photoSpring ? { id:"verified-physics",server:"physics",name:"physics_build",arguments:{...(directPhysics??photoSpring),output:"canvas"} } : null;
       const calculusPlan = lessonMode === "relationship"
         ? "本题比较求变化率、累积量及二者关系。直接调用 math_build，type=calculus、output=canvas、inputs.mode=relationship。inputs.expression 填 x 的表达式，inputs.domain 填适合演示的区间。未指定初值就省略 parameters。"
@@ -1770,6 +1847,7 @@ async function writeAnswer(context, entry, { signal, emit, checkpoint }, continu
         : "";
       const next = createTurn({
         sessionId: id,
+        standaloneText: servers.length < enabled.length && !clients.menu.length,
         resuming: hasPriorWork,
         image,
         images: evidence.images,
@@ -1786,6 +1864,9 @@ async function writeAnswer(context, entry, { signal, emit, checkpoint }, continu
         learnerInstructions: user.instructions,
         instructions: [
           user.instructions,
+          translationRequest(q) ?
+            "这是翻译请求。直接按用户指定的目标语言给出译文。要求一句时只输出那一句，不能把中文原句改写成中文。" : "",
+          !independentExplanation(q) && !translationRequest(q) ? "尊重用户对提示、出题或暂不揭晓的要求，别提前给出解答。只询问缺失条件时直接给出简短的缺项。" : "",
           calculusPlan,
           planningDiagram ? "本次未构建出适合题意的短图。直接给出完整讲解，可采用表格呈现对照。不要承诺画布或询问学习者是否需要已要求的图。" : "",
           context.labDisplay === "text" ? "本轮只作文字讲解。需要核算时使用 compute。"
@@ -1984,14 +2065,30 @@ async function writeAnswer(context, entry, { signal, emit, checkpoint }, continu
           if (result.status === "needs_clarification") {
             return { ...result, html:null, scene:null, error:true, repairCanvas:!result.graphClarification };
           }
+          if (mathPlan?.sectionNames && call===firstCall && result.html && result.scene?.type==="solid_section" &&
+              Object.entries(mathPlan.args.parameters).every(([key,v])=>result.defaults[key]===v))
+            result.html=solidHTML(result.scene,mathPlan.sectionNames);
           if (result.html || result.scene) {
             const ref = storeArtifact(entry.reply, result, request);
             if (result.scene) result.sceneRef = ref;
             if (result.html) result.artifactId = ref;
           }
           if (directLesson && call === firstCall) result.explanation = verifiedCalculusLesson(result, directLesson);
+          if (circle && call === firstCall && result.artifactId && result.scene?.type === "unit_circle" &&
+              result.defaults.angle === circle.value) result.explanation = circle.text;
           if (directPlane && call===firstCall && result.artifactId && result.verified && result.scene?.type==="spatial_construction")
             result.explanation=coordinatePlaneLesson(directPlane,result);
+          const plan=mathPlan || physicsPlan || revision;
+          if (plan && call===firstCall && result.artifactId && result.verified && result.scene?.type===plan.args.type &&
+              Object.entries(plan.args.parameters).every(([key,value])=>Number.isFinite(result.defaults[key]) &&
+                Math.abs(result.defaults[key]-value)<=1e-9*Math.max(1,Math.abs(value)))) {
+            const paragraphs=plan.body.split("\n\n");
+            for(const [i,target] of (result.lessonTargets??[]).entries()) {
+              const at=revision || plan.args.type==="collision_1d"?i+1:plan.args.type==="projectile"?[2,6,9][i]:plan.args.inputs?.translation?i:plan.sectionNames?i+1:undefined;
+              if(at!==undefined && paragraphs[at]) paragraphs[at]=canvasCue(result.artifactId+"-"+target.id)+paragraphs[at];
+            }
+            result.explanation=paragraphs.join("\n\n");
+          }
           if (result.explanation && result.artifactId && result.scene?.type === "spatial_construction") {
             const original = result.explanation;
             result.explanation = original.replace(/#canvas-(v\d+)(?=\))/g, "#canvas-" + result.artifactId + "-$1");
@@ -2251,6 +2348,7 @@ async function writeAnswer(context, entry, { signal, emit, checkpoint }, continu
   };
 }
 app.use("/api", (req, res) => res.status(404).json({ error: "接口不存在" }));
+app.use("/assets", express.static(path.join(staticFiles, "assets"), { immutable: true, maxAge: "1y" }));
 app.use(express.static(staticFiles));
 app.get("/", (_, res) => res.sendFile(path.join(staticFiles, "index.html")));
 app.use((e, req, res, next) => {

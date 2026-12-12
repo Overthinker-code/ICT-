@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { maasTurn } from "./model.mjs";
+import { runTurn } from "./turn.mjs";
 import { setTimeout as pause } from "node:timers/promises";
 
 const context = {
@@ -30,6 +31,84 @@ test("响应流建立前允许一次短暂限流重试，保留模型请求参�
   assert.equal((await turn([])).text,"已完成");
   assert.deepEqual(bodies,[bodies[0],bodies[0]]);
 });
+function shortText(t, overrides = {}) {
+  const previous = process.env.MAAS_TEXT_RETRY_MS;
+  process.env.MAAS_TEXT_RETRY_MS = "20";
+  t.after(() => {
+    if (previous === undefined) delete process.env.MAAS_TEXT_RETRY_MS;
+    else process.env.MAAS_TEXT_RETRY_MS = previous;
+  });
+  return { ...context, standaloneText:true, effort:"max", emit:()=>{}, ...overrides };
+}
+
+test("短文本流长时间没有内容，取消旧流再重发一次，保留最高档和实际请求数", async t => {
+  const bodies = [], timings = [];
+  let cancelled = false;
+  const next = maasTurn(shortText(t), async (_, request) => {
+    bodies.push(request.body);
+    if (bodies.length === 1) {
+      const empty = new ReadableStream({cancel(){ cancelled=true; }});
+      return new Response(empty,{headers:{"Content-Type":"text/event-stream"}});
+    }
+    assert.equal(cancelled,true);
+    return packet({content:"译文"});
+  });
+  const result = await runTurn({next, signal:new AbortController().signal, onTiming:item=>timings.push(item)});
+  assert.equal(result.text,"译文");
+  assert.deepEqual(result.usage,{input:42,output:12,requests:2});
+  assert.equal(timings[0].attempts,2);
+  assert.equal(JSON.parse(bodies[0]).reasoning_effort,"max");
+  assert.deepEqual(bodies,[bodies[0],bodies[0]]);
+});
+
+test("无响应重试和限流重试共享一次机会", async t => {
+  let calls = 0;
+  const next = maasTurn(shortText(t), async (_, {signal}) => {
+    if (++calls===1) await pause(500,undefined,{signal});
+    return new Response(null,{status:429,headers:{"retry-after":"0"}});
+  });
+  await assert.rejects(next([]),{status:429});
+  assert.equal(calls,2);
+});
+
+test("短文本已生成部分推理或正文后不会重发", async t => {
+  const opts = shortText(t);
+  for (const delta of [{reasoning_content:"thinking"},{content:"前半句"}]) {
+    let calls=0;
+    const next = maasTurn(opts, async () => {
+      calls++;
+      const frame=(delta,finish_reason)=>new TextEncoder().encode(
+        "data: "+JSON.stringify({choices:[{delta,finish_reason}]})+"\n\n");
+      return new Response(new ReadableStream({
+        async start(c){
+          c.enqueue(frame(delta));
+          await pause(40);
+          c.enqueue(frame({content:"末句"},"stop"));
+          c.close();
+        }
+      }),{headers:{"Content-Type":"text/event-stream"}});
+    });
+    assert.equal((await next([])).text,(delta.content??"")+"末句");
+    assert.equal(calls,1);
+  }
+});
+
+test("用户取消或题目需要工具时不自动重发", async t => {
+  const controller = new AbortController();
+  let calls=0;
+  const opts = shortText(t);
+  const slow = async (_, {signal})=>{
+    calls++;
+    await pause(40,undefined,{signal});
+    return packet({content:"完成"});
+  };
+  const pending = maasTurn({...opts,signal:controller.signal},slow)([]);
+  controller.abort();
+  await assert.rejects(pending,{name:"AbortError"});
+  assert.equal((await maasTurn({...opts,tools:[{...tool,server:"math"}]},slow)([])).text,"完成");
+  assert.equal(calls,2);
+});
+
 test("教学图规划使用自己的指令并保留结构化结果", async () => {
   const lessonGuide = "只返回教学图 JSON";
   const diagram = { layout: "flow", steps: [{ label: "开始", text: "检查初始状态。" }] };

@@ -54,7 +54,7 @@ import {
 } from "./Materials.jsx";
 import { StudyPlan } from "./StudyPlan.jsx";
 import { Profile } from "./Personal.jsx";
-import Answer from "./Answer.jsx";
+import Answer, { prepareAnswer } from "./AnswerView.jsx";
 import "./style.css";
 import "./workspace.css";
 import "./run.css";
@@ -63,6 +63,8 @@ import "./navigation.css";
 import { wantsMarkdownSource } from "./markdown.js";
 import TurnActivity, { RunTimeline } from "./TurnActivity.jsx";
 import { applyTurnEvent, emptyTurn } from "../shared/turn-state.mjs";
+import ExplorePrompts from "./ExplorePrompts.jsx";
+import "./learning-space.css";
 
 const sections = {
   settings: "设置",
@@ -73,13 +75,7 @@ const sections = {
 function Mark({ large = false }) {
   return (
     <span className={large ? "glyph hero-mark" : "glyph"} aria-hidden="true">
-      <svg viewBox="0 0 56 56" fill="none">
-        <g stroke="currentColor" strokeWidth="2.1" strokeLinejoin="round">
-          <path d="M6 33 23 12 38 17 21 38z" />
-          <path d="m13 37 17-21 15 5-17 21z" />
-          <path d="m20 41 17-21 15 5-17 21z" />
-        </g>
-      </svg>
+      <img width="100%" height="100%" src="/huiyu.svg" alt="" />
     </span>
   );
 }
@@ -271,6 +267,26 @@ function routeChat(chat, pending) {
 function pendingKey(account, id) {
   return "whatif.submission:" + account + ":" + id;
 }
+function conversationExperiments(messages, live, last) {
+  const items = new Map();
+  let question = "";
+  for (const message of messages) {
+    if (message.role === "user") question = message.body;
+    for (const item of message.artifacts ?? []) {
+      items.set(item.id, { id: item.id, title: item.title, question });
+    }
+  }
+  for (const part of live?.parts ?? []) {
+    for (const tool of part.tools ?? []) {
+      const { artifact, artifactTitle } = tool.details ?? {};
+      if (tool.view && artifact && !items.has(artifact))
+        items.set(artifact, { id: artifact, title: artifactTitle || "互动画布", question });
+    }
+  }
+  const ordered = Array.from(items.values()).reverse();
+  if (!items.has(last)) return ordered;
+  return [items.get(last), ...ordered.filter(item => item.id !== last)];
+}
 function pendingRead(account, id) {
   if (!id) return null;
   try {
@@ -295,11 +311,13 @@ function App() {
     [chat, setChat] = useState(null),
     [messages, setMessages] = useState([]),
     [open, setOpen] = useState(null),
+    [lastExperiment, setLastExperiment] = useState(null),
     [requestedStep, setRequestedStep] = useState(null),
     [followingCanvas, setFollowingCanvas] = useState(null),
     [lessonFocus, setLessonFocus] = useState(null),
     [readingLesson, setReadingLesson] = useState(null),
     [query, setQuery] = useState(""),
+    [diagramDraft, setDiagramDraft] = useState(null),
     [loading, setLoading] = useState(false),
     [effort, setEffort] = useState("none"),
     [studyMode, setStudyMode] = useState("explain"),
@@ -328,6 +346,10 @@ function App() {
     timer = useRef(null);
   const focusExercise = useRef(null);
   const followTail = useRef(true);
+  // WebKit may scroll when the old lesson collapses before the next reply
+  // mounts. A layout change is not a request to stay on the old question.
+  const followSubmission = useRef(false);
+  function readEarlier() { followSubmission.current = false; }
   const panelChoice = useRef(0);
   const narrationOwner = useRef(null);
   function followCanvas(id) {
@@ -357,8 +379,18 @@ function App() {
     setRequestedStep({ id, index });
   }
   useEffect(() => {
-    if (open && open !== "sample") saveLab(labKey(state?.accountKey, chat), open);
+    if (open && open !== "sample") {
+      setLastExperiment(open);
+      saveLab(labKey(state?.accountKey, chat), open);
+    }
   }, [open, chat, state?.accountKey]);
+  const experiments = React.useMemo(() => conversationExperiments(messages, live, lastExperiment),
+    [messages, live, lastExperiment]);
+  function closeExperiment() {
+    claimPanel();
+    if (open !== "sample") saveLab(labKey(state.accountKey, chat), null);
+    setOpen(null);
+  }
   const liveGuide = live?.canvasGuides?.[open];
   const openMessage = messages.find(m => m.artifacts?.some(a => a.id === open));
   const companionLesson = liveGuide?.steps ?? openMessage?.artifacts.find(a => a.id === open)?.lesson;
@@ -394,8 +426,20 @@ function App() {
     scrollToLatest();
   }
   useLayoutEffect(() => {
-    if (followTail.current && !focusExercise.current) scrollToLatest();
-  }, [live, messages, view]);
+    if ((!followTail.current && !followSubmission.current) || focusExercise.current) return;
+    const viewport = threadViewport.current;
+    const reply = viewport?.querySelector(".bubble.assistant:last-of-type");
+    if (open && companionLesson?.length && reply && !activeRun && !submitting && openMessage === messages.at(-1)) {
+      const top=reply.getBoundingClientRect().top - viewport.getBoundingClientRect().top;
+      viewport.scrollTop = Math.min(viewport.scrollHeight - viewport.clientHeight, viewport.scrollTop + top - 16);
+    } else scrollToLatest();
+    if (followSubmission.current && !activeRun && !submitting) {
+      followSubmission.current = false;
+      const away = !!viewport && viewport.scrollHeight-viewport.scrollTop-viewport.clientHeight>=90;
+      followTail.current = !away;
+      setScrolledBack(away);
+    }
+  }, [live, messages, view, activeRun, submitting]);
   useLayoutEffect(() => {
     const field = input.current;
     if (!field || CSS.supports("field-sizing", "content")) return;
@@ -440,7 +484,7 @@ function App() {
     };
   }, [project, state?.accountKey, state?.today]);
   const draftKey = state?.accountKey
-    ? state.accountKey + "/" + (chat || "new:" + (project || "home"))
+    ? state.accountKey + "/" + (chat || (diagramDraft ? "diagram:" + diagramDraft.id : "new:" + (project || "home")))
     : null;
   draftNow.current = { text: query, items: queue.items, experiment };
   const draftPolicy = JSON.stringify({
@@ -455,7 +499,8 @@ function App() {
   });
   useDraft(
     draftKey,
-    query,
+    // The original example is a seed. Let a learner's saved edits take precedence.
+    !chat && diagramDraft?.sample === query && !queue.items.length && !experiment ? "" : query,
     queue,
     setQuery,
     notify,
@@ -656,6 +701,8 @@ function App() {
     };
   }, [activeRun?.id]);
   function reset(v = "home", p = null) {
+    setLastExperiment(null);
+    setDiagramDraft(null);
     setReturnToReview(false);
     epoch.current++;
     setStudyMode(state?.preferences.studyMode ?? "explain");
@@ -803,6 +850,10 @@ function App() {
     setSubmitting(true);
     setSubmissionError(null);
     const submitted = item.draft && !request.resume;
+    followSubmission.current = !!submitted;
+    setReadingLesson(null);
+    setLessonFocus(null);
+    setRequestedStep(null);
     if (submitted)
       setMessages([
         ...previous,
@@ -1232,6 +1283,7 @@ function App() {
       {!useMemory && <small className="memory-off">本轮停用自动记忆</small>}
       <textarea
         ref={input}
+        onFocus={() => { void prepareAnswer().catch(() => {}); }}
         placeholder={
           current ? "在这个课题中提问…" : "提出问题，或描述你想探索的现象…"
         }
@@ -1257,6 +1309,9 @@ function App() {
       />
       <div className="composerbar">
         <ComposerActions
+          experiments={experiments}
+          openExperiment={open}
+          selectExperiment={id => id ? openArtifact(id) : closeExperiment()}
           supports={state.supportsEffort}
           model={
             state.model === "deepseek-v4.1-flash-1017"
@@ -1412,6 +1467,7 @@ function App() {
             aria-label={brand + " 首页"}
             onClick={() => navigate("home")}
           >
+            <Mark />
             {brand}
           </button>
           <button
@@ -1491,11 +1547,11 @@ function App() {
             >
               <PanelLeftOpen />
             </button>
-            <span>{sections[view]}</span>
+            <span>{view === "home" && current ? current.name : sections[view]}</span>
             {view === "home" && (
               <>
                 <ChevronRight size={12} />
-                <b>{current?.name || "对话"}</b>
+                <b title={thread?.title}>{thread?.title || (chat || busy ? "新对话" : "提问")}</b>
               </>
             )}
           </div>
@@ -1505,7 +1561,7 @@ function App() {
             {view === "home" &&
               (chat || messages.length || busy ? (
                 <section className="chatview">
-                  <div className="chat-tools">
+                  {(returnToReview || current) && <div className="chat-tools">
                     {returnToReview && (
                       <button
                         className="chip"
@@ -1517,7 +1573,6 @@ function App() {
                         返回错题本
                       </button>
                     )}
-                    <strong>{thread?.title || "新对话"}</strong>
                     {current && (
                       <button
                         className="chip"
@@ -1528,7 +1583,7 @@ function App() {
                         课题资料
                       </button>
                     )}
-                  </div>
+                  </div>}
                   <div
                     className="thread"
                     data-narration={!!(open && companionLesson?.length)}
@@ -1536,7 +1591,12 @@ function App() {
                     onKeyUp={followSelection}
                     onTouchEnd={followSelection}
                     ref={threadViewport}
+                    onWheel={readEarlier}
+                    onPointerDown={readEarlier}
+                    onTouchMove={readEarlier}
+                    onKeyDown={readEarlier}
                     onScroll={(e) => {
+                      if (followSubmission.current) return;
                       const el = e.currentTarget;
                       followTail.current =
                         el.scrollHeight - el.scrollTop - el.clientHeight < 90;
@@ -1611,6 +1671,7 @@ function App() {
                                 citations={m.citations}
                                 openSource={openSource}
                                 openArtifact={openArtifact}
+                                currentArtifact={open}
                                 onContinue={continueRun}
                                 recover={!busy && m === messages.at(-1)}
                                 reconnecting={
@@ -1676,7 +1737,8 @@ function App() {
                                 <ArrowUpRight size={14} />
                               </button>
                             ))}
-                          {shownGuide && <LessonLinks key={shownGuide} lesson={guides.get(shownGuide)}
+                          {shownGuide && (shownGuide !== open || ["binary","recursion","signal"].includes(m.artifacts?.find(a => a.id === shownGuide)?.tool)) &&
+                            <LessonLinks key={shownGuide} lesson={guides.get(shownGuide)}
                             select={index => openLesson(shownGuide, index)} />}
                           {m.exercises?.map((a) => (
                             <Exercise
@@ -1787,12 +1849,16 @@ function App() {
                       </>
                     ) : (
                       <>
-                        <Mark large />
                         <h1>有什么想弄懂的？</h1>
                       </>
                     )}
                     {submissionNotice}
                     {composer}
+                    {!current && !state.today?.length && !reviewOrigin && !queue.items.length &&
+                      <ExplorePrompts hidden={!!query} choose={prompt => {
+                        setQuery(prompt);
+                        input.current?.focus({ preventScroll: true });
+                      }} />}
                     <StudyPlan
                       compact
                       items={
@@ -1897,6 +1963,20 @@ function App() {
                   setOpen("sample");
                 }}
                 usePrompt={(t) => {
+                  if (t.native) {
+                    if (!chat && diagramDraft?.id === t.id) {
+                      navigate("home");
+                      if (!query.trim()) setQuery(t.sample);
+                    } else {
+                      reset();
+                      setDiagramDraft({ id: t.id, sample: t.sample });
+                      setQuery(t.sample);
+                      setStudyMode("explain");
+                      setLabDisplay("canvas");
+                    }
+                    requestAnimationFrame(() => input.current?.focus());
+                    return;
+                  }
                   setSample(null);
                   setOpen(null);
                   setView("home");
@@ -1992,11 +2072,7 @@ function App() {
                     }
                   : null
               }
-              close={() => {
-                claimPanel();
-                if (open !== "sample") saveLab(labKey(state.accountKey, chat), null);
-                setOpen(null);
-              }}
+              close={closeExperiment}
             />
           )}
         </div>

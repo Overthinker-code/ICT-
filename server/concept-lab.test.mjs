@@ -2,8 +2,34 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { attention, binarySearch, diceSupport, factorialTrace, fibonacciTrace, market, marketCeiling, montyRound, montySimulation, moonPosition, period, seaBreeze, signalAt } from "../labs/models.mjs";
 import { buildConceptArtifact, conceptLab, conceptLesson, diagramCandidate } from "./concept-lab.mjs";
-import { calculusMode, presentationMode } from "./subject-tools.mjs";
+import { calculusMode, independentExplanation, presentationMode } from "./subject-tools.mjs";
 import { prepareMarkdown } from "../src/markdown.js";
+
+test("区分不要画图、不要只用文字和保留答案",()=>{
+  for (const q of ["仅用文字解释牛顿定律", "讲一讲细胞周期，不需要绘制示意图", "把“月亮每晚都改变形状”翻成英文，别分析月相。"]) {
+    assert.equal(presentationMode(q, "canvas"), "text");
+  }
+  assert.equal(presentationMode("不要只用文字，画图讲解有丝分裂"), "canvas");
+  assert.equal(presentationMode("别只用文字，但不要画图，只列数据"), "text");
+  const prompt = "只给提示，别直接告诉我答案，比较一下这两种方法";
+  assert.equal(independentExplanation(prompt), false);
+  assert.equal(diagramCandidate(prompt,"canvas"), false);
+});
+
+test("追问同一组数据才复用上次设置，换话题不带上一次公式",()=>{
+  const prior=conceptLab("小猫离平面镜 2.4 m，向镜面移动 70 cm，想拖着它看物像间距。");
+  assert.equal(conceptLab("继续讲讲天空为什么是蓝色的",prior).kind,"sky");
+  assert.notEqual(conceptLab("保持体积不变，温度改成2摄氏度时，气体压强会如何变化？",conceptLab("讲讲注意力机制"))?.kind,"attention");
+  const query="还是同一列表，二分查找最后一个4，下标从1开始。";
+  assert.equal(conceptLab(query),null);
+  const search=conceptLab(query,conceptLab("二分查找，在 [0,1,2,4,4,6] 找 4"));
+  assert.deepEqual(search.input.items,[0,1,2,4,4,6]);
+  assert.equal(search.input.base,1);
+  assert.equal(search.input.mode,"last");
+  const day=conceptLab("画图解释日间陆地 29°C，海面 22°C，夜间陆地 15°C，海面 21°C，风向该怎么变？");
+  assert.deepEqual(day.input.observations,{day:{land:29,sea:22},night:{land:15,sea:21}});
+  assert.equal(conceptLab("帮我列出 MISS 的所有不同排列，能演示递归过程吗？").input.letters,"MISS");
+});
 
 test("binary search works on fresh arrays, duplicates, and misses",()=>{
   const items=[-8,-3,-3,0,5,16,25];
@@ -115,4 +141,80 @@ test("natural prompts preserve the requested experiment and its quantitative inp
   assert.equal(marketCeiling(7,1,10,1).shortage,0);
   assert.equal(conceptLab("最高限价。设供给 Qs=2P，需求 Qd=12−P，让我拖动最高价。").input.supply,2);
   assert.equal(conceptLab("用图演示高浓度盐水中植物细胞的质壁分离，观察液泡。").kind,"osmosis");
+});
+
+test("named coordinates reach the solid geometry solver before a generic diagram",async()=>{
+  const {coordinatePlanePlan}=await import("./coordinate-plane.mjs");
+  const {solveSpatial}=await import("../math-mcp/spatial.mjs");
+  const q="请生成互动三维画布。四棱锥底面 ABCD，顶点 P。A(0,0,0)，B(6,0,0)，C(6,4,0)，D(0,4,0)，P(2,1,5)。求 C 到平面 PAB 的垂距，并标出垂足 H。";
+  assert.equal(diagramCandidate(q, presentationMode(q)),false);
+  assert.equal(diagramCandidate("用图展示点 A（1，0，3）和 B（0，2，2）","canvas"),false);
+  const plan=coordinatePlanePlan(q);
+  const scene=solveSpatial(plan.args.inputs,{});
+  assert.ok(Math.abs(scene.values.find(v=>v.key==="footDistance").value-20/Math.sqrt(26))<1e-9);
+  assert.ok(scene.points.H.every((v,i)=>Math.abs(v-[6,4/26,20/26][i])<1e-9));
+  assert.match(plan.body[0],/3\.92232/);
+});
+
+test("live curve lessons reject unusable axes and executable or constant formulas", async () => {
+  const {curveLesson}=await import("./curve-lesson.mjs");
+  const spec={layout:"curve",title:"等温压缩",opening:"一定量的理想气体在固定温度下，压强与体积成反比。",
+    x:{label:"压强",unit:"kPa",min:50,max:400,initial:100},
+    y:{label:"体积",unit:"L",formula:"k/x"},formula:"k/x",
+    parameter:{label:"气体常数项",unit:"kPa·L",min:50,max:400,initial:100},
+    steps:[{label:"初始",text:"从压强的初始值看起。",at:100},{label:"压缩",text:"压强加倍，体积减半。",at:200}]};
+  const lesson=curveLesson(spec);
+  assert.match(lesson.steps[1][2], /0\.5L/);
+  assert.deepEqual(lesson.defaults,{position:100,k:100});
+  assert.equal(curveLesson({...spec,y:{...spec.y,formula:"x*k"}}),null);
+  assert.deepEqual(curveLesson({...spec,y:{...spec.y,min:0,max:0}}),lesson);
+  assert.deepEqual(curveLesson({...spec,parameter:{...spec.parameter,step:.5}}),lesson);
+  assert.equal(curveLesson({...spec,formula:"x/(k-225)",y:{label:"体积",unit:"L"}}),null);
+  assert.ok(diagramCandidate("每月增长 8%，从 350 件开始，想观察增长曲线。","auto"));
+  for(const formula of ["window.alert(x)","k/0","k/(x-50)","k*x*0","k+notDefined(x)"])
+    assert.equal(curveLesson({...spec,formula,y:{label:"体积",unit:"L"}}),null);
+  assert.equal(curveLesson({...spec,x:{...spec.x,min:0}}),null);
+  assert.equal(curveLesson({...spec,x:{...spec.x,max:150}}),null);
+  assert.ok(diagramCandidate("一个翻译软件如何工作？请给我一张流程图。","auto"));
+  assert.equal(diagramCandidate("帮我翻译成英文。","auto"),false);
+});
+
+test("half-life keeps original units and falls back for mixed or ambiguous givens",()=>{
+  const lesson=conceptLab("初始有 126 毫克，半衰期为 2.5 天，变化曲线是什么样？");
+  assert.equal(lesson.kind,"curve");
+  assert.equal(lesson.defaults.half,2.5);
+  assert.equal(lesson.input.y.unit,"毫克");
+  assert.match(lesson.steps[1][2],/31\.5毫克/);
+  assert.equal(conceptLab("半衰期为6小时，10克和100克混合"),null);
+  assert.equal(conceptLab("半衰期为6小时，10克在2天后变成多少？"),null);
+  assert.equal(conceptLab("半衰期是0小时，有10克。"),null);
+});
+
+test("wave probe, solar transmission and live challenges use actual settings",async()=>{
+  const {waveProbe,transmission}=await import("../labs/models.mjs");
+  const {challengeFor}=await import("../labs/challenges.mjs");
+  const lab=conceptLab("两列水波怎么干涉？让我调整相位差。");
+  const middle=waveProbe(lab.defaults);
+  assert.equal(middle.amplitude,2);
+  assert.equal(middle.path,0);
+  assert.equal(challengeFor(lab).check(lab.defaults,middle),false);
+  const opposite=waveProbe({...lab.defaults,phase:180});
+  assert.equal(opposite.amplitude,0);
+  assert.equal(challengeFor(lab).check(lab.defaults,opposite),true);
+  assert.ok(waveProbe({...lab.defaults,probeX:.25,probeY:0}).amplitude<1e-8);
+  assert.equal(conceptLab("两个频率不同的波源形成干涉条纹吗？"),null);
+  assert.deepEqual(transmission({altitude:90,density:0}),{air:1,blue:100,red:100});
+  const dusk=transmission({altitude:6,density:1});
+  assert.ok(dusk.blue<20 && dusk.red>50);
+  assert.equal(conceptLab("Why do we see the same face of the moon?").kind,"moon");
+  assert.equal(conceptLab("让我们看注意力机制，调节温度").steps[0][0],"temperature");
+});
+
+test("图像、光路和轨迹不被通用文字卡片截走，显式不要画仍然优先",()=>{
+  for(const q of ["能画光路吗？","我想看斜抛轨迹","可以画个图看正弦函数吗？","描绘磁场，给我受力图","画个电路图吧"]) {
+    assert.equal(presentationMode(q),"canvas",q);
+    assert.equal(diagramCandidate(q,"canvas"),false,q);
+  }
+  assert.equal(presentationMode("不要把它真的画出来"),"text");
+  assert.equal(presentationMode("只用文字讲，别画光路"),"text");
 });

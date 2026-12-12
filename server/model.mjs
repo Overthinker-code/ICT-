@@ -97,6 +97,7 @@ export function maasTurn(
     instructions = "",
     learnerInstructions = "",
     resuming = false,
+    standaloneText = false,
     lesson = false,
     lessonGuide = "",
     effort = "none",
@@ -400,12 +401,14 @@ export function maasTurn(
       emit?.({ type: "text", text: (emittedProse ? "\n\n" : "") + filtered });
       emittedProse = true;
     }
-    let firstReasoningMs, firstTextMs, firstTextDeadline;
+    let firstReasoningMs, firstTextMs, firstTextDeadline, retryTimer;
+    let attempts = 0;
     const reasoningWait = boundedThinking ? timeoutConfig("MAAS_CALCULUS_FIRST_TEXT_MS", 35000) : 0;
     const reasoningDeadline = new Error("verified-canvas reasoning deadline");
     function timing() {
       return {
         effort: body.thinking.type === "enabled" ? effort : "none",
+        ...(attempts > 1 && { attempts }),
         ...(firstReasoningMs !== undefined && { firstReasoningMs }),
         ...(firstTextMs !== undefined && { firstTextMs }),
       };
@@ -418,6 +421,7 @@ export function maasTurn(
       );
     function progress() {
       if (closed || active.aborted) return;
+      clearTimeout(retryTimer);
       clearTimeout(idle);
       idle = setTimeout(() => expire("模型暂时没有返回新数据"), idleMs);
       const now = Date.now();
@@ -435,7 +439,7 @@ export function maasTurn(
       active.addEventListener("abort", onAbort, { once: true });
       if (active.aborted) onAbort();
     });
-    const receive = async () => {
+    const receive = async (attemptSignal) => {
       const post = () => fetcher(sdk ? sdkURL : endpoint, {
         method: "POST",
         redirect: "error",
@@ -457,17 +461,20 @@ export function maasTurn(
               }
             : body,
         ),
-        signal: active,
+        signal: attemptSignal,
       });
+      attempts++;
       let res = await post();
-      if (res.status === 429) {
+      if (res.status === 429 && attempts === 1) {
+        clearTimeout(retryTimer);
         const header = res.headers.get("retry-after");
         const seconds = Number(header);
         const delay = !header ? 700 : Number.isFinite(seconds)
           ? Math.max(200, seconds * 1000) : Math.max(200, Date.parse(header) - Date.now());
         if (delay <= 2500) {
           await res.body?.cancel().catch(() => {});
-          await pause(delay, undefined, { signal: active });
+          await pause(delay, undefined, { signal: attemptSignal });
+          attempts++;
           res = await post();
         }
       }
@@ -490,9 +497,10 @@ export function maasTurn(
             (event) => {
               if (
                 !closed &&
-                !active.aborted &&
+                !attemptSignal.aborted &&
                 (!practice || event.type !== "text")
               ) {
+                clearTimeout(retryTimer);
                 if (event.type === "reasoning" && firstReasoningMs === undefined) {
                   firstReasoningMs = Date.now() - started;
                   if (reasoningWait && firstTextMs === undefined)
@@ -506,13 +514,30 @@ export function maasTurn(
                 else emit?.(event);
               }
             },
-            { progress, signal: active },
+            { progress, signal: attemptSignal },
           )
         : res.json();
     };
+    // A stalled short translation can otherwise spend the full first-frame
+    // timeout in a queue. Cancel the silent stream before one identical retry.
+    // Keep the original overall deadlines and never replay tools or partial text.
+    async function requestCompletion() {
+      if (!standaloneText || sdk || !emit || practice || lesson || resuming || final ||
+          tools.length || observations.length || image || images.length || reading)
+        return receive(active);
+      const silent = new AbortController();
+      const windowMs = timeoutConfig("MAAS_TEXT_RETRY_MS", 12000);
+      retryTimer = setTimeout(() => silent.abort(), windowMs);
+      try {
+        return await receive(AbortSignal.any([active, silent.signal]));
+      } catch (error) {
+        if (active.aborted || !silent.signal.aborted || attempts !== 1) throw error;
+        return receive(active);
+      }
+    }
     let packet;
     try {
-      packet = await Promise.race([receive(), interrupted]);
+      packet = await Promise.race([requestCompletion(), interrupted]);
       if (verifyArithmetic) checkedText("", true);
     } catch (error) {
       if (error === reasoningDeadline && !signal?.aborted)
@@ -520,6 +545,7 @@ export function maasTurn(
       throw error;
     } finally {
       closed = true;
+      clearTimeout(retryTimer);
       clearTimeout(idle);
       clearTimeout(deadline);
       clearTimeout(firstTextDeadline);

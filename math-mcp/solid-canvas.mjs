@@ -17,9 +17,9 @@ const embed = (value) =>
     .replace(/</g, "\\u003c")
     .replace(/\u2028/g, "\\u2028")
     .replace(/\u2029/g, "\\u2029");
-export function solidHTML(scene) {
-  return `<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><style>${css}</style><main>
-<section class="plate"><header><span id="kind"></span><div class="views" aria-label="立体几何视图">
+export function solidHTML(scene, sectionNames) {
+  return `<!doctype html><html lang="zh-CN" data-solid-version="2" data-theme="paper"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><style>${css}</style><main>
+<section class="plate"><header><span id="kind"></span><div class="views" aria-label="立体几何视图"><select id="theme" aria-label="画布配色"><option value="paper">试卷白</option><option value="ink">深色</option></select>
 <button id="solid-view" aria-pressed="true">空间图</button><button id="net-view" aria-pressed="false" hidden>展开图</button></div></header>
 <canvas id="solid" tabindex="0" aria-label="可旋转空间图形，拖动或使用方向键旋转，Home 恢复视角"></canvas>
 <div class="cap" id="space-controls"><button id="home">恢复视角</button><span id="drag-tip">拖动旋转 · 方向键微调</span><label><input id="hidden-edges" type="checkbox" checked> 遮挡边</label></div>
@@ -28,5 +28,5 @@ export function solidHTML(scene) {
 <p id="explain"></p><div id="parameters"></div>
 <details id="conditions"><summary>题设与原图</summary><p id="scope"></p><p id="source"></p></details>
 <span role="status" id="issue"></span></main>
-<script>${kernel}\n${net}\n${createScenePlayback}\nconst boot=${embed({ scene, def: geometryTypes[scene.type] })};\n${client}</script></html>`;
+<script>${kernel}\n${net}\n${createScenePlayback}\nconst boot=${embed({ scene, sectionNames, def: geometryTypes[scene.type] })};\n${client}</script></html>`;
 }

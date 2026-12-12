@@ -81,24 +81,56 @@ export const models = {
   },
   spring_friction_track:{
     title:"弹簧释能与粗糙面滑行",
-    assumption:"物块从静止释放，弹簧在光滑水平段只推不拉，从原长位置起进入水平粗糙段。",
+    assumption:"物块从静止释放，弹簧只推不拉。以弹簧原长处为原点，向右为正。",
     fields:{mass:parameter("质量","kg",.01,200),stiffness:parameter("劲度系数","N/m",.01,10000),
-      compression:parameter("初始压缩量","m",0,20),friction:parameter("动摩擦因数","",0,3),g:gravity},
-    metrics:{x:metric("距原长位置","m"),speed:metric("速率","m/s"),exitSpeed:metric("离开速度","m/s"),
-      stopDistance:metric("停下距离","m"),springEnergy:metric("弹性势能","J"),kinetic:metric("动能","J"),heat:metric("摩擦耗散","J")},
-    solve({mass,stiffness,compression,friction,g=defaultGravity}){
-      const w=Math.sqrt(stiffness/mass), exitTime=compression ? Math.PI/(2*w) : 0;
-      const exitSpeed=compression*w, a=friction*g, stopTime=a ? exitSpeed/a : 0;
-      const stopDistance=a ? exitSpeed**2/(2*a) : null;
-      const end=exitTime+(a ? stopTime : 3);
-      const events=[{t:0,label:"释放"},{t:exitTime,label:"弹簧恢复原长"},...(a&&compression?[{t:end,label:"物块停下"}]:[])];
-      return {end,events,at(t){
-        const free=Math.max(0,t-exitTime);
-        const press=t<exitTime ? compression*Math.cos(w*t) : 0;
-        const speed=t<exitTime ? exitSpeed*Math.sin(w*t) : Math.max(0,exitSpeed-a*free);
-        const distance=a ? Math.min(stopDistance,exitSpeed*free-.5*a*Math.min(free,stopTime)**2) : exitSpeed*free;
-        return {x:t<exitTime?-press:distance,speed,exitSpeed,stopDistance,springEnergy:.5*stiffness*press**2,
-          kinetic:.5*mass*speed**2,heat:mass*a*distance};
+      compression:parameter("初始压缩量","m",0,20),friction:parameter("动摩擦因数","",0,3),g:gravity,
+      staticFriction:{...parameter("静摩擦因数（空白时取动摩擦因数）","",0,5),optional:true},
+      roughFromStart:{...parameter("摩擦起点（0 原长处 / 1 释放处）","",0,1),values:[0,1],defaultValue:0}},
+    metrics:{x:metric("相对原长的坐标","m"),speed:metric("速率","m/s"),exitSpeed:metric("分离速率","m/s"),
+      stopDistance:metric("分离后滑距","m"),stopPosition:metric("停点坐标","m"),totalDistance:metric("释放至停点路程","m"),
+      springEnergy:metric("弹性势能","J"),kinetic:metric("动能","J"),heat:metric("摩擦耗散","J")},
+    solve({mass,stiffness,compression,friction,staticFriction,g=defaultGravity,roughFromStart=0}){
+      // While moving to the right in contact, x'' = -ω²(x + b).
+      // Starting from x = -X, the first turning point is X - 2b.
+      const w=Math.sqrt(stiffness/mass), a=friction*g;
+      const b=roughFromStart?mass*a/stiffness:0;
+      if(staticFriction!==undefined && staticFriction<friction)
+        throw Error("请核对摩擦因数，本模型要求静摩擦因数不小于动摩擦因数。");
+      const maxStatic=roughFromStart?(staticFriction??friction)*mass*g:0;
+      const threshold=maxStatic/stiffness;
+      const eps=32*Number.EPSILON*Math.max(compression,b,threshold);
+      const held=compression<=threshold+eps, delta=compression-2*b;
+      const reaches=!held && delta>=-eps, separates=!held && delta>eps;
+      const amplitude=compression-b;
+      const contactEnd=held?0:separates?Math.acos(-b/amplitude)/w:Math.PI/w;
+      const exitSpeed=separates?w*Math.sqrt(compression*delta):null;
+      const stopDistance=separates && a ? exitSpeed**2/(2*a) : null;
+      const stopPosition=held?-compression:!reaches?delta:!separates?0:stopDistance;
+      const totalDistance=stopPosition===null?null:compression+stopPosition;
+      const end=contactEnd+(separates?(a?exitSpeed/a:3):0);
+      const events=[{t:0,label:"释放"}];
+      if(reaches)events.push({t:contactEnd,label:"弹簧恢复原长"});
+      if(stopPosition!==null && end>0)events.push({t:end,label:"物块停下"});
+      const assumption=roughFromStart
+        ?"全程为同一水平面。"+(staticFriction===undefined?"未给静摩擦因数，演示时取它与动摩擦因数相等。":"静摩擦因数为 "+staticFriction+"。")+
+          "弹力超过最大静摩擦力 "+Number(maxStatic.toPrecision(6))+" N 才会启动。"
+        :"弹簧恢复原长前为光滑段，过原长后才按设定的摩擦因数滑行。";
+      return {end,events,assumption,held,reaches,separates,contactEnd,maxStatic,at(t){
+        const time=Math.max(0,Math.min(t,end));
+        let x,speed;
+        if(time===end && stopPosition!==null) {
+          x=stopPosition;speed=0;
+        } else if(time<contactEnd){
+          x=-b-amplitude*Math.cos(w*time);
+          speed=w*amplitude*Math.sin(w*time);
+        } else {
+          const free=time-contactEnd;
+          x=exitSpeed*free-a*free**2/2;
+          speed=Math.max(0,exitSpeed-a*free);
+        }
+        const heat=mass*a*Math.max(0,roughFromStart?compression+x:x);
+        return {x,speed,exitSpeed,stopDistance,stopPosition,totalDistance,
+          springEnergy:.5*stiffness*Math.min(0,x)**2,kinetic:.5*mass*speed**2,heat};
       }};
     },
   },
@@ -122,13 +154,22 @@ export const models = {
     },
   },
   circuit: {
-    title: "分支电路与仪表", assumption: "电源含内阻。总开关串接电源与两条并联电阻支路。电压表并接两端，电流表串入支路一。",
-    fields: { voltage: parameter("电动势","V",0,100), sourceResistance: parameter("电源内阻","Ω",0,100), r1: parameter("支路一电阻","Ω",0.01,1000), r2: parameter("支路二电阻","Ω",0.01,1000), ammeter: parameter("电流表内阻","Ω",0,100), voltmeter: parameter("电压表内阻","Ω",0.01,100000), closed: parameter("开关（0 断 / 1 通）","",0,1) },
+    title: "并联电路与支路电流", assumption: "两条电阻支路并联，开关控制整个电路。",
+    fields: {
+      voltage: parameter("电源电动势","V",0,100),
+      sourceResistance:{...parameter("电源内阻","Ω",0,100),defaultValue:0},
+      r1:parameter("支路一电阻","Ω",0.01,1000),
+      r2:parameter("支路二电阻","Ω",0.01,1000),
+      ammeter:{...parameter("支路一电流表内阻","Ω",0,100),defaultValue:0},
+      voltmeter:{...parameter("并接电压表内阻，不接或理想时省略","Ω",0.01,1e9),optional:true},
+      closed:{...parameter("开关（0 断 / 1 通）","",0,1),defaultValue:1,values:[0,1]},
+    },
     metrics: { terminal: metric("负载端电压","V"), i1: metric("支路一电流","A"), i2: metric("支路二电流","A"), meter: metric("电压表支路电流","A"), total: metric("总电流","A") },
-    solve({ voltage, sourceResistance, r1, r2, ammeter, voltmeter, closed }) {
-      const conductance = 1/(r1+ammeter)+1/r2+1/voltmeter;
+    solve({ voltage, sourceResistance=0, r1, r2, ammeter=0, voltmeter, closed=1 }) {
+      const conductance = 1/(r1+ammeter)+1/r2+(voltmeter===undefined?0:1/voltmeter);
       const terminal = closed ? voltage/(1+sourceResistance*conductance) : 0;
-      return { end: 0, at() { return { terminal, i1: terminal/(r1+ammeter), i2: terminal/r2, meter: terminal/voltmeter, total: terminal*conductance }; } };
+      const i1=terminal/(r1+ammeter),i2=terminal/r2,meter=voltmeter===undefined?0:terminal/voltmeter;
+      return { end: 0, at() { return { terminal,i1,i2,...(voltmeter!==undefined&&{meter}),total:i1+i2+meter }; } };
     },
   },
   induction: {

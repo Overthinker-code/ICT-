@@ -6,7 +6,7 @@ function activateCircuit(scene, solve) {
   const initial = {voltage:0,internalResistance:0,ratio:1,closed:1,...scene.parameters};
   const values = {...initial};
   let selected=scene.network.probe ?? scene.network.branches.find(b=>b.kind==="resistor")?.id ?? scene.network.branches[0].id;
-  const precision = number => number == null ? "未定" : String(Number(number.toPrecision(4)));
+  const precision = number => number == null ? "未定" : String(Number(number.toPrecision(6)));
   const ns="http://www.w3.org/2000/svg";
   function node(tag, attrs, target = svg, content) {
     const el=document.createElementNS(ns,tag);
@@ -33,12 +33,12 @@ function activateCircuit(scene, solve) {
     const lane=(family.indexOf(b.id)-(family.length-1)/2)*(b.from<b.to?32:-32);
     const mx=(x+vx)/2-lane*dy/len,my=(y+vy)/2+lane*dx/len;
     const r=Math.min(17,len*.14), ex=dx/len,ey=dy/len;
-    const color=b.id===selected?"#f7cc81":b.open?"#72867c":"#a1c8b3";
+    const color=b.id===selected?"#00796e":b.open?"#6c8187":"#304e5d";
     node("path",{d:`M${x} ${y} L${mx-r*ex} ${my-r*ey} M${mx+r*ex} ${my+r*ey} L${vx} ${vy}`,stroke:color,fill:"none","stroke-width":2});
-    const g=node("g",{transform:`translate(${mx} ${my}) rotate(${Math.atan2(dy,dx)*180/Math.PI})`,stroke:color,"stroke-width":2,fill:"#1b332c"});
+    const g=node("g",{transform:`translate(${mx} ${my}) rotate(${Math.atan2(dy,dx)*180/Math.PI})`,stroke:color,"stroke-width":2,fill:b.id===selected?"#dcf4ec":"white"});
     if (b.kind==="voltmeter"||b.kind==="ammeter") {
       node("circle",{r},g);
-      node("text",{x:mx,y:my+4.3,"text-anchor":"middle",fill:color,"font-size":13},svg,b.kind==="voltmeter"?"V":"A");
+      node("text",{x:mx,y:my+4.3,"text-anchor":"middle",fill:color,"font-size":Math.min(16,r*1.3)},svg,b.kind==="voltmeter"?"V":"A");
     } else if(b.kind==="switch") {
       node("circle",{cx:-r,r:2.8},g);node("circle",{cx:r,r:2.8},g);
       node("path",{d:`M${-r} 0 L${r} ${b.open?-10:0}`},g);
@@ -52,17 +52,26 @@ function activateCircuit(scene, solve) {
     }
     if(b.kind!=="wire"){
       const lx=-dy/len, ly=dx/len, direction=ly>0?-1:1;
-      node("text",{x:mx+19*direction*lx,y:my+19*direction*ly+3,"text-anchor":"middle",fill:color,"font-size":12},svg,b.id);
+      const tx=mx+29*direction*lx,ty=my+26*direction*ly+4;
+      const id=node("text",{x:Math.max(38,Math.min(542,tx)),y:Math.max(18,Math.min(280,ty)),"text-anchor":"middle",fill:color,
+        "font-size":16,stroke:"#fff","stroke-width":4,"paint-order":"stroke"},svg,b.id);
+      if(id.getComputedTextLength()>60){id.setAttribute("textLength",60);id.setAttribute("lengthAdjust","spacingAndGlyphs");}
     }
+    const target=node("circle",{cx:mx,cy:my,r:20,fill:"transparent",cursor:"pointer"});
+    node("title",{},target,"查看 "+b.id+" 的读数");
+    target.onclick=()=>{get("branch").value=b.id;selected=b.id;update();};
   }
   function update() {
     let solution;
+    get("ratio-out").textContent=precision(values.ratio*100)+"%";
+    get("switch").textContent=values.closed?"断开 "+(scene.network.switchId??""):"闭合 "+(scene.network.switchId??"");
+    get("switch").setAttribute("aria-pressed",String(!!values.closed));
     try {
       solution=solve(values,[],scene.network);
       get("warning").textContent="";
     } catch(e) {
       get("warning").textContent=e.message; svg.replaceChildren(); get("inspect").textContent="";get("stats").textContent="";
-      parent.postMessage({type:"learning:config",values,measurements:{}},"*");
+      parent.postMessage({type:"learning:config",valid:false,values,measurements:{}},"*");
       return;
     }
     const circuit=solution.topology, reading=solution.at(0);
@@ -70,17 +79,20 @@ function activateCircuit(scene, solve) {
     for(const b of circuit.branches) drawBranch(b);
     for(const n of circuit.nodes){
       const [x,y]=positions.get(n.id);
-      node("circle",{cx:x,cy:y,r:4,fill:"#e4eee2"});
+      node("circle",{cx:x,cy:y,r:4.5,fill:"#284a58"});
       const terminal=n.id===circuit.positive?" ＋":n.id===circuit.negative?" −":"";
-      node("text",{x:x+7,y:y-7,fill:"#e8f0e6","font-size":12,
-        stroke:"#182c25","stroke-width":3,"paint-order":"stroke"},svg,n.id+terminal);
+      const title=node("text",{x:x>488?x-9:x+9,y:y-9,"text-anchor":x>488?"end":"start",fill:"#173f44","font-size":16,
+        stroke:"#ffffff","stroke-width":3,"paint-order":"stroke"},svg,n.id+terminal);
+      if(title.getComputedTextLength()>74){title.setAttribute("textLength",74);title.setAttribute("lengthAdjust","spacingAndGlyphs");}
     }
     const b=circuit.branches.find(b=>b.id===selected);
     get("inspect").textContent=b.id+"（"+b.from+" → "+b.to+"）   U = "+precision(b.voltage)+" V     I = "+precision(b.current)+" A";
-    get("stats").textContent="端电压 "+precision(reading.terminalVoltage)+" V　　总电流 "+precision(reading.totalCurrent)+" A　　负载功率 "+precision(reading.loadPower)+" W";
-    get("ratio-out").textContent=precision(values.ratio*100)+"%";
-    get("switch").textContent=values.closed?"断开 "+(scene.network.switchId??""):"闭合 "+(scene.network.switchId??"");
-    get("switch").setAttribute("aria-pressed",String(!!values.closed));
+    get("stats").replaceChildren(...[["端电压",reading.terminalVoltage,"V"],["总电流",reading.totalCurrent,"A"],["负载功率",reading.loadPower,"W"]]
+      .map(([label,n,unit])=>{
+        const box=document.createElement("div"), title=document.createElement("small"),value=document.createElement("b");
+        title.textContent=label;value.textContent=precision(n)+" "+unit;
+        box.append(title,value);return box;
+      }));
     parent.postMessage({type:"learning:config",values,measurements:{...reading,t:0}},"*");
   }
   for(const branch of scene.network.branches) get("branch").add(new Option(branch.id,branch.id));
@@ -112,8 +124,25 @@ function activateCircuit(scene, solve) {
 
 export function renderCircuit(scene) {
   const data=JSON.stringify(scene).replaceAll("<","\\u003c");
-  return `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<style>*{box-sizing:border-box}body{margin:0;background:#f6f8f1;color:#254638;font:15px/1.5 "PingFang SC","Microsoft YaHei",sans-serif}svg{display:block;background:radial-gradient(ellipse at 50% 40%,#284539,#142720);width:100%;height:auto;min-height:178px}#stats,#inspect,.controls{padding:8px 12px}#stats{background:#1a3428;color:#e5eee4;font-variant-numeric:tabular-nums}.controls{display:flex;align-items:center;gap:8px 15px;flex-wrap:wrap}.controls label{display:flex;align-items:center;gap:5px}.controls input,.controls button,.controls select{font:inherit;max-width:100%}input[type=number]{width:4.8em}input[type=range]{width:85px;accent-color:#327353}button,select,input[type=number]{border:1px solid #adbeb0;border-radius:5px;background:white;color:inherit;padding:4px}#inspect{font-variant-numeric:tabular-nums}#warning{margin:0 12px;color:#9a4c2c}[hidden]{display:none!important}</style></head><body>
+  return `<!doctype html><html lang="zh-CN" data-paper-canvas data-circuit-network="2"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<style>
+:root{font:15px/1.5 system-ui,"PingFang SC",sans-serif;color:#223d43;background:#fff}
+*{box-sizing:border-box}body{margin:0 auto;padding:8px 12px;max-width:800px}
+svg{display:block;width:100%;height:auto;border:1px solid #e0eae9;border-radius:13px;background:white}
+#stats{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));padding:9px 0;margin:9px 0;border-block:1px solid #dfe9e7}
+#stats div{padding-inline:9px;min-width:0}#stats div+div{border-left:1px solid #dfe9e7}
+#stats small,#stats b{display:block;overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
+#stats small{font-size:.76rem;color:#577076}#stats b{color:#007269;font-size:1rem}
+.controls,.controls label{display:flex;align-items:center;gap:6px 8px;flex-wrap:wrap;min-width:0}
+.controls{font-size:.83rem;margin:10px 0}
+input,select,button{font:inherit;color:inherit;max-width:100%;min-width:0}
+button,select,input[type=number]{background:white;border-radius:8px;padding:6px 9px;border:1px solid #d4e1df}
+#switch{background:#edf7f4;color:#00665c}button,select,input[type=range]{cursor:pointer}
+input[type=number]{width:7.3em}input[type=range]{width:min(160px,36vw);accent-color:#00796e}
+#inspect{font-variant-numeric:tabular-nums;background:#f4f8f8;padding:9px 12px;border-radius:10px;font-size:.9rem;white-space:pre-wrap;overflow-wrap:anywhere}
+#warning{color:#994727}#warning:empty,#inspect:empty,#stats:empty,[hidden]{display:none!important}
+@media(max-width:430px){body{padding:6px}#stats div{padding-inline:5px}#stats b{font-size:.88rem}}
+</style></head><body>
 <svg id="diagram" viewBox="0 0 580 287" role="img" aria-label="电路连接图，圆点代表已连接的节点"></svg><div id="stats"></div>
 <div class="controls"><label>观察支路 <select id="branch"></select></label><button id="switch"></button><button id="reset">恢复题设</button></div>
 <div id="inspect"></div><div class="controls"><label>电源电动势 <input type="number" id="voltage" min="0" max="1000" step="any"> V</label><label id="ratio-row"><span id="ratio-name"></span><input type="range" id="ratio" min="0" max="1" step=".01"><output id="ratio-out"></output></label></div>

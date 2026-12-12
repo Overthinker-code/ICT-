@@ -15,7 +15,7 @@ import {
   Wrench,
 } from "lucide-react";
 
-import Answer from "./Answer.jsx";
+import Answer from "./AnswerView.jsx";
 const empty = [];
 const phaseLabels = {
   planning: "正在组织可视化讲解",
@@ -315,6 +315,7 @@ function resultSummary(tools) {
 const ToolGroup = memo(function ToolGroup({
   disclosure,
   tools,
+  currentArtifact,
   openSource,
   openArtifact,
   active,
@@ -383,7 +384,7 @@ const ToolGroup = memo(function ToolGroup({
           )}
           <ChevronRight size={13} className="turn-chevron" aria-hidden="true" />
         </button>
-        {artifact && (
+        {artifact && artifact !== currentArtifact && (
           <button
             type="button"
             className="turn-quick-open"
@@ -478,6 +479,7 @@ export function RunTimeline({
   citations,
   openSource,
   openArtifact,
+  currentArtifact,
   onContinue,
   recover,
   reconnecting,
@@ -519,6 +521,7 @@ export function RunTimeline({
             disclosure={run.id + "-" + part.id}
             tools={part.tools}
             active={active}
+            currentArtifact={currentArtifact}
             {...{ openSource, openArtifact }}
           />
         ) : (

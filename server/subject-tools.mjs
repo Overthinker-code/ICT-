@@ -88,12 +88,40 @@ export function calculusMode(query) {
   return null;
 }
 
+// A quoted subject in a translation or writing task does not request a lab.
+export function translationRequest(text) {
+  return /(?:翻译|译成|译为|翻成|翻为|译文|中译英|英译中|用(?:英语|英文)怎么说)(?!软件|器|系统|工具|模型|原理|技术)|\btranslate\b/i.test(text)
+    && !/(?:为什么|怎么|如何)(?:做|实现)?(?:机器|神经网络)?翻译|(?:转录|核糖体|蛋白质).{0,8}翻译|翻译.{0,8}(?:蛋白质|转录|核糖体)/.test(text);
+}
+export function independentExplanation(text) {
+  return !translationRequest(text) && !/(?:请|只|仅)?(?:用|以)(?:英文|英语|日语|法语|德语|西班牙语)(?:来)?(?:解释|说明|讲|作答|回答)/.test(text) && !/(?:先|暂时|请)?(?:不要|别|不必|不用|不想|不需要)(?:直接|提前|给出|公布|告诉我|显示|说出|给我|提示|透露|揭晓){0,4}(?:答案|结果|解法)|只(?:需|要)?(?:给|说|告诉我)?(?:缺什么|缺哪些|提示|题目)|出(?:一|两|三|几|\d+)道(?:.{0,14})?(?:题|练习)|等我(?:回答|作答|答完)/.test(text);
+}
+// A standalone translation or verbal definition needs no scene schemas.
+// Keep subject solvers for calculations, even when the answer must be text.
+export function toolsForPrompt(context) {
+  const { q, enabled } = context;
+  if (context.labDisplay !== "text" || context.mode !== "explain" ||
+      context.scope !== null || context.origin || context.experiment || context.image ||
+      context.files.length || context.history.length || context.user.instructions ||
+      q.length > 160 || /工具|核对|核算|验证|检验|验算|建模|测量|求|算|推导|证明|公式|概率|多少|几何|MCP|[=＝+\d]/i.test(q))
+    return enabled;
+  if (!translationRequest(q) && !/(?:[一两三几]句|简短|简要|通俗|简明|简洁|一句话).{0,12}(?:说清|解释|介绍|说明|讲清|概括|定义)/.test(q))
+    return enabled;
+  return enabled.filter(tool => !tool.builtin || !Object.hasOwn(subjects, tool.id));
+}
+export function presentationIntent(query) {
+  // “别只用文字” asks for something visual. Preserve any later ban on drawings.
+  return String(query || "").replace(/(?:不要|别|不能|不想)(?:只|仅)(?:给我|给|用|有|看|输出)?(?:纯)?文字/g, "");
+}
 export function presentationMode(query, preference = "auto") {
-  const text = String(query || "");
-  const negative = /(?:不(?:用|要|必|需要)|别|无需)(?:再|帮我|给我|另外|生成|打开|使用|用|绘制|展示|显示|任何|附|配|作|做|画|可视化|可交互|互动|交互){0,5}(?:图|画布|动画|实验|可视化|轨迹)|只(?:要|需)?(?:用?文字|讲解|推公式)|别(?:再)?画/;
-  if (negative.test(text) || /(?:请|仅|只)?用纯文字|只看文字/.test(text)) return "text";
+  const text = presentationIntent(query);
+  if (/不想(?:看|要|做|用)(?:任何|这个|看)?(?:图|画布|动画|实验|可视化)|只(?:用|要)?(?:回答|输出)?文字|(?:no|without)\s+(?:a\s+|any\s+)?(?:chart|diagram|visual|plot|graph|image)|text[- ]only/i.test(text)) return "text";
+  if (translationRequest(text) || /仅(?:需|用|给|输出|限)?(?:纯)?文字|(?:纯文字|文字)(?:回答|讲解|说明|作答|解释)?(?:就好|即可|就行|足够)|(?:^|[，。！？,;；\s])(?:请)?(?:纯文字|不画图|不出图)|不(?:要|必|需|需要|用)?(?:再|给我|帮我)?(?:出图|配图|画图)|只告诉我缺/.test(text)) return "text";
+  const negative = /(?:不(?:用|要|必|需要)|别|无需)(?:再|帮我|给我|另外|生成|打开|使用|用|绘制|展示|显示|任何|附|配|作|做|画|出|示意|函数|可视化|可交互|互动|交互){0,5}(?:图|画布|动画|实验|可视化|轨迹)|只(?:要|需)?(?:用?文字|讲解|推公式)|别(?:再)?画/;
+  if (negative.test(text) || /(?:不要|不用|别|无需)把[^，。！？]{0,10}画(?:出来|出|成图)/.test(text) || /(?:请|仅|只)?用纯文字|只看文字/.test(text)) return "text";
   if (preference !== "auto") return preference;
   if (calculusMode(text) === "relationship") return "canvas";
+  if (/(?:给我|想看|能看|可否|做个|画个|画出|演示|展示|绘制|画|标出|标注)(?:一?[个张幅下]|对应的|一下|出|个)?(?:[一-龥]{0,6})(?:示意图|受力图|光路|轨迹|电路图|函数图|坐标系|几何图|场线|散点图|图像|动画|截面)|画[个张](?:图|示意|三维|立体)|(?:拖一拖|拉动|拖拽|滑动)(?:点|曲线|滑块|图形|角度|参数)/.test(text)) return "canvas";
   if (/(?:可视化|看图|用图|画图|动画)(?:来|地|演示|解释|讲解|讲|展示|说明|一下|弄懂|看懂|理解)|(?:交互|互动).{0,3}(?:演示|实验)|(?:可|能)(?:以)?操作的.{0,8}(?:演示|画布)/.test(text)) return "canvas";
   if (/(?:交互|互动)(?:式)?(?:的)?轨迹|可(?:交互|互动)(?:的)?(?:图像|图形|图表)/.test(text)) return "canvas";
   if (/可(?:直接)?拖(?:动)?(?:的)?[^，。！？；\n]{0,12}(?:图|场景|实验)/.test(text)) return "canvas";

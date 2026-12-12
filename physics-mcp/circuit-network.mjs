@@ -26,10 +26,11 @@ export function solveCircuitNetwork(parameters, points, network) {
     if (kind === "capacitor" && !(branch.capacitance > 0)) throw Error("请给出 "+id+" 的电容（F）。");
     if (kind === "switch" && id !== switchId && typeof branch.closed !== "boolean")
       throw Error("请确认开关 "+id+" 是接通还是断开。");
-    const open = kind === "capacitor" || (kind === "switch" && !(id === switchId ? closed : branch.closed));
+    const open = kind === "capacitor" || kind==="voltmeter" && branch.resistance===undefined ||
+      (kind === "switch" && !(id === switchId ? closed : branch.closed));
     const wire = kind === "wire" || kind === "switch" && !open;
     if (wire) representative.set(net(branch.to),net(branch.from));
-    let resistance = branch.resistance;
+    let resistance = branch.resistance ?? (kind==="ammeter" ? 0 : undefined);
     if (!open && !wire) {
       const min = ["ammeter","rheostat"].includes(kind) ? 0 : 1e-9;
       if (!Number.isFinite(resistance) || resistance < min) throw Error("请确认 "+id+" 的电阻或仪表内阻（Ω）。");
@@ -142,7 +143,7 @@ export function solveCircuitNetwork(parameters, points, network) {
 
 export const circuitNetworkModel={
   title:"可接线的直流电路",
-  assumption:"确认节点及元件方向后解稳态直流。理想导线和闭合开关等电位，电容稳态开路。电压与正电流按支路 from → to；导线内部的总分流和浮置节点对地电位可能无法唯一确定。",
+  assumption:"按连接表求稳态直流。各支路按起点到终点取正方向，未标内阻的电表按理想电表处理。",
   fields:{
     voltage:{label:"电源电动势",unit:"V",min:0,max:1000},
     internalResistance:{label:"电源内阻",unit:"Ω",min:0,max:1e6,defaultValue:0},

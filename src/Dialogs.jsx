@@ -71,7 +71,7 @@ export function Dialog({ dialog, close, state, onResult }) {
       <button aria-label="关闭窗口" className="modalx icon" onClick={close}>
         <X />
       </button>
-      <h2>{title}</h2>
+      <h2>{kind === "auth" && <img className="auth-mark" src="/huiyu.svg" alt="" width="28" height="28" />}{title}</h2>
       {kind === "runtime" ? (
         <p>
           {state.provider === "agentarts-sdk"

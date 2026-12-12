@@ -119,7 +119,7 @@ export function calculusDomain(h, inputs, lessonTargets) {
 
   function solve(p, _inputs, { focus, verifiedRegions } = {}) {
     const series = [h.line(curve, "ink")];
-    const markers = [], readings = [], legend = [["ink", "原函数"]], rectangles = [], fills = [];
+    const markers = [], readings = [], legend = [["ink",mode==="integral"||mode==="accumulation"?"被积函数 f(x)":"原函数"]], rectangles = [], fills = [];
     const notes = [];
     const add = (key, label, value) => readings.push(h.reading(key, label, value));
     const showArea = hasArea && !["secant", "tangent", "strip"].includes(focus);
@@ -145,9 +145,11 @@ export function calculusDomain(h, inputs, lessonTargets) {
       const oriented = Math.sign(p.b - p.a) * exact;
       add("riemann", "黎曼和", sum);
       add("integral", "参考积分", exact);
-      add("error", "绝对误差", Math.abs(sum - exact));
-      add("positive", "正面积", (magnitude + oriented) / 2);
-      add("negative", "负面积大小", (magnitude - oriented) / 2);
+      const difference = Math.abs(sum - exact);
+      add("error", "绝对误差", difference <= 16*Number.EPSILON*Math.max(sumMagnitude,Math.abs(exact)) ? 0 : difference);
+      add("positive", "正面积", Math.max(0,(magnitude + oriented) / 2));
+      add("negative", "负面积大小", Math.max(0,(magnitude - oriented) / 2));
+      if(mode==="integral")add("areaGap","总面积 − 积分",Math.max(0,magnitude-exact));
       if (verifiedRegions && mode === "integral") regions = signedRegions(start, end, oriented, magnitude);
       markers.push(
         h.marker(p.a, 0, "a", { color: "blue", dragX: "a" }),

@@ -6,10 +6,12 @@ import {
   ChevronRight,
   RotateCcw,
   Search,
+  X,
+  Eye,
 } from "lucide-react";
 import { Sheet, upload, accept } from "./Materials.jsx";
 import { api } from "./api.js";
-import Answer from "./Answer.jsx";
+import Answer from "./AnswerView.jsx";
 
 function ImportMistake({ projects, save, close, done }) {
   const [busy, setBusy] = useState(false);
@@ -97,6 +99,48 @@ function ImportMistake({ projects, save, close, done }) {
           <button className="primary">{busy ? "正在收录…" : "确认收录"}</button>
         </fieldset>
       </form>
+    </Sheet>
+  );
+}
+
+function RecallSheet({ items, close, repeat }) {
+  const [index, setIndex] = useState(0);
+  const [revealed, setRevealed] = useState(false);
+  const item = items[index];
+  function move(next) {
+    setRevealed(false);
+    setIndex(next);
+  }
+  return (
+    <Sheet title="逐题回想" close={close}>
+      <div className="recall-progress">
+        <span>{item.topic}</span>
+        <small aria-live="polite">本页第 {index + 1} / {items.length} 题</small>
+      </div>
+      <progress className="recall-bar" max={items.length} value={index + 1} aria-label="复习进度" />
+      <div className="recall-prompt" key={item.id}>
+        <Answer text={item.prompt} />
+      </div>
+      {revealed ? (
+        <section className="recall-solution" aria-label="答案与笔记">
+          <div className="study-answer-pair">
+            <div><small>我的作答</small><Answer text={item.submitted} /></div>
+            <div><small>参考答案</small><Answer text={String(item.reference)} /></div>
+          </div>
+          {item.note && <p>错因笔记 · {item.note}</p>}
+          {!item.recycled && <button className="chip" onClick={() => repeat(item)}>重做原题</button>}
+        </section>
+      ) : (
+        <button type="button" className="recall-reveal" onClick={() => setRevealed(true)}>
+          <Eye size={16} /> 核对答案
+        </button>
+      )}
+      <footer>
+        <button disabled={!index} onClick={() => move(index - 1)}>上一题</button>
+        {index + 1 < items.length
+          ? <button onClick={() => move(index + 1)}>下一题</button>
+          : <button onClick={close}>返回错题本</button>}
+      </footer>
     </Sheet>
   );
 }
@@ -210,7 +254,7 @@ function MistakeCard({ item, onReview, onOriginal, onSaved, repeat, notify }) {
       </details>
       <details>
         <summary>查看作答与错因笔记{item.note ? " · 已记录" : ""}</summary>
-        <div className="answer-pair">
+        <div className="study-answer-pair">
           <div>
             <small>我的作答</small>
             <Answer text={item.submitted} />
@@ -270,6 +314,7 @@ export default function MistakeBook({
   repeat,
   notify,
   importMistake,
+  startPractice,
   projects,
 }) {
   const bookRef = React.useRef(null),
@@ -291,6 +336,7 @@ export default function MistakeBook({
     [error, setError] = useState(""),
     [reload, setReload] = useState(0);
   const [adding, setAdding] = useState(false);
+  const [recall, setRecall] = useState(false);
   useEffect(() => {
     try {
       sessionStorage.setItem(stateKey, JSON.stringify({ filter, query, page }));
@@ -360,6 +406,9 @@ export default function MistakeBook({
       <div className="book-title">
         <BookOpen size={20} />
         <h2>我的错题本</h2>
+        {data?.items.length > 0 && (
+          <button className="chip recall-start" onClick={() => setRecall(true)}>逐题回想</button>
+        )}
         <button className="chip" onClick={() => setAdding(true)}>
           收录错题
         </button>
@@ -371,6 +420,9 @@ export default function MistakeBook({
           打印本页复习单
         </button>
       </div>
+      {recall && data?.items.length > 0 && (
+        <RecallSheet items={data.items} repeat={repeat} close={() => setRecall(false)} />
+      )}
       {adding && (
         <ImportMistake
           projects={projects}
@@ -404,7 +456,7 @@ export default function MistakeBook({
             </button>
           ))}
         </div>
-        <label className="book-search">
+        <div className="book-search">
           <Search size={15} />
           <input
             aria-label="搜索错题"
@@ -415,8 +467,12 @@ export default function MistakeBook({
               setQuery(e.target.value);
               setPage(1);
             }}
+            onKeyDown={e => {
+              if (e.key === "Escape") { setQuery(""); setPage(1); }
+            }}
           />
-        </label>
+          {query && <button aria-label="清空错题搜索" onClick={() => { setQuery(""); setPage(1); }}><X size={15} /></button>}
+        </div>
       </div>
       {error ? (
         <p role="alert">
@@ -478,6 +534,13 @@ export default function MistakeBook({
                 ? "提交随堂练习后，答错的原题会出现在这里。"
                 : "完成一道关联变式后，这里会显示最新结果。"}
           </p>
+          {query || counts.total ? (
+            <button className="chip" onClick={() => { setQuery(""); setFilter("all"); setPage(1); }}>
+              查看全部错题
+            </button>
+          ) : (
+            <button className="chip" onClick={startPractice}>选择自测主题</button>
+          )}
         </div>
       )}
     </section>

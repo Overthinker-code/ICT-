@@ -1,1 +1,11 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 56 56" fill="none"><title>绘语</title><rect width="56" height="56" rx="12" fill="#143f42"/><g stroke="#dbede4" stroke-width="2" stroke-linejoin="round"><path d="M6 33 23 12 38 17 21 38z"/><path d="m13 37 17-21 15 5-17 21z"/><path d="m20 41 17-21 15 5-17 21z"/></g></svg>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16">
+  <title>绘语</title>
+  <style>
+    @media (prefers-color-scheme: dark) {
+      #stroke { fill: #49CBAB }
+      #sweep { fill: #C4F6E9 }
+    }
+  </style>
+  <path id="stroke" fill="#098D76" d="M1 1H3Q5.5 1 6.4 4H4Q2 4 1 1Z"/>
+  <path id="sweep" fill="#005953" d="M1 5.5H6V10C8.2 7 8.4 1.5 13 1.5H15.6C13 4 14 12 6.5 15Q10 11.2 10.5 6.5Q7 13.4 3 15V8.25H1Z"/>
+</svg>

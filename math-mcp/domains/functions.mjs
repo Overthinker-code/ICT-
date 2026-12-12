@@ -74,7 +74,7 @@ export function functionDomains(h) {
     const {a,h:pole,k,level}=p,df=x=>-a/(x-pole)**2,f=x=>a/(x-pole)+k;
     const fn={f,df,roots:level!==k&&a!==0?[pole+a/(level-k)]:[],...(a===0?{constant:k}:{})};
     return {pieces:[{...fn,range:interval(-Infinity,pole)},{...fn,range:interval(pole,Infinity)}],
-      formula:"f(x) = "+format(a)+" / (x − "+format(pole)+") "+signed(k), guides:a!==0?[pole]:[],
+      formula:"f(x) = "+format(a)+" / "+(pole===0?"x":"(x "+signed(-pole)+")")+(k===0?"":" "+signed(k)), guides:a!==0?[pole]:[],
       holes:a===0?[marker(pole,k,"空点",{hollow:true})]:[],
       details:[a===0?"分子为零，原式在 x = "+format(pole)+" 仍未定义。":"竖直渐近线 x = "+format(pole)+"，水平渐近线 y = "+format(k)+"。"],
       width:[pole-5,pole+5]};
@@ -156,7 +156,9 @@ export function functionDomains(h) {
     return left.part.f(x)===f&&right.part.f(x)===f&&dl===dr ? dl:undefined;
   }
   function run(type,p,inputs,opts={}){
-    assertKeys(inputs,type==="piecewise_linear"?["domain","relation","pieces"]:["domain","relation"]);
+    assertKeys(inputs,type==="piecewise_linear"?["domain","relation","pieces"]:type==="reciprocal"?["domain","relation","focus"]:["domain","relation"]);
+    const asymptoteView=type==="reciprocal"&&inputs.focus==="asymptotes";
+    if(inputs.focus!==undefined&&!asymptoteView)throw Error("请确认要观察的渐近线。");
     const op=inputs.relation??"eq";if(!Object.hasOwn(signs,op))throw Error("比较方式应为 eq、gt、ge、lt 或 le。");
     const spec={quadratic:polynomial,reciprocal:rational,log_ratio:logRatio,piecewise_linear:piecewise}[type](p,inputs);
     const requested=requestedDomain(inputs.domain);
@@ -181,23 +183,40 @@ export function functionDomains(h) {
       const n=Math.max(3,Math.ceil(divisions*(hi-lo)/(xmax-xmin)));
       const fun=[],der=[];
       for(let j=0;j<=n;j++){
-        const x=lo+(hi-lo)*j/n;
+        // Reconstructing the endpoint arithmetically can overshoot a decimal pole.
+        const x=type==="reciprocal"&&j===n?hi:lo+(hi-lo)*j/n;
+        if(type==="reciprocal"&&!admits(d,x))continue;
         const y=part.f(x),dy=part.df(x);
         if(Number.isFinite(y)){fun.push([x,y]);values.push(y);}
         if(Number.isFinite(dy)) der.push([x,dy]);
       }
-      paths.push(line(fun),line(der,"blue",{dash:true}));
+      paths.push(line(fun));
+      if(!asymptoteView)paths.push(line(der,"blue",{dash:true}));
       for(const [x,closed,origin] of [[d.lo,d.lClosed,"right"],[d.hi,d.rClosed,"left"]])if(Number.isFinite(x)){
         const y=part.f(x);if(Number.isFinite(y))marks.push(marker(x,y,"",{hollow:!closed,color:"mint",origin}));
       }
     }
     values.sort((a,b)=>a-b);
     const q=n=>values.length?values[Math.floor(n*(values.length-1))]:0;
-    const ymin=Math.min(q(.06),p.level,0),ymax=Math.max(q(.94),p.level,0),pad=Math.max(.6,(ymax-ymin)*.14);
+    const displayedLevel=asymptoteView?p.k:p.level;
+    const ymin=Math.min(q(.06),displayedLevel,0),ymax=Math.max(q(.94),displayedLevel,0),pad=Math.max(.6,(ymax-ymin)*.14);
     if(active){
       marks.push(marker(p.probe,f0,"T",{color:"amber",dragX:"probe"}));
       const w=(xmax-xmin)*.16;
-      if(Number.isFinite(slope)) paths.push(line([[p.probe-w,f0-w*slope],[p.probe+w,f0+w*slope]],"amber",{dash:true}));
+      if(!asymptoteView&&Number.isFinite(slope)) paths.push(line([[p.probe-w,f0-w*slope],[p.probe+w,f0+w*slope]],"amber",{dash:true}));
+    }
+    if(asymptoteView){
+      const guides=[];
+      if(p.a!==0 && requested.lo<=p.h && p.h<=requested.hi)guides.push({axis:"x",value:p.h,label:"x = "+format(p.h),name:"竖直渐近线",color:"dim"});
+      if(p.a!==0 && (!Number.isFinite(requested.lo)||!Number.isFinite(requested.hi)))guides.push({axis:"y",value:p.k,label:"y = "+format(p.k),name:"水平渐近线",color:"rose"});
+      const summary=p.a===0?"当 x ≠ "+format(p.h)+" 时，曲线与 y = "+format(p.k)+" 重合。x = "+format(p.h)+" 处是空点。":
+        guides.length?guides.map(g=>g.name+" "+g.label).join("，")+"。":"当前定义域不能趋近分母的零点或无穷远处。";
+      return {formula:spec.formula,summary:summary+(!active?" 当前探针位于定义域外。":""),details:spec.details,
+        exact:spec.exact,roots,solution:answer.map(i=>({...i,lo:Number.isFinite(i.lo)?i.lo:null,hi:Number.isFinite(i.hi)?i.hi:null})),
+        controls:["a","h","k","probe"],readings:[...guides.map(g=>reading(g.axis==="x"?"verticalAsymptote":"horizontalAsymptote",g.name+" "+g.axis,g.value)),
+          reading("probePosition","探针横坐标",p.probe),...(Number.isFinite(f0)?[reading("functionValue","探针函数值",f0)]:[])],
+        diagram:plot([xmin,xmax,ymin-pad,ymax+pad],paths,marks,{asymptotes:guides}),
+        legend:[["mint","函数图像"],...guides.map(g=>[g.color,g.name+" "+g.label])],zoom:true};
     }
     for(const r of roots)marks.push(marker(r,p.level,"",{color:"rose"}));
     paths.unshift(line([[xmin,p.level],[xmax,p.level]],"rose",{dash:true}));

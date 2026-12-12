@@ -255,7 +255,7 @@ export async function connectTools(servers, signal) {
     },
   };
 }
-export function scalars(obj) {
+export function scalars(obj,limit=28) {
   if (!obj || typeof obj !== "object" || Array.isArray(obj)) return {};
   return Object.fromEntries(
     Object.entries(obj)
@@ -266,7 +266,7 @@ export function scalars(obj) {
             Number.isFinite(v) ||
             (typeof v === "string" && v.length < 100)),
       )
-      .slice(0, 28),
+      .slice(0, limit),
   );
 }
 export function validExercise(obj) {

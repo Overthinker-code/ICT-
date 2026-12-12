@@ -7,6 +7,12 @@ import { solveSpringRamp } from "./spring-ramp.mjs";
 function mountTrack(spec, initial, initialTime, captureFields, springRamp) {
   const by = id => document.getElementById(id);
   const layout = by("track"), graph = by("trace");
+  if (springRamp) {
+    by("reading-toggle").before(by("play").parentElement,by("settings"));
+    by("contact-steps").hidden=false;
+    by("phase").hidden=by("events").hidden=true;
+    layout.title="拖动物块或弹簧可回看碰撞，大小按示意比例绘制";
+  }
   const time = by("timeline"), play = by("play");
   const palette = ["#137764","#a7561b","#2e659e","#984960","#786629","#674d9c"];
   const controls = spec.controls ?? {};
@@ -19,7 +25,8 @@ function mountTrack(spec, initial, initialTime, captureFields, springRamp) {
   const inputs = new Map();
   let result, t, lo, hi, drag, focus = null;
   let allReadings = false, lastPositionPost = 0;
-  let traceRange;
+  let traceRange, contactLens, handles=[];
+  if(springRamp) layout.classList.add("contact-track");
   let metrics = new Map();
   const format = n => Number.isFinite(n) ? Number(n.toFixed(4)).toString() : "—";
   by("title").textContent = spec.title;
@@ -59,9 +66,17 @@ function mountTrack(spec, initial, initialTime, captureFields, springRamp) {
     const {foot,cos,sin}=result.ramp;
     const flat=s=>s<=foot?s:foot+(s-foot)*cos;
     const width=flat(hi)-flat(lo), height=Math.max(0,hi-foot)*sin;
-    const scale=Math.min((w-58)/width,h*.46/Math.max(height,.001));
-    const left=(w-width*scale)/2, floor=h*.67;
+    const half=Math.max(9,Math.min(12,w*.021));
+    const normalLength=Math.max(40,Math.min(70,w*.098));
+    const floor=h-34, corner=half*sin/(1+cos);
+    // Allow room for the two block icons and the free end of the spring.
+    // Their added width is constant so it cannot advance a contact event.
+    const scale=Math.min((w-28-2*half-normalLength)/width,Math.max(15,floor-52)/Math.max(height,.001));
+    const extra=Math.max(0,normalLength-result.springs[0].rest*scale);
+    const offset=2*half+extra;
+    const left=(w-width*scale+offset)/2;
     return {
+      half, floor, scale, extra, offset, corner,
       X:s=>left+(flat(s)-flat(lo))*scale,
       Y:s=>floor-Math.max(0,s-foot)*sin*scale,
       railAt:x=>{
@@ -96,6 +111,98 @@ function mountTrack(spec, initial, initialTime, captureFields, springRamp) {
     return "当前摩擦因数 " + format(result.readings.friction) + " 达到静止阈值 " + threshold
       + "。按此仿真采用的最大静摩擦等于滑动摩擦，A 上滑至速度为零时停住，因此没有返回水平面和第二次碰撞。";
   }
+  function drawCoil(ctx,x1,y,x2,turns,r) {
+    const sign=Math.sign(x2-x1)||1, width=Math.abs(x2-x1);
+    ctx.save();ctx.translate(x1,y);ctx.scale(sign,1);
+    const pin=Math.min(10,width*.1),pitch=(width-pin*2)/turns;
+    const wire=ctx.createLinearGradient(0,-r,0,r);
+    wire.addColorStop(0,"#243d46");wire.addColorStop(.26,"#748c94");
+    wire.addColorStop(.45,"#374f59");wire.addColorStop(.84,"#293f48");wire.addColorStop(1,"#677e87");
+    stroke(ctx,[[0,0],[pin,0]],"#365361",2.5);
+    stroke(ctx,[[width-pin,0],[width,0]],"#365361",2.5);
+    ctx.beginPath();ctx.moveTo(pin,0);
+    for(let i=0;i<turns;i++){
+      const start=pin+i*pitch;
+      ctx.bezierCurveTo(start+pitch*.18,-r*1.35,start+pitch*.32,-r*1.35,start+pitch*.50,0);
+      ctx.bezierCurveTo(start+pitch*.68,r*1.35,start+pitch*.82,r*1.35,start+pitch,0);
+    }
+    ctx.lineCap="round";ctx.strokeStyle=wire;ctx.lineWidth=Math.min(2.6,Math.max(1.35,pitch*.29));ctx.stroke();
+    ctx.restore();
+  }
+  function drawRamp(ctx,w,h,frame,p) {
+    const {foot,sin,cos}=result.ramp, hinge=p.X(foot), rail=p.floor;
+    const theta=Math.atan2(sin,cos), r=p.half;
+    const beam=result.springs[0], attached=beam.a;
+    // Put each block's bottom face on the rail. Their centres stay continuous
+    // as the bases turn through the corner at the foot of the ramp.
+    const x0=hinge-p.corner;
+    const center=d=>[x0+(d<0?d:d*cos),rail-r-(d>0?d*sin:0)];
+    const pos=(frame.x[0]-foot)*p.scale;
+    const points=[center(pos),[p.X(frame.x[1])-p.offset-p.corner,rail-r]];
+    const xs=14, xe=p.X(hi),ye=p.Y(hi);
+    ctx.save();
+    ctx.fillStyle="#eef4f3";ctx.beginPath();ctx.moveTo(xs,rail);ctx.lineTo(hinge,rail);
+    ctx.lineTo(xe,ye);ctx.lineTo(xe,rail+9);ctx.lineTo(xs,rail+9);ctx.closePath();ctx.fill();
+    stroke(ctx,[[xs,rail+1],[hinge,rail+1]],"#7e9794",2);
+    stroke(ctx,[[hinge,rail+1],[xe,ye+1]],focusKind()==="slope"?"#aa642c":"#ad8a62",2.4);
+    const slopeLength=Math.hypot(xe-hinge,ye-rail);
+    for(let d=7;d<slopeLength-4;d+=6) {
+      const x=hinge+d*cos,y=rail-d*sin;
+      stroke(ctx,[[x,y+3],[x+3.5,y+6.5]],"#ba9a756e",1);
+    }
+    ctx.fillStyle="#576d6a";ctx.font="11px system-ui";
+    ctx.fillText("光滑水平面",xs,rail+25);
+    ctx.fillStyle="#956638";ctx.textAlign="right";ctx.fillText("粗糙斜面",xe,rail+25);
+    if(hinge-xs>138 && xe-hinge>56) {
+      ctx.textAlign="center";ctx.fillStyle="#637b76";ctx.fillText("坡脚",hinge,rail+25);
+      stroke(ctx,[[hinge,rail+3],[hinge,rail+11]],"#96aaa5",1.1);
+    }
+    const length=(beam.rest-frame.compression)*p.scale+p.extra;
+    const coilHeight=Math.min(5.8,r*.52);
+    const start=attached===1?points[1][0]+r:points[0][0]-r;
+    if(attached===1 || pos<=0) {
+      drawCoil(ctx,start,rail-r,start+(attached===1?length:-length),7,coilHeight);
+    } else {
+      // For a spring fixed to A, its free end follows the rail around the corner.
+      const path=[], tail=length*.09;
+      for(let j=0;j<=124;j++) {
+        const d=j*length/124, s=pos-r-d;
+        const [x,y]=center(s);
+        const wave=d<tail || d>length-tail ? 0:coilHeight*Math.sin((d-tail)/(length-2*tail)*14*Math.PI);
+        path.push([x+(s>0?sin*wave:0),y+(s>0?cos:1)*wave]);
+      }
+      stroke(ctx,path,"#425e67",1.6);
+    }
+    const begin=result.events.findLast(e=>e.label.endsWith("次接触") && e.t<=t+1e-8);
+    const finish=begin && result.events.find(e=>e.t>begin.t && e.label.endsWith("次分离"));
+    const touching=finish && t<=finish.t+1e-8;
+    contactLens=touching?{from:begin.t,to:finish.t,left:points[1][0]+r,width:length,y:rail-r}:null;
+    if(!touching){
+      const free=attached===1?[start+length,rail-r]:center(pos-r-length);
+      stroke(ctx,[[free[0],free[1]-4],[free[0],free[1]+4]],"#415c65",2);
+    }
+    handles=[];
+    for(const [i,[x,y]] of points.entries()){
+      const tilt=i===0 && pos>0?-theta:0;
+      handles.push({index:i,x,y,r});
+      ctx.save();ctx.translate(x,y);ctx.rotate(tilt);
+      const fill=ctx.createLinearGradient(0,-r,0,r);
+      fill.addColorStop(0,i?"#cf843a":"#239a8d");fill.addColorStop(1,i?"#9c501a":"#096557");
+      ctx.fillStyle=fill;ctx.beginPath();ctx.roundRect(-r,-r,2*r,2*r,3.4);ctx.fill();
+      stroke(ctx,[[-r+3,-r+1.4],[r-3,-r+1.4]],"#ffffff59",1);
+      ctx.fillStyle="#fff";ctx.font="650 "+Math.round(r*1.15)+"px system-ui";
+      ctx.textAlign="center";ctx.fillText(result.bodies[i].id,0,r*.4,2*r-3);
+      const v=frame.v[i], sign=Math.sign(v);
+      if(Math.abs(v)>.025){
+        const size=sign*Math.min(18,5+3.3*Math.sqrt(Math.abs(v)));
+        const top=-r-10;
+        stroke(ctx,[[-size,top],[size,top],[size-4*sign,top-3.4]],palette[i],1.85);
+        stroke(ctx,[[size,top],[size-4*sign,top+3.4]],palette[i],1.85);
+      }
+      ctx.restore();
+    }
+    ctx.restore();
+  }
   function drawTrack(frame) {
     const surface=context(layout);
     if (!surface) return;
@@ -108,21 +215,8 @@ function mountTrack(spec, initial, initialTime, captureFields, springRamp) {
     const floor=ctx.createLinearGradient(0,level,0,h);
     floor.addColorStop(0,"#d8e0de"); floor.addColorStop(.15,"#e7ecea");floor.addColorStop(1,"#f2f5f4");
     if (result.ramp) {
-      const foot=result.ramp.foot;
-      const start=[X(lo),rail(lo)], joint=[X(foot),rail(foot)], end=[X(hi),rail(hi)];
-      lineFill([start,joint,end,[end[0],h*.89],[start[0],h*.89]],"#eff3f2");
-      stroke(ctx,[start,joint],"#829590",3);
-      stroke(ctx,[joint,end],"#a78162",3);
-      ctx.fillStyle="#465f57";ctx.font="11px system-ui";
-      ctx.fillText("光滑水平段",start[0]+4,h*.94);
-      ctx.fillStyle="#815630";ctx.fillText("粗糙斜面",Math.min(joint[0]+7,w-51),h*.94);
-      stroke(ctx,[[joint[0],joint[1]-9],[joint[0],joint[1]+7]],"#9a6032",1.5);
-      if (focusKind()==="slope") {
-        stroke(ctx,[joint,end],"#a45d25",4);
-        ctx.beginPath();ctx.arc(...joint,6,0,2*Math.PI);
-        ctx.fillStyle="#a45d25";ctx.fill();
-        ctx.fillText("坡脚",Math.min(joint[0]+9,w-33),joint[1]-9);
-      }
+      drawRamp(ctx,w,h,frame,projection);
+      return;
     } else if(result.incline){
       const base=Number.isFinite(result.left)?Math.max(lo,result.left):lo;
       lineFill([[X(base),rail(base)],[X(hi),rail(hi)],[X(hi),h*.91],[X(base),h*.91]],"#edf2f1");
@@ -168,6 +262,13 @@ function mountTrack(spec, initial, initialTime, captureFields, springRamp) {
       const first=frame.x[spring.a], peer=spring.b===null?spring.anchor:frame.x[spring.b];
       const second=spring.oneSided ? first+Math.sign(peer-first)*Math.min(spring.rest,Math.abs(peer-first)) : peer;
       const [a,b]=[X(first),X(second)], start=spring.oneSided?rail(first)-15:center, end=spring.oneSided?rail(second)-15:center;
+      if(Math.abs(b-a)<48){
+        stroke(ctx,[[a,start],[a,start-18]],"#82999a");
+        stroke(ctx,[[b,end],[b,end-18]],"#82999a");
+        const width=Math.max(38,Math.abs(b-a));
+        drawCoil(ctx,(a+b-width)/2,start-18,(a+b+width)/2,5,6);
+        continue;
+      }
       const points=[[a,start]];
       for (let i=1;i<21;i++) points.push([a+(b-a)*i/22,start+(end-start)*i/22+(i%2?5:-5)]);
       points.push([b,end]);
@@ -175,17 +276,45 @@ function mountTrack(spec, initial, initialTime, captureFields, springRamp) {
       if (focusKind()==="contact") stroke(ctx,points,"#d9ac7560",6);
       stroke(ctx,points,"#986036",1.7);
     }
+    const positions=frame.x.map(X);
+    const pairGap=Math.abs(positions[0]-positions[1]);
+    const paired=positions.length===2 && pairGap<68 && !result.entry;
+    const midpoint=Math.min(w-62,Math.max(62,(positions[0]+positions[1])/2));
+    handles=[];
     for (const [i,body] of result.bodies.entries()) {
-      const x=X(frame.x[i]), radius=Math.max(8,Math.min(19,body.radius*(w-52)/(hi-lo)));
+      const x=positions[i], nominal=Math.max(8,Math.min(19,body.radius*(w-52)/(hi-lo)));
+      const radius=paired ? Math.min(nominal,Math.max(2,(pairGap-3)/2)) : nominal;
       const color=palette[i];
       const previous=frame.x.slice(0,i).filter(other=>Math.abs(X(other)-x)<radius+9).length;
-      const lift=Math.min(previous,3)*17, base=rail(frame.x[i]);
+      const lift=paired?(pairGap<7?i*7:0):Math.min(previous,3)*17, base=rail(frame.x[i]);
       const center=Y(frame.height?.[i]??0)+base-level-radius-lift;
       if (lift) stroke(ctx,[[x,center],[x,base]],color+"66");
-      if (bodyFocused(body,i)) {
+      if (!paired && bodyFocused(body,i)) {
         ctx.beginPath();ctx.arc(x,center,radius+6,0,2*Math.PI);
         ctx.fillStyle=color+"24";ctx.fill();
         ctx.strokeStyle=color;ctx.lineWidth=1.3;ctx.stroke();
+      }
+      if (paired) {
+        // Preserve the actual positions on the scale. Separate callouts, never the data.
+        const side=(positions[0]>=positions[1] ? 1:-1)*(i===0 ? 1:-1);
+        const anchor=midpoint+side*30;
+        const y=Math.max(14,Math.min(rail(frame.x[0]),rail(frame.x[1]))-39);
+        handles.push({index:i,x:anchor,y});
+        stroke(ctx,[[x,center],[anchor,y+10]],color,1.35);
+        ctx.save();
+        ctx.fillStyle=color;ctx.beginPath();ctx.roundRect(anchor-26,y-11,52,22,7);ctx.fill();
+        ctx.fillStyle="#fff";ctx.font="bold 12px system-ui";ctx.textAlign="center";
+        const speed=frame.v[i], sign=Math.sign(speed);
+        ctx.fillText(body.id,anchor-(Math.abs(speed)>.025?14:0),y+4,Math.abs(speed)>.025?17:44);
+        if (Math.abs(speed)>.025) {
+          const end=anchor+8+sign*Math.min(11,4+2.5*Math.sqrt(Math.abs(speed)));
+          stroke(ctx,[[anchor+8-sign*11,y],[end,y],[end-sign*4,y-3.5]],"#fff",1.7);
+          stroke(ctx,[[end,y],[end-sign*4,y+3.5]],"#fff",1.7);
+        }
+        ctx.restore();
+        ctx.fillStyle=color;
+        ctx.beginPath();ctx.roundRect(x-radius,center-radius,2*radius,2*radius,Math.min(2,radius));ctx.fill();
+        continue;
       }
       ctx.fillStyle="#152b2124";ctx.beginPath();ctx.ellipse(x+4,base+3,radius,4,0,0,2*Math.PI);ctx.fill();
       const glow=ctx.createRadialGradient(x-3,center-5,1,x,center,radius);
@@ -206,7 +335,9 @@ function mountTrack(spec, initial, initialTime, captureFields, springRamp) {
         stroke(ctx,[[size,0],[size-Math.sign(v)*5,4]],color,focus?2:1.4);
         ctx.restore();
       }
-      ctx.fillStyle=color;ctx.font="bold 12px system-ui";ctx.fillText(body.id,x+radius+4,center+4,40);
+      ctx.fillStyle=color;ctx.font="bold 12px system-ui";
+      const before=x+radius+17>w;
+      ctx.fillText(body.id,x+(before?-radius-13:radius+4),center+4,40);
     }
   }
   function drawGraph() {
@@ -293,10 +424,10 @@ function mountTrack(spec, initial, initialTime, captureFields, springRamp) {
     by("reading-toggle").setAttribute("aria-expanded",String(allReadings));
     by("reading-toggle").textContent=allReadings?"收起其余读数":"显示全部读数";
     const featured = by("featured");
-    featured.hidden = !focus;
-    if (focus) featured.textContent = [
+    featured.hidden = !focus && !springRamp;
+    if (focus || springRamp) featured.textContent = [
       ...result.bodies.slice(0, 2).map(body => [body.id+" 速度", readings["v_"+body.id], units.velocity]),
-      ...(springRamp ? [kind === "contact" ? ["压缩量", readings.compression, units.position] :
+      ...(springRamp ? [kind === "contact" || (kind!=="slope" && frame.compression>1e-8) ? ["模拟压缩量", readings.compression, units.position] :
         ["高度 A", Math.max(0, frame.x[0] - result.ramp.foot) * result.ramp.sin, units.position]] : []),
       ...(spec.banded ? [kind === "contact" ? ["碰撞损失", readings.collisionLoss, "J"] :
         [kind === "stop" ? "P 停止时间" : "P 位置", kind === "stop" ? readings.stopTimeP : readings.x_P,
@@ -309,6 +440,15 @@ function mountTrack(spec, initial, initialTime, captureFields, springRamp) {
       button.setAttribute("aria-current", String(Number(button.dataset.time)===t));
     const cue=result.events.find(event=>Math.abs(t-event.t)<.012);
     by("phase").textContent=cue?.label ?? (t===0?"题设初态":t===result.end?result.terminal || "观察结束":"沿轨道运动");
+    if (springRamp) {
+      const list=by("keyframe");
+      const active=result.events.indexOf(cue);
+      list.selectedIndex=active+1;
+      by("previous-event").disabled=t<=1e-8;
+      by("next-event").disabled=t>=result.end-1e-8;
+      if(active===-1)list.options[0].textContent=frame.compression>1e-8?
+        (frame.v[1]>frame.v[0]?"弹簧压缩中":"弹簧回弹中"):by("phase").textContent;
+    }
     drawTrack(frame);drawGraph();
   }
   function post() {
@@ -330,10 +470,15 @@ function mountTrack(spec, initial, initialTime, captureFields, springRamp) {
     t=value;paint();
     const now=performance.now();
     if (now-lastPositionPost>=250) {lastPositionPost=now;post();}
-  },()=>{play.textContent="重播";post();});
+  },()=>{play.textContent=t>=result.end?"重播":"播放";post();});
   function pause() { playback.stop();play.textContent="播放"; }
   function seek(target, action=null) {
-    pause();focus=action;t=Math.max(0,Math.min(result.end,target));paint();
+    pause();focus=action;t=Math.max(0,Math.min(result.end,target));
+    if(springRamp && action?.kind==="event"){
+      by("graph-window").value=!/接触|分离|压缩/.test(action.label)?"all":
+        action.label.startsWith("第二次")?"second":"first";
+    }
+    paint();
   }
   function rebuild(next, clock=0, action=null) {
     const solved=springRamp ? solveSpringRamp(next) : spec.banded ? solveBandedTrack(next) : solveTrack(captureFields?captureRig(next,captureFields):spec,next);
@@ -345,7 +490,9 @@ function mountTrack(spec, initial, initialTime, captureFields, springRamp) {
       .concat(result.springs.filter(s=>s.b===null).map(s=>s.anchor),[result.left,result.right].filter(Number.isFinite));
     const min=Math.min(...points),max=Math.max(...points),pad=Math.max(.4,(max-min)*.105);
     lo=min-pad;hi=max+pad;
-    for (const [key,{input,range}] of inputs) { input.value=values[key]; range.value=values[key]; }
+    for (const [key,{input,range}] of inputs) {
+      input.value=Number(values[key].toPrecision(9)); range.value=values[key];
+    }
     const reads=[["kinetic","总动能",units.energy],["springEnergy","弹簧总势能",units.energy]];
     if (springRamp) reads.push(...Object.entries(spec.metrics).map(([key,{label,unit}])=>[key,label,unit]));
     if(spec.banded) reads.push(["collisionLoss","碰撞机械能损失","J"],["stopTimeP","P 停止时间","s"],
@@ -361,6 +508,13 @@ function mountTrack(spec, initial, initialTime, captureFields, springRamp) {
       name.textContent=label+(unit?" · "+unit:"");number.dataset.reading=key;metrics.set(key,number);cell.append(name,number);return cell;
     }));
     const counts=new Map();
+    if (springRamp) {
+      const placeholder=new Option("沿轨道运动","");
+      placeholder.disabled=true;
+      by("keyframe").replaceChildren(placeholder,...result.events.map((event,index)=>
+        new Option(event.label+" · "+format(event.t)+" "+units.time,String(index))));
+      by("graph-window").querySelector('[value="second"]').disabled=!result.events.some(event=>event.label==="第二次接触");
+    }
     by("events").replaceChildren(...result.events.slice(0,12).map(event=>{
       const button=document.createElement("button");
       const occurrence=counts.get(event.label) ?? 0;
@@ -368,7 +522,10 @@ function mountTrack(spec, initial, initialTime, captureFields, springRamp) {
       button.dataset.time=event.t;
       const label=spec.scale==="slope" ? event.label.replace("碰到左边界","撞挡板反弹") : event.label;
       button.textContent=format(event.t)+" "+units.time+" · "+label;
-      button.onclick=()=>{seek(event.t,{kind:"event",label:event.label,occurrence});post();};return button;
+      button.onclick=()=>{
+        seek(event.t,{kind:"event",label:event.label,occurrence});post();
+        layout.closest(".stage").scrollIntoView({block:"nearest"});
+      };return button;
     }));
     by("error").textContent=parent===window ? trackReason() : "";paint();
   }
@@ -392,6 +549,7 @@ function mountTrack(spec, initial, initialTime, captureFields, springRamp) {
     range.oninput=()=>update(range);
     inputs.set(key,{input,range});label.append(range,input);by("settings").append(label);
   }
+  if (springRamp) by("settings").append(by("reset"));
   by("graph-view").onchange=()=>{drawGraph();post();};
   by("speed").onchange=post;
   by("reading-toggle").onclick=()=>{allReadings=!allReadings;paint();};
@@ -410,6 +568,29 @@ function mountTrack(spec, initial, initialTime, captureFields, springRamp) {
     layout.closest(".stage").scrollIntoView({block:"nearest"});
   };
   time.oninput=()=>{seek(time.valueAsNumber);post();};
+  if(springRamp) {
+    const go=index=>by("events").children[index]?.click();
+    by("keyframe").onchange=e=>go(Number(e.currentTarget.value));
+    by("previous-event").onclick=()=>go(result.events.findLastIndex(event=>event.t<t-1e-8));
+    by("next-event").onclick=()=>go(result.events.findIndex(event=>event.t>t+1e-8));
+    by("replay-contact").onclick=()=>{
+      const begin=result.events.findLast(event=>event.label.endsWith("次接触") && event.t<=t+1e-8)??result.events[0];
+      const peak=result.events.find(event=>event.t>begin.t && event.label.endsWith("次最大压缩"));
+      const end=result.events.find(event=>event.t>begin.t && event.label.endsWith("次分离"));
+      if(!peak || !end)return;
+      const leave=result.events.find(event=>event.t>end.t)?.t??result.end;
+      const after=Math.min(leave,end.t+(peak.t-begin.t));
+      const segments=[
+        {from:begin.t,to:peak.t,duration:1150,hold:720},
+        {from:peak.t,to:end.t,duration:1150,hold:280},
+      ];
+      if(after>end.t)segments.push({from:end.t,to:after,duration:550});
+      seek(begin.t,{kind:"event",label:begin.label,occurrence:0});
+      focus=null;
+      play.textContent="暂停";
+      playback.start(t,segments,()=>Number(by("speed").value));
+    };
+  }
   play.onclick=()=>{
     if (playback.active) { pause();post();return; }
     if (t>=result.end) t=0;
@@ -433,17 +614,38 @@ function mountTrack(spec, initial, initialTime, captureFields, springRamp) {
   }
   layout.onpointerdown=event=>{
     const rect=layout.getBoundingClientRect(),x=event.clientX-rect.left;
+    const y=event.clientY-rect.top;
+    const marker=handles.find(handle=>Math.abs(x-handle.x)<=(handle.r??26) && Math.abs(y-handle.y)<=(handle.r??12));
+    if (marker) {
+      pause();
+      const position=result.ramp?rampProjection(rect.width,rect.height).X:u=>trackX(u,rect.width);
+      drag={index:marker.index,time:t,offset:x-position(result.at(t).x[marker.index])};
+      layout.setPointerCapture(event.pointerId);
+      return;
+    }
+    if (contactLens && Math.abs(y-contactLens.y)<18 && x>=contactLens.left && x<=contactLens.left+contactLens.width) {
+      const {left,width,from,to}=contactLens;
+      drag={lens:contactLens,offset:x-left-width*(t-from)/(to-from)};
+      layout.setPointerCapture(event.pointerId);
+      moveContact(x);
+      return;
+    }
     const current=result.at(t);
     const position=result.ramp?rampProjection(rect.width,rect.height).X:u=>trackX(u,rect.width);
     const index=current.x.map((u,i)=>[Math.abs(position(u)-x),i]).sort((a,b)=>a[0]-b[0])[0];
     if (index[0]>24) return;
     pause();drag={ index:index[1],time:t };layout.setPointerCapture(event.pointerId);
   };
+  function moveContact(x) {
+    const {left,width,from,to}=drag.lens;
+    const portion=Math.max(0,Math.min(1,(x-left-drag.offset)/width));
+    seek(from+(to-from)*portion);
+  }
   layout.onpointermove=event=>{
     if (!drag || !layout.hasPointerCapture(event.pointerId)) return;
-    const rect=layout.getBoundingClientRect(),p=result.ramp
-      ? rampProjection(rect.width,rect.height).railAt(event.clientX-rect.left)
-      : lo+(hi-lo)*(event.clientX-rect.left-26)/(rect.width-52);
+    if (drag.lens) return moveContact(event.clientX-layout.getBoundingClientRect().left);
+    const rect=layout.getBoundingClientRect(),x=event.clientX-rect.left-(drag.offset??0);
+    const p=result.ramp ? rampProjection(rect.width,rect.height).railAt(x) : lo+(hi-lo)*(x-26)/(rect.width-52);
     let best=Infinity,target=t;
     for (const frame of result.frames) {
       const cost=Math.abs(frame.x[drag.index]-p)+Math.abs(frame.t-drag.time)*(hi-lo)*.014/result.end;
@@ -488,7 +690,7 @@ function mountTrack(spec, initial, initialTime, captureFields, springRamp) {
 
 export function renderTrack(spec, parameters, time, captureFields, springRamp=false) {
   const data=JSON.stringify([spec,parameters,time,captureFields,springRamp]).replaceAll("<","\\u003c");
-  return `<!doctype html><html lang="zh-CN" data-paper-canvas><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+  return `<!doctype html><html lang="zh-CN" data-paper-canvas data-track-version="4"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <style>
 :root{font:14px/1.45 system-ui;color:#24332e;background:#fff}*{box-sizing:border-box}body{margin:0}
 main{max-width:940px;margin:auto;padding:12px}h1{font-size:1.05rem;margin:0 0 8px}
@@ -498,7 +700,27 @@ main{max-width:940px;margin:auto;padding:12px}h1{font-size:1.05rem;margin:0 0 8p
 @media(max-height:550px){.stage{position:sticky;top:0;z-index:1}#track{height:clamp(79px,28vh,148px)}#trace{height:clamp(55px,17vh,88px)}#phase{padding:5px 9px}html{scroll-padding-top:clamp(192px,54vh,270px)}}
 #readings{display:grid;grid-template-columns:repeat(auto-fit,minmax(108px,1fr));gap:1px;background:#e1e7e4;border-block:1px solid #e1e7e4;margin:10px 0}#readings.focused div:not(.featured){display:none}#readings .featured{background:#edf6f2}#events [aria-current=true]{border-color:#508c70;background:#e0f1e6;font-weight:650}#reading-toggle{margin-top:7px;font-size:.8rem}#readings div{display:grid;gap:4px;background:#fff;padding:6px}small{font-size:.75rem;color:#56736b}b{font:650 1.15rem system-ui,sans-serif;font-variant-numeric:tabular-nums}
 .bar,#events,#settings{display:flex;align-items:center;flex-wrap:wrap;gap:6px;margin:8px 0}button,select,input[type=number]{font:inherit;color:#2c5648;background:white;border:1px solid #b9ccc0;padding:4px 7px;border-radius:6px}button{cursor:pointer}#play{background:#245844;color:white}#timeline{flex:1;min-width:45px}input[type=range]{accent-color:#41816b}#clock{font-variant-numeric:tabular-nums}#events button,#settings label{font-size:.8rem}#settings label{display:flex;align-items:center;flex-wrap:wrap;gap:5px}input[type=number]{width:82px}#settings input[type=range]{width:min(122px,24vw)}#error{color:#9a492e}footer{font-size:.77rem;color:#5d7267}
+#track.contact-track{height:clamp(128px,22vw,192px)}
+@media(max-height:420px){.stage:has(.contact-track){position:relative}#track.contact-track{height:116px}}
+#contact-steps{display:flex;align-items:center;gap:4px;padding:7px 9px;background:#f6f9f9}
+#contact-steps[hidden],#events[hidden]{display:none}
+#contact-steps button,#keyframe{border:none;background:transparent;min-height:30px;color:#254b47;font-weight:600;font-size:13px}
+#contact-steps button:not(:disabled):hover,#keyframe:hover{background:#e6f0ee}
+#contact-steps button:disabled{opacity:.36;cursor:default}
+#contact-steps button:not(#replay-contact){font:22px/1 system-ui;width:26px;padding:0 2px}
+#keyframe{max-width:245px;min-width:0;text-overflow:ellipsis;flex:1;cursor:pointer}
+#contact-steps #replay-contact{margin-left:auto;color:#006a62;background:#e0f0ed;white-space:nowrap;padding:4px 10px}
+.stage:has(.contact-track) + .bar{font-size:13px}
+#settings #reset{font-size:12px;margin-left:auto;border-color:transparent;color:#156d65;background:#f2f7f6}
+@media(max-width:390px){#contact-steps{padding:5px;gap:1px}#contact-steps #replay-contact,#keyframe{padding-inline:5px;font-size:12px}}
+#readings{grid-template-columns:repeat(3,minmax(0,1fr));background:white;border-block:0;gap:4px}
+#readings div{border-radius:8px;padding:7px 9px;background:#f5f8f8;align-content:space-between}
+#readings small{line-height:1.35}#readings b{font-size:1.06rem}
+@media(max-width:420px){#readings{grid-template-columns:repeat(2,minmax(0,1fr))}}
+button,select,input[type=number]{border-color:#d5e2df;border-radius:8px}
+button:hover{background:#f4f8f8}#play{background:#006a62}input[type=range]{accent-color:#007c70}
 </style><main><h1 id="title"></h1><section class="stage">
+<div id="contact-steps" hidden><button id="previous-event" aria-label="上一关键时刻">‹</button><select aria-label="关键时刻" id="keyframe"></select><button id="next-event" aria-label="下一关键时刻">›</button><button id="replay-contact" title="慢放从接触到回弹、分离的过程">回放碰撞</button></div>
 <div id="phase" aria-live="off"></div><canvas id="track" aria-label="在轨道上拖动物体回看运动"></canvas><canvas id="trace" aria-label="可拖动的时序曲线"></canvas><div id="featured" hidden></div></section>
 <button type="button" id="reading-toggle" hidden aria-controls="readings">显示全部读数</button><section id="readings"></section><div class="bar"><button id="play">播放</button><input id="timeline" type="range" min="0" step="any" aria-label="实验时间"><output id="clock"></output><select id="speed" aria-label="演示速度"><option value=".5">0.5×</option><option value="1" selected>1×</option><option value="1.5">1.5×</option></select><select id="graph-view" aria-label="曲线读数"><option value="position">位置</option><option value="velocity">速度</option><option value="energy">能量</option></select><select id="graph-window" aria-label="曲线范围" hidden><option value="all">全程</option><option value="first">第一次碰撞</option><option value="second">第二次碰撞</option></select></div>
 <div id="events"></div><div id="settings"></div><button id="reset">恢复题设</button><p id="error" role="status"></p>

@@ -1,5 +1,5 @@
 import React, { useRef, useState } from "react";
-import Answer from "./Answer.jsx";
+import Answer from "./AnswerView.jsx";
 import { api } from "./api.js";
 
 const stateName = {

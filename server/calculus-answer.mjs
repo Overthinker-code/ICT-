@@ -18,7 +18,7 @@ export function calculusOpening({
     const sign = b < a ? "当前上下限反向，所以要用负面积大小减去正面积。" : "参考积分用正面积减去负面积大小。";
     const sampling = calculusSampling(defaults);
     const opening = "把积分区间切成小段，用「函数高度 × 小段宽度」得到每个矩形的有向面积。" +
-      "初始画布用了 " + n + " 个矩形，" + (sampling ? "取样位置是" + sampling + "，" : "") + "黎曼和约为 $" + number(riemann) +
+      "以 " + n + " 个矩形为例，" + (sampling ? "取样位置是" + sampling + "，" : "") + "黎曼和约为 $" + number(riemann) +
       "$，参考积分约为 $" + number(integral) + "$。" + sign;
     const regions = verified?.signedRegions;
     const signed = lessonTargets?.find(item => item.action.key === "signed");
@@ -98,10 +98,12 @@ export function verifiedCalculusLesson(result, plan) {
         "$[" + number(from) + "," + number(to) + "]$ 的积分 $\\approx " + number(area) + "$").join("，") +
       "。\n\n" + pText + " 正面积约为 $" + number(m.positive) + "$，负面积的大小约为 $" + number(m.negative) +
       "$。几何总面积把它们相加，约为 $" + number(m.positive+m.negative) + "$；有向积分按区间方向求差，约为 $" + number(m.integral) + "$。" +
+      " 两者相差约 $" + number(Math.max(0,m.positive+m.negative-m.integral)) + "$。"+
+      (p.a<=p.b?"轴下部分在积分中取负，在总面积里取正，所以差值是负面积大小的两倍。":"上下限反向后，轴上部分在积分中取负，所以差值是正面积的两倍。") +
       (plan.flow ? " 这里有向积分是净流入，负值表示流出的量更多。总流量把两个方向都计入。若流量单位是体积每秒，积分结果的单位就是体积。" : ""));
     const rectangles = readLesson(result, "rectangles",
-      "**用矩形逼近。** 等分区间后，每块的有向面积是 $" + (plan.flow ? "q" : "f") + "(" + v + "_i)\\,\\Delta " + v + "$。当前用 " + p.n +
-      " 个矩形，" + calculusSampling(p) + "取样，黎曼和约为 $" + number(m.riemann) + "$，和参考值相差约 $" +
+      "**用矩形逼近。** 等分区间后，每块的有向面积是 $" + (plan.flow ? "q" : "f") + "(" + v + "_i)\\,\\Delta " + v + "$。以 " + p.n +
+      " 个矩形为例，" + calculusSampling(p) + "取样，黎曼和约为 $" + number(m.riemann) + "$，和参考值相差约 $" +
       number(m.error) + "$。保持区间，先切换取样位置，再增加矩形数量。曲线连续时，各种固定取样规则都会趋向同一个有向积分。");
     const drag = readLesson(result, "signed", "**拖动上限检验。** 看新划入的区域在横轴上方还是下方。它会分别使净值增加或减小，而总面积总会计入新区域的大小。交换上下限时，有向积分变号，两侧区域的几何面积大小保持不变。");
     return [rectangles, signed, drag].join("\n\n");

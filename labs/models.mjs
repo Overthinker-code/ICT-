@@ -1,23 +1,35 @@
 export const clamp = (value, min, max) => Math.max(min, Math.min(max, value));
 export const tau = 2 * Math.PI;
 
-export function binarySearch(items, target) {
-  let low = 0, high = items.length - 1;
-  const steps = [{ low, high, text: "搜索范围是整个有序数组。" }];
-  while (low <= high) {
-    const mid = Math.floor((low + high) / 2);
-    const value = items[mid];
-    if (value === target) {
-      steps.push({ low, high, mid, found: true, text: value + " = " + target + "，在第 " + (mid + 1) + " 格找到目标。" });
-      return steps;
+export function binarySearch(items, target, { mode="any", base=0, english=false }={}) {
+  let low=0, high=items.length-1, best;
+  const steps=[{low,high,text:english?"Start with the entire sorted array.":"搜索范围是整个有序数组。"}];
+  while (low<=high) {
+    const mid=Math.floor((low+high)/2), value=items[mid], equal=value===target;
+    const step={low,high,mid};
+    if (equal) {
+      best=mid;
+      if (mode==="any") {
+        steps.push({...step,found:true,text:english?"Found "+value+" at index "+(mid+base)+".":"在下标 "+(mid+base)+" 找到 "+value+"。"});
+        return steps;
+      }
     }
-    steps.push({ low, high, mid, text: value < target
-      ? value + " < " + target + "，排除中点及其左侧。"
-      : value + " > " + target + "，排除中点及其右侧。" });
-    if (value < target) low = mid + 1;
-    else high = mid - 1;
+    const right=value<target || (equal && mode==="last");
+    const direction=english?(right?"right":"left"):(right?"右":"左");
+    step.text=equal
+      ? english?"Save index "+(best+base)+" and check the "+direction+" half for another match."
+        :"先记下下标 "+(best+base)+"，再检查"+direction+"侧有没有相同的值。"
+      : value+(right?" < ":" > ")+target+(english?". Search the "+direction+" half.":right?"，排除中点及其左侧。":"，排除中点及其右侧。");
+    if (right) low=mid+1;
+    else high=mid-1;
+    steps.push({...step,best});
   }
-  return [...steps, { low, high, text: "候选区间为空，数组中没有 " + target + "。" }];
+  if (best!==undefined) {
+    const which=mode==="first"?(english?"first":"第一次"):(english?"last":"最后一次");
+    steps.push({low,high,found:true,best,text:english?"The "+which+" match is at index "+(best+base)+"."
+      :"剩余区间已空，"+which+"出现的下标为 "+(best+base)+"。"});
+  } else steps.push({low,high,text:english?"No candidates left. "+target+" is not in this array.":"候选区间为空，数组中没有 "+target+"。"});
+  return steps;
 }
 
 export function attention(scores, values, temperature) {
@@ -37,19 +49,31 @@ function random(seed) {
   };
 }
 
-export function montyRound(doors, chosen, rng) {
-  const prize = Math.floor(rng() * doors);
-  const candidates = Array.from({ length: doors }, (_, index) => index)
-    .filter(index => index !== prize && index !== chosen);
-  const alternate = chosen === prize ? candidates.splice(Math.floor(rng() * candidates.length), 1)[0] : prize;
-  return { prize, alternate, opened: candidates };
+export function montyRound(doors, chosen, rng, openedCount=doors-2) {
+  if (!Number.isInteger(openedCount)||openedCount<1||openedCount>doors-2)
+    throw new RangeError("主持人至少要开一扇门，同时留下可换的门。");
+  const prize=Math.floor(rng()*doors);
+  const candidates=Array.from({length:doors},(_,i)=>i).filter(i=>i!==prize&&i!==chosen);
+  if (openedCount===doors-2) {
+    const alternate=chosen===prize ? candidates.splice(Math.floor(rng()*candidates.length),1)[0] : prize;
+    return {prize,alternate,opened:candidates};
+  }
+  const opened=[];
+  while (opened.length<openedCount) opened.push(candidates.splice(Math.floor(rng()*candidates.length),1)[0]);
+  if (prize!==chosen) candidates.push(prize);
+  const alternate=candidates[Math.floor(rng()*candidates.length)];
+  return {prize,alternate,opened};
 }
 
-export function montySimulation(doors, chosen, times, seed) {
-  const rng = random(seed);
-  let stay = 0;
-  for (let index = 0; index < times; index++) stay += Number(montyRound(doors, chosen, rng).prize === chosen);
-  return { stay, switched: times - stay };
+export function montySimulation(doors, chosen, times, seed, openedCount=doors-2) {
+  const rng=random(seed);
+  let stay=0,switched=0;
+  for (let index=0;index<times;index++) {
+    const {prize,alternate}=montyRound(doors,chosen,rng,openedCount);
+    stay+=Number(prize===chosen);
+    switched+=Number(prize===alternate);
+  }
+  return {stay,switched};
 }
 
 export function moonPosition(phase, spin) {
@@ -78,10 +102,16 @@ export function period(length, gravity = 9.81) {
   return tau * Math.sqrt(length / gravity);
 }
 
-export function diceSupport(sides, face, event = "both") {
+export function braking({ time, deceleration, initialSpeed=8 }) {
+  const t=Math.min(time,initialSpeed/deceleration);
+  const distance=initialSpeed*t-.5*deceleration*t*t;
+  return { distance, busSpeed:Math.max(0,initialSpeed-deceleration*time), offset:initialSpeed*time-distance };
+}
+
+export function diceSupport(sides, face, event = "both", condition = "either") {
   const pairs = [];
   for (let a = 1; a <= sides; a++) for (let b = 1; b <= sides; b++) {
-    if (a !== face && b !== face) continue;
+    if (condition==="first" ? a!==face : condition==="second" ? b!==face : a!==face && b!==face) continue;
     const match = event === "first" ? a === face : event === "second" ? b === face : a === face && b === face;
     pairs.push({ a, b, match });
   }
@@ -152,6 +182,28 @@ export function market(demandShift, costShift) {
 export function marketCeiling(cap, supplySlope, demandIntercept, demandSlope) {
   const equilibrium=demandIntercept/(supplySlope+demandSlope);
   const price=Math.min(cap,equilibrium), supply=supplySlope*price;
-  const demand=Math.max(0,demandIntercept-demandSlope*price);
+  // At the shared intersection use one value, never a microscopic shortage from rounding.
+  const demand=price===equilibrium?supply:Math.max(0,demandIntercept-demandSlope*price);
   return {equilibrium,price,supply,demand,shortage:Math.max(0,demand-supply)};
+}
+
+// Equal-amplitude sources in wavelength units. Phase refers to the right source.
+export function waveProbe({ probeX, probeY, spacing, phase, ampLeft=1, ampRight=1 }) {
+  const left = Math.hypot(probeX + spacing / 2, probeY);
+  const right = Math.hypot(probeX - spacing / 2, probeY);
+  const path = right - left;
+  const degrees = ((phase - 360 * path) % 360 + 360) % 360;
+  const localPhase = Math.abs(degrees - 360) < 1e-8 ? 0 : degrees;
+  const angle=localPhase*Math.PI/180;
+  const amplitude = Math.hypot(ampLeft+ampRight*Math.cos(angle),ampRight*Math.sin(angle));
+  return { path, localPhase, amplitude: amplitude < 1e-10 ? 0 : amplitude };
+}
+
+// A uniform spherical shell avoids the plane-parallel approximation's pole at sunset.
+export function transmission({ altitude, density }) {
+  const radius = 6371, height = 8;
+  const vertical = radius * Math.sin(altitude * Math.PI / 180);
+  const air = (Math.sqrt(vertical ** 2 + 2 * radius * height + height ** 2) - vertical) / height;
+  const direct = wavelength => 100 * Math.exp(-.10 * density * air * (550 / wavelength) ** 4);
+  return { air, blue: direct(450), red: direct(650) };
 }

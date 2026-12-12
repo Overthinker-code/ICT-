@@ -3,7 +3,6 @@ import Markdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import remarkMath from "remark-math";
 import rehypeKatex from "rehype-katex";
-import hljs from "highlight.js/lib/common";
 import { Copy, WrapText } from "lucide-react";
 import "katex/dist/katex.min.css";
 import { stripCanvasCues } from "../shared/canvas-lesson.mjs";
@@ -52,12 +51,21 @@ function containInvalidMath() {
 function CodeBlock({ raw, language, streaming }) {
   const [wrap, setWrap] = useState(false),
     [copy, setCopy] = useState("");
+  const [hljs, setHighlighter] = useState(null);
+  React.useEffect(() => {
+    if (!language || streaming || raw.length >= 50000) return;
+    let active = true;
+    import("highlight.js/lib/common").then(module => {
+      if (active) setHighlighter(() => module.default);
+    }).catch(() => {});
+    return () => { active = false; };
+  }, [language, streaming, raw.length]);
   const colored = useMemo(
     () =>
-      !streaming && language && hljs.getLanguage(language) && raw.length < 50000
+      !streaming && language && hljs?.getLanguage(language) && raw.length < 50000
         ? hljs.highlight(raw, { language, ignoreIllegals: true }).value
         : null,
-    [streaming, language, raw],
+    [streaming, language, raw, hljs],
   );
   return (
     <div className="code-card">

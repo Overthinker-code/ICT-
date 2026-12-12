@@ -6,11 +6,11 @@ import {
   Pause,
   Play,
   Search,
-  RotateCcw,
   Pencil,
   FileText,
-  BookMarked,
-  Layers,
+  ArrowUpRight,
+  Plus,
+  X,
 } from "lucide-react";
 function memoryText(m) {
   if (!m.key.startsWith("config:")) return m.value;
@@ -22,8 +22,10 @@ function memoryText(m) {
     return m.value;
   }
 }
+import { Sheet } from "./Materials.jsx";
+import "./study-experience.css";
 import { StudyPlan, EvidenceList } from "./StudyPlan.jsx";
-import Answer from "./Answer.jsx";
+import Answer from "./AnswerView.jsx";
 export function Profile({
   studyActions,
   repeat,
@@ -74,69 +76,23 @@ export function Profile({
         (!goal?.project || c.project === goal.project),
     );
   const [search, setSearch] = useState("");
-  const visible = state.memories.filter(
-    (m) =>
-      (filter === "全部" ||
-        (filter === "已暂停" ? m.paused : category(m) === filter)) &&
-      (m.value + " " + m.source + " " + (m.topic || ""))
-        .toLowerCase()
-        .includes(search.trim().toLowerCase()),
-  );
+  const [remove, setRemove] = useState(null);
+  const [scope, setScope] = useState("");
+  const [saving, setSaving] = useState(false);
+  const activeProjects = state.projects.filter(p => !p.archived && !p.deleted);
+  const scopeNames = new Map(state.projects.map(p => [p.id,p.name]));
+  const scopeName = m => scopeNames.get(m.project) || "个人";
+  const expired = m => m.expires_at && m.expires_at <= Date.now();
+  const filters = ["全部", "学习偏好", "学习进展", "画布设置", "已暂停"];
+  if (state.memories.some(expired) || filter === "已到期") filters.push("已到期");
+  const matching = state.memories.filter(m => [memoryText(m), m.topic, m.source, scopeName(m)]
+    .join(" ").toLowerCase().includes(search.trim().toLowerCase()));
+  const inCategory = (m, mode) => mode === "全部" || (mode === "已暂停"
+    ? m.paused : mode === "已到期" ? expired(m) : category(m) === mode);
+  const visible = matching.filter(m => inCategory(m, filter));
   return (
-    <section className="page">
+    <section className="page study-profile">
       <h1>个人主页</h1>
-      <StudyPlan items={state.today} {...studyActions} />
-      {!state.today.length &&
-        !state.reviewCounts.total &&
-        !state.learningEvidence.length && (
-          <div className="first-practice">
-            <div>
-              <b>从一道自测题开始</b>
-              <p>
-                提交作答后，可以在这里查看练过的知识点
-                {state.user.auto ? "和下一次复习建议" : ""}。
-              </p>
-            </div>
-            <button className="chip" onClick={studyActions.startPractice}>
-              选择自测主题
-            </button>
-          </div>
-        )}
-      <EvidenceList items={state.learningEvidence} />
-      {state.guidanceSuggestions?.map((s) => (
-        <details className="study-suggestion" key={s.key}>
-          <summary>调整「{s.topic}」的讲解方式</summary>
-          <p>
-            最近两道不同的题，都在未使用提示时没有通过「{s.skill}
-            」的核对。下次要先练这一步吗？
-          </p>
-          {s.examples.map((e) => (
-            <button
-              className="chip"
-              key={e.id}
-              onClick={() => studyActions.source(e)}
-            >
-              查看作答 · {(e.step ?? e.prompt).slice(0, 24)}
-            </button>
-          ))}
-          <p>{s.value}</p>
-          <button
-            className="primary"
-            onClick={() =>
-              mutate("study/guidance/" + s.key, "POST", { action: "accept" })
-            }
-          >
-            采用这条偏好
-          </button>
-          <button
-            onClick={() =>
-              mutate("study/guidance/" + s.key, "POST", { action: "dismiss" })
-            }
-          >
-            忽略建议
-          </button>
-        </details>
-      ))}
       <div className="accountrow">
         <span className="avatar big">
           <UserRound />
@@ -147,6 +103,7 @@ export function Profile({
             {state.user.name
               ? "个人学习账号"
               : "创建账号可保留此空间里的学习记录"}
+            {activeProjects.length > 0 && " · " + activeProjects.length + " 个课题"}
           </small>
         </div>
         <button onClick={state.user.name ? logout : auth}>
@@ -159,39 +116,78 @@ export function Profile({
             <small>{goal ? "当前学习目标" : "最近的对话"}</small>
             <strong>{goal?.value || latest?.title}</strong>
           </div>
-          {latest && <button onClick={() => resume(latest)}>继续学习 →</button>}
+          {latest && <button onClick={() => resume(latest)}>继续学习 <ArrowUpRight size={15} /></button>}
         </div>
       )}
-      <div className="profile-metrics">
-        {[
-          [
-            Layers,
-            "课题",
-            state.projects.filter((p) => !p.archived && !p.deleted).length,
-          ],
-          [BookMarked, "学习记忆", state.memories.length],
-          [RotateCcw, "待复习", state.reviewCounts.pending],
-        ].map(([Icon, label, n]) => (
-          <div key={label}>
-            <Icon size={15} />
-            <span>{label}</span>
-            <strong>{n}</strong>
-          </div>
-        ))}
-      </div>
-      <div className="tabs">
+      <div className="tabs study-tabs" aria-label="学习记录和偏好">
         {["学习记忆", "个人错题本", "学习指令"].map((t, i) => (
           <button
             key={t}
+            aria-label={t}
+            aria-pressed={tab === i}
             className={tab === i ? "selected" : ""}
             onClick={() => setTab(i)}
           >
             {t}
+            {i === 0 && state.memories.length > 0 && <span>{state.memories.length}</span>}
+            {i === 1 && state.reviewCounts.pending > 0 && <span title="待复习">{state.reviewCounts.pending}</span>}
           </button>
         ))}
       </div>
       {tab === 0 ? (
         <>
+          <StudyPlan items={state.today} {...studyActions} />
+          {!state.today.length &&
+            !state.reviewCounts.total &&
+            !state.learningEvidence.length && (
+              <div className="first-practice">
+                <div>
+                  <b>从一道自测题开始</b>
+                  <p>
+                    提交作答后，可以在这里查看练过的知识点
+                    {state.user.auto ? "和下一次复习建议" : ""}。
+                  </p>
+                </div>
+                <button className="chip" onClick={studyActions.startPractice}>
+                  选择自测主题
+                </button>
+              </div>
+            )}
+          <EvidenceList items={state.learningEvidence} />
+          {state.guidanceSuggestions?.map((s) => (
+            <details className="study-suggestion" key={s.key}>
+              <summary>调整「{s.topic}」的讲解方式</summary>
+              <p>
+                最近两道不同的题，都在未使用提示时没有通过「{s.skill}
+                」的核对。下次要先练这一步吗？
+              </p>
+              {s.examples.map((e) => (
+                <button
+                  className="chip"
+                  key={e.id}
+                  onClick={() => studyActions.source(e)}
+                >
+                  查看作答 · {(e.step ?? e.prompt).slice(0, 24)}
+                </button>
+              ))}
+              <p>{s.value}</p>
+              <button
+                className="primary"
+                onClick={() =>
+                  mutate("study/guidance/" + s.key, "POST", { action: "accept" })
+                }
+              >
+                采用这条偏好
+              </button>
+              <button
+                onClick={() =>
+                  mutate("study/guidance/" + s.key, "POST", { action: "dismiss" })
+                }
+              >
+                忽略建议
+              </button>
+            </details>
+          ))}
           <div className="setting">
             <div>
               <b>自动学习记忆</b>
@@ -215,56 +211,69 @@ export function Profile({
             className="notebox"
             onSubmit={async (e) => {
               e.preventDefault();
-              if (
-                note.trim() &&
-                (await mutate("memory", "POST", { text: note }))
-              )
-                setNote("");
+              if (saving || !note.trim()) return;
+              setSaving(true);
+              try {
+                if (await mutate("memory", "POST", { text: note, project: scope || null })) {
+                  setNote("");
+                  setSearch("");
+                  setFilter("全部");
+                  notify(scope ? "已保存到所选课题" : "已保存到个人偏好");
+                }
+              } finally { setSaving(false); }
             }}
           >
-            <label htmlFor="preference">添加一条学习偏好</label>
+            <div className="preference-label">
+              <label htmlFor="preference">添加一条学习偏好</label>
+              {activeProjects.length > 0 && <select aria-label="新偏好适用范围"
+                value={scope} disabled={saving} onChange={e => setScope(e.target.value)}>
+                <option value="">全部课题与聊天</option>
+                {activeProjects.map(p => <option key={p.id} value={p.id}>仅限 {p.name}</option>)}
+              </select>}
+            </div>
             <div>
               <input
                 id="preference"
                 maxLength={200}
+                disabled={saving}
                 value={note}
                 onChange={(e) => setNote(e.target.value)}
                 placeholder="例如，先让我预测结果，再解释原因"
               />
-              <button className="primary" disabled={!note.trim()}>
+              <button className="primary" disabled={saving || !note.trim()}>
                 保存
               </button>
             </div>
           </form>
-          <label className="book-search">
+          <div className="book-search">
             <Search size={15} />
             <input
               aria-label="搜索学习记忆"
-              placeholder="搜偏好、学习目标或来源"
+              placeholder="搜索偏好、课题、学习目标或来源"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
+              onKeyDown={e => { if (e.key === "Escape") setSearch(""); }}
             />
-          </label>
+            {search && <button aria-label="清空记忆搜索" onClick={() => setSearch("")}><X size={15}/></button>}
+          </div>
           <div className="memory-filters">
-            {["全部", "学习偏好", "学习进展", "画布设置", "已暂停"].map((k) => (
+            {filters.map((k) => (
               <button
+                aria-label={k}
                 aria-pressed={filter === k}
                 key={k}
                 onClick={() => setFilter(k)}
               >
-                {k}
+                {k} <span>{matching.filter(m => inCategory(m,k)).length}</span>
               </button>
             ))}
           </div>
-          {!visible.length && (
-            <p className="quiet">
-              {search
-                ? "没有匹配的学习记忆。"
-                : "这里还没有" +
-                  (filter === "全部" ? "学习记忆" : filter) +
-                  "记录。"}
-            </p>
-          )}
+          {!visible.length && <div className="memory-empty" role="status">
+            {search || filter !== "全部" ? <>
+              没有符合条件的记录。
+              <button className="chip" onClick={() => { setSearch(""); setFilter("全部"); }}>清除筛选</button>
+            </> : "暂无学习记忆。添加偏好后，可以在这里查看来源、修改或暂停使用。"}
+          </div>}
           {visible.map((m) => (
             <div
               key={m.key}
@@ -283,6 +292,7 @@ export function Profile({
                         ? "查看来源"
                         : m.source}
                   {m.paused ? " · 已暂停使用" : ""}
+                  {expired(m) ? " · 已到期" : ""}
                 </small>
                 {editing?.key === m.key ? (
                   <form
@@ -318,10 +328,7 @@ export function Profile({
                 <details className="memory-detail">
                   <summary>
                     依据与范围 ·{" "}
-                    {m.project
-                      ? (state.projects.find((x) => x.id === m.project)?.name ??
-                        "课题")
-                      : "个人"}
+                    {scopeName(m)}
                   </summary>
                   <Answer text={m.source} />
                   <small>
@@ -423,21 +430,25 @@ export function Profile({
               <button
                 aria-label="删除这条记忆"
                 className="icon"
-                onClick={async () => {
-                  if (
-                    (await mutate(
-                      "memory/" + encodeURIComponent(m.key),
-                      "DELETE",
-                    )) &&
-                    m.key === "note"
-                  )
-                    setNote("");
-                }}
+                onClick={() => setRemove(m)}
               >
                 <Trash2 size={15} />
               </button>
             </div>
           ))}
+          {remove && <Sheet title="删除学习记忆" close={() => setRemove(null)}>
+            <p>删除后，这条记忆及其历史版本都将清除。若只需暂时停用，可以取消后选择暂停。</p>
+            <p className="memory-deletion">{memoryText(remove)}</p>
+            <footer>
+              <button onClick={() => setRemove(null)}>取消</button>
+              <button className="danger" onClick={async () => {
+                if (await mutate("memory/" + encodeURIComponent(remove.key), "DELETE")) {
+                  if (editing?.key === remove.key) setEditing(null);
+                  setRemove(null);
+                }
+              }}>确认删除</button>
+            </footer>
+          </Sheet>}
         </>
       ) : tab === 2 ? (
         <section className="instruction-sheet">
@@ -447,6 +458,19 @@ export function Profile({
             告诉助手你的学习目标、已有基础，以及希望它怎样给提示。保存后，从下一次提问起生效。
           </p>
           <label htmlFor="learn-rules">长期讲解要求</label>
+          <div className="rule-presets" aria-label="添加常用指令">
+            {[
+              ["先给提示", "解题时先给我一个提示，等我作答后再讲下一步。"],
+              ["先预测再验证", "做实验时先让我预测改变参数的结果，再用实际读数和我的预测对照。"],
+              ["讲清易错点", "遇到错误时，指出我从哪一步开始出错，再给一个反例。"],
+            ].map(([label, rule]) => {
+              const next = instruction ? instruction.trimEnd() + "\n" + rule : rule;
+              return <button key={label} title={rule} disabled={instruction.includes(rule) || next.length > 2000}
+                onClick={() => { setInstruction(next); setFeedback("已添加到草稿，保存后生效"); }}>
+                <Plus size={13} />{label}
+              </button>;
+            })}
+          </div>
           <textarea
             id="learn-rules"
             maxLength={2000}
@@ -507,6 +531,7 @@ export function Profile({
           repeat={repeat}
           notify={notify}
           importMistake={importMistake}
+          startPractice={studyActions.startPractice}
           projects={state.projects}
           original={(item) => {
             const chat = state.chats.find((c) => c.id === item.chat);

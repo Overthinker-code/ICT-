@@ -1,8 +1,8 @@
 import { scalarCompiler } from "../scalar-expression.mjs";
 
 // This factory is shared by the MCP solver and the offline canvas.
-export function constructionDomain(h, inputs) {
-  h.assertKeys(inputs, ["title", "window", "controls", "curves", "points", "segments", "readings"]);
+export function constructionDomain(h, inputs, lessonTargets) {
+  h.assertKeys(inputs, ["title", "window", "controls", "curves", "points", "segments", "readings", "translation"]);
   const text = (v, limit) => typeof v === "string" && v.trim() && v.length <= limit;
   const bounded = v => Number.isFinite(v) && Math.abs(v) <= 1e6;
   const { title = "题设交互构造", controls = {}, window: bounds = [-8, 8, -6, 6] } = inputs;
@@ -23,6 +23,13 @@ export function constructionDomain(h, inputs) {
     fields[key] = h.field(label, min, max, step);
   }
 
+  if (inputs.translation !== undefined) {
+    h.assertKeys(inputs.translation,["x","y"]);
+    for(const [key,value] of [["h",inputs.translation.x],["k",inputs.translation.y]]) {
+      if(!fields[key]||!bounded(value)||value<fields[key].min||value>fields[key].max)
+        throw Error("平移起点必须位于 h 与 k 的可调范围内。");
+    }
+  }
   const compile = scalarCompiler(fields);
 
   const colors = ["mint","amber","blue","rose"];
@@ -65,7 +72,7 @@ export function constructionDomain(h, inputs) {
   });
   if (!curves.length && !points.size) throw Error("请至少构造一条曲线或一个点。");
 
-  return { title, fields, solve(p) {
+  return { title, fields, lessonTargets, solve(p) {
     const series = [], markers = [], coordinates = new Map();
     for (const curve of curves) {
       let run = [];
@@ -95,7 +102,7 @@ export function constructionDomain(h, inputs) {
     const readText = readings.filter(r=>Number.isFinite(r.value)).map(r=>r.label+" = "+h.format(r.value));
     return {
       diagram:h.plot(bounds,series,markers,{ equal: curves.length === 0 }), readings,
-      formula: title,
+      formula: inputs.translation ? "移动顶点 P("+h.format(p.h)+", "+h.format(p.k)+")" : title,
       summary: [...pointsText,...readText].join(" · ") || "已按本题给出的表达式绘制曲线。",
       details:["曲线按当前参数数值采样。辅助点、线段与数值读数由题设表达式重新计算。"],
       legend:curves.map(c=>[c.color,c.label]),

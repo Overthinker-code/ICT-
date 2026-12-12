@@ -102,6 +102,26 @@ export function solveSpatial(spec, parameters) {
     if(rest.some(p=>Math.abs(dot(sub(p,a),n))>1e-7*Math.max(1,size(sub(p,a))))) throw Error("所列面有不共面的点。");
   }
 
+  // A triangle defines the plane, but an exterior projection still lies on that plane.
+  function outsidePlanePatch(triangle,foot,normal) {
+    const [origin,second]=triangle;
+    const sides=triangle.map((p,i)=>sub(triangle[(i+1)%3],p));
+    const tolerance=1e-9*Math.max(...sides.map(size))**2;
+    if(triangle.every((p,i)=>dot(cross(sides[i],sub(foot,p)),normal)>=-tolerance))return null;
+    const u=unit(sub(second,origin)),v=cross(normal,u);
+    const local=[...triangle,foot].map(p=>[dot(sub(p,origin),u),dot(sub(p,origin),v)]);
+    const bounds=[0,1].map(i=>{
+      const coordinates=local.map(p=>p[i]),lo=Math.min(...coordinates),hi=Math.max(...coordinates);
+      return [lo-(hi-lo)*.14,hi+(hi-lo)*.14];
+    });
+    const [[l,r],[b,t]]=bounds;
+    const outline=[[l,b],[r,b],[r,t],[l,t]].map(([x,y])=>add(origin,add(mul(u,x),mul(v,y))));
+    const closest=triangle.map((p,i)=>{
+      const edge=sides[i],k=Math.max(0,Math.min(1,dot(sub(foot,p),edge)/dot(edge,edge)));
+      return add(p,mul(edge,k));
+    }).reduce((best,p)=>size(sub(p,foot))<size(sub(best,foot))?p:best);
+    return {outline,connector:[foot,closest]};
+  }
   const dash=[], values=[], keys=new Set();
   const arities={distance:2,angle:3,lineDistance:3,lineLineAngle:4,linePlaneAngle:5,pointPlaneDistance:4,dihedral:4,dihedralCos:4,dihedralSin:4,planeAngle:6,planeAngleSin:6,volume:4,frustumVolume:6};
   for (const value of measures) {
@@ -120,7 +140,9 @@ export function solveSpatial(spec, parameters) {
       const normal=cross(sub(c,b),sub(d,b)), direction=unit(normal);
       const signed=dot(sub(a,b),direction);
       n=kind==="volume"?Math.abs(signed)*size(normal)/6:Math.abs(signed);
-      dash.push({key,segment:[a,sub(a,mul(direction,signed))]});
+      const foot=sub(a,mul(direction,signed));
+      const patch=kind==="pointPlaneDistance" && outsidePlanePatch([b,c,d],foot,direction);
+      dash.push({key,segment:[a,foot],...(patch&&{patch})});
     }
     if (kind==="frustumVolume") {
       const first=cross(sub(b,a),sub(c,a)), second=cross(sub(e,d),sub(f,d));
@@ -192,29 +214,154 @@ function mountSpatial(spec, original) {
   const frame=Object.values(solveSpatial(spec,params).points);
   const center=[0,1,2].map(i=>(Math.max(...frame.map(p=>p[i]))+Math.min(...frame.map(p=>p[i])))/2);
   const reach=Math.max(.25,...frame.map(p=>Math.hypot(...p.map((v,i)=>v-center[i]))))*1.22;
+  // Place labels in screen space. A small preference for the last side keeps
+  // them steady during rotation until a point, segment or label blocks it.
+  const previousSides = new Map();
+  function drawLabels(labels, segments, width, height) {
+    const placed = [];
+    const directions = [[1,0],[1,-1],[0,-1],[-1,-1],[-1,0],[-1,1],[0,1],[1,1]];
+    function crosses([a,b], rect) {
+      if (Math.max(a[0],b[0]) < rect.left || Math.min(a[0],b[0]) > rect.right ||
+          Math.max(a[1],b[1]) < rect.top || Math.min(a[1],b[1]) > rect.bottom) return false;
+      // Separating axis perpendicular to the line. Horizontal/vertical axes
+      // have already been checked by the bounding boxes above.
+      const dx=b[0]-a[0], dy=b[1]-a[1];
+      return Math.abs(dx*(rect.y-a[1])-dy*(rect.x-a[0])) <= Math.abs(dx)*rect.h + Math.abs(dy)*rect.w;
+    }
+    const dots = labels.map(({point:[x,y],radius}) => ({x,y,r:radius+2}));
+    for (const label of labels) {
+      const { name, point:[x,y], radius, foot } = label;
+      const font = foot ? '600 13px system-ui,sans-serif' : 'italic 700 15px Georgia,serif';
+      ctx.font = font;
+      const w = Math.min(width/2-5, Math.ceil(ctx.measureText(name).width/2)+(foot?9:3));
+      const h = foot ? 12 : 10;
+      const prior = previousSides.get(name);
+      let best, lowest = Infinity;
+      for (const gap of [radius+4, radius+15, radius+31, radius+53, radius+85]) {
+        for (const [side,[dx,dy]] of directions.entries()) {
+          const cx=x+dx*(w+gap), cy=y+dy*(h+gap);
+          const rect={ x:cx,y:cy,w,h,left:cx-w,right:cx+w,top:cy-h,bottom:cy+h };
+          if (rect.left<3 || rect.right>width-3 || rect.top<3 || rect.bottom>height-3) continue;
+          const outward = dx*(x-width/2)/width + dy*(y-height/2)/height;
+          let cost = gap + (dx && dy ? 2 : 0) - outward*9 + (side === prior ? -4 : 0);
+          for (const box of placed) {
+            if (Math.abs(cx-box.x)<w+box.w+3 && Math.abs(cy-box.y)<h+box.h+3) cost += 10000;
+          }
+          for (const dot of dots) {
+            if (Math.abs(cx-dot.x)<w+dot.r && Math.abs(cy-dot.y)<h+dot.r) cost += 2000;
+          }
+          if (cost>=lowest) continue;
+          for (const segment of segments) if (crosses(segment,rect)) cost += 92;
+          if (cost>=lowest) continue;
+          const link=[label.point,[cx-dx*w,cy-dy*h]];
+          if (gap > radius+4 || foot) {
+            for (const box of placed) if (crosses(link,box)) cost += 300;
+            for (const dot of dots) {
+              if (dot.x===x && dot.y===y) continue;
+              if (crosses(link,{...dot,w:dot.r,h:dot.r,left:dot.x-dot.r,right:dot.x+dot.r,
+                top:dot.y-dot.r,bottom:dot.y+dot.r})) cost += 170;
+            }
+          }
+          if (cost<lowest) {
+            lowest=cost;
+            best={...rect,label,font,side,link,gap};
+          }
+        }
+        if (lowest<gap+10) break;
+      }
+      if (!best) continue;
+      previousSides.set(name,best.side);
+      placed.push(best);
+      if (best.gap > radius+4 || foot) segments.push(best.link);
+    }
+    ctx.save();
+    ctx.textAlign="center";
+    ctx.textBaseline="middle";
+    for (const {label,link,gap} of placed) {
+      if (!label.foot && gap<=label.radius+4) continue;
+      const [[x,y],[endX,endY]]=link;
+      const angle=Math.atan2(endY-y,endX-x);
+      ctx.beginPath();
+      ctx.moveTo(x+Math.cos(angle)*label.radius,y+Math.sin(angle)*label.radius);
+      ctx.lineTo(endX,endY);
+      ctx.lineWidth=1.2;
+      ctx.strokeStyle=label.foot?"#a24c12":"#607e7e";
+      ctx.stroke();
+    }
+    for (const {label:{foot,name},x,y,w,h,font} of placed) {
+      ctx.font=font;
+      if (foot) {
+        ctx.fillStyle="#fff5e7";
+        ctx.strokeStyle="#da9759";
+        ctx.lineWidth=1;
+        ctx.beginPath();
+        ctx.roundRect(x-w,y-h,w*2,h*2,7);
+        ctx.fill();
+        ctx.stroke();
+      } else {
+        ctx.strokeStyle="#fff";
+        ctx.lineWidth=4;
+        ctx.strokeText(name,x,y+1,w*2-3);
+      }
+      ctx.fillStyle=foot?"#873508":"#163c40";
+      ctx.fillText(name,x,y+1,w*2-3);
+    }
+    ctx.restore();
+  }
+
   function render() {
     const w=canvas.clientWidth,h=canvas.clientHeight,dpr=Math.min(2,devicePixelRatio||1);
     if (!w||!h) return;
     const cw=Math.round(w*dpr),ch=Math.round(h*dpr);
     if(canvas.width!==cw||canvas.height!==ch){canvas.width=cw;canvas.height=ch;}
     ctx.setTransform(dpr,0,0,dpr,0,0);ctx.clearRect(0,0,w,h);hit=[];
-    const scale=Math.min(w,h)*.49*zoom/reach,cy=Math.cos(yaw),sy=Math.sin(yaw),cp=Math.cos(pitch),sp=Math.sin(pitch);
-    project=([a,b,c])=>{
+    const cy=Math.cos(yaw),sy=Math.sin(yaw),cp=Math.cos(pitch),sp=Math.sin(pitch);
+    const rotate=([a,b,c])=>{
       const x=a-center[0], y=b-center[1], z=c-center[2], near=sy*x+cy*y;
-      return [w*.5+scale*(cy*x-sy*y),h*.53+scale*(sp*near-cp*z),cp*near+sp*z];
+      return [cy*x-sy*y,sp*near-cp*z,cp*near+sp*z];
+    };
+    // Keep the diagram in view even when a foot lies outside the defining triangle.
+    const selectedMeasures=new Set([focused,...lessonFocus.filter(action=>action.kind==="measure").map(action=>action.key)].filter(Boolean));
+    const visibleDash=model.dash.filter(d=>selectedMeasures.has(d.key) ||
+      (by("aux").checked && !selectedMeasures.size && !lessonFocus.length));
+    const patches=visibleDash.filter(d=>d.patch).map(d=>d.patch);
+    const projected=[...Object.values(model.points),...model.dash.map(d=>d.segment[1]),...patches.flatMap(p=>p.outline)].map(rotate);
+    const xs=projected.map(p=>p[0]),ys=projected.map(p=>p[1]);
+    const left=Math.min(...xs),right=Math.max(...xs),top=Math.min(...ys),bottom=Math.max(...ys);
+    const fit=Math.min(Math.max(1,w-50)/(right-left||1e-9),Math.max(1,h-56)/(bottom-top||1e-9));
+    const base=Math.min(w,h)*.53/reach;
+    const scale=Math.min(base*zoom,fit);
+    by("larger").disabled=scale>=fit-.001 || zoom>=2.3;
+    by("smaller").disabled=zoom<=.5;
+    const moveX=Math.min(w-25-scale*right,Math.max(25-scale*left,w/2));
+    const moveY=Math.min(h-28-scale*bottom,Math.max(28-scale*top,h/2));
+    project=point=>{
+      const [x,y,depth]=rotate(point);
+      return [moveX+scale*x,moveY+scale*y,depth];
     };
     const points=Object.fromEntries(Object.entries(model.points).map(([key,v])=>[key,project(v)]));
+    const segments=[];
+    ctx.lineCap="round";ctx.lineJoin="round";
     function line(path,stroke,fill,dashed=false,weight=1.65) {
-      if(!path.length)return;ctx.beginPath();ctx.moveTo(path[0][0],path[0][1]);
-      for(const p of path.slice(1))ctx.lineTo(p[0],p[1]);
-      if(fill){ctx.closePath();ctx.fillStyle=fill;ctx.fill();}
-      ctx.strokeStyle=stroke;ctx.lineWidth=dashed?1.75:weight;ctx.setLineDash(dashed?[5,4]:[]);ctx.stroke();ctx.setLineDash([]);
+      if(!path.length)return;
+      ctx.beginPath();ctx.moveTo(path[0][0],path[0][1]);
+      for (let i=1;i<path.length;i++) {
+        segments.push([path[i-1],path[i]]);
+        ctx.lineTo(path[i][0],path[i][1]);
+      }
+      if(fill){
+        segments.push([path.at(-1),path[0]]);
+        ctx.closePath();ctx.fillStyle=fill;ctx.fill();
+      }
+      ctx.strokeStyle=stroke;ctx.lineWidth=weight;ctx.setLineDash(dashed?[6,5]:[]);ctx.stroke();ctx.setLineDash([]);
     }
+
+    for(const patch of patches)line(patch.outline.map(project),"#75a299","#a2cfc433",true,1.2);
     const faces=model.faces.map((names,i)=>({p:names.map(n=>points[n]),i}));
     faces.sort((a,b)=>a.p.reduce((s,p)=>s+p[2],0)/a.p.length-b.p.reduce((s,p)=>s+p[2],0)/b.p.length);
     for(const {p,i} of faces)line(p,"#91aca787",i%2===0?"#7cc1ae30":"#7ba6d22a");
     for(const names of model.edges)line(names.map(n=>points[n]),"#537b6e");
-    const selectedMeasures=new Set([focused,...lessonFocus.filter(action=>action.kind==="measure").map(action=>action.key)].filter(Boolean));
+    for(const patch of patches)line(patch.connector.map(project),"#477f77",null,true,1.5);
     for(const action of lessonFocus) {
       if(action.kind==="face") line(model.faces[action.index].map(n=>points[n]),"#297c91","#61b8cd30",false,2.75);
     }
@@ -227,35 +374,88 @@ function mountSpatial(spec, original) {
         dihedral:[[p[0],p[1],p[2]],[p[0],p[1],p[3]]],dihedralCos:[[p[0],p[1],p[2]],[p[0],p[1],p[3]]],dihedralSin:[[p[0],p[1],p[2]],[p[0],p[1],p[3]]],planeAngle:[p.slice(0,3),p.slice(3)],planeAngleSin:[p.slice(0,3),p.slice(3)]}[selection.kind]??[p];
       for(const [i,layer] of layers.entries())line(layer,i?"#297c91":"#a36220",layer.length>2?(i?"#8adaf040":"#ffce6744"):null);
     }
-    for(const {key,segment} of model.dash) {
+    const dots=Object.entries(points).map(([name,point])=>{
+      const key=model.drag[name];
+      if (key) hit.push({name,key,x:point[0],y:point[1]});
+      return {name,point,radius:key?8:4,draggable:!!key};
+    });
+    const captions=new Map();
+    for(const {key,segment,patch} of visibleDash) {
       const selected=selectedMeasures.has(key);
-      if(selected || (by("aux").checked && !selectedMeasures.size && !lessonFocus.length)) {
-        const [origin,foot]=segment.map(project);
-        line([origin,foot],"#a86b2e",null,true);
-        if(selected && model.values.some(value=>value.key===key && value.kind==="pointPlaneDistance")) {
-          const [x,y]=foot;
-          ctx.beginPath();ctx.arc(x,y,5.7,0,2*Math.PI);ctx.fillStyle="#f9db9e";ctx.fill();
-          ctx.strokeStyle="#805c2f";ctx.lineWidth=1.8;ctx.stroke();
-          ctx.font="600 12px system-ui";ctx.strokeStyle="#ffffff";ctx.lineWidth=4;
-          ctx.strokeText("垂足",x+9,y+16);ctx.fillText("垂足",x+9,y+16);
-        }
+      const [origin,foot]=segment.map(project);
+      const measure=model.values.find(value=>value.key===key);
+      const ink=selected?"#b54a0b":"#ab6725";
+      if(selected) line([origin,foot],"#fffffff0",null,false,4.8);
+      line([origin,foot],ink,null,true,selected?2.5:1.8);
+      if (measure.kind==="volume") continue;
+
+      // Compare actual 3D coordinates, not projected proximity: two separate
+      // points can line up perfectly while the student rotates the solid.
+      const names=Object.keys(model.points).filter(name=>model.points[name].every((n,i)=>
+        Math.abs(n-segment[1][i])<=1e-8*Math.max(1,Math.abs(n))));
+      const named=names.find(name=>spec.points[name].ontoPlane)??names[0];
+      let marker=named && dots.find(dot=>dot.id===named || dot.name===named);
+      if(!marker){
+        marker={point:foot};
+        dots.push(marker);
+      }
+      marker.id=named;
+      marker.name=named && named!=="垂足"?named+" · 垂足":"垂足";
+      marker.foot=true;
+      marker.radius=6;
+      if (!selected) continue;
+      const from=measure.points[0], target=measure.points.slice(1).join("");
+      const entity=measure.kind==="lineDistance"?"直线":"平面";
+      const segmentName=named?from+named:"垂线";
+      if (measure.value<1e-10) {
+        captions.set(key,from+" 在"+entity+" "+target+" 上，垂距为 0");
+        continue;
+      }
+      captions.set(key,segmentName+" ⟂ "+entity+" "+target+"　·　垂足 "+(named??"")+" ("+segment[1].map(fmt).join(", ")+")"+(patch?"　·　浅绿色区域为平面延展":""));
+
+      // Draw the right-angle tick along a real in-plane direction, projected
+      // with the same camera as the solid. Avoid a fictitious screen-space 90°.
+      const perpendicular=[origin[0]-foot[0],origin[1]-foot[1]];
+      const span=Math.hypot(...perpendicular);
+      if (span<24) continue;
+      let bestSine=.4, tangent;
+      for (const ref of measure.points.slice(1)) {
+        const dx=points[ref][0]-foot[0],dy=points[ref][1]-foot[1];
+        const length=Math.hypot(dx,dy);
+        if(length<18) continue;
+        const sine=Math.abs(dx*perpendicular[1]-dy*perpendicular[0])/(length*span);
+        if (sine>bestSine){ bestSine=sine; tangent=[dx/length,dy/length]; }
+      }
+      if(tangent){
+        const size=Math.min(13,span*.4);
+        const top=[foot[0]+size*perpendicular[0]/span,foot[1]+size*perpendicular[1]/span];
+        const corner=[top[0]+size*tangent[0],top[1]+size*tangent[1]];
+        const side=[foot[0]+size*tangent[0],foot[1]+size*tangent[1]];
+        line([top,corner,side,foot],ink,null,false,1.65);
       }
     }
     canvas.dataset.focus=lessonFocus.map(action=>action.kind+":"+(action.key??action.index)).join(" ");
     const description = by("focus-description");
     const focusedObjects=lessonFocus.map(action=>action.kind==="measure"
-      ?model.values.find(value=>value.key===action.key)?.label
+      ?captions.get(action.key)??model.values.find(value=>value.key===action.key)?.label
       :(action.kind==="face"?"平面 ":"线段 ")+(action.kind==="face"?model.faces:model.edges)[action.index].join("–"));
+    if (!lessonFocus.length && captions.has(focused)) focusedObjects.push(captions.get(focused));
     description.hidden=!focusedObjects.length;
-    description.textContent=focusedObjects.join(" · ");
-    for(const [name,[x,y]] of Object.entries(points)){
-      const k=model.drag[name],color=k?"#b26d2a":"#35665a";
-      if (k) {ctx.beginPath();ctx.arc(x,y,9,0,2*Math.PI);ctx.fillStyle="#f9cf6d44";ctx.fill();hit.push({name,key:k,x,y});}
-      ctx.beginPath();ctx.arc(x,y,k?4.7:3.2,0,2*Math.PI);ctx.fillStyle=color;ctx.fill();
-      ctx.font="italic 700 14px Georgia";ctx.strokeStyle="#ffffff";ctx.lineWidth=3;
-      ctx.strokeText(name,x+6,y-7);ctx.fillText(name,x+6,y-7);
+    const text=focusedObjects.join(" · ");
+    if (description.textContent!==text) description.textContent=text;
+
+    dots.sort((a,b)=>Number(!!b.foot)-Number(!!a.foot));
+    for (const {point:[x,y],draggable,foot} of [...dots].reverse()){
+      if (draggable) {
+        ctx.beginPath();ctx.arc(x,y,10,0,2*Math.PI);ctx.fillStyle="#e4a52f55";ctx.fill();
+      }
+      ctx.beginPath();ctx.arc(x,y,foot?5:draggable?5:3.6,0,2*Math.PI);
+      ctx.fillStyle=draggable?"#c87a00":foot?"#fff":"#17554f";ctx.fill();
+      ctx.strokeStyle=foot?"#aa440d":"white";ctx.lineWidth=foot?2.1:1.2;ctx.stroke();
     }
+    drawLabels(dots,segments,w,h);
   }
+
   const set=(key,value,report=true)=>{
     const {box,range,low,high}=controls.get(key);
     if(!Number.isFinite(value)){box.value=params[key];return;}
@@ -333,12 +533,45 @@ function mountSpatial(spec, original) {
 }
 
 export function renderSpatial(parameters,inputs) {
+  const draggable=Object.keys(inputs.drag??{}).length>0;
   const config=JSON.stringify([inputs,parameters]).replaceAll("<","\\u003c");
   return `<!doctype html><html lang="zh-CN" data-paper-canvas><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <style>
-:root{font:14px/1.45 system-ui;color:#25453c;background:#fff}*{box-sizing:border-box}body{margin:0}main{max-width:960px;margin:auto;padding:10px}h1{font-size:1.06rem;margin:0 0 8px}figure{margin:0;overflow:hidden;border:1px solid #dce5e1;border-radius:10px;background:radial-gradient(#cbd8d289 1px,transparent 1px) 0 0 / 18px 18px #fff;box-shadow:0 3px 12px #1d362207}canvas{display:block;width:100%;height:clamp(290px,52vw,530px);touch-action:none;cursor:grab}figcaption{padding:7px 9px;display:flex;gap:6px;align-items:center;color:#3d5650;background:#f7f9f8;font-size:.8rem}figcaption span{flex:1}#focus-description{padding:7px 10px;color:#805329;background:#fff7ed;border-top:1px solid #e5ded5;font-size:.79rem}button,input{font:inherit}button,input[type=number]{border:1px solid #a6c0b0;border-radius:5px;background:#f8fbf6;color:#245446;padding:4px 7px}button{cursor:pointer}#measurements{display:grid;grid-template-columns:repeat(auto-fit,minmax(110px,1fr));gap:1px;background:#d6e1d7;margin:10px 0}#measurements button{display:grid;gap:4px;padding:7px;border:0;border-radius:0;text-align:left;background:#fff}#measurements button[aria-pressed=true]{background:#dbece1;box-shadow:inset 0 -2px #4c8b70}figcaption label{white-space:nowrap}figcaption input{accent-color:#5a9a83}small{color:#577367;font-size:.74rem}b{font:650 1.15rem system-ui,sans-serif;font-variant-numeric:tabular-nums}#params{display:flex;gap:8px;flex-wrap:wrap}label{display:flex;align-items:center;gap:5px;font-size:.8rem}label input[type=range]{width:104px;accent-color:#3b846d}label input[type=number]{width:74px}#error{color:#8f492f}
-</style><main><h1 id="title"></h1><figure><canvas id="spatial" aria-label="可旋转、可拖点的空间几何图"></canvas>
-<div id="focus-description" role="status" hidden></div><figcaption><span>拖空白处旋转 · 金色点可拖动</span><label><input id="aux" type="checkbox" checked>辅助线</label><button id="smaller" aria-label="缩小视图">−</button><button id="larger" aria-label="放大视图">＋</button><button id="reset">恢复题设</button></figcaption></figure>
+:root{font:14px/1.5 system-ui,sans-serif;color:#203a3b;background:white}
+*{box-sizing:border-box}
+body,figure{margin:0}
+main{max-width:960px;margin:auto;padding:10px}
+h1{font-size:1.06rem;margin:0 0 8px}
+figure{overflow:hidden;border:1px solid #dce6e4;border-radius:14px;background:radial-gradient(#d5e2df99 .8px,transparent .9px) 0 0 / 20px 20px #fff}
+canvas{display:block;width:100%;height:clamp(265px,54vw,490px);touch-action:none;cursor:grab}
+canvas:active{cursor:grabbing}
+figcaption{display:flex;flex-wrap:wrap;align-items:center;gap:6px;padding:8px 10px;color:#48615c;background:#f5f9f8;font-size:12px}
+figcaption span{flex:1 1 100px;line-height:1.5}
+#focus-description{padding:8px 12px;color:#7e390e;background:#fff6e9;border-top:1px solid #f3dfc3;font-size:12px;font-weight:550;overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
+button,input{font:inherit}
+button,input[type=number]{border:1px solid #d0ddda;border-radius:8px;background:white;color:#1d504b;padding:4px 8px;min-height:30px}
+button{cursor:pointer}
+button:not(:disabled):hover{border-color:#8ebcb6;background:#e7f5f0}
+button:disabled{opacity:.5;cursor:default}
+#smaller,#larger{width:30px;font-size:16px;line-height:1}
+#measurements{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(126px,100%),1fr));gap:6px;margin:9px 0}
+#measurements button{display:grid;gap:2px;padding:8px 11px;text-align:left;overflow-wrap:anywhere;border:1px solid #dce6e4;border-radius:10px}
+#measurements button:only-child{display:flex;align-items:center;justify-content:space-between;gap:8px}
+#measurements button[aria-pressed=true]{background:#ecf7f4;border-color:#abd0c8;color:#005a52}
+figcaption label{white-space:nowrap}
+figcaption input{accent-color:#00786a;margin-inline:0}
+small{color:#416260;font-size:12px}
+b{font:650 1.14rem system-ui,sans-serif;font-variant-numeric:tabular-nums}
+#params{display:flex;gap:8px;flex-wrap:wrap}
+label{display:flex;align-items:center;gap:5px;font-size:12px}
+#params label{min-width:0;overflow-wrap:anywhere}
+label input[type=range]{width:104px;min-width:36px;accent-color:#00786a}
+label input[type=number]{width:72px}
+#error{color:#8f492f}
+#error:empty{display:none}
+@media(max-width:380px){figcaption span{flex-basis:100%}figcaption label{margin-right:auto}}
+</style><main><h1 id="title"></h1><figure><canvas id="spatial" aria-label="${draggable?"可旋转、可拖点的空间几何图":"可旋转的空间几何图"}"></canvas>
+<div id="focus-description" role="status" hidden></div><figcaption><span>拖动旋转${draggable?" · 金色点可拖动":""}</span><label><input id="aux" type="checkbox" checked>辅助线</label><button id="smaller" aria-label="缩小视图">−</button><button id="larger" aria-label="放大视图">＋</button><button id="reset">恢复题设</button></figcaption></figure>
 <section id="measurements"></section><div id="params"></div><p id="error" role="status"></p></main>
 <script>${scalarCompiler}\n${solveSpatial}\n(${mountSpatial})(...${config});</script></html>`;
 }

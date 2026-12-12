@@ -5,8 +5,10 @@ import {
   BookOpen,
   Check,
   ChevronRight,
+  ChevronDown,
+  ChevronUp,
 } from "lucide-react";
-import Answer from "./Answer.jsx";
+import Answer from "./AnswerView.jsx";
 
 export function StudyPlan({
   items = [],
@@ -15,6 +17,7 @@ export function StudyPlan({
   source,
   compact = false,
 }) {
+  const [expanded, setExpanded] = React.useState(false);
   if (!items.length) return null;
   return (
     <section
@@ -24,8 +27,13 @@ export function StudyPlan({
       <header>
         <BookOpen size={16} />
         今日学习建议
+        {!compact && items.length > 1 && <button className="plan-expand" aria-expanded={expanded}
+          onClick={() => setExpanded(!expanded)}>
+          {expanded ? "收起" : "查看全部 " + items.length + " 项"}
+          {expanded ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
+        </button>}
       </header>
-      {items.slice(0, compact ? 1 : 3).map((item) => (
+      {items.slice(0, !compact && expanded ? items.length : 1).map((item) => (
         <article key={item.id}>
           <div>
             <small>{item.topic}</small>
@@ -45,7 +53,7 @@ export function StudyPlan({
               <Clock3 size={12} />约 {item.minutes} 分钟
             </small>
             <button className="primary" onClick={() => begin(item)}>
-              开始 <ArrowUpRight size={13} />
+              {item.unfinished ? "继续作答" : "开始"} <ArrowUpRight size={13} />
             </button>
             <button onClick={() => later(item)}>明天再提醒</button>
           </div>
@@ -65,10 +73,7 @@ export function EvidenceList({ items = [] }) {
       {items.map((item) => (
         <div key={item.topic}>
           <strong>{item.topic}</strong>
-          <small>
-            {item.tried} 次作答 · {item.passed} 次答对 · {item.independent}{" "}
-            次独立通过系统判题
-          </small>
+          <small>{item.tried} 次作答 · 答对 {item.passed} 次，其中独立通过判题 {item.independent} 次</small>
         </div>
       ))}
     </details>

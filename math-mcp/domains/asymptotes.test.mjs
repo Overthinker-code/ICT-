@@ -1,0 +1,34 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { reciprocalLesson } from "../../server/reciprocal-lesson.mjs";
+import { evaluateMath } from "../service.mjs";
+import { functionDomains } from "./functions.mjs";
+import { domainUtilities } from "./shared.mjs";
+const q="画出函数 y=6/(x-2)-1 的图像，我能拖动图像看渐近线吗？";
+const direct=reciprocalLesson(q);
+const domain=functionDomains(domainUtilities()).reciprocal;
+test("题设的两条渐近线显示方程，移动后重算，探针落到断点不会报出假函数值",()=>{
+  const {args}=direct;
+  const model=domain.solve(args.parameters,args.inputs);
+  assert.deepEqual(model.diagram.asymptotes.map(g=>[g.axis,g.value,g.label]),[["x",2,"x = 2"],["y",-1,"y = -1"]]);
+  assert.match(model.summary,/x = 2，水平渐近线 y = -1/);
+  assert.deepEqual(model.diagram.series.map(s=>s.color),["mint","mint"]);
+  const pole=evaluateMath({...args,parameters:{...args.parameters,probe:2}});
+  assert.equal(pole.status,"ok");assert.equal(pole.measurements.functionValue,undefined);
+  const changed=evaluateMath({scene:pole.scene,changes:{h:-3,k:4,probe:0},output:"compute"});
+  assert.deepEqual([changed.measurements.verticalAsymptote,changed.measurements.horizontalAsymptote,changed.measurements.functionValue],[-3,4,6]);
+  assert.match(changed.formula,/\(x \+ 3\)/);
+  const restored=evaluateMath({scene:changed.scene,reset:true,output:"compute"});
+  assert.equal(restored.measurements.verticalAsymptote,2);assert.equal(restored.measurements.horizontalAsymptote,-1);
+});
+test("可去间断和受限定的定义域不产生不存在的渐近线，普通解集仍可求",()=>{
+  const {parameters:p,inputs}=direct.args;
+  const flat=domain.solve({...p,a:0},inputs);
+  assert.deepEqual(flat.diagram.asymptotes,[]);assert.match(flat.summary,/空点/);
+  const bounded=domain.solve(p,{...inputs,domain:{min:-2,max:1}});
+  assert.deepEqual(bounded.diagram.asymptotes,[]);
+  const bound=domain.solve(p,{...inputs,domain:{min:2,max:4}});
+  assert.deepEqual(bound.diagram.asymptotes.map(g=>g.axis),["x"]);
+  const plain=domain.solve({...p,level:2},{relation:"eq"});
+  assert.deepEqual(plain.roots,[4]);assert.match(plain.summary,/解集/);
+});

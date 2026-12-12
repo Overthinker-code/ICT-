@@ -168,7 +168,7 @@ export function subjectRequest(call, { owner, chat, experiment, mode, confirmed,
         delete args.time;
       } else if (args.type !== expectedType) {
         const label = {
-          spring_friction_track:"弹簧在水平光滑段释能，随后物块在粗糙水平面滑行",
+          spring_friction_track:"水平弹簧只推不拉，按题设区分全程粗糙（roughFromStart=1）和原长后才进入粗糙段（roughFromStart=0）",
           magnetic:"粒子沿正 x 方向进入匀强磁场，B 正数表示纸外，纸内用负值，正电荷与负电荷须区分",
           faraday_half_loop:"固定线框下半部处于变化磁场，保留磁场方向、磁感应强度变化率和观测时长",
         }[expectedType];

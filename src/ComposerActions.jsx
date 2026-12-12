@@ -14,6 +14,7 @@ import {
   EyeOff,
   GraduationCap,
   ChevronRight,
+  PanelsTopLeft,
 } from "lucide-react";
 
 const studyModes = [
@@ -37,6 +38,9 @@ export default function ComposerActions({
   onPractice,
   useMemory,
   onMemory,
+  experiments = [],
+  openExperiment,
+  selectExperiment,
   busy,
 }) {
   const [menu, setMenu] = useState(null);
@@ -123,13 +127,32 @@ export default function ComposerActions({
       <button
         type="button"
         aria-label="添加学习内容"
-        aria-expanded={menu !== null && menu !== "effort"}
+        aria-expanded={menu !== null && menu !== "effort" && menu !== "experiments"}
         className="action-plus"
         disabled={busy}
         onClick={(e) => toggle("add", e)}
       >
         <Plus size={18} />
       </button>
+      {experiments.length > 0 && (
+        <div className="experiment-access">
+          <button type="button" aria-pressed={!!openExperiment}
+            aria-label={openExperiment ? "收起实验" : "打开实验"}
+            title={(openExperiment ? "收起实验" : "打开实验") + " · " + experiments[0].title}
+            onClick={() => {
+              setMenu(null);
+              selectExperiment(openExperiment ? null : experiments[0].id);
+            }}>
+            <PanelsTopLeft size={15} />
+            <span>{openExperiment ? "收起实验" : "打开实验"}</span>
+          </button>
+          {experiments.length > 1 && <button type="button" aria-label="切换实验"
+            aria-expanded={menu === "experiments"} title="这段对话的所有实验"
+            onClick={e => toggle("experiments", e)}>
+            <ChevronDown size={14} />
+          </button>}
+        </div>
+      )}
       {supports && (
         <>
           <button
@@ -155,9 +178,19 @@ export default function ComposerActions({
             (placement.below ? " opens-below" : "")
           }
           style={{ maxHeight: placement.height }}
-          aria-label={menu === "effort" ? "选择推理强度" : "学习选项"}
+          aria-label={menu === "effort" ? "选择推理强度" : menu === "experiments" ? "对话中的实验" : "学习选项"}
         >
-          {menu === "effort" ? (
+          {menu === "experiments" ? (
+            <div className="experiment-list">
+              {experiments.map(item => (
+                <button type="button" key={item.id} aria-pressed={openExperiment === item.id}
+                  onClick={() => { setMenu(null); selectExperiment(item.id); trigger.current?.focus(); }}>
+                  <span>{item.title}{item.question && <small>{item.question}</small>}</span>
+                  {openExperiment === item.id && <Check size={15} />}
+                </button>
+              ))}
+            </div>
+          ) : menu === "effort" ? (
             <EffortPicker value={effort} onChange={onEffort} model={model} />
           ) : menu === "study" ? (
             <>

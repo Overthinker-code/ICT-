@@ -9,6 +9,18 @@ export function lessonTargets(scene, events) {
   function add(label, action, detail) {
     targets.push({ id: "v" + (targets.length + 1), label, action, ...(detail && { detail }) });
   }
+  if(scene?.type==="solid_section") {
+    add("定位截平面",{kind:"plot",key:"section"},{guidance:"转动几何体，先找截平面穿过的棱。橙色区域表示截面。"});
+    add("交点与顺序",{kind:"plot",key:"vertices"},{guidance:"沿截面边界核对编号。右侧正视图沿法线方向看，便于核对形状。"});
+    add("测量截面",{kind:"plot",key:"area"},{guidance:"调节平面常数，观察截面形状、顶点数和面积。恢复题设后重新核对。"});
+    return targets;
+  }
+  if(scene?.type==="constructed_plot" && scene.inputs?.translation) {
+    add("比较两个顶点",{kind:"plot",key:"compare"},{guidance:"先看橙色原曲线与绿色移动曲线。虚线连接两个顶点，拖动 P 可以改变位移。"});
+    add("横向平移",{kind:"plot",key:"horizontal"},{guidance:"先让两个顶点等高，比较括号内符号与移动方向。"});
+    add("竖向平移",{kind:"plot",key:"vertical"},{guidance:"横坐标保持不变，再观察纵坐标与括号外常数的关系。"});
+    return targets;
+  }
   if (scene?.type === "calculus") {
     const mode = scene.inputs?.mode ?? "relationship";
     if (mode === "derivative" || mode === "relationship") {
@@ -39,7 +51,15 @@ export function lessonTargets(scene, events) {
     "collision_1d", "magnetic", "magnetic_cylinder", "magnetic_channel", "projectile",
     "spring_friction_track", "faraday_half_loop"].includes(scene?.type)) {
     const occurrences = new Map();
-    const source = Array.isArray(events) ? events : [];
+    let source = Array.isArray(events) ? events : [];
+    if (scene.type === "collision_1d" && source.length === 1 && source[0]?.t > 0 && scene.parameters?.duration > source[0].t) {
+      source = [{label:"碰前", t:0}, ...source, {label:"碰后", t:scene.parameters.duration}];
+    }
+    if(scene.type==="projectile" && scene.parameters && !source.some(item=>item.label==="最高点")){
+      const {vy,g}=scene.parameters;
+      if(Number.isFinite(vy) && g>0 && source.some(item=>item.label==="落地"))
+        source=[{label:"起点",t:0},{label:"最高点",t:Math.max(0,vy/g)},...source];
+    }
     const milestones = scene.type === "banded_friction_track"
       ? source.filter(event => /正碰|^P (?:离开第|停止)/.test(event?.label))
       : source;

@@ -41,20 +41,34 @@ export function canvasGuideFromTargets(targets, artifact) {
     const event = action.kind === "event";
     const text = event ? "跳到这个事件，观察位置与速度。调参后可再次跳转，比较事件是否还会发生。"
       : action.kind === "plot" ? detail?.guidance || "操作图上的可调对象，观察读数的变化。"
-      : detail?.kind === "pointPlaneDistance" ? "观察垂线和平面上的垂足，拖动可调点后比较垂距。"
+      : detail?.kind === "pointPlaneDistance" ? "转动图形，从不同方向观察垂线、垂足与平面的位置。"
       : action.kind === "measure" ? "查看高亮对象和对应读数，调整可调参数后对照变化。"
       : "查看画布中高亮的对象，可以旋转画布换一个角度观察。";
     return {title: label, text, ...(artifact && { bindings: [artifact + "-" + id] }), actions: [action], labels: [label]};
   });
 }
 
-export function focusedPhysicsGuide(type, targets, artifact) {
+export function focusedPhysicsGuide(type, targets, artifact, parameters={}) {
   const explanations = {
+    collision_1d: [
+      "看两物体的初速度。箭头指向速度方向，没有箭头时物体静止。",
+      "两物体刚好接触。理想碰撞忽略接触时长，读数从这一刻起显示碰后速度。",
+      "对照速度曲线。恢复系数为 1 时机械能守恒，为 0 时两物体同速。",
+    ],
+    projectile: [
+      "水平速度保持不变。观察竖直分量随时间的变化，拖动轨迹可从起点逐段回看。",
+      "物体不再上升时到达最高点。对照此刻的高度与竖直速度。",
+      "在地面读出水平位移。改变方向角，比较原轨迹和新轨迹的落点。",
+    ],
     magnetic: [
       "粒子沿初速度方向入射。先根据电荷符号和磁场方向判断最初的弯曲方向。",
       "读出这个偏转角对应的时间、坐标和半径。改一次磁场强度后再对照。",
     ],
-    spring_friction_track: [
+    spring_friction_track: parameters.roughFromStart ? [
+      "先比较释放时的弹力和最大静摩擦力。物块滑动后，滑动摩擦会消耗机械能。",
+      "若能到达原长，弹性势能扣除克服摩擦所做的功，剩余部分才是此刻的动能。",
+      "从释放点算总路程，再减去初始压缩量，才是相对原长的位移。",
+    ] : [
       "物块从静止释放，此时能量存于弹簧。可以先增大初始压缩量，预测离开速度。",
       "弹簧恢复原长时，弹性势能已转为动能。当前离开速度与粗糙面的摩擦因数无关。",
       "粗糙面消耗动能。比较停下距离与已转化的热量。",
@@ -67,7 +81,9 @@ export function focusedPhysicsGuide(type, targets, artifact) {
   }[type];
   if(!explanations)return [];
   return canvasGuideFromTargets(targets,artifact).map((item,index)=>({
-    ...item,text:type==="faraday_half_loop"&&item.title==="比较末端读数"
+    ...item,text:type==="spring_friction_track" && parameters.roughFromStart && !/恢复原长/.test(item.title) && /停|静止|不动/.test(item.title)
+      ? "核对停点和原长的位置。若没有离开弹簧，剩余弹性势能没有全部释放。"
+      : type==="faraday_half_loop"&&item.title==="比较末端读数"
       ? explanations[2] : explanations[index] ?? item.text,
   }));
 }

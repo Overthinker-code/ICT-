@@ -13,7 +13,7 @@ export function mountDomain(config,family,h) {
   function fitRange(spec,val,key) {
     if(key==="seed")return [0,Math.max(100,val)];
     if(key==="trials")return [1,10000];
-    if(spec.integer || spec.max-spec.min<=80) return [spec.min,spec.max];
+    if(spec.integer || spec.max-spec.min<=80 || key==="angle") return [spec.min,spec.max];
     const reach=Math.max(5,2*Math.abs(val));
     return [Math.max(spec.min,-reach),Math.min(spec.max,Math.max(reach,spec.min+3))];
   }
@@ -26,20 +26,23 @@ export function mountDomain(config,family,h) {
         range.min=lo;range.max=hi;
       }
       range.value=p[k];
+      const fraction=(Number(range.value)-Number(range.min))/(Number(range.max)-Number(range.min)||1);
+      range.style.setProperty("--progress",fraction*100+"%");
     }
   }
   for(const [key,s] of Object.entries(model.fields)){
+    const label=config.type==="reciprocal" && config.inputs.focus==="asymptotes" && key==="probe"?"探针横坐标":s.label;
     const row=document.createElement("div");row.className="control";
-    const lab=document.createElement("label");lab.textContent=s.label;lab.htmlFor="q-"+key;row.append(lab);
-    const num=document.createElement(s.choices?"select":"input");num.id=lab.htmlFor;num.setAttribute("aria-label",s.label);
+    const lab=document.createElement("label");lab.textContent=label;lab.htmlFor="q-"+key;row.append(lab);
+    const num=document.createElement(s.choices?"select":"input");num.id=lab.htmlFor;num.setAttribute("aria-label",label);
     let range=null;
     if(s.choices){
       for(let i=0;i<s.choices.length;i++)num.add(new Option(s.choices[i],String(s.min+i)));
     }else{
       num.type="number";num.min=s.min;num.max=s.max;num.step=s.integer?"1":"any";
-      range=document.createElement("input");range.type="range";range.step=s.step;range.setAttribute("aria-label",s.label+" 滑杆");
+      range=document.createElement("input");range.type="range";range.step=s.step;range.setAttribute("aria-label",label+" 滑杆");
       const [lo,hi]=fitRange(s,p[key],key);range.min=lo;range.max=hi;
-      range.oninput=()=>{stopPlayback();p[key]=Number(range.value);num.value=p[key];schedule(true);};
+      range.oninput=()=>{stopPlayback();p[key]=Number(range.value);updateControl(key);schedule(true);};
     }
     num.onchange=()=>{
       stopPlayback();
@@ -79,6 +82,72 @@ export function mountDomain(config,family,h) {
     }
     ctx.strokeStyle=color(c);ctx.lineWidth=width;ctx.stroke();ctx.setLineDash([]);
   }
+  function crossesLabel(path, left, top, width, height) {
+    // Sparse segments such as the sides of a triangle can cross a label even
+    // when neither endpoint lies inside it. Test the box against the line normal.
+    for (let i=1; i<path.length; i++) {
+      const a=path[i-1], b=path[i];
+      if (!a || !b || Math.max(a[0],b[0])<left || Math.min(a[0],b[0])>left+width ||
+          Math.max(a[1],b[1])<top || Math.min(a[1],b[1])>top+height) continue;
+      const dx=b[0]-a[0], dy=b[1]-a[1];
+      const offset=dx*(top+height/2-a[1])-dy*(left+width/2-a[0]);
+      if (2*Math.abs(offset) <= Math.abs(dx)*height+Math.abs(dy)*width) return true;
+    }
+    return false;
+  }
+  // Keep mathematical positions exact. Reserve all anchors before placing any labels,
+  // so points approaching each other can still be grabbed via their separate labels.
+  function markPoints(ctx, markers, frame, paths) {
+    const { left, right, top, bottom } = frame;
+    const occupied = markers.map(({x,y,r,handle}) => {
+      const radius=handle?9:r;
+      return {left:x-radius, right:x+radius, top:y-radius, bottom:y+radius};
+    });
+    for (const {x,y,pt,handle,r} of markers) {
+      if (handle) {
+        ctx.beginPath(); ctx.arc(x,y,9,0,Math.PI*2);
+        ctx.fillStyle=color(pt.color)+"28"; ctx.fill();
+      }
+      ctx.beginPath(); ctx.arc(x,y,r,0,Math.PI*2);
+      ctx.fillStyle=pt.hollow?color("paper"):color(pt.color); ctx.fill();
+      ctx.lineWidth=1.8; ctx.strokeStyle=color(pt.color); ctx.stroke();
+    }
+    for (const marker of markers) {
+      const {x,y,pt} = marker;
+      if (!pt.label) continue;
+      ctx.font = /^[A-Za-z]/.test(pt.label) ? "italic bold 14px Georgia" : "600 12px system-ui";
+      const size = ctx.measureText(pt.label);
+      const width = Math.ceil(Math.max(size.width, size.actualBoundingBoxRight)) + 5;
+      const height = Math.max(16, size.actualBoundingBoxAscent + size.actualBoundingBoxDescent + 3);
+      const lowerEndpoint = pt.dragX === "a" && p.a <= p.b || pt.dragX === "b" && p.b < p.a;
+      const side = pt.labelSide === "left" || lowerEndpoint ? -1 : 1;
+      let box, best = Infinity;
+      for (const dy of [-1, 1, 0, -2, 2]) {
+        for (const dx of [side, -side, 0]) {
+          const l = Math.max(left, Math.min(right-width, x + dx*(width/2+12) - width/2));
+          const t = Math.max(top, Math.min(bottom-height, y + dy*(height/2+12) - height/2));
+          if (l+width>right || t+height>bottom || occupied.some(b=>
+            l<b.right+2 && l+width>b.left-2 && t<b.bottom+2 && t+height>b.top-2)) continue;
+          const crosses = paths.some(path => crossesLabel(path,l,t,width,height));
+          const score = (crosses ? 3 : 0) + (Math.abs(dy)===2 ? 5 : 0) + (dx===0 ? 1 : 0);
+          if (score>=best) continue;
+          best=score;
+          box={left:l, right:l+width, top:t, bottom:t+height};
+        }
+        if (best===0) break;
+      }
+      if (!box) continue;
+      marker.label = box;
+      occupied.push(box);
+      const edgeX = Math.max(box.left,Math.min(box.right,x));
+      const edgeY = Math.max(box.top,Math.min(box.bottom,y));
+      if (Math.hypot(edgeX-x,edgeY-y)>20) stroke(ctx,[[x,y],[edgeX,edgeY]],pt.color,1,[2,3]);
+      const baseline = (box.top+box.bottom+size.actualBoundingBoxAscent-size.actualBoundingBoxDescent)/2;
+      ctx.lineWidth=3; ctx.strokeStyle=color("paper"); ctx.lineJoin="round";
+      ctx.strokeText(pt.label,box.left+2,baseline);
+      ctx.fillStyle=color(pt.color); ctx.fillText(pt.label,box.left+2,baseline);
+    }
+  }
   function drawPlot(canvas,d){
     const s=surface(canvas);if(!s)return;
     const {ctx,w,hh}=s,left=w<230?27:37,right=w-12,top=12,bottom=hh-22;
@@ -98,10 +167,12 @@ export function mountDomain(config,family,h) {
     }
     const sx=(right-left)/(x1-x0),sy=(bottom-top)/(y1-y0);
     const X=x=>left+(x-x0)*sx,Y=y=>bottom-(y-y0)*sy;
-    const handles=[];
+    const markers=[], paths=[[[left,Y(0)],[right,Y(0)]],[[X(0),top],[X(0),bottom]]];
     ctx.save();ctx.beginPath();ctx.rect(left,top,right-left,bottom-top);ctx.clip();
     for(const [lo,hi] of d.shades||[]){if(hi>lo){ctx.fillStyle=color("mint")+"14";ctx.fillRect(X(lo),top,(hi-lo)*sx,bottom-top);}}
-    let tx=tickSize(x1-x0,right-left);const ty=tickSize(y1-y0,bottom-top);
+    const unitCircle=config.type==="unit_circle";
+    let tx=tickSize(x1-x0,right-left),ty=tickSize(y1-y0,bottom-top);
+    if(unitCircle && canvas===primary && sx>=26 && sx<=75)tx=ty=1;
     let piDen=0;
     if(d.piTicks){
       // Use π-fractions only in a readable range; very long periods retain ordinary numeric ticks.
@@ -110,6 +181,7 @@ export function mountDomain(config,family,h) {
     }
     for(let i=Math.ceil(x0/tx);i<=Math.floor(x1/tx);i++)stroke(ctx,[[X(i*tx),top],[X(i*tx),bottom]],i===0?"ink":"grid");
     for(let i=Math.ceil(y0/ty);i<=Math.floor(y1/ty);i++)stroke(ctx,[[left,Y(i*ty)],[right,Y(i*ty)]],i===0?"ink":"grid");
+    if(unitCircle && canvas===secondary)stroke(ctx,[[X(p.angle),top],[X(p.angle),bottom]],"dim",1,[3,4]);
     for(const rect of d.rectangles??[]){
       if(!Number.isFinite(rect.y))continue;
       const tint=color(rect.y>=0?"blue":"rose");
@@ -124,6 +196,7 @@ export function mountDomain(config,family,h) {
     }
     for(const ln of d.series){
       const pts=ln.points.map(v=>v?.every(Number.isFinite)?[X(v[0]),Y(v[1])]:null);
+      paths.push(pts);
       if(ln.fill&&pts.every(Boolean)&&pts.length){ctx.beginPath();for(const [i,pt] of pts.entries()){if(i===0)ctx.moveTo(...pt);else ctx.lineTo(...pt);}ctx.closePath();ctx.fillStyle=color(ln.color)+"15";ctx.fill();}
       stroke(ctx,pts,ln.color,ln.dash?1.6:2.35,ln.dash?[5,4]:[]);
       if(ln.arrow && pts.at(-1)&&pts.at(-2)){
@@ -132,19 +205,39 @@ export function mountDomain(config,family,h) {
         stroke(ctx,[sides[0],end,sides[1]],ln.color,2);
       }
     }
+    // Full-span asymptotes and equation labels remain anchored while the learner pans or zooms.
+    const guideLabels=[];
+    for(const g of d.asymptotes??[]){
+      const vertical=g.axis==="x",pos=vertical?X(g.value):Y(g.value);
+      if(pos<(vertical?left:top)||pos>(vertical?right:bottom))continue;
+      const segment=vertical?[[pos,top],[pos,bottom]]:[[left,pos],[right,pos]];
+      stroke(ctx,segment,g.color,1.5,[5,4]);paths.push(segment);
+      ctx.font="600 11px system-ui";
+      const width=ctx.measureText(g.label).width+8,height=16;
+      const options=vertical?[[pos+4,top+4],[pos-width-4,top+4],[pos+4,bottom-height-4],[pos-width-4,bottom-height-4]]:
+        [[right-width-3,pos-height-3],[right-width-3,pos+3],[left+3,pos-height-3],[left+3,pos+3]];
+      const candidates=options.map(([a,b])=>{
+        const x=Math.max(left,Math.min(right-width,a)),y=Math.max(top,Math.min(bottom-height,b));
+        const hits=paths.filter(path=>crossesLabel(path,x,y,width,height)).length+
+          guideLabels.filter(label=>x<label.x+label.width&&x+width>label.x&&y<label.y+height&&y+height>label.y).length;
+        return {x,y,hits};
+      });
+      const {x,y}=candidates.reduce((preferred,candidate)=>candidate.hits<preferred.hits?candidate:preferred);
+      guideLabels.push({x,y,width});
+      ctx.fillStyle=color("paper");ctx.fillRect(x,y,width,height);
+      text(ctx,x+4,y+12,g.label,g.color,"left","600 11px system-ui");
+    }
     for(const pt of d.markers||[]){
       const x=X(pt.x),y=Y(pt.y);if(!Number.isFinite(x+y)||x<left-1||x>right+1||y<top-1||y>bottom+1)continue;
-      const r=pt.dragX||pt.dragAngle?5:3.6;
-      if(pt.dragX||pt.dragAngle){handles.push({x,y,pt});ctx.beginPath();ctx.arc(x,y,r+4,0,Math.PI*2);ctx.fillStyle=color(pt.color)+"28";ctx.fill();}
-      ctx.beginPath();ctx.arc(x,y,r,0,Math.PI*2);ctx.fillStyle=pt.hollow?color("paper"):color(pt.color);ctx.fill();ctx.lineWidth=1.8;ctx.strokeStyle=color(pt.color);ctx.stroke();
-      if(pt.label){
-        const preferLeft=pt.labelSide==="left"||x>right-38;
-        const labelLeft=preferLeft&&x>left+28;
-        const lx=x+(labelLeft?-8:8),ly=y<top+15?y+15:y-7;
-        text(ctx,lx,ly,pt.label,pt.color||"mint",labelLeft?"right":"left","italic bold 14px Georgia");
-      }
+      const handle=!!(pt.dragX||pt.dragY||pt.dragAngle);
+      markers.push({x,y,pt,handle,r:handle?5:3.6});
     }
     ctx.restore();
+    markPoints(ctx,markers,{left,right,top:2,bottom:bottom+3},paths);
+    const handles=markers.filter(m=>m.handle);
+    ctx.font="10px system-ui";
+    const tickRight=d.xlabel ? right-ctx.measureText(d.xlabel).width-7 : w-3;
+    let lastTick=left-12;
     for(let i=Math.ceil(x0/tx);i<=Math.floor(x1/tx);i++){
       let label=h.format(i*tx);
       if(piDen&&i){
@@ -152,10 +245,24 @@ export function mountDomain(config,family,h) {
         const [p,q]=h.reduced(n,d).split("/");
         label=(i<0?"−":"")+(p==="1"?"":p)+"π"+(q==="1"?"":"/"+q);
       }
-      text(ctx,X(i*tx),hh-6,label,"dim","center","10px system-ui");
+      const half=ctx.measureText(label).width/2;
+      const x=Math.min(X(i*tx),w-half-3);
+      if(x-half<lastTick+4 || x+half>tickRight)continue;
+      text(ctx,x,hh-6,label,"dim","center","10px system-ui");
+      lastTick=x+half;
     }
-    for(let i=Math.ceil(y0/ty);i<=Math.floor(y1/ty);i++)text(ctx,left-4,Y(i*ty)+3,h.format(i*ty),"dim","right","10px system-ui");
-    if(d.xlabel)text(ctx,right-2,bottom-6,d.xlabel,"dim","right");
+    ctx.textAlign="right";ctx.fillStyle=color("dim");
+    for(let i=Math.ceil(y0/ty);i<=Math.floor(y1/ty);i++) {
+      const value=i*ty;
+      let label=h.format(value);
+      if(ctx.measureText(label).width>left-8 && value) {
+        const compact=value.toExponential(1).replace(/(?:\.0)?e\+?/,"e");
+        if(Number(compact)===value)label=compact;
+      }
+      ctx.fillText(label,left-5,Y(value)+3,left-7);
+    }
+    ctx.textAlign="left";
+    if(d.xlabel)text(ctx,right,hh-6,d.xlabel,"dim","right");
     if(canvas===primary)activePlot={handles,bounds:[x0,x1,y0,y1],sx,sy,
       world:(x,y)=>[x0+(x-left)/sx,y0+(bottom-y)/sy]};
   }
@@ -194,9 +301,22 @@ export function mountDomain(config,family,h) {
       else if(group>=0)text(ctx,x+size*.5,y+size*.86,"组 "+(group+1),c,"center","9px system-ui");
     }
   }
+  let solutionKey;
   function draw(){
     animation=0;const transmit=shouldSend;shouldSend=false;
-    try{current=model.solve(h.readParams(model.fields,p),config.inputs,{focus,pixels:Math.max(300,primary.clientWidth)});
+    const pixels=Math.max(300,primary.clientWidth);
+    const key=JSON.stringify([p,focus,pixels,document.documentElement.dataset.theme]);
+    // Panning and wheel zoom only change the camera, not the solution or the controls.
+    if(current && key===solutionKey && current.diagram.kind==="plot"){
+      drawPlot(primary,current.diagram);
+      if(current.secondary)drawPlot(secondary,current.secondary);
+      get("scale").textContent=Math.round(camera.scale*100)+"%";
+      if(transmit)report();
+      return;
+    }
+    try{
+      current=model.solve(h.readParams(model.fields,p),config.inputs,{focus,pixels});
+      solutionKey=key;
     }catch(e){current=null;activePlot=null;surface(primary);surface(secondary);get("metrics").replaceChildren();get("basis").replaceChildren();get("problem").textContent=e.message;get("problem").classList.add("error");if(transmit)parent.postMessage({type:"learning:config",valid:false},"*");return;}
     const d=current.diagram;activePlot=null;
     for(const [key,{row}] of controls)row.hidden=current.controls?!current.controls.includes(key):false;
@@ -206,7 +326,6 @@ export function mountDomain(config,family,h) {
     if(d.kind==="plot")drawPlot(primary,d);else if(d.kind==="bars")drawBars(d);else drawTiles(d);
     if(current.secondary)drawPlot(secondary,current.secondary);
     get("formula").textContent=current.formula;get("problem").textContent=current.summary;get("problem").classList.remove("error");
-    const reads=current.readings.filter(r=>Number.isFinite(r.value));
     const mainReading=focus==="signed"?["positive","negative"]:focus==="rectangles"?["riemann","error"]:[];
     const metrics=current.readings.map(r=>{
       const div=document.createElement("div"),small=document.createElement("small"),b=document.createElement("b");
@@ -221,7 +340,11 @@ export function mountDomain(config,family,h) {
     animate.hidden=!plan; if(plan&&!timeline)animate.textContent="▶ "+plan.label;
     get("zoom").hidden=!activePlot;get("scale").textContent=Math.round(camera.scale*100)+"%";
     primary.classList.toggle("plot-surface",!!activePlot);
-    if(transmit)parent.postMessage({type:"learning:config",values:{...p},
+    if(transmit)report();
+  }
+  function report(){
+    const reads=current.readings.filter(r=>Number.isFinite(r.value));
+    parent.postMessage({type:"learning:config",values:{...p},
       camera:{kind:"plot",...camera,focus},
       measurements:Object.fromEntries(reads.map(r=>[r.key,r.value]))},"*");
   }
@@ -252,6 +375,11 @@ export function mountDomain(config,family,h) {
     let point=null;
     for(const candidate of activePlot.handles){
       const target=distance([candidate.x,candidate.y],at);
+      const box=candidate.label;
+      if(box && at[0]>=box.left && at[0]<=box.right && at[1]>=box.top && at[1]<=box.bottom){
+        point={...candidate.pt,offsetX:at[0]-candidate.x,offsetY:at[1]-candidate.y};
+        break;
+      }
       if(target<best){point=candidate.pt;best=target;}
     }
     drag=point;
@@ -268,7 +396,7 @@ export function mountDomain(config,family,h) {
     }
     if(pointers.size!==1)return;
     if(!drag){pan(at[0]-before[0],at[1]-before[1]);return;}
-    const [x,y]=activePlot.world(...at);
+    const [x,y]=activePlot.world(at[0]-(drag.offsetX??0),at[1]-(drag.offsetY??0));
     if(drag.dragAngle){
       let next=Math.atan2(y,x)*180/Math.PI;next+=Math.round((p[drag.dragAngle]-next)/360)*360;set(drag.dragAngle,next);
     }else{
@@ -327,6 +455,16 @@ export function mountDomain(config,family,h) {
     if(allowed||!data.actions?.length){
       focus=allowed?target.key:null;
       const animateCue=allowed&&(data.playing||data.automatic)&&!matchMedia("(prefers-reduced-motion: reduce)").matches;
+      if(allowed && config.type==="constructed_plot" && config.inputs.translation) {
+        const {x,y}=config.inputs.translation;
+        const horizontal=focus==="horizontal", vertical=focus==="vertical";
+        if(animateCue && (horizontal||vertical)) {
+          set("h",horizontal?x:config.initial.h);set("k",y);
+          startMotion(horizontal
+            ?{key:"h",from:x,to:config.initial.h}
+            :{key:"k",from:y,to:config.initial.k},1800);
+        } else { set("h",config.initial.h);set("k",horizontal?y:config.initial.k); }
+      }
       if(animateCue&&(focus==="rectangles"||focus==="tangent"||focus==="strip"))startMotion(motionPlan(),2800);
       schedule(true);
     }
@@ -341,6 +479,8 @@ export function mountDomain(config,family,h) {
       }
       return {label:"细分矩形",key:"n",from:Math.min(p.n,6),to:Math.max(p.n,52)};
     }
+    if(config.type==="constructed_plot" && config.inputs.translation)
+      return {label:"演示平移",origin:config.inputs.translation,from:0,to:1};
     if(config.type==="quadratic"&&p.a!==0){
       const critical=p.level+p.b*p.b/(4*p.a),span=Math.max(.5,Math.min(4,Math.abs(p.a)*1.5));
       if(critical-span>=model.fields.c.min&&critical+span<=model.fields.c.max)return {label:"看零点合并",key:"c",mid:critical,from:critical-span,to:critical+span};
@@ -365,11 +505,17 @@ export function mountDomain(config,family,h) {
     const tick=now=>{
       if(!timeline)return;
       const part=Math.min(1,(now-timeline.start)/duration);
-      if(now-timeline.last>=64||part===1){
+      if(now-timeline.last>=(plan.origin?22:64)||part===1){
         timeline.last=now;
         let v=plan.from+(plan.to-plan.from)*part;
         if(plan.mid!==undefined) v=part<.42?plan.from+(plan.mid-plan.from)*part/.42:part>.58?plan.mid+(plan.to-plan.mid)*(part-.58)/.42:plan.mid;
-        if(plan.key)set(plan.key,v);else groupReveal=Math.round(v);
+        if(plan.origin){
+          const {x,y}=plan.origin;
+          const ease=t=>t*t*(3-2*t);
+          const both=x!==config.initial.h&&y!==config.initial.k;
+          const dx=ease(both?Math.min(1,v/.47):v),dy=ease(both?Math.max(0,(v-.53)/.47):v);
+          set("h",x+(config.initial.h-x)*dx);set("k",y+(config.initial.k-y)*dy);
+        } else if(plan.key)set(plan.key,v);else groupReveal=Math.round(v);
         schedule(config.type==="calculus"||part===1);
       }
       if(part>=1){stopPlayback();schedule(true);}else timeline.frame=requestAnimationFrame(tick);

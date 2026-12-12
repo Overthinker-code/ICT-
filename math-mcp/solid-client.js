@@ -32,11 +32,25 @@ let width = 1,
   height = 1,
   heightView = null;
 let net, netBounds, showingNet = false, progress = 0;
-const mint = "#a9e3ca",
-  amber = "#ffca80",
-  paper = "#e0ede0",
-  dim = "#729184",
-  cyan = "#78b8d0";
+let lightMode=true, mint, amber, paper, dim, cyan;
+function applyPalette(value){
+  lightMode = value!=="ink";
+  byId("theme").value=lightMode?"paper":"ink";
+  document.documentElement.dataset.theme=byId("theme").value;
+  [mint,amber,paper,dim,cyan] = lightMode
+    ? ["#007b71","#ba520a","#193640","#65808a","#2367a5"]
+    : ["#a9e3ca","#ffca80","#e0ede0","#729184","#78b8d0"];
+}
+applyPalette("paper");
+byId("theme").onchange=e=>{
+  applyPalette(e.target.value);schedule();
+  parent.postMessage({type:"learning:appearance",theme:byId("theme").value},"*");
+};
+function sectionName(i){
+  const name=boot.sectionNames?.[i];
+  if(!name || !Object.entries(scene.parameters).every(([key,value])=>p[key]===value))return String(i+1);
+  return name.replaceAll("_1","₁");
+}
 function solve() {
   if (sphereModel) return rightPyramidSphere(p);
   if (cut) return boxSection(p);
@@ -150,11 +164,13 @@ function label(
 ) {
   ctx.font = font;
   ctx.lineJoin = "round";
-  ctx.strokeStyle = "#14271ee5";
+  ctx.strokeStyle = lightMode?"#fffffff5":"#14271ee5";
   ctx.lineWidth = 3.3;
-  ctx.strokeText(text, pos[0] + offset[0], pos[1] + offset[1]);
+  const x=Math.min(width-ctx.measureText(text).width-3,Math.max(3,pos[0]+offset[0]));
+  const y=Math.max(13,Math.min(height-3,pos[1]+offset[1]));
+  ctx.strokeText(text,x,y);
   ctx.fillStyle = color;
-  ctx.fillText(text, pos[0] + offset[0], pos[1] + offset[1]);
+  ctx.fillText(text,x,y);
 }
 function dot(pt, r, color) {
   ctx.beginPath();
@@ -193,17 +209,17 @@ function sphereSurface(project, units, camera) {
   };
   for(const z of [-.7,-.35,0,.35,.7]){
     const slice=radius*Math.sqrt(1-z*z);
-    loop(t=>vec.add(center,[slice*Math.cos(t),slice*Math.sin(t),radius*z]),"#b1c7eb36");
+    loop(t=>vec.add(center,[slice*Math.cos(t),slice*Math.sin(t),radius*z]),(lightMode?"#537fc036":"#b1c7eb36"));
   }
   for(const lon of [0,.25,.5,.75].map(n=>Math.PI*n)){
     loop(t=>vec.add(center,[radius*Math.cos(lon)*Math.sin(t),
-      radius*Math.sin(lon)*Math.sin(t),radius*Math.cos(t)]),"#b1c7eb2e");
+      radius*Math.sin(lon)*Math.sin(t),radius*Math.cos(t)]),(lightMode?"#537fc02e":"#b1c7eb2e"));
   }
   loop(t=>[center[0]+baseRadius*Math.cos(t),center[1]+baseRadius*Math.sin(t),0],
-    "#baf2cf9f",[4,3]);
+    (lightMode?"#29826ca0":"#baf2cf9f"),[4,3]);
   ctx.beginPath();
   ctx.arc(...xy,r,0,2*Math.PI);
-  ctx.strokeStyle=vec.dot(camera,[0,0,1])>0?"#acc7f0a8":"#a4bfe68f";
+  ctx.strokeStyle=vec.dot(camera,[0,0,1])>0?(lightMode?"#4b7ab9b6":"#acc7f0a8"):(lightMode?"#487dc6a3":"#a4bfe68f");
   ctx.lineWidth=1.2;
   ctx.stroke();
 }
@@ -220,7 +236,7 @@ function sphereConstruction(project) {
   const foot=project([sphere.center[0],sphere.center[1],0]);
   if (Math.abs(sphere.center[2])>1e-6) path([o,foot],amber,1.5,[4,3]);
   if (active===1) for(const k of sphere.through){
-    path([o,project(points[k])],"#a9c7f08c",1.2,[3,4]);
+    path([o,project(points[k])],(lightMode?"#4d7dc2ad":"#a9c7f08c"),1.2,[3,4]);
     dot(project(points[k]),3.6,cyan);
   }
   if (active===2) {
@@ -233,7 +249,7 @@ function sphereConstruction(project) {
     path([o,project(copy)],mint,2.25);
     label(project(copy),"∥ AC",mint);
   }
-  dot(o,7,"#80a6ec44");dot(o,3.3,"#d2e3ff");label(o,"O","#d4e4ff",[9,13]);
+  dot(o,7,"#80a6ec44");dot(o,3.3,(lightMode?"#305fb0":"#d2e3ff"));label(o,"O",(lightMode?"#255b9e":"#d4e4ff"),[9,13]);
 }
 function paint() {
   if (width !== canvas.clientWidth || height !== canvas.clientHeight) heightView = null;
@@ -260,7 +276,7 @@ function paint() {
   );
   light.addColorStop(0, "#243a3b");
   light.addColorStop(1, "#111c20");
-  ctx.fillStyle = light;
+  ctx.fillStyle = lightMode?"#ffffff":light;
   ctx.fillRect(0, 0, width, height);
   apexHandle = null;
   if (!sol) return;
@@ -341,7 +357,7 @@ function paint() {
         screen([center[0] - span, center[1] + t, z0]),
         screen([center[0] + span, center[1] + t, z0]),
       ],
-      "#c9e8ce13",
+      (lightMode?"#367e9014":"#c9e8ce13"),
       0.7,
     );
     path(
@@ -349,7 +365,7 @@ function paint() {
         screen([center[0] + t, center[1] - span, z0]),
         screen([center[0] + t, center[1] + span, z0]),
       ],
-      "#c9e8ce13",
+      (lightMode?"#367e9014":"#c9e8ce13"),
       0.7,
     );
   }
@@ -358,7 +374,7 @@ function paint() {
     return screen([center[0] + size * 0.82 * Math.cos(a),
       center[1] + size * 0.63 * Math.sin(a), z0]);
   });
-  path(floor, null, 0, [], "#0a1a2038");
+  if(!lightMode)path(floor, null, 0, [], "#0a1a2038");
   for (const f of faces.filter((f) => f.visible)) {
     const opacity = 0.08 + 0.13 * Math.abs(vec.dot(f.normal, camera));
     const sheen = ctx.createLinearGradient(right * 0.15, 0, right * 0.8, height);
@@ -380,7 +396,7 @@ function paint() {
     if (visible || shown)
       path(
         [screen(points[s]), screen(points[e])],
-        visible ? "#c5dace" : "#7894859c",
+        visible ? (lightMode?"#304851":"#c5dace") : (lightMode?"#759096":"#7894859c"),
         visible ? 1.65 : 1,
         visible ? [] : [4, 4],
       );
@@ -463,19 +479,53 @@ function paint() {
         [5, 3],
       );
   }
+  // Reserve projected points as well as labels. With a rotating prism a cut
+  // can be only a few pixels from a vertex even though they are separate in 3D.
+  const labelBoxes=[];
+  const xyPoints=xs.map(screen);
+  const sections=cut && active>0 ? sol.section.map(screen) : [];
+  const projections=xyPoints.concat(sections);
+  const edgePixels=sol.edges.map(([a,b])=>[screen(points[a]),screen(points[b])]);
+  function annotate(pt,text,color,font) {
+    const [x,y]=pt;
+    if(x<0||x>right||y<0||y>height)return;
+    ctx.font=font;
+    const w=Math.ceil(ctx.measureText(text).width)+4,h=17;
+    const sx=x<right/2?-1:1,sy=y<height/2?-1:1;
+    let best;
+    for(const gap of [5,14,24]) for(const [dx,dy] of [[sx,sy],[sx,-sy],[-sx,sy],[-sx,-sy],[0,sy],[sx,0],[0,-sy],[-sx,0]]){
+      const cx=x+dx*(gap+w/2),cy=y+dy*(gap+h/2-2);
+      const l=cx-w/2,t=cy-h/2;
+      if(l<2||l+w>=right-1||t<1||t+h>=height-1)continue;
+      const near=([u,v],a,b)=>Math.abs(u-cx)<(w+a)/2 && Math.abs(v-cy)<(h+b)/2;
+      const overlap=labelBoxes.some(box=>near(box,box[2]+3,box[3]+2));
+      const onPoint=projections.some(p=>near(p,6,6));
+      const crosses=edgePixels.some(([[x0,y0],[x1,y1]])=>{
+        const vx=x1-x0,vy=y1-y0;
+        const d=Math.max(0,Math.min(1,((cx-x0)*vx+(cy-y0)*vy)/(vx*vx+vy*vy||1)));
+        return near([x0+d*vx,y0+d*vy],0,-3);
+      });
+      const cost=gap+1000*overlap+90*onPoint+11*crosses;
+      if(!best||cost<best.cost)best={l,t,cx,cy,cost,gap};
+    }
+    if(!best)return;
+    if(best.gap>5)path([pt,[best.cx,best.cy]],color+"88",.9);
+    labelBoxes.push([best.cx,best.cy,w,h]);
+    label(pt,text,color,[best.l+2-x,best.t+13-y],font);
+  }
   if (cut && active >= 1 && sol.section.length) {
-    const poly = sol.section.map(screen);
+    const poly = sections;
     path(
       poly.length >= 3 ? [...poly, poly[0]] : poly,
       amber,
       2.6,
       [],
-      poly.length >= 3 ? "#e9b66a56" : undefined,
+      poly.length >= 3 ? (lightMode?"#ffae4f72":"#e9b66a56") : undefined,
     );
     for (const [i, v] of poly.entries()) {
       dot(v, 3, amber);
-      if (active === 1)
-        label(v, String(i + 1), amber, [4, -4], "12px system-ui");
+      const tag=active===1 && boot.sectionNames ? (i+1)+" "+sectionName(i) : sectionName(i);
+      if(!xyPoints.some(([x,y])=>Math.hypot(x-v[0],y-v[1])<1)) annotate(v,tag,amber,"600 13px system-ui");
     }
   }
   if (heightModel) {
@@ -486,7 +536,7 @@ function paint() {
       }
     } else {
       const h = screen(sol.projection), a = screen(points.A), apex = screen(points.P);
-      if (active === 2) path([apex, h, a], "#ffca8099", 1.2, [], "#e1b36934");
+      if (active === 2) path([apex, h, a], (lightMode?"#be5c0cc9":"#ffca8099"), 1.2, [], "#e1b36934");
       path([a, h], cyan, 2, [4, 4]);
       path([apex, h], amber, 2.6);
       dot(h, 3, amber);
@@ -497,7 +547,7 @@ function paint() {
   if (projectionModel) {
     const poly = sol.plane.map((name) => screen(points[name]));
     const apex = screen(points[sol.heightPoint]);
-    if (active === 2) for (const xy of poly) path([apex, xy], "#ffca808f", 1.45, [4, 3]);
+    if (active === 2) for (const xy of poly) path([apex, xy], (lightMode?"#c0570fac":"#ffca808f"), 1.45, [4, 3]);
     path(poly, mint, 1.8, [], "#85d7bf48");
     if (active > 0) {
       const foot = screen(sol.projection);
@@ -508,24 +558,10 @@ function paint() {
   }
   if (sphereModel) sphereConstruction(screen);
   const centerScreen = screen(center);
-  const labels = [];
   for (const [name, v] of Object.entries(points)) {
     const xy = screen(v);
     dot(xy, 2.4, paper);
-    const off = [
-      xy[0] >= centerScreen[0] ? 7 : -15,
-      xy[1] >= centerScreen[1] ? 13 : -7,
-    ];
-    let ly = xy[1] + off[1],
-      lx = xy[0] + off[0];
-    if (
-      labels.some(
-        (pt) => Math.abs(pt[0] - lx) < 14 && Math.abs(pt[1] - ly) < 13,
-      )
-    )
-      ly += 13;
-    labels.push([lx, ly]);
-    label(xy, name, paper, [off[0], ly - xy[1]]);
+    annotate(xy,name,paper,"italic 16px Georgia,serif");
   }
   if (movableApex && controls.has("PA")) {
     const dy = heightView?.pixelsPerUnit ?? units * up[2];
@@ -560,9 +596,9 @@ function paintNet() {
   const zoom = Math.min(width * 0.76 / (xMax - xMin || 1), height * 0.75 / (yMax - yMin || 1));
   const screen = ([x, y]) => [width / 2 + (x - (xMin + xMax) / 2) * zoom,
     height / 2 + (y - (yMin + yMax) / 2) * zoom];
-  for (let x = width % 24 / 2; x < width; x += 24) path([[x, 0], [x, height]], "#add8dd12");
-  for (let y = height % 24 / 2; y < height; y += 24) path([[0, y], [width, y]], "#add8dd12");
-  const colors = ["#86c8e5", "#9adbbc", "#e8d59b", "#9bbce8", "#a3dbd9"];
+  for (let x = width % 24 / 2; x < width; x += 24) path([[x, 0], [x, height]], (lightMode?"#367e9018":"#add8dd12"));
+  for (let y = height % 24 / 2; y < height; y += 24) path([[0, y], [width, y]], (lightMode?"#367e9018":"#add8dd12"));
+  const colors = lightMode ? ["#2367a5","#18785a","#a8670b","#365ba3","#087688"] : ["#86c8e5", "#9adbbc", "#e8d59b", "#9bbce8", "#a3dbd9"];
   const handles = [];
   const inset = (points) => points.map(screen);
   for (const face of polys.sort((a, b) => a.depth - b.depth || a.index - b.index)) {
@@ -641,13 +677,13 @@ function drawInset(left) {
       [left, 16],
       [left, height - 16],
     ],
-    "#bddac22e",
+    lightMode?"#dae5e9":"#bddac22e",
   );
   const caption = (txt, y, color = dim, font = "11px system-ui") => {
     ctx.textAlign = "center";
     ctx.font = font;
-    ctx.fillStyle = color;
-    ctx.fillText(txt, cx, y);
+    ctx.fillStyle = lightMode && color!==amber ? "#415764" : color;
+    ctx.fillText(txt, cx, y, w-5);
     ctx.textAlign = "left";
   };
   if (sphereModel) {
@@ -659,7 +695,7 @@ function drawInset(left) {
       dot([cx,y],r,"#8eb6ed2b");
       path([[cx-r*.95,cy],[cx+r*.95,cy]],mint,1.6,[4,3]);
       if(Math.abs(h)>1) path([[cx,y],[cx,cy]],amber,1.5,[3,3]);
-      dot([cx,y],3.8,"#d2e3ff");label([cx,y],"O","#d2e3ff");
+      dot([cx,y],3.8,(lightMode?"#305fb0":"#d2e3ff"));label([cx,y],"O",(lightMode?"#305fb0":"#d2e3ff"));
       caption("O_z = "+short(center[2]),cy+r+28,amber,"16px Georgia");
       return;
     }
@@ -737,7 +773,12 @@ function drawInset(left) {
         [],
         flat.length > 2 ? "#e4ac5c55" : undefined,
       );
-      flat.forEach((pt) => dot(pt, 2.8, amber));
+      flat.forEach((pt,i) => {
+        dot(pt,2.8,amber);
+        const tag=sectionName(i);
+        const x=pt[0]<cx?-6-tag.length*7:6;
+        label(pt,tag,amber,[x,pt[1]<cy?-4:12],"600 12px system-ui");
+      });
     }
     caption(pts.length + " 个顶点", cy + r + 24, amber);
   } else {
@@ -994,7 +1035,16 @@ byId("source").textContent = source
       .join(" · ")
   : "按当前对话给定的几何条件构造。";
 addEventListener("message", (e) => {
-  if (e.source !== parent || e.data?.type !== "learning:init") return;
+  if(e.source!==parent)return;
+  if(e.data?.type==="learning:cue" && cut) {
+    const keys={section:2,vertices:1,area:2};
+    const target=e.data.actions?.find(a=>a.kind==="plot" && Object.hasOwn(keys,a.key));
+    if(target)setStage(keys[target.key]);
+    parent.postMessage({type:"learning:cue-result",ticket:e.data.ticket,applied:!!target},"*");
+    return;
+  }
+  if (e.data?.type !== "learning:init") return;
+  applyPalette(e.data.theme);
   for (const [k, set] of controls)
     if (Number.isFinite(e.data.values?.[k])) set(e.data.values[k]);
   if (typeof e.data.values?.hiddenEdges === "boolean")

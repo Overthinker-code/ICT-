@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <title>绘语</title>
+  <path fill="#079780" d="M4 5h6c8 0 13 4 15 12h-9C10 17 7 13 4 5Z"/>
+  <path fill="#005953" d="M4 22h19v18C33 29 33 6 52 6h9C50 17 56 47 27 59c10-10 14-23 15-33C33 45 22 55 11 59V33H4Z"/>
+</svg>

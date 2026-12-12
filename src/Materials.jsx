@@ -9,7 +9,7 @@ import {
   Upload,
   PanelRightClose,
 } from "lucide-react";
-import Answer from "./Answer.jsx";
+import Answer from "./AnswerView.jsx";
 import QuestionPicker from "./QuestionPicker.jsx";
 import { api } from "./api.js";
 

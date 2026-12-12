@@ -10,6 +10,7 @@ import { renderTrack } from "./track-view.mjs";
 import { renderLanding } from "./measured_track.mjs";
 import { renderCircuit } from "./circuit-view.mjs";
 import { renderSpring } from "./studio/spring.mjs";
+import { renderProjectile } from "./studio/projectile.mjs";
 import { instrument, lightPattern, signalPlot } from "./studio/diagrams.mjs";
 
 const solvers = readFileSync(new URL("./models.mjs", import.meta.url), "utf8")
@@ -18,10 +19,17 @@ const solvers = readFileSync(new URL("./models.mjs", import.meta.url), "utf8")
 function mount({type, parameters, points, network, original}) {
   const inputValues = new Map();
   function showParameter(input, value) {
+    if(input.name==="staticFriction"&&value==null){
+      inputValues.delete(input);input.value="";return;
+    }
     inputValues.set(input, { text: formatNumber(value), value });
     input.value = formatNumber(value);
   }
-  const model = models[type];
+  const model = type==="circuit" && parameters.voltmeter===undefined ? {
+    ...models.circuit,
+    fields:Object.fromEntries(Object.entries(models.circuit.fields).filter(([key])=>key!=="voltmeter")),
+    metrics:Object.fromEntries(Object.entries(models.circuit.metrics).filter(([key])=>key!=="meter")),
+  } : models[type];
   const byId = id => document.getElementById(id);
   const inputs = byId("parameters");
   const time = byId("time");
@@ -37,7 +45,11 @@ function mount({type, parameters, points, network, original}) {
   const gapOrbit = type === "magnetic_gap";
   const fieldTrajectory = gapOrbit || type === "field_stages" || type === "magnetic_channel";
   const apparatus = type==="faraday_half_loop" || type==="spring_friction_track";
-  const seekSimple = apparatus || type==="magnetic";
+  const horizontalSpring = type==="spring_friction_track";
+  if(horizontalSpring)svg.closest("section").classList.add("spring-slide");
+  let selectedEvent=null, dragOffset=0;
+  const carts = type==="collision_1d";
+  const seekSimple = apparatus || type==="magnetic" || carts;
   if(seekSimple&&parent!==window)document.querySelector("section>header").hidden=true;
   const start = doubleRod ? -.22 : type === "induction" ? -1.2 : 0;
   let solution, sweep, samples, frame = doubleRod ? 0 : start, tick, previous, sceneParameters;
@@ -131,15 +143,45 @@ function mount({type, parameters, points, network, original}) {
     label(186,77,"回复力 "+format(current.force)+" N");
   }
 
-  function drawCircuit(closed, total) {
+  function drawCircuit({closed,total,terminal,i1,i2,meter}) {
     byId("switch").textContent=closed?"断开开关":"闭合开关";
-    element("path",{d:"M35 140H340 M35 140V105 M35 87V45H70 M100 45H340 M135 45V85 M135 105V140 M225 45V85 M225 105V140 M320 45V80 M320 110V140 M27 87H43 M21 105H49 M70 45L100 "+(closed?"45":"29"),fill:"none",stroke:"#174962","stroke-width":2});
-    for (const x of [135,225]) element("rect",{x:x-10,y:85,width:20,height:20,fill:"none",stroke:"#174962"});
-    element("circle",{cx:320,cy:95,r:15,fill:"none",stroke:"#174962"});
-    for (const [x,y,label] of [[22,170,"电源"],[67,23,"开关"],[113,170,"支路一"],[203,170,"支路二"],[315,99,"V"]])
-      element("text",{x,y,fill:"#244553","font-size":13},label);
-    element("text",{x:35,y:199,fill:closed?"#126e99":"#244553","font-size":13},
-      (closed?"开关闭合":"开关断开")+" · 总电流 "+format(total)+" A");
+    showParameter(inputs.elements.namedItem("closed"),closed);
+    const {voltage,sourceResistance,r1,r2,ammeter,voltmeter}=sceneParameters;
+    const wire="#365460",primary=closed?"#00796d":"#788787",secondary=closed?"#336db5":"#788787";
+    const label=(x,y,s,color=wire,size=12)=>element("text",{x,y,fill:color,"font-size":size,"text-anchor":"middle","font-weight":550},s);
+    const path=(d,stroke=wire)=>element("path",{d,fill:"none",stroke,"stroke-width":1.9,"stroke-linecap":"round","stroke-linejoin":"round"});
+    const short=n=>String(Number(n.toPrecision(5)));
+    const amps=n=>n&&n<.000001?short(n*1e9)+" nA":n&&n<.001?short(n*1e6)+" μA":n&&n<.1?short(n*1000)+" mA":short(n)+" A";
+    const first=voltmeter?142:163,second=voltmeter?233:310,last=voltmeter?329:second;
+    // Long plate on the positive side. The upper and lower rails end at the last branch.
+    path("M32 80V40H56 M91 40H"+last+"V154H32V91 M19 80H45 M25 91H39");
+    label(12,78,"+");label(13,98,"−");
+    if(sourceResistance){
+      element("rect",{x:25,y:108,width:14,height:26,stroke:wire,fill:"white","stroke-width":1.8});
+      label(72,125,short(sourceResistance)+" Ω",wire,11);
+    }
+    label(36,175,short(voltage)+" V");
+    for(const x of [56,91])element("circle",{cx:x,cy:40,r:3,fill:wire});
+    path("M56 40L91 "+(closed?40:26),primary);
+    label(65,19,closed?"开关闭合":"开关断开",primary);
+    element("rect",{x:31,y:4,width:68,height:48,fill:"transparent","data-toggle":"switch",cursor:"pointer"});
+    const instrument=(x,y,name)=>{
+      element("circle",{cx:x,cy:y,r:12,stroke:wire,fill:"white","stroke-width":1.7});
+      label(x,y+4,name,wire,12);
+    };
+    for(const [x,name,r,i,color] of [[first,"R₁",r1,i1,primary],[second,"R₂",r2,i2,secondary]]){
+      path("M"+x+" 40V154",color);
+      for(const y of [40,154])element("circle",{cx:x,cy:y,r:3,fill:color});
+      element("rect",{x:x-8,y:84,width:16,height:32,stroke:color,fill:"white","stroke-width":2});
+      if(x===first && (ammeter || parameters.ammeter!==undefined))instrument(x,62,"A");
+      if(i>0)path("M"+(x-4)+" 132l4 6 4 -6",color);
+      label(x,20,name+" · "+short(r)+" Ω",color);
+      label(x,175,amps(i),color,13);
+    }
+    if(voltmeter){instrument(last,98,"V");label(last,20,"电压表");label(last,175,amps(meter),wire,11);}
+    element("rect",{x:9,y:186,width:358,height:27,rx:6,fill:"#eff6f5"});
+    label(104,204,"支路电压 "+short(terminal)+" V");
+    label(272,204,"总电流 "+String(Number(total.toPrecision(8)))+" A",primary);
   }
 
   function sample(t) {
@@ -190,9 +232,12 @@ function mount({type, parameters, points, network, original}) {
       notifyFrame=0;
       if (!solution) return;
       const reading=sweep?.at(frame)?.reading ?? sample(frame);
-      parent.postMessage({type:"learning:config",values:{...sceneParameters,fontSize:Number(byId("size").value)},
-        measurements:{...reading, t:frame},
-        ...(seekSimple&&{trackState:{time:frame,graph:byId("view").value,metric:selector.value}})},"*");
+      const focus=horizontalSpring && solution.events.find(e=>e.t===frame && (!selectedEvent||e.label===selectedEvent));
+      parent.postMessage({type:"learning:config",values:{...sceneParameters,...(type==="circuit"&&{closed:reading.closed}),fontSize:Number(byId("size").value)},
+        measurements:{...reading, t:type==="circuit"?0:frame},
+        ...(horizontalSpring&&{trajectory:{events:solution.events.map(e=>e.label),reason:solution.held?"弹力不足以启动。":!solution.reaches?"弹力做功不足以克服到原长前的摩擦，物块提前停下。":!solution.separates?"到达原长时速度恰为零。":reading.stopPosition===null?"摩擦为零，不存在有限停点。":""}}),
+        ...(seekSimple&&{trackState:{time:frame,graph:byId("view").value,metric:selector.value,
+          ...(focus&&{focus:{kind:"event",label:focus.label,occurrence:0}})}})},"*");
     });
   }
   function readout(text,x,y){element("text",{x,y,fill:"#3d5652","font-size":10},text);}
@@ -225,21 +270,64 @@ function mount({type, parameters, points, network, original}) {
       readout("磁场边界",285,94);
       return;
     }
-    const begin=solution.at(0).x, end=solution.at(solution.end).x;
-    const x=distance=>42+(distance-begin)/Math.max(.0001,end-begin)*282;
-    const edge=begin===end?156:x(0), box=end===begin?edge:x(current.x);
-    element("rect",{x:34,y:122,width:310,height:19,rx:4,fill:"#e9eeec"});
-    element("rect",{x:edge,y:122,width:344-edge,height:19,rx:3,fill:"#e9d4bb"});
-    for(let tick=edge+7;tick<341;tick+=8)element("path",{d:`M${tick} 125l-4 11`,stroke:"#a5855d","stroke-opacity":.55});
-    element("path",{d:`M${edge} 62V155`,stroke:"#8b9b93","stroke-dasharray":"4 4"});
-    const anchor=21, stop= Math.min(edge,box);
-    const coil=Array.from({length:20},(_,i)=>`${anchor+(stop-anchor)*i/19},${i===0||i===19?104:i%2?96:112}`).join(" ");
-    element("polyline",{points:coil,fill:"none",stroke:"#526d66","stroke-width":1.8});
-    element("path",{d:"M21 88v34",stroke:"#758784","stroke-width":4});
-    element("rect",{x:box-12,y:98,width:24,height:24,rx:4,fill:"#236957",stroke:"#104035","stroke-width":1.5});
-    readout("光滑区",37,156);
-    readout("粗糙区",Math.min(edge+9,301),156);
-    readout("弹簧恢复原长",Math.min(edge+4,281),60);
+    const begin=solution.at(0).x, end=Math.max(0,solution.at(solution.end).x);
+    const {roughFromStart,friction,compression,stiffness}=sceneParameters;
+    const range=end-begin;
+    const x=distance=>range?64+256*(distance-begin)/range:178;
+    const edge=x(0), box=x(current.x);
+    // Map a horizontal pointer displacement to physical position, not time.
+    sceneHit={box,atX:px=>{
+      const target=begin+range*(px-64)/256;
+      if (target<=begin)return 0;
+      if (target>=solution.at(solution.end).x)return solution.end;
+      if (solution.reaches&&Math.abs(px-edge)<1)return solution.contactEnd;
+      let left=0,right=solution.end;
+      for(let i=0;i<32;i++){
+        const mid=(left+right)/2;
+        if(solution.at(mid).x<target)left=mid;else right=mid;
+      }
+      return right;
+    }};
+    const region=friction||solution.maxStatic?roughFromStart?"全程粗糙":"原长后粗糙":"无摩擦";
+    const phase=solution.held?"静止":frame===solution.end&&current.stopPosition!==null?"已停止":
+      frame<solution.contactEnd?"弹簧推动":frame===solution.contactEnd?"恰好分离":"分离后滑行";
+    readout(region+" · "+phase,13,18);
+    readout("x = "+format(current.x)+" m",155,18);
+    readout("v = "+format(current.speed)+" m/s",267,18);
+    element("rect",{x:13,y:118,width:350,height:14,rx:2,fill:"#e4ebe9"});
+    if (friction||solution.maxStatic) {
+      const rough=roughFromStart?13:edge;
+      element("rect",{x:rough,y:118,width:363-rough,height:14,rx:2,fill:"#f3e7d8"});
+      for(let tick=rough+7;tick<361;tick+=8)
+        element("path",{d:"M"+tick+" 120l-5 10",stroke:"#b59164","stroke-opacity":.65});
+    }
+    element("path",{d:"M13 118H363",stroke:"#5b716a","stroke-width":1.5});
+    element("path",{d:"M"+edge+" 49V135",stroke:"#56776e","stroke-dasharray":"4 3"});
+    element("text",{x:edge,y:42,fill:"#415e56","text-anchor":"middle","font-size":11},"原长 · x = 0");
+    const anchor=20, stop=Math.min(edge,box);
+    const coil=Array.from({length:19},(_,i)=>(anchor+(stop-anchor)*i/18)+","+(i===0||i===18?105:i%2?98:112)).join(" ");
+    element("polyline",{points:coil,fill:"none",stroke:"#546e6a","stroke-width":1.8,"stroke-linejoin":"round"});
+    element("path",{d:"M20 82v36",stroke:"#526963","stroke-width":4});
+    element("rect",{x:box,y:91,width:30,height:26,rx:4,fill:"#16756c",stroke:"#0d554f","stroke-width":1.2});
+    element("path",{d:"M"+(box+3)+" 94h24",stroke:"#56988f","stroke-width":2});
+    element("text",{x:box+15,y:108,fill:"#fff","text-anchor":"middle","font-size":12},"m");
+    if(current.speed>0) {
+      const z=Math.min(357,box+37);
+      element("path",{d:"M"+box+" 80H"+z+"m-5 -4l5 4 -5 4",stroke:"#19756a","stroke-width":1.8,fill:"none"});
+    }
+    readout("释放点 "+format(begin)+" m",13,148);
+    readout(current.stopPosition===null?"无有限停点":"停点 "+format(current.stopPosition)+" m",238,148);
+    const total=.5*stiffness*compression**2;
+    let left=13;
+    const energies=[["弹性势能",current.springEnergy,"#4671a9"],["动能",current.kinetic,"#0e796d"],["摩擦耗散",current.heat,"#ba7028"]];
+    energies.forEach(([name,value,color],i)=>{
+      const width=total?350*value/total:0;
+      element("rect",{x:left,y:166,width,height:8,fill:color});
+      left+=width;
+      const u=13+118*i;
+      element("circle",{cx:u+3,cy:192,r:3,fill:color});
+      readout(name+" "+format(value)+" J",u+10,195);
+    });
   }
   function draw() {
     if (!solution) return;
@@ -253,11 +341,11 @@ function mount({type, parameters, points, network, original}) {
     byId("clock").textContent = scan?.text ?? (solution.timeLabel ? formatTime(frame) : format(frame)+" "+timeUnit);
     byId("readings").replaceChildren(...Object.entries(model.metrics).map(([key,{label,unit}])=>{
       const item = document.createElement("li");
-      item.textContent = label+" "+format(current[key])+(current[key]==null || !unit ? "" : " "+unit);
+      item.textContent = label+" "+(type==="circuit"?String(Number(current[key].toPrecision(8))):format(current[key]))+(current[key]==null || !unit ? "" : " "+unit);
       return item;
     }));
     if(seekSimple){
-      const keys=type==="magnetic"?["radius","y","speed"]:type==="faraday_half_loop"?["field","current","force","heat"]:["exitSpeed","stopDistance","heat"];
+      const keys=carts?["v1","v2","momentum"]:type==="magnetic"?["radius","y","speed"]:type==="faraday_half_loop"?["field","current","force","heat"]:["exitSpeed","stopPosition","totalDistance"];
       byId("key-readings").replaceChildren(...keys.map(key=>{
         const item=document.createElement("div"), label=document.createElement("dt"), value=document.createElement("dd");
         const field=model.metrics[key];
@@ -321,6 +409,12 @@ function mount({type, parameters, points, network, original}) {
       }
       byId("scene-help").hidden=!direct;
       byId("scene-help").textContent=type==="magnetic"?"拖动轨迹看粒子位置。":"在主画面横向拖动时间，或用下方时间轴。";
+      if(horizontalSpring) {
+        byId("scene-help").textContent=solution.held?"没有启动，调整压缩量后再试。":!solution.reaches?"物块停在原长左侧，未发生分离。":
+          !solution.separates?"到达原长时恰好停下。":"沿轨道横向拖动，比较各位置的能量分配。";
+        for(const button of byId("events").querySelectorAll("[data-cue]"))
+          button.toggleAttribute("data-current",Number(button.dataset.cue)===frame);
+      }
       if(apparatus&&direct) {
         const key=selector.value;
         syncPlot(samples,key,model.metrics[key],current,frame,timeUnit);
@@ -355,7 +449,7 @@ function mount({type, parameters, points, network, original}) {
     svg.replaceChildren();
     const blue="#26745f", orange="#b97136";
     const curve = points => ({points,color:blue});
-    if (type === "circuit") return drawCircuit(current.closed,current.total);
+    if (type === "circuit") return drawCircuit(current);
     if (type === "piston") {
       const x=scan.point[0];
       drawPiston(current,x);
@@ -405,6 +499,7 @@ function mount({type, parameters, points, network, original}) {
       const next = {};
       for (const [key,{min,max}] of Object.entries(model.fields)) {
         const input=inputs.elements.namedItem(key), saved=inputValues.get(input);
+        if(horizontalSpring && key==="staticFriction" && !input.value && !input.validity.badInput)continue;
         const value=saved?.text===input.value ? saved.value : input.valueAsNumber;
         if (!Number.isFinite(value) || value<min || value>max || (model.fields[key].values && !model.fields[key].values.includes(value)) || (key==="closed" && !Number.isInteger(value)))
           throw Error("请检查参数范围和开关状态。");
@@ -420,7 +515,11 @@ function mount({type, parameters, points, network, original}) {
       sceneParameters=next;
       sweep=makeSweep();
       const sampleTimes=Array.from({length:steps+1},(_,i)=>start+(solution.end-start)*i/steps);
-      if (fieldTrajectory || type==="magnetic_cylinder") {
+      if(carts) for(const {t} of solution.events) {
+        sampleTimes.push(t);
+        if(t>0)sampleTimes.push(Math.max(0,t-1e-6));
+      }
+      if (fieldTrajectory || type==="magnetic_cylinder" || horizontalSpring) {
         for (const {t} of solution.events) sampleTimes.push(t);
       }
       if (doubleRod) {
@@ -436,7 +535,7 @@ function mount({type, parameters, points, network, original}) {
       flight.disabled=false;
       byId("clock-label").textContent=sweep?.label ?? (solution.timeLabel || "实验时间");
       for (const id of ["play","step"]) byId(id).disabled=!end;
-      byId("status").textContent=doubleRod
+      byId("status").textContent=horizontalSpring?solution.assumption:doubleRod
         ? "碰撞前的短段为示意。碰撞位置取 x = 0。"
         : type==="induction"
         ? "0 s 为碰撞时刻。负时间段示意两棒匀速接近，碰前间距由示意时长确定。"
@@ -445,8 +544,8 @@ function mount({type, parameters, points, network, original}) {
         const makeButton=(text,value)=>{
           const button=document.createElement("button");
           button.textContent=text;
-          if (doubleRod && value===t) button.setAttribute("data-cue",t);
-          button.onclick=()=>{stop();restartRail=false;frame=value;draw();reportState();};
+          if ((doubleRod||horizontalSpring) && value===t) button.setAttribute("data-cue",t);
+          button.onclick=()=>{stop();restartRail=false;if(horizontalSpring)selectedEvent=value===t?label:null;frame=value;draw();reportState();};
           return button;
         };
         return [makeButton(label+" "+formatTime(t)+" "+timeUnit,t),...(t>start?[makeButton(t===0?"碰撞前一刻":label+"前一刻",Math.max(start,t-0.001))]:[])];
@@ -469,8 +568,13 @@ function mount({type, parameters, points, network, original}) {
   for (const [key,{label,unit,min,max,defaultValue}] of Object.entries(model.fields)) {
     const wrapper=document.createElement("label");
     wrapper.textContent=label+(unit?" / "+unit:"");
+    if(type==="circuit"){
+      if(key==="closed" || (key==="ammeter"||key==="sourceResistance")&&!parameters[key])wrapper.hidden=true;
+      if(key==="voltage"&&!parameters.sourceResistance)wrapper.textContent="电源电压 / V";
+      if(key==="voltmeter")wrapper.textContent="电压表内阻 / Ω";
+    }
     const input=document.createElement("input");
-    Object.assign(input,{name:key,type:"number",min,max,step:key==="closed"?1:"any"});
+    Object.assign(input,{name:key,type:"number",min,max,step:key==="closed"||key==="roughFromStart"?1:"any"});
     showParameter(input, parameters[key] ?? defaultValue);
     input.addEventListener("change", () => {
       if (solution) showParameter(input, sceneParameters[key]);
@@ -499,10 +603,17 @@ function mount({type, parameters, points, network, original}) {
   }
   const switchButton=byId("switch");
   switchButton.hidden=type!=="circuit";
+  if(type==="circuit"){
+    svg.setAttribute("style","height:auto;aspect-ratio:376/215;max-width:680px;margin:0 auto 8px");
+    svg.setAttribute("aria-label","两条并联支路，点击开关控制通断");
+    if(typeof parent!=="undefined" && parent!==window)document.querySelector("section>header").hidden=true;
+    svg.addEventListener("click",event=>{if(event.target.dataset.toggle==="switch")switchButton.click();});
+  }
   switchButton.onclick=()=>{
+    if (!solution) return;
     const input=inputs.elements.namedItem("closed");
     showParameter(input,sweep.at(frame).reading.closed ? 0 : 1);
-    recalculate();
+    recalculate();reportState();
   };
   inputs.addEventListener("submit",e=>e.preventDefault());
   inputs.addEventListener("input",()=>{recalculate();reportState()});
@@ -521,7 +632,7 @@ function mount({type, parameters, points, network, original}) {
   }
   if(type==="collision_1d") selector.value="v1";
   if(apparatus) {
-    selector.value=type==="faraday_half_loop"?"force":"heat";
+    selector.value=type==="faraday_half_loop"?"force":"speed";
     byId("view").options[0].textContent="装置与读数";
   }
   if(fieldTrajectory || type==="magnetic_cylinder") selector.value="speed";
@@ -562,7 +673,14 @@ function mount({type, parameters, points, network, original}) {
           const distance=Math.hypot(x-point.x,y-point.y);
           return distance<best.distance?{distance,t:sample.t}:best;
         },{distance:Infinity,t:frame}).t;
-      } else frame=Math.max(0,Math.min(1,(point.x-36)/304))*solution.end;
+      } else if(horizontalSpring && sceneHit?.atX){
+        if(event.type==="pointerdown"){
+          dragOffset=point.y>=87 && point.y<=120 && point.x>=sceneHit.box && point.x<=sceneHit.box+30?point.x-sceneHit.box:0;
+          selectedEvent=null;
+        }
+        frame=sceneHit.atX(point.x-dragOffset);
+      }
+      else frame=Math.max(0,Math.min(1,(point.x-36)/304))*solution.end;
       draw();
       reportState();
     }
@@ -683,7 +801,7 @@ function mount({type, parameters, points, network, original}) {
   }
   playButton.onclick=()=>{
     if (!solution || (!sweep && !solution.end)) return;
-    if (fieldTrajectory) {
+    if (fieldTrajectory || horizontalSpring || carts) {
       if(railPlayback.active){stop();reportState();return;}
       if(frame>=solution.end)frame=0;
       const stops=[...new Set([0,...solution.events.map(event=>event.t),solution.end])].sort((a,b)=>a-b);
@@ -726,10 +844,13 @@ function mount({type, parameters, points, network, original}) {
   };
   addEventListener("message",({source,data})=>{
     if(source!==parent) return;
+    if((horizontalSpring || carts)&&data?.type==="learning:pause-demo"){stop();return;}
     if(data?.type==="learning:cue" && Array.isArray(data.actions)) {
       const actions=data.actions;
-      const time=eventCueTime(solution?.events,actions[0]);
-      if(time!==null) { stop();frame=time;draw();reportState(); }
+      const events=carts && solution?.events?.length
+        ? [{t:0,label:"碰前"},...solution.events,{t:solution.end,label:"碰后"}] : solution?.events;
+      const time=eventCueTime(events,actions[0]);
+      if(time!==null) { stop();if(horizontalSpring)selectedEvent=actions[0].label;frame=time;draw();reportState(); }
       parent.postMessage({type:"learning:cue-result",ticket:data.ticket,applied:!actions.length || time!==null},"*");
       return;
     }
@@ -757,16 +878,17 @@ function mount({type, parameters, points, network, original}) {
 }
 
 export function render(scene, presentation) {
+  if (scene.type==="projectile") return renderProjectile(scene);
   if (scene.type==="coupled_spring_collision") return renderCoupledSpring(scene);
   if (["spring_vertical_track","water_jet","water_jet_scaled"].includes(scene.type)) return renderTrack(scene);
   if (scene.type === "landing_momentum") return renderLanding(scene);
   if (scene.type === "circuit_network") return renderCircuit(scene);
   if (["spring_launch","spring_rebound","spring_rebound_scaled"].includes(scene.type)) return renderSpring(scene,presentation);
   const fieldTrajectory=["magnetic_gap","field_stages","magnetic_channel"].includes(scene.type);
-  const sectionClass=fieldTrajectory || ["faraday_half_loop","spring_friction_track","magnetic"].includes(scene.type)
+  const sectionClass=fieldTrajectory || ["faraday_half_loop","spring_friction_track","magnetic","collision_1d"].includes(scene.type)
     ?"induction-lab field-lab":scene.type==="induction_same_landing"?"induction-lab":"";
   const data = JSON.stringify({type:scene.type,parameters:scene.parameters,points:scene.points,network:scene.network,original:scene.original}).replaceAll("<","\\u003c");
-  return `<!doctype html><html lang="zh-CN" data-paper-canvas><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+  return `<!doctype html><html lang="zh-CN" data-paper-canvas data-instrument-version="2"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <style>
 :root{font:15px system-ui,"PingFang SC",sans-serif;color:#243d30;background:#fff}*{box-sizing:border-box}body{margin:0}section{max-width:980px;margin:auto}h1,p{margin:0}h1{font-size:1.04rem}p{font-size:.79rem;color:#4a5f50;line-height:1.5}header{padding:9px 12px}input,button,select{font:inherit}button,select,input[type=number]{border:1px solid #bfcebf;border-radius:5px;background:#fff;color:#284936}button{cursor:pointer;padding:4px 9px}button:disabled{opacity:.45}button:focus-visible,summary:focus-visible,input:focus-visible,select:focus-visible{outline:3px solid #b67a43;outline-offset:2px}label{display:grid;gap:3px}input[type=range]{accent-color:#387c57;min-width:24px;width:100%}input[type=number]{width:100%;min-width:0;padding:5px}form{display:grid;grid-template-columns:repeat(auto-fit,minmax(115px,1fr));gap:8px;font-size:.8rem}svg{display:block;width:100%}#chart{height:clamp(174px,32vh,320px);background:#fff}#light-pattern,#apparatus{height:clamp(72px,14vh,116px)}#sync-chart{height:clamp(52px,9vh,78px)}nav,#events,.ribbon{display:flex;gap:5px;align-items:center;flex-wrap:wrap}nav,#events,.ribbon,details{padding:6px 12px;font-size:.8rem}nav{border-top:1px solid #d4e0d1}#play{background:#215b43;color:#fff;border-color:#215b43}#events button{font-size:.74rem;background:#eef3e9}.ribbon input{flex:1}.ribbon output{font-variant-numeric:tabular-nums}details{border-top:1px solid #d3dece}summary{cursor:pointer;color:#3a634a}form,ul{margin:7px 0}ul{list-style:none;display:grid;grid-template-columns:repeat(auto-fit,minmax(118px,1fr));gap:4px;padding:0}li{font-size:.77rem}footer{padding:4px 12px 9px}#status{color:#855822}[hidden]{display:none!important}
 .induction-lab{max-width:860px;padding:10px 12px 4px;margin:auto}
@@ -802,6 +924,11 @@ export function render(scene, presentation) {
 #rail-measures small{font-size:.68rem}
 #scene-help{padding:9px 2px 4px;color:#486653}
 @media(max-width:440px){.induction-lab{padding:6px}.induction-lab header{padding:8px 2px}.induction-lab #chart{border-radius:9px}.induction-lab button,.induction-lab select{min-height:32px}#rail-measures div{padding-inline:5px}}
+.spring-slide #clock{inline-size:auto;min-width:10ch;white-space:nowrap}
+.spring-slide #key-readings dd{overflow-wrap:anywhere}
+.spring-slide #status{color:#4a5f50}
+.spring-slide #parameters input,.spring-slide .quick-controls input{margin-inline:0}
+.spring-slide #events button{font-size:.75rem}
 </style><section class="${sectionClass}"><header><h1>${models[scene.type].title}</h1></header>
 ${["double_slit","polarization"].includes(scene.type)?'<svg id="light-pattern" role="img" aria-label="光强示意" viewBox="0 0 376 96"></svg>':''}
 ${scene.type==="piston"?'<svg id="apparatus" role="img" aria-label="气缸与活塞位置" viewBox="0 0 376 92"></svg><label>曲线<select id="piston-curve"><option value="force">回复力随位移变化</option><option value="pressure">压强随位移变化</option></select></label>':''}
@@ -813,11 +940,11 @@ ${scene.type==="piston"?'<svg id="apparatus" role="img" aria-label="气缸与活
 <div><dt>焦耳热</dt><dd><output id="rail-reading-heat" aria-live="off"></output><small>mv₀²</small></dd></div>
 </dl>
 <p id="scene-help" hidden></p>
-${["faraday_half_loop","spring_friction_track","magnetic"].includes(scene.type)?'<dl id="key-readings" aria-label="即时实验读数"></dl>':''}
+${["faraday_half_loop","spring_friction_track","magnetic","collision_1d"].includes(scene.type)?'<dl id="key-readings" aria-label="即时实验读数"></dl>':''}
 <nav><button id="switch" hidden>切换开关</button><button id="play">播放</button><button id="step">单步</button><button id="reset">恢复题设参数</button><select aria-label="视图" id="view"><option value="position">轨迹或波形</option><option value="curve">读数曲线</option></select><select aria-label="曲线读数" id="metric"></select><select id="rail-speed" aria-label="演示速度"${sectionClass?"":" hidden"}><option value=".5">0.5×</option><option value="1" selected>1×</option><option value="1.5">1.5×</option></select></nav>
 <label class="ribbon" id="timeline"><span id="clock-label">实验时间</span><input id="time" type="range" min="0" step="any" value="0"><output id="clock"></output></label>
 <div id="flight-controls" hidden><label class="ribbon"><span>各自离轨后的时间</span><input id="flight" type="range" min="0" max="1" step=".005" value="0"><output id="flight-clock"></output></label><footer><p>P、Q 离轨时刻不同。滑杆比较两棒各自离轨后的同一段飞行时间，T 为从同一高度落地所需的时间。</p></footer></div>
-<div id="events"></div><div id="quick-controls" class="quick-controls" hidden></div><details ${["spring_friction_track","faraday_half_loop"].includes(scene.type)?"":"open"}><summary>更改题设参数</summary><form id="parameters"></form></details><details><summary>全部实验读数与显示设置</summary><ul id="readings"></ul><label>画布字号<input id="size" type="range" min="12" max="22" value="15"></label></details>
+<div id="events"></div><div id="quick-controls" class="quick-controls" hidden></div><details ${["spring_friction_track","faraday_half_loop","collision_1d"].includes(scene.type)?"":"open"}><summary>更改题设参数</summary><form id="parameters"></form></details><details><summary>全部实验读数与显示设置</summary><ul id="readings"></ul><label>画布字号<input id="size" type="range" min="12" max="22" value="15"></label></details>
 <footer><p id="status" role="status"></p><p>${models[scene.type].assumption}</p></footer></section>
 <script>${eventCueTime}\n${formatNumber.toString()}\n${solveMagneticGap}\n${solveMagneticChannel}\n${solvers}\n${instrument.toString()}\n${signalPlot.toString()}\n${lightPattern.toString()}\n${createScenePlayback}\n(${mount.toString()})(${data});</script></html>`;
 }

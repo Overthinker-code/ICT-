@@ -28,7 +28,7 @@ function CanvasDivider({ wide, onResize }) {
   const drag = useRef(null);
   const [width, setWidth] = useState(() => {
     const value = Number(savedPreference(widthKey));
-    return value >= .25 && value <= .72 ? value : .46;
+    return value >= .25 && value <= .72 ? value : .52;
   });
   function preview(value) {
     handle.current?.parentElement.style.setProperty("--canvas-width", value * 100 + "%");
@@ -82,7 +82,7 @@ function CanvasDivider({ wide, onResize }) {
     aria-label="调整讲解与画布宽度" aria-orientation="vertical" aria-valuemin={25} aria-valuemax={72}
     aria-valuenow={Math.round((wide ? .67 : width)*100)} onPointerDown={begin} onPointerMove={move}
     onPointerUp={end} onPointerCancel={end} onLostPointerCapture={end} onKeyDown={keydown}
-    onDoubleClick={() => commit(.46)} />;
+    onDoubleClick={() => commit(.52)} />;
 }
 function canMeasure(data, values, measurements) {
   return (data.parameterKeys ?? data.preferenceKeys ?? []).some((key) => Object.hasOwn(values, key))
@@ -117,6 +117,7 @@ export default function CanvasPane({
   const [compareSource, setCompareSource] = useState(false);
   const [region, setRegion] = useState(0);
   const [cue, setCue] = useState(null);
+  const [practicing, setPracticing] = useState(false);
   const [playback, setPlayback] = useState("manual");
   const [loaded, setLoaded] = useState(0);
   const [trajectory, setTrajectory] = useState(null);
@@ -169,7 +170,11 @@ export default function CanvasPane({
   function manualControl() {
     onEngage?.();
     onFollow?.(false);
-    setCue(current => current?.automatic ? null : current);
+    // Preserve the lesson's height while a finger is down. Leaving follow mode
+    // must neither shift the plot under the pointer nor replay the previous cue.
+    setCue(current => current?.automatic && current.applied === true
+      ? { ...current, local:true, automatic:false, locate:false }
+      : current?.automatic ? null : current);
   }
   function manualJump(index) {
     manualControl();
@@ -179,7 +184,7 @@ export default function CanvasPane({
     // Convert any active automatic cue into a manual playback starting point.
     onEngage?.();
     onFollow?.(false);
-    if (cue?.automatic && activeStep && !unavailable) {
+    if ((cue?.automatic || cue?.local) && activeStep && !unavailable) {
       jump(activeIndex, true);
       return;
     }
@@ -322,11 +327,17 @@ export default function CanvasPane({
         });
     }
     function receive(e) {
+      if (e.source === frame.current?.contentWindow && e.data?.type === "learning:practice" &&
+          data.server === "visual" && ["sequence","cellMap","ecology"].includes(data.tool)) {
+        setPracticing(e.data.active === true);
+        if (e.data.active) { pause(false); manualControl(); }
+        return;
+      }
       if (e.source === frame.current?.contentWindow && e.data?.type === "learning:select-step") {
         const { index, locate } = e.data;
         if (data.server === "visual" && Number.isInteger(index) && index >= 0 && index < (steps?.length ?? 0)) {
-          if (data.tool === "sequence") manualControl();
-          if (["sequence","binary","recursion","signal"].includes(data.tool)) {
+          if (["sequence","division","cellMap"].includes(data.tool)) manualControl();
+          if (["sequence","division","cellMap","leaf","ecology","binary","recursion","signal"].includes(data.tool)) {
             clearClock();
             setPlayback("manual");
             setCue({ index, ticket: ++nextTicket.current, local: true, applied: true, locate });
@@ -339,9 +350,9 @@ export default function CanvasPane({
         return;
       }
       if (frame.current && e.source === frame.current.contentWindow && e.data?.type === "learning:user-control") {
-        // These widgets handle their own controls. A reply to pointerdown could
-        // otherwise pause a playback the same click has just started.
-        pause(data.server !== "visual");
+        // Stop narration only. The embedded player owns its pointer and keyboard
+        // events. Echoing a pause here can cancel play just after the click.
+        pause(false);
         manualControl();
         return;
       }
@@ -457,6 +468,16 @@ export default function CanvasPane({
     );
     return { values: valuesToUse, measurements: { ...measurements.current } };
   }
+  function restoreReading(reading) {
+    if (!loaded || !frame.current) return;
+    pause(false);
+    manualControl();
+    const restored = Object.fromEntries(Object.entries(reading.values).filter(([key,value]) =>
+      Object.hasOwn(data.defaults,key) && Number.isFinite(value)));
+    frame.current.contentWindow.postMessage({type:"learning:pause-demo"},"*");
+    frame.current.contentWindow.postMessage({type:"learning:init", values:{ ...data.defaults,...restored }},"*");
+    setNotice("已恢复这次测量的参数");
+  }
   async function record() {
     if (recording) return;
     const reading = snapshot(),
@@ -485,7 +506,7 @@ export default function CanvasPane({
     }
   }
   const pickedReadings = picked.map(key => saved.find(reading => reading.id === key)).filter(Boolean);
-  const diagram = data?.server === "visual" && data.tool === "sequence";
+  const diagram = data?.server === "visual" && ["sequence","cellMap"].includes(data.tool);
   function cite() {
     const readings = pickedReadings;
     onUse({
@@ -503,9 +524,30 @@ export default function CanvasPane({
     <CanvasDivider wide={wide} onResize={() => setWide(false)} />
     <aside className={"canvas" + (wide ? " wide" : "")} aria-label="互动面板" onPointerDownCapture={onEngage}>
       <header>
-        <Box size={16} />
-        <span>互动画布</span>
-        <div className="flexspacer" />
+        <Box size={17} aria-hidden="true" />
+        <h2 title={data?.title}>{data?.title || "互动画布"}</h2>
+        {data?.sourceDocument &&
+          <button type="button" className="chip source-compare" aria-pressed={compareSource}
+            onClick={() => setCompareSource(!compareSource)}>原图对照</button>}
+        {data && <button
+          title="重新载入"
+          aria-label="重新载入"
+          className="icon"
+          onClick={() => {
+            pause();
+            setLoaded(0);
+            setFrameFailed(false);
+            measurements.current = edited
+              ? {}
+              : (data.initialMeasurements ?? data.measurements ?? {});
+            valid.current = true;
+            setAvailable(canMeasure(data, values.current, measurements.current));
+            setCue(current => current && { ...current, applied: null });
+            setVersion(v => v + 1);
+          }}
+        >
+          <RotateCcw />
+        </button>}
         <button
           className="icon"
           onClick={() => setWide(!wide)}
@@ -519,9 +561,8 @@ export default function CanvasPane({
       </header>
       {data ? (
         <>
-          <div className="canvas-title">
+          {((data.summary && data.server !== "visual") || data.previous || openNewer) && <div className="canvas-title">
             <div>
-              <h2>{data.title}</h2>
               {(data.summary || data.previous) && (
                 <details className="experiment-summary">
                   <summary>{data.previous ? "题设与本次修改" : diagram ? "查看要点" : "查看题设与读数"}</summary>
@@ -537,34 +578,13 @@ export default function CanvasPane({
               )}
               {openNewer && <button type="button" className="chip canvas-newer" onClick={openNewer}>查看新版本</button>}
             </div>
-            {data.sourceDocument &&
-              <button type="button" className="chip source-compare" aria-pressed={compareSource}
-                onClick={() => setCompareSource(!compareSource)}>原图对照</button>}
-            <button
-              title="重新载入"
-              aria-label="重新载入"
-              className="icon"
-              onClick={() => {
-                pause();
-                setLoaded(0);
-                setFrameFailed(false);
-                measurements.current = edited
-                  ? {}
-                  : (data.initialMeasurements ?? data.measurements ?? {});
-                valid.current = true;
-                setAvailable(canMeasure(data, values.current, measurements.current));
-                setCue(current => current && { ...current, applied: null });
-                setVersion((v) => v + 1);
-              }}
-            >
-              <RotateCcw />
-            </button>
-          </div>
+          </div>}
           {onReadStep && !!steps?.length && (
             <button type="button" className="chip canvas-read-lesson" onClick={() => onReadStep(Math.max(activeIndex, 0))}>查看对应讲解</button>
           )}
           {!manualTimeline && <CanvasLesson steps={steps} active={activeIndex} jump={manualJump} following={following} toggleFollow={() => onFollow?.(!following)} unavailable={unavailable}
-            unavailableSteps={unavailableSteps} reason={trajectory?.reason}
+            isTrack={!!data?.html?.includes("data-track-version=")}
+            unavailableSteps={unavailableSteps} reason={trajectory?.reason} practicing={practicing}
             preparing={preparingLesson} playback={playback} play={play} pause={pause} />}
           {!steps?.length && trajectory?.reason && <p role="status" className="lab-notice">{trajectory.reason}</p>}
           <div className={"experiment-stage" + (compareSource ? " comparing" : "")}>
@@ -592,8 +612,10 @@ export default function CanvasPane({
             referrerPolicy="no-referrer"
             srcDoc={frameDoc}
             onLoad={() => {
+              setPracticing(false);
               frame.current?.contentWindow?.postMessage(
-                { type: "learning:init", values: values.current, view: trackView.current, camera: cameraView.current, theme: savedPreference(themeKey) ?? "paper" }, "*",
+                { type: "learning:init", values: values.current, view: trackView.current, camera: cameraView.current,
+                  theme: savedPreference(themeKey) ?? "paper", reduceMotion: document.documentElement.dataset.reduceMotion === "true" }, "*",
               );
               setLoaded(count => count + 1);
             }}
@@ -611,7 +633,8 @@ export default function CanvasPane({
                   <summary>测量记录 · {saved.length}</summary>
                   <div className="reading-list">
                     {saved.map((r, i) => (
-                      <label key={r.id}>
+                      <div className="reading-row" key={r.id}>
+                      <label>
                         <input
                           type="checkbox"
                           checked={picked.includes(r.id)}
@@ -635,6 +658,10 @@ export default function CanvasPane({
                           {readingText(r, data.quantities)}
                         </span>
                       </label>
+                      {data.server==="visual" && r.values && <button type="button" className="restore-reading"
+                        aria-label={"恢复第 "+(i+1)+" 次测量的参数"} disabled={!loaded || frameFailed}
+                        onClick={()=>restoreReading(r)}>恢复</button>}
+                      </div>
                     ))}
                   </div>
                 </details>

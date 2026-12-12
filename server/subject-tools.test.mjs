@@ -6,7 +6,21 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { presentationMode } from "./subject-tools.mjs";
+import { presentationMode, toolsForPrompt } from "./subject-tools.mjs";
+
+test("简短译文和口头定义省去内置场景参数，纯文字验算和用户指定工具仍可用", () => {
+  const custom = { id:"glossary", builtin:false };
+  const enabled = [{ id:"math", builtin:true }, { id:"physics", builtin:true }, custom];
+  const context = { enabled, labDisplay:"text", mode:"explain", scope:null, user:{}, files:[], history:[] };
+  const q = "给我两句文字说清凸透镜成实像的条件，不要图。";
+  assert.deepEqual(toolsForPrompt({ ...context,q }),[custom]);
+  assert.deepEqual(toolsForPrompt({ ...context,q:"把这句翻成英文，只给译文。" }),[custom]);
+  for (const override of [
+    {q:"只用文字简要说明怎么算折射角"}, {q:"翻成英文并用工具核对"},
+    {labDisplay:"canvas"}, {history:[{}]}, {files:[{}]}, {experiment:{}},
+    {scope:["physics"]}, {user:{instructions:"先调用数学工具"}}, {mode:"practice"}
+  ]) assert.equal(toolsForPrompt({ ...context, q, ...override }),enabled);
+});
 
 async function listen(server) {
   server.listen(0, "127.0.0.1");

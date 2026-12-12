@@ -13,10 +13,17 @@ import {
   Layers,
   Folder,
   Check,
+  X,
+  ArrowUpRight,
+  ChevronDown,
+  ChevronUp,
+  LoaderCircle,
 } from "lucide-react";
 import { api } from "./api.js";
+import "./study-experience.css";
 import { Sheet, sizeLabel } from "./Materials.jsx";
 import { effortLevels } from "./EffortPicker.jsx";
+import { DiagramCatalog } from "./DiagramCatalog.jsx";
 
 export function SettingsPage({
   state,
@@ -346,9 +353,58 @@ export function SettingsPage({
     </section>
   );
 }
+function matchTool(item, search) {
+  const examples = Array.isArray(item.samples) ? item.samples : [];
+  const description = [item.title, item.subject, item.description, ...item.purposes, "MCP 实验"].join(" ").toLowerCase();
+  const matches = text => search.every(term => text.includes(term));
+  // Keep the registry index across filtering: the MCP endpoint uses the original order.
+  const found = examples.map((name, index) => ({ name, index }))
+    .filter(({ name }) => typeof name === "string" && matches(description + " " + name.toLowerCase()));
+  return found.length || matches(description) ? { item, found } : null;
+}
+
+function ToolGroup({ item, search, found, showAll, selected, launch, loading }) {
+  const [expanded, setExpanded] = useState(false);
+  const Symbol = item.subject === "物理" ? Orbit : item.subject === "数学" ? Compass : Blocks;
+  const visible = showAll || expanded || search.length ? found : found.slice(0, 4);
+  return (
+    <article className="tool-group" data-subject={item.subject}>
+      <button className="catalog-tool" onClick={() => selected(item.id)}>
+        <span className="tool-symbol"><Symbol size={23} /></span>
+        <span>
+          <b>{item.title}</b>
+          <small>{item.description || item.purposes.join(" · ")}</small>
+        </span>
+        <em>{item.installed ? "已添加" : "可添加"}</em>
+        <ChevronRight size={16} />
+      </button>
+      {found.length > 0 && <>
+        <p className="experiment-caption">直接打开示例</p>
+        <div className="experiment-grid" aria-label={item.title + "示例"}>
+          {visible.map(({ name, index }) => {
+            const opening = loading === item.id + ":" + index;
+            return <button key={index} onClick={() => launch(item, index)}
+              aria-busy={opening} disabled={loading !== null}>
+              <Play size={13} />
+              <span>{name}</span>
+              {opening ? <LoaderCircle className="study-spin" size={15} /> : <ArrowUpRight size={15} />}
+            </button>;
+          })}
+        </div>
+        {found.length > 4 && !search.length && !showAll && (
+          <button className="tool-more" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
+            {expanded ? "收起" : "查看全部 " + found.length + " 个实验"}
+            {expanded ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
+          </button>
+        )}
+      </>}
+    </article>
+  );
+}
+
 export function ToolCenter({ tools, mutate, sample, usePrompt, notify }) {
   const [q, setQ] = useState(""),
-    [mine, setMine] = useState(false),
+    [tab, setTab] = useState("all"),
     [id, setId] = useState(null),
     [status, setStatus] = useState(null),
     [loading, setLoading] = useState(null),
@@ -365,75 +421,69 @@ export function ToolCenter({ tools, mutate, sample, usePrompt, notify }) {
       active = false;
     };
   }, [id, tick]);
-  async function openSample(index) {
+  const mounted = useRef(false);
+  useEffect(() => {
+    mounted.current = true;
+    return () => { mounted.current = false; };
+  }, []);
+  async function openSample(target, index) {
     if (loading !== null) return;
-    setLoading(index);
+    setLoading(target.id + ":" + index);
     try {
-      const result = await api("tools/" + tool.id + "/sample", "POST", tool.samples?.length ? { example: index } : undefined);
+      const result = await api("tools/" + target.id + "/sample", "POST", target.samples?.length ? { example: index } : undefined);
+      if (!mounted.current) return;
       setId(null);
       sample(result);
     } catch (error) {
-      notify(error.message);
+      if (mounted.current) notify(error.message);
     } finally { setLoading(null); }
   }
-  const list = tools.filter(
-    (t) =>
-      (!mine || t.installed) &&
-      [t.title, t.subject, t.description, ...t.purposes]
-        .join(" ")
-        .toLowerCase()
-        .includes(q.trim().toLowerCase()),
-  );
+  const search = q.toLowerCase().trim().split(/\s+/).filter(Boolean);
+  const list = tab === "diagrams" ? [] : tools.filter(t => tab !== "mine" || t.installed)
+    .map(item => matchTool(item,search)).filter(Boolean);
+  const count = list.reduce((sum, group) => sum + group.found.length, 0);
   return (
-    <section className="page work-page">
+    <section className="page work-page study-catalog">
       <h1>工具中心</h1>
       <div className="catalog-bar">
-        <div className="tabs">
-          {["全部工具", "我的工具"].map((s, i) => (
+        <div className="tabs" role="group" aria-label="工具分类">
+          {[["all","全部工具"],["diagrams","原生图解"],["mcp","MCP 实验"],["mine","我的工具"]].map(([key,label]) => (
             <button
-              className={mine === !!i ? "selected" : ""}
-              key={s}
-              onClick={() => setMine(!!i)}
+              className={tab === key ? "selected" : ""}
+              aria-pressed={tab === key}
+              key={key}
+              onClick={() => setTab(key)}
             >
-              {s}
+              {label}
             </button>
           ))}
         </div>
-        <label>
+        <div className="catalog-search">
           <Search size={15} />
           <input
-            placeholder="搜名称、用途或学科"
+            aria-label="搜索工具和实验"
+            placeholder="搜索图解、实验或学科"
             value={q}
             onChange={(e) => setQ(e.target.value)}
+            onKeyDown={e => { if (e.key === "Escape") setQ(""); }}
           />
-        </label>
+          {q && <button aria-label="清空工具搜索" onClick={() => setQ("")}><X size={14} /></button>}
+        </div>
       </div>
-      <div className="tool-grid">
-        {list.map((t) => (
-          <button
-            className="catalog-tool"
-            key={t.id}
-            onClick={() => setId(t.id)}
-          >
-            <span className="tool-symbol">
-              {t.subject === "物理" ? <Orbit size={23}/> : t.subject === "数学" ? <Compass size={23}/> : <Blocks size={23}/>}
-            </span>
-            <span>
-              <b>{t.title}</b>
-              <small>{t.description || t.purposes.join(" · ")}</small>
-              <em>
-                {t.subject} · {t.installed ? "已添加" : "可添加"}
-              </em>
-            </span>
-            <ChevronRight size={16} />
-          </button>
-        ))}
+      <div className="study-catalog-list">
+        {(tab === "all" || tab === "diagrams") && <DiagramCatalog key={tab} search={search}
+          showAll={tab === "diagrams"} expand={() => setTab("diagrams")} choose={usePrompt} loading={loading !== null} />}
+        {list.length > 0 && <div className="catalog-heading">
+          <h2>MCP 实验 {count > 0 && <span>{count}</span>}</h2>
+          {tab === "all" && <button onClick={() => setTab("mcp")}>全部实验<ChevronRight size={15}/></button>}
+        </div>}
+        {list.map(({item,found}) => <ToolGroup key={item.id} item={item} search={search} found={found} showAll={tab === "mcp"}
+          selected={setId} launch={openSample} loading={loading} />)}
       </div>
-      {!list.length && (
-        <p className="quiet">
-          {q ? "没有匹配的工具" : mine ? "还没有添加工具" : "工具目录暂无服务"}
-        </p>
-      )}
+      <div className="catalog-empty" role="status">
+        <p>{search.length ? "没有匹配的工具或实验" : tab === "mine" ? "还没有添加工具" : "工具目录暂无服务"}</p>
+        {(search.length > 0 || tab !== "all") && <button className="chip" onClick={() => { setQ(""); setTab("all"); }}>查看全部工具</button>}
+      </div>
       {tool && (
         <Sheet title={tool.title} close={() => setId(null)}>
           <p>{tool.description}</p>
@@ -455,8 +505,8 @@ export function ToolCenter({ tools, mutate, sample, usePrompt, notify }) {
               <h3>打开实验</h3>
               {(tool.samples?.length ? tool.samples : ["试玩示例"]).map((label, index) => (
                 <button type="button" key={index} disabled={loading !== null || !status?.connected}
-                  aria-label={label} onClick={() => openSample(index)}>
-                  <Play size={13}/><span>{loading === index ? "正在打开…" : label}</span><ChevronRight size={14}/>
+                  aria-label={label} onClick={() => openSample(tool, index)}>
+                  <Play size={13}/><span>{loading === tool.id + ":" + index ? "正在打开…" : label}</span><ChevronRight size={14}/>
                 </button>
               ))}
             </section>
@@ -479,7 +529,7 @@ export function ToolCenter({ tools, mutate, sample, usePrompt, notify }) {
                     usePrompt(tool);
                   }}
                 >
-                  带入当前题
+                  带入提问
                 </button>
             )}
           </footer>

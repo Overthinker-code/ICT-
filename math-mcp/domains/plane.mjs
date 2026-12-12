@@ -1,4 +1,4 @@
-export function planeDomains(h) {
+export function planeDomains(h,sceneInputs={}) {
   const {field,integer,format,reading,line,marker,plot,assertKeys}=h;
   const coord=label=>field(label,-30,30,.05);
   const rad=x=>x*Math.PI/180,deg=x=>180*x/Math.PI;
@@ -27,15 +27,31 @@ export function planeDomains(h) {
       diagram:plot([-limit,limit,-limit,limit],series,pts,{equal:true}),legend:[["mint","旋转像 u′"],["amber","参考向量 v"],["blue","垂直投影"]]};
   }
   function circle(p,inputs) {
-    assertKeys(inputs,[]);
-    const t=rad(p.angle),[x,y]=circular(p.angle),rem=((p.angle%360)+360)%360;
-    const shape=plot([-1.32,1.32,-1.32,1.32],[line(arc([0,0],1),"dim"),line([[0,0],[x,y]],"mint",{arrow:true}),line([[x,0],[x,y]],"amber",{dash:true}),line([[0,0],[x,0]],"blue"),line(arc([0,0],.25,0,rad(rem),60),"mint")],[marker(x,y,"P",{color:"mint",dragAngle:"angle"}), marker(x,0,"")],{equal:true});
+    assertKeys(inputs,["referenceAngle"]);
+    const ref=inputs.referenceAngle;
+    if(ref!==undefined&&(!Number.isFinite(ref)||Math.abs(ref)>720))throw Error("请核对参照角。");
+    const t=rad(p.angle),[x,y]=circular(p.angle),turns=Math.trunc(p.angle/360),rem=p.angle%360;
+    const arcs=[];
+    if(turns)arcs.push(line(arc([0,0],.22,0,Math.sign(turns)*2*Math.PI,72),"mint",{arrow:true,role:"turn"}));
+    if(rem)arcs.push(line(arc([0,0],turns ? .32 : .27,0,rad(rem),Math.max(2,Math.ceil(Math.abs(rem)/5))),"mint",{arrow:Math.abs(rem)>=12,role:"remainder"}));
+    const shape=plot([-1.32,1.32,-1.32,1.32],[line(arc([0,0],1),"dim"),...arcs,line([[0,0],[x,y]],"mint",{arrow:true}),line([[x,0],[x,y]],"amber",{dash:true}),line([[0,0],[x,0]],"blue")],[marker(x,y,"P",{color:"mint",dragAngle:"angle"}), marker(x,0,"")],{equal:true});
+    const delta=p.angle-ref,whole=Math.round(delta/360);
+    const residual=delta-360*whole;
+    const same=ref!==undefined && Math.abs(residual)<=2*Number.EPSILON*Math.max(Math.abs(delta),Math.abs(p.angle),Math.abs(ref));
+    const degrees=n=>Number(n.toPrecision(15)).toString();
+    const nearTurn=!same&&Math.abs(residual)<.001?" 与整圈仍相差 "+Number(Math.abs(residual).toPrecision(4))+"°。":"";
+    if(ref!==undefined){
+      const [u,v]=circular(ref);
+      shape.series.unshift(line([[0,0],[u,v]],"dim",{dash:true}));
+      if(same)shape.markers[0].label="P = Q";
+      else shape.markers.push(marker(u,v,"Q",{color:"dim"}));
+    }
     const lo=Math.floor((p.angle-130)/180)*180,hi=lo+360;
     const wave=plot([lo,hi,-1.2,1.2],[line(Array.from({length:181},(_,i)=>[lo+i*2,Math.sin(rad(lo+i*2))]),"amber"),line(Array.from({length:181},(_,i)=>[lo+i*2,Math.cos(rad(lo+i*2))]),"blue")],
       [marker(p.angle,x,"",{color:"blue"}),marker(p.angle,y,"",{color:"amber"})],{xlabel:"θ / °",ylabel:""});
-    return {formula:"P = (cos θ, sin θ)",summary:"θ = "+format(p.angle)+"°，cos θ = "+format(x)+"，sin θ = "+format(y)+"。",details:["左图按逆时针计角，右图采用角度制。纵向投影用橙色，横向投影用蓝色。"],
-      readings:[reading("cosine","余弦",x),reading("sine","正弦",y),reading("radians","弧度",t,"rad")],diagram:shape,secondary:wave,
-      legend:[["mint","半径 OP"],["amber","sin θ"],["blue","cos θ"]]};
+    return {formula:"P = (cos θ, sin θ)",summary:"θ = "+degrees(p.angle)+"°，cos θ = "+format(x)+"，sin θ = "+format(y)+"。"+(ref===undefined?"":"与参照角 "+degrees(ref)+"° 的终边"+(same?"重合。":"不重合。"+nearTurn)),details:["正角逆时针、负角顺时针。内侧箭头表示整圈，余下的角度接着按原方向转。右图采用角度制。"],
+      readings:[reading("cosine","余弦",x),reading("sine","正弦",y),reading("radians","弧度",t,"rad"),reading("completeTurns","已转整圈",turns,"圈"),reading("remainderDegrees","余下转角",rem,"°")],diagram:shape,secondary:wave,
+      legend:[["mint","半径 OP"],["amber","sin θ"],["blue","cos θ"],...(ref!==undefined?[["dim","参照 OQ"]]:[])]};
   }
   function triangle(p,inputs) {
     assertKeys(inputs,[]);
@@ -114,7 +130,12 @@ export function planeDomains(h) {
       diagram:plot([xmin-pad,xmax+pad,ymin-pad,ymax+pad],paths,marks,{equal:true}),legend:[["mint",r>0?"原圆 / 圆心":"给定点"],["blue","原直线"],["amber","垂距 OH"]]};
   }
   function prepareSine(parameters,inputs) {
-    assertKeys(inputs,["extrema","gap","gapPi","omegaSign"]);
+    assertKeys(inputs,["extrema","gap","gapPi","omegaSign","reference"]);
+    if(inputs.reference!==undefined && parameters.phase!==undefined){
+      const {phase, ...rest}=parameters;
+      if(!Number.isFinite(phase) || (rest.phasePi!==undefined && Math.abs(phase-Math.PI*rest.phasePi)>1e-10))throw Error("请核对弧度 phase 与 π 倍数 phasePi 的取值。");
+      parameters={...rest,phasePi:phase/Math.PI};
+    }
     const hasGap=inputs.gap!==undefined||inputs.gapPi!==undefined;
     if(!hasGap){
       if(inputs.extrema!==undefined||inputs.omegaSign!==undefined)throw Error("请给出相邻特征点的横向距离或直接给出 ω。");
@@ -136,8 +157,75 @@ export function planeDomains(h) {
     if(parameters.omega!==undefined&&Math.abs(parameters.omega-inferred)>1e-9*Math.max(1,Math.abs(inferred)))throw Error("当前 ω 与给定的相邻极值或零点间距不一致，请确认哪一项是已知条件。");
     return {...parameters,omega:inferred};
   }
+  function piAngle(radians) {
+    const part=radians/Math.PI;
+    for(let d=1;d<=360;d++){
+      const n=Math.round(part*d);
+      if(Math.abs(part-n/d)>8*Number.EPSILON*Math.abs(part))continue;
+      if(n===0)return "0";
+      return (n<0?"−":"")+(Math.abs(n)===1?"":Math.abs(n))+"π"+(d===1?"":"/"+d);
+    }
+    return format(radians)+" rad";
+  }
+  function sineLabel({amplitude,omega,phase,offset}) {
+    const coeff=n=>n===1?"":n===-1?"−":format(n);
+    const arg=coeff(omega)+"x"+(phase===0?"":phase<0?" − "+piAngle(-phase):" + "+piAngle(phase));
+    return coeff(amplitude)+"sin("+arg+")"+(offset===0?"":(offset<0?" − ":" + ")+format(Math.abs(offset)));
+  }
+  function compareSines(p,inputs) {
+    const ref=inputs.reference;
+    assertKeys(ref,["amplitude","omega","phase","offset"]);
+    if(!["amplitude","omega","phase","offset"].every(k=>Number.isFinite(ref[k]))||Math.abs(ref.amplitude)>100||Math.abs(ref.offset)>100||Math.abs(ref.phase)>50||Math.abs(ref.omega)>1000)
+      throw Error("请给出参照曲线的 amplitude、omega、phase（弧度）和 offset，并核对取值范围。");
+    const target={amplitude:p.amplitude,omega:p.omega,phase:p.phasePi*Math.PI,offset:p.offset};
+    const f=(wave,x)=>wave.amplitude*Math.sin(wave.omega*x+wave.phase)+wave.offset;
+    const period=wave=>(wave.omega && wave.amplitude)?2*Math.PI/Math.abs(wave.omega):null;
+    const periods=[period(target),period(ref)].filter(v=>v!==null);
+    if(periods.some(v=>!Number.isFinite(v*2)))throw Error("角频率过于接近零，无法在当前精度下比较周期。");
+    const width=periods.length?Math.min(Math.max(...periods),4*Math.min(...periods)):2*Math.PI;
+    const lo=p.probe-width*.64,hi=p.probe+width*.64;
+    const sample=wave=>Array.from({length:401},(_,i)=>{const x=lo+(hi-lo)*i/400;return [x,f(wave,x)];});
+    const yMin=Math.min(...[target,ref].map(w=>w.offset-Math.abs(w.amplitude)));
+    const yMax=Math.max(...[target,ref].map(w=>w.offset+Math.abs(w.amplitude)));
+    const pad=Math.max(.35,.14*(yMax-yMin));
+    const y=f(target,p.probe),base=f(ref,p.probe);
+    const phaseShift=period(target)===null?null:-target.phase/target.omega;
+    const sameOmega=target.omega===ref.omega && period(ref)!==null && phaseShift!==null;
+    const shift=sameOmega?(ref.phase-target.phase)/target.omega:null;
+    const shiftText=t=>t===0?"两个同相位点横坐标重合。":"绿线同相位点在蓝线的"+(t<0?"左侧 ":"右侧 ")+piAngle(Math.abs(t))+"。";
+    const readings=[reading("phaseRadians","当前初相",target.phase,"rad"),reading("functionValue","绿线探针值",y),
+      reading("referenceValue","蓝线探针值",base),reading("valueDifference","两曲线纵差",y-base)];
+    if(shift!==null)readings.push(reading("relativeShiftPi","相对横移（向右为正）",shift/Math.PI,"π"));
+    if(period(target)!==null)readings.push(reading("period","绿线周期",period(target),"rad"));
+    if(period(ref)!==null)readings.push(reading("referencePeriod","蓝线周期",period(ref),"rad"));
+    const lines=[line(sample(ref),"blue",{dash:true}),line(sample(target),"mint")];
+    const marks=[marker(p.probe,y,"F",{dragX:"probe",color:"mint"}),marker(p.probe,base,"G",{dragX:"probe",color:"blue"})];
+    const details=["相位滑杆每一单位代表 π 弧度。保持 A、ω、d 不变时，初相变化 Δφ，同一相位点横移 −Δφ/ω。",
+      "F 与 G 在同一横坐标取值。蓝色虚线保留题设参数，两条曲线重合的地方可用探针读数核对。"];
+    let visibleShift=false;
+    if(sameOmega){
+      const refX=-ref.phase/ref.omega,T=period(ref);
+      const first=Math.ceil((Math.max(lo,lo-shift)-refX)/T);
+      const last=Math.floor((Math.min(hi,hi-shift)-refX)/T);
+      const sourcePhaseX=refX+Math.max(first,Math.min(last,Math.round((p.probe-refX)/T)))*T;
+      const destPhaseX=sourcePhaseX+shift;
+      visibleShift=first<=last && Math.abs(shift)>(hi-lo)/400;
+      if(visibleShift){
+        const level=yMin-pad*.48;
+        lines.push(line([[sourcePhaseX,ref.offset],[sourcePhaseX,level],[destPhaseX,level],[destPhaseX,target.offset]],"amber",{dash:true}));
+        marks.push(marker(destPhaseX,level,"横移 "+piAngle(Math.abs(shift)),{color:"amber"}));
+      }
+      details.push("取相同正弦自变量 ωx＋φ，可求得横坐标差 (φ蓝−φ绿)/ω。正弦函数有周期，图中保留滑杆当前选择的相位分支。");
+    }
+    return {formula:"f(x) = "+sineLabel(target)+"　·　g(x) = "+sineLabel(ref),
+      summary:"绿线初相 "+piAngle(target.phase)+"。"+(sameOmega?shiftText(shift):"改变绿线初相，观察两个探针读数。"),
+      details,exact:{targetPhase:piAngle(target.phase),referencePhase:piAngle(ref.phase),...(shift!==null&&{relativeShift:piAngle(shift)})},readings,
+      diagram:plot([lo,hi,yMin-pad,yMax+pad],lines,marks,{xlabel:"x / rad",piTicks:true}),
+      legend:[["mint","f · 可调曲线"],["blue","g · 固定参照"],...(visibleShift?[["amber","同相位点横移"]]:[])]};
+  }
   function sine(p,inputs) {
-    assertKeys(inputs,["extrema","gap","gapPi","omegaSign"]);
+    assertKeys(inputs,["extrema","gap","gapPi","omegaSign","reference"]);
+    if(inputs.reference!==undefined)return compareSines(p,inputs);
     const {amplitude:A,omega:w,phase,offset,probe}=p,
       evaluate=x=>A*Math.sin(w*x+phase)+offset,diff=x=>A*w*Math.cos(w*x+phase);
     const period=w!==0&&A!==0?2*Math.PI/Math.abs(w):null;
@@ -191,7 +279,11 @@ export function planeDomains(h) {
       diagram:plot([x0-b,x1+b,y0-b,y1+b],paths,marks,{equal:true}),legend:[["mint","圆 O₁"],["blue","圆 O₂"],["amber","共同点 / 公共弦"]]};
   }
   return {
-    sine_wave:{title:"正弦曲线与峰谷间距",fields:{amplitude:field("振幅系数 A",-100,100,.05,1),omega:field("角频率 ω",-1000,1000,.05),phase:field("初相（rad）",-50,50,.025,0),offset:field("竖直平移",-100,100,.05,0),probe:field("探针 x（rad）",-100,100,.025,0)},prepare:prepareSine,solve:sine},
+    sine_wave:{title:sceneInputs.reference!==undefined?"正弦曲线 · 相位对照":"正弦曲线与峰谷间距",fields:{
+      ...(sceneInputs.reference!==undefined&&{phasePi:field("初相 φ / π",-12,12,1/12,0)}),
+      amplitude:field("振幅系数 A",-100,100,.05,1),omega:field("角频率 ω",-1000,1000,.05),
+      ...(sceneInputs.reference===undefined&&{phase:field("初相（rad）",-50,50,.025,0)}),
+      offset:field("竖直平移",-100,100,.05,0),probe:field("探针 x（rad）",-100,100,.025,0)},prepare:prepareSine,solve:sine},
     circle_line_distance:{title:"点到直线与圆的位置",fields:{cx:field("点 O 横坐标",-1e3,1e3,.05),cy:field("点 O 纵坐标",-1e3,1e3,.05),a:field("直线系数 a",-1000,1000,.1),b:field("直线系数 b",-1000,1000,.1),c:field("直线常数 c",-1e5,1e5,.1),radius:field("半径（单点取0）",0,1e3,.05,0)},prepare:prepareCircleLine,solve:circleLine},
     circle_intersections:{title:"两圆位置与公共弦",fields:{x1:coord("O₁ 横坐标"),y1:coord("O₁ 纵坐标"),r1:field("第一圆半径 r₁",.001,30,.05),x2:coord("O₂ 横坐标"),y2:coord("O₂ 纵坐标"),r2:field("第二圆半径 r₂",.001,30,.05)},solve:circles},
     unit_circle:{title:"单位圆与三角函数",fields:{angle:field("角 θ（°）",-720,720,1)},solve:circle},
