@@ -598,6 +598,69 @@ function verifyModel(kind, p, m, input, section, signedRegions) {
       same("首尾配对", 2 * m.sum, n * (start + m.term), n * Math.abs(start));
       return result("等差数列", "相邻项差值", "配对求和");
     }
+    case "ellipse_foci": {
+      const { rx, ry, angle } = p;
+      const a = Math.max(rx, ry),
+        b = Math.min(rx, ry);
+      if (
+        ![rx, ry, angle].every(finite) ||
+        b < 0.1 ||
+        a > 100 ||
+        angle < 0 ||
+        angle > 360 ||
+        !finite(m.c) ||
+        m.c < 0
+      )
+        fail("ellipse", "请检查半轴、参数角和半焦距。");
+      same("焦距关系", m.c ** 2, a * a - b * b, a * a);
+      // Unlike the drawing solver's point-to-point lengths, use the projection identity.
+      const t = (angle * Math.PI) / 180;
+      const offset = Math.sqrt((a - b) * (a + b)) * (rx >= ry ? Math.cos(t) : Math.sin(t));
+      same("第一条焦半径", m.r1, a + offset, a);
+      same("第二条焦半径", m.r2, a - offset, a);
+      same("焦半径之和", m.sum, m.r1 + m.r2);
+      same("长轴长", m.twiceA, 2 * a);
+      same("椭圆定义", m.sum, m.twiceA);
+      return result("椭圆焦点", "半焦距", "两条焦半径的投影关系", "距离和不变量");
+    }
+    case "vector_complex": {
+      const { ux, uy, vx, vy, angle } = p,
+        { rotatedX: x, rotatedY: y } = m;
+      if (
+        ![ux, uy, vx, vy].every((v) => finite(v) && Math.abs(v) <= 30) ||
+        !finite(angle) ||
+        Math.abs(angle) > 720 ||
+        ![x, y].every(finite)
+      )
+        fail("rotation", "请核对向量坐标和转角。");
+      const t = (angle * Math.PI) / 180,
+        c = Math.cos(t),
+        s = Math.sin(t),
+        u = Math.hypot(ux, uy),
+        v = Math.hypot(vx, vy);
+      same("逆旋转横坐标", x * c + y * s, ux, u);
+      same("逆旋转纵坐标", y * c - x * s, uy, u);
+      same("原向量模长", m.norm, u);
+      same("旋转保长", Math.hypot(x, y), u);
+      same("点积", m.dot, x * vx + y * vy, u * v);
+      if (v) same("有向投影", m.projection, x * (vx / v) + y * (vy / v), u);
+      else absent("有向投影", m.projection);
+      if (u && v) {
+        if (!finite(m.between) || m.between < 0 || m.between > 180)
+          fail("angle", "夹角应在 0° 至 180° 之间。");
+        const r = (m.between * Math.PI) / 180;
+        same("夹角余弦", u * v * Math.cos(r), m.dot, u * v);
+        same("夹角正弦", u * v * Math.sin(r), Math.abs(x * vy - y * vx), u * v);
+      } else absent("夹角", m.between);
+      if (u) {
+        if (!finite(m.argument) || m.argument <= -180 || m.argument > 180)
+          fail("argument", "请核对辐角主值范围。");
+        const r = (m.argument * Math.PI) / 180;
+        same("辐角横分量", u * Math.cos(r), x, u);
+        same("辐角纵分量", u * Math.sin(r), y, u);
+      } else absent("辐角", m.argument);
+      return result("向量与复数旋转", "逆旋转", "长度不变量", "投影与夹角", "辐角主值");
+    }
     case "routeMotion": {
       const u = p.travelPercent / 100;
       if (!(u >= 0 && u <= 1)) fail("progress", "进度超出行程。");
@@ -784,7 +847,8 @@ export function verifyToolExperiment(
   { scene, defaults, measurements, samples, section, signedRegions },
 ) {
   const kind = scene?.type;
-  const math = server === "math" && ["solid_section", "calculus"].includes(kind);
+  const math =
+    server === "math" && ["solid_section", "calculus", "ellipse_foci", "vector_complex"].includes(kind);
   const optics = ["photoelectric", "double_slit"].includes(kind);
   if (!math && !(server === "physics" && (optics || Object.hasOwn(physicsChecks, kind)))) return;
   const parameters = { ...scene.parameters, ...defaults };

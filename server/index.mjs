@@ -1,4 +1,4 @@
-import { sceneConflict, offlineDefinition } from "./scene-intent.mjs";
+import { sceneConflict, offlineDefinition, modelVisualBrief } from "./scene-intent.mjs";
 import { lessonGuidance } from "./lesson-guidance.mjs";
 import {mountAdaptive} from "./adaptive-plan.mjs";
 import {canVerify,experimentValues,currentObservation} from "./lab-replay.mjs";
@@ -2023,6 +2023,10 @@ async function writeAnswer(context, entry, { signal, emit, checkpoint }, continu
           translationRequest(q) ?
             "这是翻译请求。直接按用户指定的目标语言给出译文。要求一句时只输出那一句，不能把中文原句改写成中文。" : "",
           !independentExplanation(q) && !translationRequest(q) ? "尊重用户对提示、出题或暂不揭晓的要求，别提前给出解答。只询问缺失条件时直接给出简短的缺项。" : "",
+          !firstCall && !photo && !experiment && !lookup && !calculusPlan && !context.instrument &&
+          !planningDiagram && !studentTest && !sourcePractice && context.mode === "explain" &&
+          context.labDisplay !== "text" && independentExplanation(q) && !translationRequest(q) &&
+          clients.menu.some(tool => tool.server === "math" && tool.name === "math_build") ? modelVisualBrief(q) : "",
           calculusPlan,
           context.instrument ? "本题适用的实验候选为 "+(context.instrument==="duality"?"double_slit，设置 duality=1，用同一光学台验证双缝和光电效应":context.instrument)+"。按完整问题核对适用条件；多种独立装置或不适用时按题设决定。": "",
           planningDiagram && !benchPlan ? "本次未构建出适合题意的短图。直接给出完整讲解。不要承诺画布或询问学习者是否需要已要求的图。" : "",

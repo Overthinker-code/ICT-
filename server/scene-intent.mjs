@@ -1,5 +1,18 @@
 import { cartIntent } from "./cart-pendulum.mjs";
 
+// Only guide an open-ended construction when a deterministic plan did not fit.
+export function modelVisualBrief(query) {
+  if (
+    !/画出|画图|绘制|可视化|拖动|图解|图示|演示|模拟|作图|动图|交互/.test(query) ||
+    /不要画|不用画|无须画|不需要画|别画|只要文字|不用图|不要图|不画图/.test(query) ||
+    !/\d|面积|坐标|函数|向量|角度|速度|加速|轨迹|斜率|运动|路径|距离|能量|几何|体积|位移|电流|受力/.test(
+      query,
+    )
+  )
+    return "";
+  return "先确定题目要观察的对象、约束与变化量，优先用匹配的专用工具。若仅需表达平面构造或定量关系，可调用 math_build 的 constructed_plot。用 points、segments 或参数曲线呈现对象与路径，用 controls 改变一个独立条件，readings 从同一组参数推导。核对原题初值、单位及边界情形，标清示意与实测的区别。不能表达的部分说明限制，不要用无关图表代替。";
+}
+
 // Reject a known contradiction, not an unfamiliar subject. Comparisons can
 // legitimately use more than one canvas, so don't enforce a single topic there.
 const conflicts = [

@@ -14,6 +14,12 @@ function scene(q) {
   return (changes) => evaluateDomain(type, { ...parameters, ...changes }, inputs).measurements;
 }
 
+test("矩阵与坐标同时给出，正角逆时针", () => {
+  const q = "将向量 (2,3) 逆时针旋转90°，给出矩阵和结果。";
+  const m = scene(q)();
+  assert.deepEqual([m.rotatedX, m.rotatedY], [-3, 2]);
+  assert.match(graphLesson(q).body, /pmatrix/);
+});
 test("旋转角带方向，模长不变", () => {
   const m = scene("向量(2,3)绕原点顺时针旋转90度后坐标是多少？");
   assert.deepEqual([m().rotatedX, m().rotatedY], [3, -2]);
