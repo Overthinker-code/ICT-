@@ -321,3 +321,63 @@ export function fibreLesson(question) {
       "°，侧壁入射角随之降低，折射光进入包层。图中只追踪透射支，省略部分反射和强度变化。",
   };
 }
+
+// A rectangular sheet with four identical square cutouts. Keep all
+// lengths in the original common unit and expose the degenerate limits.
+export function openBoxNet(question) {
+  const q = String(question).replace(/\s/g, "");
+  if (
+    !/无盖|敞口/.test(q) ||
+    !/四(?:个)?角/.test(q) ||
+    !/(剪|切).{0,12}正方形/.test(q) ||
+    !/纸板|纸片|铁皮|硬纸|薄板/.test(q) ||
+    !/体积|容积/.test(q) ||
+    /不等|不相同|不同|厚度|重叠|粘贴|接缝|至少|至多|限制|整数|固定高度|恰好|^求原/.test(q)
+  )
+    return;
+  const hits = [
+    ...q.matchAll(
+      /长(?:为|是)?(\d+(?:\.\d+)?)(厘米|毫米|米|cm|mm|m)?[、，,和]?宽(?:为|是)?(\d+(?:\.\d+)?)(厘米|毫米|米|cm|mm|m)(?![²³a-z])/gi,
+    ),
+  ];
+  if (hits.length !== 1) return;
+  const [, l, u, w, v] = hits[0],
+    L = +l,
+    W = +w;
+  if ((u && u !== v) || Math.min(L, W) < 0.1 || Math.max(L, W) > 180 || Math.max(L, W) > 8 * Math.min(L, W))
+    return;
+  const height = Math.min(L, W) / 2;
+  const x = "cut",
+    r = L + "-cut",
+    t = W + "-cut";
+  const points = [
+    [x, 0],
+    [r, 0],
+    [r, x],
+    [L, x],
+    [L, t],
+    [r, t],
+    [r, W],
+    [x, W],
+    [x, t],
+    [0, t],
+    [0, x],
+    [x, x],
+  ].map(([x, y], i) => ({ label: "ABCDEFGHIJKL"[i], x, y }));
+  return {
+    type: "constructed_plot",
+    parameters: { cut: height / 3 },
+    inputs: {
+      title: "无盖盒 · 剪角与折线",
+      window: [-L * 0.09, L * 1.09, -W * 0.12, W * 1.12],
+      controls: { cut: { label: "剪角边长（" + v + "）", min: 0, max: height, step: "any" } },
+      points,
+      segments: points.map(({ label: from }, i) => ({ from, to: points[(i + 1) % points.length].label })),
+      readings: [
+        { key: "baseL", label: "底长（" + v + "）", expression: L + "-2*cut" },
+        { key: "baseW", label: "底宽（" + v + "）", expression: W + "-2*cut" },
+        { key: "volume", label: "体积（" + v + "³）", expression: "cut*(" + L + "-2*cut)*(" + W + "-2*cut)" },
+      ],
+    },
+  };
+}

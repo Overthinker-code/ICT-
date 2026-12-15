@@ -1,4 +1,4 @@
-import { crossedBars, enclosurePlot, rotatingVessel, vesselPlot } from "./plot-physics.mjs";
+import { openBoxNet, crossedBars, enclosurePlot, rotatingVessel, vesselPlot } from "./plot-physics.mjs";
 import { row } from "./store.mjs";
 import { isSubjectTool } from "./subject-tools.mjs";
 import { physicalQuestion } from "../physics-mcp/source-evidence.mjs";
@@ -70,7 +70,7 @@ export function subjectRequest(call, { owner, chat, experiment, mode, confirmed,
   else if (mode === "canvas") args.output = "canvas";
   if (call.server === "math" && call.name === "math_build" && mode === "canvas") {
     const vessel=!photo && rotatingVessel(query);
-    if (!photo) Object.assign(args, vessel ? vesselPlot(vessel) : enclosurePlot(query) ?? crossedBars(query));
+    if (!photo) Object.assign(args, vessel ? vesselPlot(vessel) : enclosurePlot(query) ?? crossedBars(query) ?? openBoxNet(query));
     if (!photo && query && args.type==="constructed_plot" && args.source?.originalText) {
       const {known, targets, ...source} = args.source;
       args.source=source;

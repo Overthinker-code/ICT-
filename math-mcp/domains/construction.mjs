@@ -86,6 +86,21 @@ export function constructionDomain(h, inputs, lessonTargets) {
   const loops=bars?[]:namedTriangle?[[...namedTriangle]]:h.closedLoops(segments);
   const liquid=title==="旋转液面 · 从静止到刚好溢出" && fields.omega && curves.length===2;
   const fibre=title==="阶跃光纤 · 导光与漏光" && fields.theta && keys.has("coreIndex") && keys.has("cladIndex");
+  // Sample trajectories once. The same scalar functions drive the live positions.
+  const [timeKey]=Object.keys(fields);
+  const tracks=[];
+  if(Object.keys(fields).length===1 && points.size===2 && segments.length===1 &&
+     /时间|时刻/.test(fields[timeKey].label) && measurements.some(r=>/距离|间距/.test(r.label))){
+    const {min,max}=fields[timeKey];
+    for(const [i,pt] of [...points.values()].entries()){
+      const path=Array.from({length:81},(_,j)=>{
+        const state={[timeKey]:min+(max-min)*j/80};
+        return [pt.x(state),pt.y(state)];
+      });
+      if(path.flat().every(bounded) && path.some(([x,y])=>x!==path[0][0]||y!==path[0][1]))
+        tracks.push(h.line(path,i?"amber":"mint",{dash:true,width:2.4,arrow:true}));
+    }
+  }
   return { title, fields, lessonTargets, solve(p) {
     const series = [], markers = [], coordinates = new Map();
     for (const curve of curves) {
@@ -127,6 +142,30 @@ export function constructionDomain(h, inputs, lessonTargets) {
       return h.reading(key,label,liquid&&key==="clearance"&&Math.abs(v)<1e-12?0:v);
     });
     let guide,formula;
+    if(tracks.length){
+      series.unshift(...tracks);
+      const [[ax,ay],[bx,by]]=[...coordinates.values()];
+      markers[0].color="mint";
+      const dx=Math.abs(bx-ax),dy=Math.abs(by-ay);
+      if(dx>1e-8&&dy>1e-8)series.push(h.line([[ax,ay],[bx,ay],[bx,by]],"dim",{dash:true,width:1.4}));
+      formula="彩色虚线标出运动轨迹，实线连接同一时刻的两个位置";
+      guide="水平相差 "+h.format(dx)+"，竖直相差 "+h.format(dy)+"。两点的直线距离为 √("+h.format(dx)+"² + "+h.format(dy)+"²) ≈ "+h.format(Math.hypot(dx,dy))+"。";
+    }
+    if(title==="无盖盒 · 剪角与折线" && fields.cut && [..."ABCDEFGHIJKL"].every(k=>coordinates.has(k))){
+      const xy=id=>coordinates.get(id);
+      const base=[..."LCFI"].map(xy);
+      const width=xy("D")[0],height=xy("H")[1],u=p.cut;
+      const frame=[[0,0],[width,0],[width,height],[0,height],[0,0]];
+      fills.splice(0,fills.length,{points:frame,color:"amber",alpha:"26"},
+        {points:[..."ABCDEFGHIJKL"].map(xy),color:"mint",alpha:"85"},
+        {points:base,color:"blue",alpha:"56"});
+      series.push(h.line(frame,"dim",{dash:true,width:1.2}),
+        h.line([...base,base[0]],"blue",{dash:true,width:2}));
+      markers.splice(0,markers.length,h.marker(u,u,"剪角",{dragX:"cut",color:"amber"}));
+      if(u>0&&u<fields.cut.max*.8)markers.push(h.marker(width/2,height/2,"盒底",{color:"blue"}));
+      formula="沿蓝色虚线折起侧面，剪角边长就是盒高";
+      guide=u<=0?"还没剪角，侧面高度为零。":u>=fields.cut.max?"对边的剪口相接，底面积缩为零。这是折盒的极限位置。":"向右拖动剪角。盒子变高的同时，底长和底宽各减少两倍的剪角增量。";
+    }
     if(liquid){
       formula="水量不变，杯壁升高的距离等于中心下降的距离";
       guide=p.omega===0?"向右拖动角速度，比较蓝色液面和初始水位。":readings.find(r=>r.key==="clearance")?.value===0?"杯壁水面刚好到达杯口。继续加速会溢水，此后的水量将改变。":"观察杯口余量。越靠近外壁，水面上升得越快。";
@@ -179,11 +218,11 @@ export function constructionDomain(h, inputs, lessonTargets) {
     const pointsText = [...coordinates].map(([name,[x,y]])=>name+" ("+h.format(x)+", "+h.format(y)+")");
     const readText = readings.filter(r=>Number.isFinite(r.value)).map(r=>r.label+" = "+h.format(r.value));
     return {
-      diagram:h.plot(bounds,series,markers,{ equal: !!namedTriangle || metricPlane || fibre || liquid || curves.length === 0, fills }), readings, parts,
+      diagram:h.plot(bounds,series,markers,{ equal: tracks.length>0 || !!namedTriangle || metricPlane || fibre || liquid || curves.length === 0, fills }), readings, parts,
       formula: inputs.translation ? "移动顶点 P("+h.format(p.h)+", "+h.format(p.k)+")" : (formula || (markers.some(pt=>pt.dragX||pt.dragY) ? "拖动高亮点，观察图形与读数的变化。" : Object.keys(fields).length ? "调整下方参数，比较图形与读数。" : "")),
       summary: guide || [...pointsText,...readText].join(" · ") || "已按本题给出的表达式绘制曲线。",
       details:["曲线按当前参数数值采样。辅助点、线段与数值读数由题设表达式重新计算。"],
-      legend:fibre?[["blue","芯层边界"],["amber","入射与导光"],["rose","透入包层"]]:liquid?[["mint","自由液面"],["dim","初始水位"]]:curves.map(c=>[c.color,c.label]),
+      legend:title==="无盖盒 · 剪角与折线"?[["amber","剪去"],["mint","侧面"],["blue","盒底与折线"]]:fibre?[["blue","芯层边界"],["amber","入射与导光"],["rose","透入包层"]]:liquid?[["mint","自由液面"],["dim","初始水位"]]:curves.map(c=>[c.color,c.label]),
     };
   } };
 }

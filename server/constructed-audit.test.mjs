@@ -3,7 +3,14 @@ import assert from "node:assert/strict";
 import { evaluateDomain } from "../math-mcp/domains/index.mjs";
 import { scalarCompiler } from "../math-mcp/scalar-expression.mjs";
 import { preparePlot, auditPlot } from "./constructed-audit.mjs";
-import { rotatingVessel, vesselPlot, fibreLesson, enclosurePlot, crossedBars } from "./plot-physics.mjs";
+import {
+  openBoxNet,
+  rotatingVessel,
+  vesselPlot,
+  fibreLesson,
+  enclosurePlot,
+  crossedBars,
+} from "./plot-physics.mjs";
 import { verifyToolExperiment } from "./experiment-verification.mjs";
 import { currentObservation } from "./lab-replay.mjs";
 import { predictChange } from "./counterfactual.mjs";
@@ -290,4 +297,70 @@ test("动态反馈带入边界数据，铰点的竖直投影不可当成半杆�
     checkedLinkageText("半杆的长度为 L/2，铰点高度是 H/2。", check.linkage),
     "半杆的长度为 L/2，铰点高度是 H/2。",
   );
+});
+
+test("两点间距由位置复算，原式在起点正确仍需检查其余时刻", () => {
+  const raw = plot(
+    {
+      title: "两船的位置",
+      controls: { u: { label: "时间（小时）", min: 0, max: 4 } },
+      points: [
+        { label: "甲", x: "-12+4*u", y: 0 },
+        { label: "乙", x: 0, y: "-6+3*u" },
+      ],
+      segments: [{ from: "甲", to: "乙" }],
+      readings: [{ key: "dist", label: "两船距离（海里）", expression: "sqrt((12-4*u)^2+(6+3*u)^2)" }],
+    },
+    { u: 0 },
+  );
+  assert.throws(() => auditPlot({ u: 0 }, { dist: Math.sqrt(180) }, raw.inputs, true), /两点间距/);
+  const { check, scene, item } = build(raw);
+  assert.ok(check.ok);
+  close(check.metricExtrema.minimum.x, 2.64);
+  close(check.metricExtrema.minimum.value, 2.4);
+  close(evaluateDomain(scene.type, { u: 4 }, scene.inputs).measurements.dist, Math.sqrt(52));
+  const reading = currentObservation(item, { values: { u: 0 }, measurements: { dist: 999 } });
+  close(reading.measurements.dist, Math.sqrt(180));
+  assert.match(
+    predictChange(item, scene.type, reading.values, scene.inputs, reading).public.prompt,
+    /两船距离/,
+  );
+  raw.inputs.readings[0].label = "距离平方";
+  assert.equal(preparePlot(raw).inputs.readings[0].expression, raw.inputs.readings[0].expression);
+});
+test("纸盒展开图的剪角、折线与三次体积公式一致，检查退化位置和换参", () => {
+  for (const [l, w, x, v] of [
+    [30, 18, 8 - Math.sqrt(19), 886.552639418182],
+    [24, 15, 3, 486],
+  ]) {
+    const q = "长" + l + "厘米、宽" + w + "厘米的纸板在四角剪去一样的正方形制成无盖盒，求最大体积。";
+    const { check, scene, item } = build(openBoxNet(q));
+    assert.ok(check.ok);
+    close(check.metricExtrema.maximum.x, x);
+    close(check.metricExtrema.maximum.value, v);
+    const reading = currentObservation(item, { values: { cut: 2 } });
+    assert.match(
+      predictChange(item, scene.type, reading.values, scene.inputs, reading).public.prompt,
+      /体积/,
+    );
+    for (const cut of [0, w / 2])
+      close(evaluateDomain(scene.type, { cut }, scene.inputs).measurements.volume, 0);
+    scene.inputs.points[3].x = l + 1;
+    assert.equal(build(scene).check.ok, false);
+    assert.equal(openBoxNet(q + "考虑纸板厚度"), undefined);
+  }
+});
+test("动点图中仅有数值变化需要重建，静态参考图仍可单独读数", () => {
+  const raw = plot({
+    title: "滑动的两点",
+    points: [
+      { label: "P", x: 0, y: 0 },
+      { label: "Q", x: 1, y: 1 },
+    ],
+    segments: [{ from: "P", to: "Q" }],
+    readings: [{ key: "mass", label: "质量", expression: "u" }],
+  });
+  assert.equal(build(raw).check.ok, false);
+  raw.inputs.title = "固定位置";
+  assert.ok(build(raw).check.ok);
 });

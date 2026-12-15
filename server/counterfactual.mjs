@@ -1,6 +1,6 @@
 // Keep the observation and the counterfactual on the same solver revision.
 // No generated answer or value sent by the client participates in the key.
-import { sweepValues } from "./constructed-audit.mjs";
+import { separation, sweepValues } from "./constructed-audit.mjs";
 import { createHash } from "node:crypto";
 import { currentObservation } from "./lab-replay.mjs";
 import { liveConcept } from "./experiment-probes.mjs";
@@ -371,6 +371,45 @@ function experiment(kind, p, input) {
           "比较两次的底与对应的高。平行于底的移动不会改变垂直距离。",
           "边长改变，面积一定也会改变。",
           "画出高，再比较平移前后的垂直距离。",
+        ];
+    }
+    if (input.title === "无盖盒 · 剪角与折线" && input.controls?.cut) {
+      const { max, label } = input.controls.cut;
+      return [
+        "无盖盒的体积",
+        "cut",
+        label,
+        "",
+        [max * 0.8, max / 3, max / 6],
+        "volume",
+        input.readings.find((r) => r.key === "volume").label,
+        "",
+        "盒高等于剪角边长，底长和底宽却都缩短了。比较两次的底面积与盒高的乘积。",
+        "剪角越大，盒子越高，体积就一定越大。",
+        "把剪口调到短边的一半，看看盒底还剩多少。",
+      ];
+    }
+    const pair = separation(input);
+    if (pair && Object.keys(input.controls ?? {}).length === 1) {
+      const [[key, field]] = Object.entries(input.controls);
+      if (
+        /时间|时刻/.test(field.label) &&
+        String(pair.reading.expression)
+          .match(/[A-Za-z][A-Za-z0-9_]*/g)
+          ?.includes(key)
+      )
+        return [
+          "相对运动与间距",
+          key,
+          field.label,
+          "",
+          sweepValues(field).reverse(),
+          pair.reading.key,
+          pair.reading.label,
+          "",
+          "分别计算两点横坐标之差和纵坐标之差，比较两次的平方和。",
+          "只要两个点都在运动，它们的间距就一定越来越大。",
+          "先看两点连线在水平和竖直方向上的投影。",
         ];
     }
     // Ask about a reading that actually depends on the selected control.

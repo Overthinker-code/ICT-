@@ -73,7 +73,7 @@ export function isSubjectTool(server, name) {
 // original conditions remain server-side, so a revision cannot invent them.
 export function chatTool(tool) {
   if(tool.server==="math"&&tool.name==="math_build")return {...tool,description:
-    "文字题无需传 source，勿添加 known 或 targets。使用 constructed_plot 时，parameters 与 inputs.controls 的键必须一一对应，固定常量直接写数值，控件用 u、v 等，不能用 x、t、pi、e。曲线 min、max 与 window 只填数字，动态区间可用 t 从0到1插值。每条线段为 {from:'A',to:'B'}，引用 points 已有的 label。每条读数为 {key:'area',label:'面积',expression:'u*u'}，key 唯一且不与控件重名。公式只用已声明的控件、显式乘号和数字，曲线可额外用 t。先验算控制范围两端，避免根号负数、除零及脱离题设。\n"+tool.description};
+    "文字题无需传 source，勿添加 known 或 targets。使用 constructed_plot 时，parameters 与 inputs.controls 的键必须一一对应，固定常量直接写数值，控件用 u、v 等，不能用 x、t、pi、e。曲线 min、max 与 window 只填数字，动态区间可用 t 从0到1插值。每条线段为 {from:'A',to:'B'}，引用 points 已有的 label。每条读数为 {key:'area',label:'面积',expression:'u*u'}，key 唯一且不与控件重名。公式只用已声明的控件、显式乘号和数字，曲线可额外用 t。要求展示运动或形变时，务必把参数绑定到实际变化的顶点坐标，不能只让读数变化。两物体间距要用同一时刻两坐标之差计算。先验算控制范围两端，避免根号负数、除零及脱离题设。\n"+tool.description};
   if (!isSubjectTool(tool.server, tool.name) || !tool.name.endsWith("_revise") ||
       !tool.inputSchema.properties?.scene) return tool;
   const { scene, ...properties } = tool.inputSchema.properties;

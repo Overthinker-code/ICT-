@@ -52,12 +52,72 @@ function locus(curve, points, controls) {
   return { key, point, path: { x: axis(point.x), y: axis(point.y), min, max } };
 }
 
+// A unique segment joining exactly two objects is unambiguous only
+// when the caption asks for their instantaneous Euclidean separation.
+export function separation(input) {
+  const { points, segments, readings, title = "" } = input;
+  if (
+    values(points).length !== 2 ||
+    values(segments).length !== 1 ||
+    /比例尺|示意不按|公里换算|非等比|经纬度|球面|曼哈顿|格点路径/.test(title)
+  )
+    return;
+  const [a, b] = points;
+  if (
+    !a?.label ||
+    !b?.label ||
+    !segments[0] ||
+    ![segments[0].from, segments[0].to].includes(a.label) ||
+    ![segments[0].from, segments[0].to].includes(b.label)
+  )
+    return;
+  const matched = values(readings).filter((r) =>
+    /^(?:当前|实时)?(?:两(?:点|车|船|人|物体|物块|小球|船只)(?:之间|间)?|甲乙(?:两船|两车)?(?:之间|间)?)?(?:直线距离|距离|间距|相距)(?:[(（/](?:海里|千米|公里|米|厘米|毫米|km|m|cm|mm|nmi)[)）]?)?$/i.test(
+      String(r?.label).replace(/\s/g, ""),
+    ),
+  );
+  if (matched.length !== 1) return;
+  const square = ["x", "y"].map((k) => "(((" + a[k] + ")-(" + b[k] + "))^2)").join("+");
+  return { a, b, reading: matched[0], square };
+}
+
 // Bind only explicit geometry. A reading of |AB| is independently
 // measurable, unlike a bare "AB" that could denote a signed quantity.
 function geometryRules(input) {
   const { points = [], segments = [], readings = [] } = input;
   const labels = new Set(points.map((p) => p.label));
   const rules = [];
+  const pair = separation(input);
+  if (pair)
+    rules.push({
+      name: "两点间距",
+      check(coords, m) {
+        const [x, y] = coords.get(pair.a.label),
+          [u, v] = coords.get(pair.b.label);
+        same("两点间距", Math.hypot(x - u, y - v), m[pair.reading.key]);
+      },
+    });
+  if (input.title === "无盖盒 · 剪角与折线")
+    rules.push({
+      name: "展开图与容积",
+      check(coords, m, p) {
+        const [x] = coords.get("A"),
+          [right, top] = coords.get("G");
+        const [L] = coords.get("D"),
+          [, W] = coords.get("H");
+        same("剪角", x, p.cut);
+        same("底长", right - x, m.baseL);
+        same("底宽", top - 2 * p.cut, m.baseW);
+        same("容积", m.baseL * m.baseW * p.cut, m.volume);
+        const ring = Array.from("ABCDEFGHIJKL", (id) => coords.get(id));
+        const twice = ring.reduce((sum, [a, b], i) => {
+          const [c, d] = ring[(i + 1) % ring.length];
+          return sum + a * d - b * c;
+        }, 0);
+        same("纸板剩余面积", Math.abs(twice) / 2, L * W - 4 * p.cut ** 2, L * W);
+        same("折起后表面积", m.baseL * m.baseW + 2 * p.cut * (m.baseL + m.baseW), Math.abs(twice) / 2, L * W);
+      },
+    });
   if (input.title === "交叉连杆 · 等长中铰机构") {
     rules.push({
       name: "定长与中铰约束",
@@ -315,6 +375,18 @@ export function preparePlot(args) {
         return true;
       });
   }
+  const pair = separation(spec);
+  if (pair) {
+    const expression = "sqrt(" + pair.square + ")";
+    // A long expression may exceed the expression budget. In that case
+    // keep the supplied formula and let the independent geometry check decide.
+    try {
+      scalarCompiler(controls)(expression);
+      pair.reading.expression = expression;
+      if (Object.keys(controls).length === 1 && /时间|时刻/.test(Object.values(controls)[0].label))
+        Object.values(controls)[0].step = "any";
+    } catch {}
+  }
   // Include the complete travel of every marker in a stable viewport.
   // Large excursions need a new model rather than an unreadably tiny drawing.
   if (
@@ -375,19 +447,26 @@ export function sweepValues(field) {
 
 // The same exact coefficient parser used for calculus supplies all interior
 // critical points of a single polynomial, not a best-of-five sample.
-function areaExtrema(entries, readings, compile) {
+function plotExtrema(entries, input, compile) {
   if (entries.length !== 1) return;
+  const { readings = [] } = input;
+  const pair = separation(input);
   const areas = readings.filter(
     (r) => /面积/.test(r.label) && !/最大|最小|变化率|面积比|误差|差值|面积\/底/.test(r.label),
   );
-  if (areas.length !== 1) return;
-  const [{ expression, label }] = areas;
+  const volume = readings.filter((r) => /^(?:体积|容积)(?:\s*[(（/]|$)/.test(r.label));
+  const quantity = pair ? "距离" : areas.length === 1 ? "面积" : "体积";
+  const target = pair?.reading ?? (areas.length === 1 ? areas[0] : volume.length === 1 ? volume[0] : null);
+  if (!target) return;
+  const { expression, label } = target;
   const [[key, { min, max, label: control }]] = entries;
   if (typeof expression !== "string" || !expression.match(names)?.includes(key)) return;
   try {
     const poly = polynomialTools(),
       evaluate = compile(expression);
-    const coefficients = poly.parse(expression.replace(names, (k) => (k === key ? "x" : k))).map(poly.read);
+    const coefficients = poly
+      .parse((pair?.square ?? expression).replace(names, (k) => (k === key ? "x" : k)))
+      .map(poly.read);
     const interior = poly
       .critical(coefficients)
       .map((r) => r.x)
@@ -398,9 +477,12 @@ function areaExtrema(entries, readings, compile) {
     const sorted = [...candidates].sort((a, b) => a.value - b.value);
     return {
       key,
+      quantity,
       control: control || key,
       label,
-      formula: poly.expression(coefficients, true),
+      formula: pair
+        ? "sqrt(" + poly.expression(coefficients, true) + ")"
+        : poly.expression(coefficients, true),
       candidates,
       minimum: sorted[0],
       maximum: sorted.at(-1),
@@ -587,7 +669,7 @@ export function auditPlot(params, measurements, input, sweep = false) {
       const [a, b] = group.parts.map((r) => readingsAtPoint[r.key]);
       same("分量之和与总量", a + b, readingsAtPoint[group.total.key]);
     }
-    for (const rule of geometry) rule.check(coords, readingsAtPoint);
+    for (const rule of geometry) rule.check(coords, readingsAtPoint, p);
     area?.(coords, readingsAtPoint);
     balance?.(p, readingsAtPoint);
     if (sweep && entries.length === 1 && checkpoints.length < 6) {
@@ -605,22 +687,37 @@ export function auditPlot(params, measurements, input, sweep = false) {
     if (!finite(params[key]) || params[key] < f.min || params[key] > f.max)
       fail("range", "参数 " + key + " 超出可调范围。");
   const base = probe(params, "当前参数");
-  const extrema = sweep && areaExtrema(entries, readings, compile);
+  const extrema = sweep && plotExtrema(entries, input, compile);
   let count = 1;
   if (sweep)
     for (const [key, f] of entries) {
-      let changed = false;
+      let changed = false,
+        moved = false;
       for (const v of sweepValues(f)) {
         if (v === params[key]) continue;
         const s = probe({ ...params, [key]: v }, key + "=" + v);
         count++;
         if (s.some((x, i) => !Object.is(x, base[i]))) changed = true;
+        if (
+          s
+            .slice(0, s.length - metrics.length)
+            .some((x, i) => Number.isFinite(x) && Number.isFinite(base[i]) && x !== base[i])
+        )
+          moved = true;
       }
+      if (
+        !moved &&
+        entries.length === 1 &&
+        input.segments?.length &&
+        /剪角|剪口|动点|移动|滑动|平移|展开图/.test(input.title) &&
+        !group
+      )
+        fail("frozen", "只有读数在变。请将 " + key + " 写进轮廓顶点或动点坐标，拖动时同步改变图形。");
       if (!changed) fail("inactive", "调节 " + key + " 不影响图形或读数，请绑定公式或删除空控件。");
     }
   if (extrema)
     for (const { x } of extrema.candidates.slice(1, -1)) {
-      probe({ ...params, [extrema.key]: x }, "面积驻点");
+      probe({ ...params, [extrema.key]: x }, extrema.quantity + "驻点");
       count++;
     }
   // Catch interactions that never fail with the other sliders at defaults.
@@ -641,7 +738,7 @@ export function auditPlot(params, measurements, input, sweep = false) {
       ...(metrics.length ? ["表达式与读数"] : []),
       ...(count > 1 ? ["单变量抽样"] : []),
       ...(sweep && entries.length > 1 ? ["组合边界抽样"] : []),
-      ...(extrema ? ["面积驻点与端点"] : []),
+      ...(extrema ? [extrema.quantity + "驻点与端点"] : []),
       ...(group ? ["分量之和"] : []),
       ...new Set(geometry.map((r) => r.name)),
       ...(loci.length ? ["动点与轨迹"] : []),
@@ -668,6 +765,6 @@ export function auditPlot(params, measurements, input, sweep = false) {
           },
         }
       : {}),
-    ...(extrema && { areaExtrema: extrema }),
+    ...(extrema && (extrema.quantity === "面积" ? { areaExtrema: extrema } : { metricExtrema: extrema })),
   };
 }
