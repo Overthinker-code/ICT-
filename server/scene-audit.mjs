@@ -299,6 +299,50 @@ function motionSubject(frame, actors) {
   return subjects;
 }
 
+// A small moving part may cross a thin barrier entirely between samples.
+// For rigid translation the projection on each edge normal moves linearly.
+// Intersect those time intervals, then check the actual overlap at the
+// midpoint. Rotation, visibility changes and linked motion use frameAt below.
+function overlapTime(a, b, dx, dy) {
+  if (!dx && !dy) return;
+  if (a.circle && b.circle) {
+    const x = b.circle.x - a.circle.x, y = b.circle.y - a.circle.y;
+    return (x * dx + y * dy) / (dx * dx + dy * dy);
+  }
+  let start = 0, end = 1;
+  for (const points of [a.polygon, b.polygon]) {
+    for (let i = 0; i < points.length; i++) {
+      const [x, y] = points[i], [u, v] = points[(i + 1) % points.length];
+      const project = ([px, py]) => px * (v - y) - py * (u - x);
+      const pa = a.polygon.map(project), pb = b.polygon.map(project);
+      const lo = Math.min(...pb) - Math.max(...pa);
+      const hi = Math.max(...pb) - Math.min(...pa);
+      const rate = project([dx, dy]);
+      if (Math.abs(rate) < 1e-12) {
+        if (lo >= 0 || hi <= 0) return;
+        continue;
+      }
+      start = Math.max(start, (rate > 0 ? lo : hi) / rate);
+      end = Math.min(end, (rate > 0 ? hi : lo) / rate);
+      if (start >= end) return;
+    }
+  }
+  return (start + end) / 2;
+}
+
+function contactTimes(pairs, actors, from, to) {
+  const times = [];
+  const translation = (i) => isVisible(actors[i], from[i]) &&
+    from[i].slice(2).every((v,k) => v === to[i][k + 2]);
+  for (const { i, j, solidContact } of pairs) {
+    if (!solidContact || !translation(i) || !translation(j)) continue;
+    const delta = (k) => (to[i][k] - from[i][k]) - (to[j][k] - from[j][k]);
+    const u = overlapTime(silhouette(actors[i], from[i]), silhouette(actors[j], from[j]), delta(0), delta(1));
+    if (u > 0 && u < 1) times.push(u);
+  }
+  return times;
+}
+
 function subdivisions(a, b, actors, drivers) {
   let spacing = 12;
   for (const [i, pose] of a.entries()) {
@@ -493,10 +537,12 @@ export function auditWorkshop(input, { question = "" } = {}) {
       next = frames[segment + 1],
       count = subdivisions(previous.poses, next.poses, actors, drivers);
     const stageMotion = Array(N).fill(0);
-    for (let t = 0; t <= count; t++) {
-      const u = t / count,
-        progress = ((segment + u) * 100) / (frames.length - 1);
-      const step = segment + (t ? 2 : 1);
+    const samples = new Set(Array.from({length:count+1}, (_,t)=>t/count));
+    if (!joints.length)
+      for (const u of contactTimes(solidPairs, actors, previous.poses, next.poses)) samples.add(u);
+    for (const u of samples) {
+      const progress = ((segment + u) * 100) / (frames.length - 1);
+      const step = segment + (u ? 2 : 1);
       let poses;
       try {
         poses = frameAt(frames, progress).poses;
@@ -512,7 +558,7 @@ export function auditWorkshop(input, { question = "" } = {}) {
         return result();
       }
       if (!initial) initial = poses;
-      if (t === 0) intervalStart = poses;
+      if (u === 0) intervalStart = poses;
       if (joints.length) {
         let residuals;
         try {
@@ -563,9 +609,9 @@ export function auditWorkshop(input, { question = "" } = {}) {
       }
       const contacts = [
         ...persistent,
-        ...(t === 0
+        ...(u === 0
           ? contactAt[segment]
-          : t === count
+          : u === 1
             ? contactAt[segment + 1]
             : contactAt[segment + 1].filter(
                 (c) => c.continuous && contactAt[segment].some((a) => linkKey(...a.ids) === linkKey(...c.ids)),
@@ -605,7 +651,7 @@ export function auditWorkshop(input, { question = "" } = {}) {
           a = bodies[i],
           b = bodies[j];
         if (!a || !b) continue;
-        if (Math.min(a.area, b.area) < 0.7 || Math.min(a.area, b.area) < 0.43 * Math.max(a.area, b.area))
+        if (!pair.solidContact && (Math.min(a.area, b.area) < 0.7 || Math.min(a.area, b.area) < 0.43 * Math.max(a.area, b.area)))
           continue;
         pair.total++;
         const overlap = pairOverlap(pair, a, b, poses[i], poses[j]);

@@ -6,6 +6,7 @@ import { createHash, randomInt } from "node:crypto";
 import { z } from "zod";
 import katex from "katex";
 import { binarySearch, marketCeiling, period } from "../labs/models.mjs";
+import { verifyConcept } from "./experiment-probes.mjs";
 import { canvasCue } from "../shared/canvas-lesson.mjs";
 import { createTurn } from "./model.mjs";
 import { curveGuide, curveLesson, halfLifeLesson } from "./curve-lesson.mjs";
@@ -659,7 +660,9 @@ export function refreshConceptView(html) {
   if (!lab) return html;
   try {
     return buildConceptArtifact(lab).html;
-  } catch {
+  } catch (error) {
+    if (error.code==="SCENE_VERIFICATION_FAILED")
+      return '<!doctype html><html lang="zh-CN"><meta charset="utf-8"><main role="alert">该图解未通过复核，已停用旧读数。请核对题设后重新生成。</main></html>';
     return html;
   }
 }
@@ -739,6 +742,11 @@ function observedParameters({kind,input,defaults}) {
   return fields;
 }
 export function buildConceptArtifact(lab) {
+  const verification=verifyConcept(lab);
+  if (verification && !verification.ok) {
+    throw Object.assign(Error("图解未通过独立复核。"+verification.issues[0].message),
+      {code:"SCENE_VERIFICATION_FAILED",verification});
+  }
   assets??={
     css:["canvas","architecture","workshop"].map(name=>readFileSync(new URL("../labs/"+name+".css",import.meta.url),"utf8")).join("\n"),
     js:buildSync({entryPoints:[fileURLToPath(new URL("../labs/browser.mjs",import.meta.url))],
@@ -750,7 +758,8 @@ export function buildConceptArtifact(lab) {
   return {
     server:"visual",tool:kind,title,topic:title,defaults,quantities:{...observedParameters(lab),...quantities},preferenceKeys:[],
     parameterKeys:Object.keys(defaults),measurementKeys:Object.keys(quantities),summary:lab.opening,
-    scene:{type:kind,parameters:defaults,version:createHash("sha256").update(data).digest("hex").slice(0,20)},
+    ...(verification && {verification}),
+    scene:{type:kind,parameters:defaults,...(verification && {verification}),version:createHash("sha256").update(data).digest("hex").slice(0,20)},
     html:'<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><style>'+assets.css+'</style><body>'+main+'</main><script type="application/json" id="lab-data">'+data+'</script><script>'+assets.js+'</script></body></html>',
   };
 }

@@ -1,0 +1,656 @@
+// Keep independent reference checks separate from the rendering solvers.
+// Rules identify what was checked; a skipped model is never a verified result.
+import { scalarCompiler } from "../math-mcp/scalar-expression.mjs";
+import { auditWorkshop } from "./scene-audit.mjs";
+
+import { result, finite, same, fail, positive, absent } from "./experiment-rules.mjs";
+import { opticalBench, division, transformer } from "./experiment-subjects.mjs";
+
+const VERSION = "reference-1";
+function light(p, m, kind) {
+  if (p.panel === 2 || (kind === "photoelectric" && p.panel == null)) {
+    const { work, frequency, reverse = 0, brightness = 100 } = p;
+    if (!positive(work) || ![frequency, reverse, brightness].every((v) => finite(v) && v >= 0))
+      fail("photoelectric", "请核对频率、逸出功及电压。");
+    // Back-substitute the reported energy in joules and check the intercept.
+    const h = 6.62607015e-34,
+      e = 1.602176634e-19;
+    same("光子能量", m.photon, (frequency * 1e14 * h) / e);
+    same("截止频率", m.threshold, (work * e) / h);
+    const budget = (h * frequency * 1e14) / e - work;
+    if (budget < -1e-12) {
+      absent("最大初动能", m.energy);
+      absent("遏止电压", m.stopping);
+    } else {
+      same("最大初动能", m.energy, Math.max(0, budget));
+      same("遏止电压", m.stopping, Math.max(0, budget));
+    }
+    same("电子收集状态", m.collected, Number(budget - reverse > 1e-12 && brightness > 0));
+    return result("光电管 · 忽略接触电势", "光子能量与逸出功", "反向电压与收集条件");
+  }
+  const { wavelength, separation, distance, probe = 0, marked = 0, blocked = 0 } = p;
+  const width = p.slitWidth ?? 0;
+  if (
+    ![wavelength, separation, distance].every(positive) ||
+    !finite(probe) ||
+    ![0, 1].includes(marked) ||
+    ![0, 1, 2].includes(blocked) ||
+    (marked && blocked) ||
+    !finite(width) ||
+    width < 0 ||
+    width >= separation
+  )
+    fail("slits", "检查波长、缝宽和开缝状态，不能同时遮缝和标记路径。");
+  const scale = (wavelength * distance) / 1000; // mm²
+  const effective = width || (blocked ? separation / 4 : 0);
+  const beta = (Math.PI * effective * probe) / scale;
+  const attenuation = beta ? (Math.sin(beta) / beta) ** 2 : 1;
+  // Sum intensities and the mutual coherence term, not the renderer’s cos² law.
+  const phase = (2 * Math.PI * separation * probe) / scale;
+  const level = blocked ? 0.25 : marked ? 0.5 : (1 + Math.cos(phase)) / 2;
+  same("探针相对光强", m.intensity, attenuation * level, 1e-3);
+  if (marked || blocked) absent("干涉条纹间距", m.spacing);
+  else same("条纹间距", m.spacing, scale / separation);
+  if (effective) same("第一暗纹位置", m.firstZero, scale / effective);
+  else absent("单缝衍射第一暗纹", m.firstZero);
+  if (m.peak != null) same("中央光强", m.peak, blocked ? 0.25 : marked ? 0.5 : 1);
+  return result(
+    "双缝 · 远场近轴模型，未标记双缝的中央光强为 1",
+    "路径状态与干涉项",
+    "探针相对光强",
+    ...(effective ? ["衍射包络"] : []),
+  );
+}
+
+const inertia = { ring: 1, disk: 0.5, sphere: 0.4 };
+function rolling(p, m, input) {
+  const { slopeAngle, slopeLength: L, accelG: g, raceProgress, wheelRadius: R } = p;
+  const { bodies, staticFriction } = input;
+  if (
+    ![L, g, R].every(positive) ||
+    !positive(slopeAngle) ||
+    slopeAngle >= 90 ||
+    !finite(raceProgress) ||
+    raceProgress < 0 ||
+    raceProgress > 100 ||
+    !Array.isArray(bodies) ||
+    bodies.length < 2 ||
+    bodies.length > 3 ||
+    bodies.some((id) => !Object.hasOwn(inertia, id)) ||
+    new Set(bodies).size !== bodies.length ||
+    (staticFriction != null && (!finite(staticFriction) || staticFriction < 0))
+  )
+    fail("rolling", "请核对坡角、初态与参与比较的物体。");
+  const angle = (slopeAngle * Math.PI) / 180;
+  const ratios = bodies.map((id) => inertia[id]);
+  const k = Math.max(...ratios);
+  const threshold = Math.tan(angle) / (1 + 1 / k);
+  same("最低静摩擦因数", m.minFriction, threshold);
+  const smooth = input.smooth && p.smooth !== 0;
+  if (!smooth && staticFriction != null && threshold > staticFriction + 1e-12) {
+    absent("纯滚动计时", m.raceTime);
+    absent("到达时差", m.arrivalGap);
+    absent("沿坡位移差", m.distanceGap);
+    return result("静摩擦不足，滑动规律未指定", "纯滚动适用条件");
+  }
+  const potential = g * L * Math.sin(angle);
+  const times = ratios.map((r) => {
+    // mgh → translational + rotational kinetic energy, mean speed = v_end/2.
+    const speed = Math.sqrt((2 * potential) / (1 + (smooth ? 0 : r)));
+    return (2 * L) / speed;
+  });
+  const last = Math.max(...times);
+  const t = (last * raceProgress) / 100;
+  same("同一时刻", m.raceTime, t);
+  same("首尾用时差", m.arrivalGap, last - Math.min(...times));
+  if (m.bodies || m.distanceGap != null) {
+    const distances = times.map((time) => L * Math.min(1, t / time) ** 2);
+    same("沿坡位移差", m.distanceGap, Math.max(...distances) - Math.min(...distances), L);
+  }
+  if (m.bodies) {
+    if (m.bodies.length !== times.length) fail("rolling", "赛道数量不符。");
+    times.forEach((time, i) => {
+      const b = m.bodies[i],
+        extent = Math.min(1, t / time);
+      const distance = L * extent ** 2;
+      if (b.id !== bodies[i]) fail("rolling", "物体与读数错位。");
+      same("沿坡位移", b.distance, distance);
+      same("角位移", b.rotation, smooth ? 0 : distance / R);
+      same("质心速度", b.speed, ((2 * L) / time) * extent);
+      same("总机械能", b.potential + b.spin + b.translation, potential);
+      same("平动动能", b.translation, b.speed ** 2 / 2);
+      same("转动动能", b.spin, smooth ? 0 : ratios[i] * b.translation);
+      same("自转角速度", b.omega, smooth ? 0 : b.speed / R);
+      same("到达时间", b.arrival, time);
+      same("接触点速度", b.contactSpeed, smooth ? b.speed : 0);
+    });
+  }
+  return result(
+    smooth ? "完全光滑 · 静止释放" : "纯滚动 · 静止释放",
+    "摩擦条件",
+    "能量与到达时差",
+    ...(m.bodies ? ["位移和角位移"] : []),
+  );
+}
+
+// Orthogonally project onto the coordinate plane with largest projected area.
+// Intersect the projected rectangle with the two half-planes of the dropped axis.
+// Independent of the edge-intersection / 3D triangulation used by boxSection.
+function sectionCheck(p, m, kind, section) {
+  const slice = kind === "slice";
+  let dims = [p.width, p.depth, p.height],
+    normal = [p.nx, p.ny, p.nz],
+    offset = p.offset;
+  if (slice) {
+    dims = p.side === undefined ? [p.length, p.width, p.height] : [p.side, p.side, p.side];
+    const a = (p.azimuth * Math.PI) / 180,
+      b = (p.tilt * Math.PI) / 180;
+    normal = [Math.cos(a) * Math.sin(b), Math.sin(a) * Math.sin(b), Math.cos(b)].map((v) =>
+      Math.abs(v) < 1e-14 ? 0 : v,
+    );
+    const spans = normal.map((c, i) => c * dims[i]);
+    offset = spans.reduce((u, v) => u + Math.min(0, v) + (Math.abs(v) * p.position) / 100, 0);
+  }
+  if (!dims.every(positive) || !normal.every(finite) || !finite(offset) || Math.hypot(...normal) <= 1e-12)
+    fail("plane", "核对箱体尺寸与截平面系数。");
+  const z = normal.map(Math.abs).indexOf(Math.max(...normal.map(Math.abs)));
+  const x = (z + 1) % 3,
+    y = (z + 2) % 3;
+  const height = ([u, v]) => (offset - normal[x] * u - normal[y] * v) / normal[z];
+  let poly = [
+    [0, 0],
+    [dims[x], 0],
+    [dims[x], dims[y]],
+    [0, dims[y]],
+  ];
+  const epsilon = 1e-9 * Math.max(...dims);
+  for (const signed of [height, (t) => dims[z] - height(t)]) {
+    const next = [];
+    poly.forEach((a, i) => {
+      const b = poly[(i + 1) % poly.length],
+        da = signed(a),
+        db = signed(b);
+      if (da >= -epsilon) next.push(a);
+      if ((da > epsilon && db < -epsilon) || (db > epsilon && da < -epsilon)) {
+        const t = da / (da - db);
+        next.push(a.map((v, j) => v + t * (b[j] - v)));
+      }
+    });
+    poly = next;
+  }
+  const vertices = poly.map((uv) => {
+    const pt = [];
+    pt[x] = uv[0];
+    pt[y] = uv[1];
+    pt[z] = height(uv);
+    return pt;
+  });
+  if (m.vertices !== poly.length) fail("vertices", "截面顶点数与投影边界不符。");
+  if (section !== undefined) {
+    const match = (a, b) =>
+      Array.isArray(a) && a.length === 3 && a.every((v, i) => finite(v) && Math.abs(v - b[i]) < 4 * epsilon);
+    if (
+      !Array.isArray(section) ||
+      section.length !== poly.length ||
+      (poly.length &&
+        !vertices.some((_, start) =>
+          [1, -1].some((delta) =>
+            section.every((pt, i) =>
+              match(pt, vertices[(start + vertices.length + i * delta) % vertices.length]),
+            ),
+          ),
+        ))
+    )
+      fail("section-order", "顶点未沿截面边界顺序排列，或坐标不在平面与箱体棱的交点上。");
+  }
+  let twiceArea = 0,
+    perimeter = 0;
+  poly.forEach(([u, v], i) => {
+    const j = (i + 1) % poly.length,
+      [s, t] = poly[j];
+    twiceArea += (u - poly[0][0]) * (t - poly[0][1]) - (v - poly[0][1]) * (s - poly[0][0]);
+    perimeter += Math.hypot(...vertices[i].map((q, k) => q - vertices[j][k]));
+  });
+  const area = (Math.abs(twiceArea / normal[z]) * Math.hypot(...normal)) / 2;
+  same("截面积", slice ? m.area : m.sectionArea, area);
+  if (slice && poly.length > 2) same("周长", m.perimeter, perimeter);
+  if (slice && poly.length < 3) absent("退化截面周长", m.perimeter);
+  return result(
+    "长方体与平面相交",
+    "投影裁剪与顶点数",
+    "投影面积换算",
+    ...(section ? ["顶点坐标与顺序"] : []),
+  );
+}
+
+// Independent quadrature: compare fourth- and fifth-order Gauss rules on
+// both signs separately. No Simpson panels or zero-crossing list are reused.
+function lobes(f, start, end) {
+  let budget = 12000;
+  function integrate(a, b, depth) {
+    if ((budget -= 13) < 0) return null;
+    const mid = (a + b) / 2,
+      radius = (b - a) / 2;
+    const at = (t) => {
+      const value = f(mid + t * radius);
+      if (!finite(value)) fail("domain", "积分区间内存在无法取值的位置。");
+      return value;
+    };
+    const center = at(0);
+    // Interior rules alone can agree while missing a short opposite-sign
+    // sliver at a panel edge. Include a Gauss-Lobatto estimate as well.
+    const pair = (x) => [at(-x), at(x)];
+    const low = [...pair(0.3399810435848563), ...pair(0.8611363115940526)];
+    const high = [...pair(0.5384693101056831), ...pair(0.906179845938664)];
+    const edge = [f(a), f(b), ...pair(Math.sqrt(3 / 7))];
+    const sum = (values, w1, w2, sign) =>
+      values.reduce((s, x, i) => s + Math.max(0, sign * x) * (i < 2 ? w1 : w2), 0);
+    const q4 = (sign) => sum(low, 0.6521451548625461, 0.3478548451374538, sign) * radius;
+    const q5 = (sign) =>
+      (sum(high, 0.4786286704993665, 0.2369268850561891, sign) + (Math.max(0, sign * center) * 128) / 225) *
+      radius;
+    const lobatto = (sign) =>
+      (sum(edge, 0.1, 49 / 90, sign) + (Math.max(0, sign * center) * 32) / 45) * radius;
+    const est = [q5(1), q5(-1)];
+    if (
+      depth >= 2 &&
+      est.every((value, i) => {
+        const sign = i ? -1 : 1;
+        return Math.max(Math.abs(value - q4(sign)), Math.abs(value - lobatto(sign))) <= 1e-10 * (0.1 + value);
+      })
+    )
+      return est;
+    if (depth > 28) return null;
+    const left = integrate(a, mid, depth + 1),
+      right = left && integrate(mid, b, depth + 1);
+    return right && [left[0] + right[0], left[1] + right[1]];
+  }
+  return start === end ? [0, 0] : integrate(start, end, 0);
+}
+
+function calculus(p, m, input, regions) {
+  const { mode = "relationship", expression } = input;
+  if (!["integral", "relationship"].includes(mode)) return result("仅支持定积分与黎曼和的复核");
+  const { a, b, n = 8, sample = 1 } = p;
+  if (![a, b].every(finite) || !Number.isInteger(n) || n < 1 || n > 200 || ![0, 1, 2].includes(sample))
+    fail("interval", "请核对区间、矩形数量和取样位置。");
+  const fn = scalarCompiler({})(expression, true),
+    f = (x) => fn({}, x);
+  const start = Math.min(a, b),
+    end = Math.max(a, b);
+  const width = (end - start) / n;
+  let estimate = 0,
+    size = 0;
+  for (let i = 0; i < n && width; i++) {
+    const raw = f(start + i * width + (sample * width) / 2);
+    const y = Math.abs(raw) <= 1e9 ? raw : NaN;
+    estimate += (y * (b - a)) / n;
+    size += Math.abs(y * width);
+  }
+  if (finite(estimate)) same("黎曼和", m.riemann, estimate, size);
+  else absent("黎曼和", m.riemann);
+  if (m.integral == null) return result("该区间积分未确认，矩形和不能当作积分");
+  if (!finite(m.integral) || ![f(start), f(end)].every(finite)) fail("domain", "请核对积分端点和定义域。");
+  const parts = lobes(f, start, end);
+  if (!parts) return result("数值复核未收敛，请检查间断点与振荡频率");
+  const [pos, neg] = parts;
+  const area = pos + neg,
+    net = Math.sign(b - a) * (pos - neg);
+  same("有向积分", m.integral, net, area + 0.01);
+  if (finite(estimate)) same("绝对误差", m.error, Math.abs(estimate - net), area + size + 0.01);
+  if (m.positive == null && m.negative == null && m.geometricArea == null)
+    return result("该区间正负面积未确认，请检查是否存在间断点");
+  same("轴上面积", m.positive, pos, area + 0.01);
+  same("轴下面积", m.negative, neg, area + 0.01);
+  if (mode === "integral") {
+    same("几何总面积", m.geometricArea, area, area + 0.01);
+    same("总面积与净面积之差", m.areaGap, area - net, area + 0.01);
+  }
+  if (regions?.length) {
+    if (!Array.isArray(regions) || regions.length > 8) fail("regions", "积分分区格式错误。");
+    let left = start;
+    for (const { from, to, area: signed } of regions) {
+      same("分区左端点", from, left);
+      if (!finite(to) || to <= from || to > end) fail("region-boundary", "面积分区不能重叠或越出积分区间。");
+      const sub = regions.length === 1 ? parts : lobes(f, from, to);
+      if (!sub) return result("分区面积复核未收敛");
+      same("分区有向面积", signed, sub[0] - sub[1], area + 0.01);
+      same("分区符号", Math.abs(signed), sub[0] + sub[1], area + 0.01);
+      left = to;
+    }
+    same("分区终点", left, end);
+  }
+  return result(
+    "定积分 · 有限区间数值复核",
+    "矩形取样与方向",
+    "独立高斯求积",
+    "正负面积分解",
+    ...(regions?.length ? ["分区边界与符号"] : []),
+  );
+}
+
+// Reconstruct output B and its velocity from the displayed readings.
+// A rigid coupler AB has (B-A)·(vB-vA)=0, including at a reversal.
+function linkage({ radius: r, rod: L, rpm, angle }, m, { mechanism, ground: d, arm: b }) {
+  const slider = mechanism === "slider",
+    rad = Math.PI / 180;
+  if (
+    ![r, L, rpm].every(positive) ||
+    L <= r ||
+    !finite(angle) ||
+    (!slider &&
+      (mechanism !== "rocker" || !positive(d) || !positive(b) || d - r <= Math.abs(L - b) || d + r >= L + b))
+  )
+    fail("assembly", "杆长无法保证整周转动。");
+  const x = r * Math.cos(angle * rad),
+    y = r * Math.sin(angle * rad),
+    w = (rpm * Math.PI) / 30;
+  const u = slider ? m.position : d + b * Math.cos(m.rockAngle * rad);
+  const v = slider ? 0 : b * Math.sin(m.rockAngle * rad);
+  const vx = slider ? m.speed : -v * m.swingSpeed * rad;
+  const vy = slider ? 0 : (u - d) * m.swingSpeed * rad;
+  same("杆长", Math.hypot(u - x, v - y), L);
+  same("连杆水平投影", L * Math.cos(m.rodAngle * rad), u - x, L);
+  same("连杆竖直投影", L * Math.sin(m.rodAngle * rad), v - y, L);
+  same("连杆长度变化率", (u - x) * (vx + y * w) + (v - y) * (vy - x * w), 0, L * w * r);
+  same("周期", m.period * rpm, 60);
+  if (slider) {
+    if (u <= x) fail("assembly", "滑块应在曲柄销右侧。");
+    same("行程", m.stroke, 2 * r);
+    same("往返路程", m.travel, 4 * r);
+  } else {
+    if ((d - x) * (v - y) + y * (u - x) <= 0) fail("assembly", "摇杆跳到了另一装配分支。");
+    const axis = (reach) => Math.acos((reach ** 2 - b * b - d * d) / (2 * d * b));
+    same("总摆角", m.span * rad, axis(L - r) - axis(L + r));
+    same("往返弧长", m.travel, 2 * b * m.span * rad);
+  }
+  return result(
+    slider ? "曲柄滑块 · 同轴导轨" : "曲柄摇杆 · 同一装配分支",
+    "杆长与装配分支",
+    "相对速度垂直于连杆",
+    "周期与往返路程",
+  );
+}
+
+function sorting({ algorithm, values, descending }, m) {
+  if (
+    !["bubble", "insertion", "selection"].includes(algorithm) ||
+    !Array.isArray(values) ||
+    values.length < 2 ||
+    values.length > 10 ||
+    !values.every(finite)
+  )
+    fail("sort", "请核对排序方法及数组。");
+  const { frames } = m;
+  if (!Array.isArray(frames)) return result("当前读数不含完整排序过程");
+  if (frames.at(-1)?.phase !== "done" || frames.length > 256) fail("sort", "排序步骤不完整。");
+  let comparisons = 0,
+    shifts = 0,
+    swaps = 0;
+  for (const [step, frame] of frames.entries()) {
+    const ids = frame.order.filter((x) => x !== null);
+    if (frame.held !== null) ids.push(frame.held);
+    if (
+      frame.order.length !== values.length ||
+      ids.length !== values.length ||
+      new Set(ids).size !== values.length ||
+      ids.some((x) => !Number.isInteger(x) || x < 0 || x >= values.length)
+    )
+      fail("permutation", "第 " + (step + 1) + " 步出现重复或丢失的元素。");
+    if (frame.phase === "compare") comparisons++;
+    if (frame.phase === "shift") shifts++;
+    if (frame.phase === "swap") swaps++;
+    if (comparisons !== frame.comparisons || shifts !== frame.shifts || swaps !== frame.swaps)
+      fail("count", "操作次数与播放步骤不一致。");
+  }
+  const final = frames.at(-1).order;
+  const target = [...values].sort((a, b) => (descending ? b - a : a - b));
+  if (final.some((id, i) => id === null || values[id] !== target[i] || m.result[i] !== target[i]))
+    fail("order", "最终顺序与要求不符。");
+  const changed = final.some((id, i) => i > 0 && id < final[i - 1] && values[id] === values[final[i - 1]]);
+  if (changed !== m.changedTies || (changed && algorithm !== "selection"))
+    fail("stability", "相同数值的先后次序与稳定性说明不符。");
+  return result("排序 · " + frames.length + " 步", "元素守恒", "比较与移动计数", "最终顺序与稳定性");
+}
+
+// Check conservation and constitutive equations, using the reported state
+// directly. The time-dependent rules apply to every returned event as well
+// as the initial frame (which can be before t=0).
+const physicsChecks = {
+  projectile({ height, vx, vy, g = 9.8 }, m) {
+    const t = m.t;
+    if (!positive(g) || height < 0 || !finite(t) || t < 0 || m.y < 0 || m.speed < 0)
+      fail("flight", "请核对时间和高度。");
+    same("水平位移", m.x, vx * t);
+    same("竖直速度增量", m.vy - vy, -g * t, Math.abs(vy));
+    same("平均速度与高度", m.y, height + ((vy + m.vy) * t) / 2, height + Math.abs(vy * t));
+    same("速率", m.speed, Math.hypot(vx, m.vy));
+    same("机械能", m.speed ** 2 + 2 * g * m.y, vx ** 2 + vy ** 2 + 2 * g * height);
+    return result("抛体 · 匀强重力，无阻力", "速度与位移", "机械能守恒");
+  },
+  magnetic({ mass, charge, field, speed }, m) {
+    if (!positive(mass) || speed < 0 || !finite(m.t) || m.t < 0) fail("orbit", "请核对质量、速率和时间。");
+    const omega = (charge * field) / mass;
+    same("磁场不做功", m.speed, speed);
+    same("速度模长", Math.hypot(m.vx, m.vy), speed);
+    if (omega === 0) {
+      absent("圆轨道半径", m.radius);
+      same("无偏转位移", m.x, speed * m.t);
+      same("横向偏移", m.y, 0);
+      same("前进速度", m.vx, speed);
+    } else {
+      same("圆轨道半径", Math.abs(omega) * m.radius, speed);
+      same("速度方向", m.vx, speed * Math.cos(omega * m.t), speed);
+      same("偏转方向", m.vy, -speed * Math.sin(omega * m.t), speed);
+      same("切向速度与横坐标", m.vy, -omega * m.x, speed);
+      same("切向速度与纵坐标", m.vx - speed, omega * m.y, speed);
+    }
+    return result("匀强磁场 · 非相对论模型", "速率守恒", "轨道与偏转方向");
+  },
+  spring_oscillator({ mass, stiffness: k, vertical = 0, displacement, velocity = 0, g = 9.8 }, m) {
+    if (
+      !positive(mass) ||
+      !positive(k) ||
+      !positive(g) ||
+      ![0, 1].includes(vertical) ||
+      !finite(m.t) ||
+      m.t < 0 ||
+      m.amplitude < 0 ||
+      !positive(m.period)
+    )
+      fail("spring", "请核对振子参数和时刻。");
+    const energy = (k * displacement ** 2 + mass * velocity ** 2) / 2;
+    const weight = vertical * mass * g;
+    const w = (2 * Math.PI) / m.period;
+    same("周期", mass * w * w, k);
+    same("平衡位置", m.equilibrium * k, weight);
+    same("伸长量", m.extension, m.x + m.equilibrium, m.amplitude);
+    same("弹力", m.elasticForce, -k * m.extension);
+    same("回复力", m.net, weight + m.elasticForce, weight);
+    same("加速度", m.a * mass, m.net);
+    same("动能", m.kinetic, (mass * m.v ** 2) / 2);
+    same("弹性势能", m.elastic, (k * m.extension ** 2) / 2);
+    same("重力势能", m.gravitational, -weight * m.extension);
+    same("有效势能", m.effective, (k * m.x ** 2) / 2);
+    same("初态能量", m.energy, energy);
+    same("振幅", (k * m.amplitude ** 2) / 2, energy);
+    same("振动能量", m.kinetic + m.effective, energy);
+    const phase = w * m.t;
+    same("初位移", m.x * Math.cos(phase) - (m.v * Math.sin(phase)) / w, displacement, m.amplitude);
+    same("初速度", m.v * Math.cos(phase) + w * m.x * Math.sin(phase), velocity, w * m.amplitude);
+    return result("弹簧振子 · 无阻尼", "平衡与回复力", "振幅与能量", "由当前相位反推初态");
+  },
+  coupled_spring_collision({ massRatio: r = 1 / 11, stiffness: k = 3 }, m) {
+    if (!positive(r) || !positive(k) || !finite(m.t) || m.gap < -1e-7)
+      fail("collision", "请核对碰撞时刻、间距和质量比。");
+    same("两物体间距", m.gap, m.a - m.b);
+    same("弹簧长度", m.length, Math.hypot(1, m.a - m.side));
+    same("单根弹簧势能", m.elastic, (k * (m.length - 1) ** 2) / 2);
+    same("水平动量", r * (m.va + 1.2 * m.vs) + m.vb, 1);
+    same("质心位移", r * (m.a + 1.2 * m.side) + m.b, m.t);
+    same("碰撞前后总能量", m.energy, 0.5 / r);
+    same("动能与双弹簧势能", 0.5 * (m.va ** 2 + 1.2 * m.vs ** 2 + m.vb ** 2 / r) + 2 * m.elastic, m.energy);
+    return result("双弹簧耦合 · 首次弹性碰撞及再碰前", "水平动量与质心", "弹簧几何约束", "系统能量");
+  },
+  refraction({ angle, n1, n2 }, m) {
+    const sin = (x) => Math.sin((x * Math.PI) / 180);
+    const valid = (x) => finite(x) && x >= 0 && x <= 90;
+    if (!positive(n1) || !positive(n2) || !valid(angle)) fail("optics", "请核对折射率和入射角。");
+    same("反射角", m.reflection, angle);
+    if (n1 > n2) {
+      if (!valid(m.critical)) fail("critical", "缺少临界角。");
+      same("临界角", n1 * sin(m.critical), n2);
+    } else absent("临界角", m.critical);
+    if (n1 * sin(angle) > n2 * (1 + 1e-12)) absent("折射角", m.refraction);
+    else {
+      if (!valid(m.refraction)) fail("refracted", "未给出有效的折射角。");
+      same("折射定律", n2 * sin(m.refraction), n1 * sin(angle));
+    }
+    return result("折射 · 平直界面", "反射与折射定律", "临界角和全反射条件");
+  },
+  wave({ frequency: f, wavelength: l, amplitude: a, x }, m) {
+    if (!positive(l) || !positive(f) || a < 0 || !finite(m.t) || m.t < 0)
+      fail("wave", "请核对波长、频率和时刻。");
+    const w = 2 * Math.PI * f;
+    same("波速", m.waveSpeed, l * f);
+    same("振动相轨迹", Math.hypot(m.displacement, m.particleVelocity / w), a);
+    const delay = m.t - x / m.waveSpeed;
+    same("位移相位", m.displacement, -a * Math.sin(w * delay), a);
+    same("质点速度", m.particleVelocity, -a * w * Math.cos(w * delay), a * w);
+    return result("简谐行波 · 沿正向传播", "波速与振动速度", "传播时延与相位");
+  },
+  gas({ pressure, volume, ratio, gamma }, m) {
+    if (
+      ![pressure, volume, ratio, m.volume].every(positive) ||
+      !(gamma > 1) ||
+      !finite(m.t) ||
+      m.t < 0 ||
+      m.t > 1
+    )
+      fail("gas", "请核对理想气体初态和过程参数。");
+    same("体积进度", m.volume / volume, 1 - m.t + ratio * m.t);
+    same("等温状态量", m.isothermal * m.volume, pressure * volume);
+    same("绝热状态量", m.adiabatic * (m.volume / volume) ** gamma, pressure);
+    return result("定量理想气体 · 准静态过程", "等温、绝热状态量", "体积变化");
+  },
+  circuit({ voltage, sourceResistance = 0, r1, r2, ammeter = 0, voltmeter, closed = 1 }, m) {
+    if (
+      !positive(r1) ||
+      !positive(r2) ||
+      ![0, 1].includes(closed) ||
+      voltage < 0 ||
+      sourceResistance < 0 ||
+      ammeter < 0
+    )
+      fail("circuit", "请核对电阻、开关和电源参数。");
+    same("第一支路电压", m.i1 * (r1 + ammeter), m.terminal);
+    same("第二支路电压", m.i2 * r2, m.terminal);
+    if (voltmeter !== undefined) same("电压表支路", m.meter * voltmeter, m.terminal);
+    else absent("电压表支路电流", m.meter);
+    same("节点电流守恒", m.i1 + m.i2 + (m.meter ?? 0), m.total);
+    same("回路电压", m.terminal + m.total * sourceResistance, closed * voltage);
+    return result("双支路并联 · 含内阻与仪表负载", "节点电流守恒", "支路与回路电压");
+  },
+};
+
+export const hasPhysicsCheck = (kind) => Object.hasOwn(physicsChecks, kind);
+
+function verifyModel(kind, p, m, input, section, signedRegions) {
+  if (Object.hasOwn(physicsChecks, kind)) return physicsChecks[kind](p, m);
+  switch (kind) {
+    case "photoelectric":
+    case "double_slit":
+      return light(p, m, kind);
+    case "rollingRace":
+      return rolling(p, m, input);
+    case "linkage":
+      return linkage(p, m, input);
+    case "box_section":
+    case "solid_section":
+    case "slice":
+      return sectionCheck(p, m, kind, section);
+    case "calculus":
+      return calculus(p, m, input, signedRegions);
+    case "neutralization": {
+      const v = p.addedVolume;
+      if (!finite(v) || v < 0 || v > 50 || typeof input.acid !== "boolean")
+        fail("volume", "请核对滴加体积和酸碱顺序。");
+      const surplus = (input.acid ? 1 : -1) * 0.1 * (v - 25);
+      same("过量离子", m.excess, Math.abs(surplus));
+      same("酸碱平衡", (10 ** -m.pH - 10 ** (m.pH - 14)) * (25 + v), surplus);
+      return result("强酸强碱 · 25 ℃ 等浓度理想稀溶液", "电荷守恒", "水的离子积");
+    }
+    case "sorting":
+      return sorting(input, m);
+    case "opticalBench":
+      return opticalBench(p, m, input);
+    case "division":
+      return division(p, m, input);
+    case "transformer":
+      return transformer(p, m, input);
+    case "workshop": {
+      const { ok, issues, sampledFrames } = auditWorkshop(input);
+      const scope = "机构运动 · " + sampledFrames + " 帧，仅复核几何关系";
+      if (!ok) return { ...result(scope), ok: false, issues };
+      return {
+        ...result(
+          scope,
+          "插值与边界",
+          "可见部件重叠",
+          ...(input.frames[0].joints?.length ? ["运动副约束"] : []),
+        ),
+        issues,
+      };
+    }
+    default:
+      return result("此场景暂无独立复核规则");
+  }
+}
+
+export function verifyExperiment({
+  kind,
+  parameters = {},
+  measurements = {},
+  input = {},
+  section,
+  signedRegions,
+} = {}) {
+  const base = { version: VERSION, ok: true, issues: [] };
+  try {
+    return { ...base, ...verifyModel(kind, parameters, measurements, input, section, signedRegions) };
+  } catch (e) {
+    return {
+      ...base,
+      ok: false,
+      ...result("读数未通过复核"),
+      issues: [{ code: e.rule || "invalid-input", message: e.rule ? e.message : "参数不完整或无法复核。" }],
+    };
+  }
+}
+
+// Tool data contains geometry that is not carried in measurement messages.
+// Check it here, before the MCP result is reduced to scalar fields.
+export function verifyToolExperiment(
+  server,
+  { scene, defaults, measurements, samples, section, signedRegions },
+) {
+  const kind = scene?.type;
+  const math = server === "math" && ["solid_section", "calculus"].includes(kind);
+  const optics = ["photoelectric", "double_slit"].includes(kind);
+  if (!math && !(server === "physics" && (optics || Object.hasOwn(physicsChecks, kind)))) return;
+  const parameters = { ...scene.parameters, ...defaults };
+  const cases = [];
+  if (measurements || math) cases.push({ parameters, measurements, section, signedRegions });
+  if (!math && Array.isArray(samples)) {
+    // The solver computes its named experiment, while the interactive
+    // optical bench can open on a different tab of the same apparatus.
+    const model = optics
+      ? { ...scene.parameters, panel: kind === "photoelectric" ? 2 : 0 }
+      : scene.parameters;
+    for (const sample of samples.slice(0, 32)) cases.push({ parameters: model, measurements: sample });
+  }
+  if (!cases.length) cases.push({ parameters });
+  const reports = cases.map((c) => verifyExperiment({ kind, input: scene.inputs, ...c }));
+  const index = reports.findIndex((r) => !r.ok);
+  return index < 0 ? { ...reports[0], samples: cases.length } : { ...reports[index], probe: index + 1 };
+}

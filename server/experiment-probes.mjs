@@ -1,0 +1,188 @@
+// Exercise the same solvers as a drag on the canvas; verify their outputs
+// independently before serialising the interactive scene.
+import { rollingRaceReadings } from "../labs/rolling-race.mjs";
+import { sliceModel } from "../labs/slice.mjs";
+import { linkageSolver, linkageLimits } from "../labs/linkage.mjs";
+import { opticalBenchReadings, benchPreset } from "../labs/optical-bench.mjs";
+import { divisionCounts } from "../labs/division.mjs";
+import { attentionExample } from "../labs/architecture.mjs";
+import { ions } from "../labs/neutralization.mjs";
+import { sortingTrace } from "../labs/sorting.mjs";
+import { models } from "../physics-mcp/models.mjs";
+import { verifyExperiment, hasPhysicsCheck } from "./experiment-verification.mjs";
+
+export function liveConcept(kind, input, p) {
+  switch (kind) {
+    case "rollingRace":
+      return { measurements: rollingRaceReadings(p, input) };
+    case "slice": {
+      const { points, readings } = sliceModel(p);
+      return { measurements: readings, section: points };
+    }
+    case "linkage":
+      return { measurements: liveLinkage(input, p) };
+    case "neutralization":
+      return { measurements: ions(p.addedVolume, input.acid) };
+    case "sorting": {
+      const trace = sortingTrace(input),
+        step = Math.round(p.step);
+      if (!Number.isInteger(step) || step < 0 || step >= trace.frames.length)
+        throw new RangeError("排序步骤超出范围。");
+      const { comparisons, shifts, swaps } = trace.frames[step];
+      return {
+        measurements: {
+          ...trace,
+          comparisons,
+          ...(input.algorithm === "insertion" ? { shifts } : { swaps }),
+        },
+      };
+    }
+    case "opticalBench":
+      return { measurements: opticalBenchReadings(p) };
+    case "division": {
+      const anchor = input.mode ? input.phases[p.step].anchor : p.step;
+      return { measurements: divisionCounts(input.diploid, anchor) };
+    }
+    case "transformer":
+      return { measurements: { rows: attentionExample(p.mode, p.head, p.mask, p.scale) } };
+    default:
+      return null;
+  }
+}
+
+function controls(kind, p, input) {
+  switch (kind) {
+    case "rollingRace": {
+      const model = rollingRaceReadings(p, input);
+      const first = model.blocked ? [] : [100 * (model.first / model.last)];
+      return [...new Set([p.raceProgress, 0, 50, ...first, 100])].map((raceProgress) => ({
+        ...p,
+        raceProgress,
+      }));
+    }
+    case "slice":
+      return [...new Set([p.position, 0, 50, 100])].map((position) => ({ ...p, position }));
+    case "linkage": {
+      const model = linkageSolver(input, p);
+      const angles = [
+        p.angle,
+        model.turn.angle,
+        model.reverse.angle,
+        ...Array.from({ length: 24 }, (_, i) => i * 15),
+      ];
+      return [...new Set(angles)].map((angle) => ({ ...p, angle }));
+    }
+    case "neutralization":
+      return [...new Set([p.addedVolume, 0, 24.99, 25, 25.01, 50])].map((addedVolume) => ({ addedVolume }));
+    case "opticalBench": {
+      const keys =
+        input.mode === "pair"
+          ? ["converge", "plane", "virtual", "parallel", "far"]
+          : ["open", "half", "cover", "focus", "inside"];
+      return [p, ...keys.map((key) => ({ ...p, ...benchPreset(key, p) }))];
+    }
+    case "division": {
+      const count = input.mode === "mitosis" ? 7 : input.mode === "meiosis" ? 10 : 6;
+      return [...new Set([p.step, ...Array.from({ length: count }, (_, i) => i)])].map((step) => ({ step }));
+    }
+    case "transformer": {
+      const modes = input.variant === "classic" ? [0, 1, 2] : input.variant === "encoder" ? [0] : [1];
+      const states = [p];
+      for (const mode of modes)
+        for (const head of [0, 1])
+          for (const scale of [0, 1, 4])
+            for (const mask of mode === 1 ? [0, 1] : [1])
+              states.push({ ...p, mode, head, scale, mask, panel: 1 });
+      return states;
+    }
+    case "sorting":
+    case "workshop":
+      return [p];
+    default:
+      return [];
+  }
+}
+
+function probes(kind, p, input) {
+  return controls(kind, p, input).map((parameters) => ({
+    parameters,
+    ...liveConcept(kind, input, parameters),
+  }));
+}
+
+export function verifyConcept({ kind, defaults, input }) {
+  let samples;
+  try {
+    samples = probes(kind, defaults, input);
+  } catch {
+    const report = verifyExperiment({ kind, input, parameters: defaults });
+    return {
+      ...report,
+      checked: false,
+      ok: false,
+      rules: [],
+      scope: "场景无法生成",
+      issues: report.issues.length
+        ? report.issues
+        : [{ code: "probe", message: "复算关键状态失败，请核对题设。" }],
+    };
+  }
+  if (!samples.length) return;
+  let initial;
+  for (const [i, sample] of samples.entries()) {
+    const report = verifyExperiment({ kind, input, ...sample });
+    if (!report.ok) return { ...report, probe: i + 1, parameters: sample.parameters };
+    initial ??= report;
+  }
+  return { ...initial, samples: samples.length };
+}
+
+// Client measurements are not a source of truth. Validate the controls and
+// re-evaluate the selected frame against the server's version of the model.
+export function livePhysics(kind, scene, p, t) {
+  if (!hasPhysicsCheck(kind)) return null;
+  if (scene?.type && scene.type !== kind) throw new RangeError("场景类型不一致。");
+  const model = models[kind],
+    parameters = {};
+  const raw = { ...scene?.parameters, ...p };
+  for (const [key, field] of Object.entries(model.fields)) {
+    const value = Object.hasOwn(raw, key) ? raw[key] : field.defaultValue;
+    if (value === undefined && field.optional) continue;
+    if (
+      !Number.isFinite(value) ||
+      value < field.min ||
+      value > field.max ||
+      (field.values && !field.values.includes(value)) ||
+      (field.integer && !Number.isInteger(value))
+    )
+      throw new RangeError("请核对" + field.label + "的取值范围。");
+    parameters[key] = value;
+  }
+  const trajectory = model.solve(parameters);
+  const start = kind === "coupled_spring_collision" ? -0.5 : 0;
+  const time = t === undefined ? (trajectory.initial ?? start) : t;
+  if (!Number.isFinite(time) || time < start || time > trajectory.end + 1e-10)
+    throw new RangeError("该时刻超出实验范围。");
+  const at = Math.min(time, trajectory.end);
+  const readings = trajectory.at(at);
+  return {
+    t: at,
+    ...Object.fromEntries(
+      Object.keys(model.metrics)
+        .filter((k) => Number.isFinite(readings[k]))
+        .map((k) => [k, readings[k]]),
+    ),
+  };
+}
+
+export function liveLinkage(input, p) {
+  const ranges = { ...linkageLimits(input), angle: [0, 360], rpm: [3, 30] };
+  if (
+    !["slider", "rocker"].includes(input.mechanism) ||
+    Object.entries(ranges).some(
+      ([key, [min, max]]) => !Number.isFinite(p[key]) || p[key] < min || p[key] > max,
+    )
+  )
+    throw new RangeError("杆长、角度或转速不在实验范围内。");
+  return linkageSolver(input, p).at(p.angle).readings;
+}

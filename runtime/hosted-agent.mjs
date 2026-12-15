@@ -12,11 +12,11 @@ import { runTurn } from "../server/turn.mjs";
 
 const efforts = new Set(["none", "low", "high", "max"]);
 const instructions = [
-  "你是绘语的高中学习助手。为本题重建几何或物理实验，请选择一个匹配的学科工具，使用 output=canvas。",
+  "你是绘语的交互教学助手。这个入口负责数学与物理实验。根据题设和学习阶段选择演示方式，请选择一个匹配的学科工具，使用 output=canvas。",
   "严格保留题目参数、约束与单位。uncertainties 只记录原题无法确定的关键信息。已明确的方向按工具约定换算后直接传参。",
   "若给出原图，读取题干和图上标注，将已辨认条件放在 source.originalText。保留质点假设，物体的绘制尺寸由画布决定。",
   "用工具返回的方程和读数讲解。写出完整的数学式，每一步核对量纲与取值。不确定的中间推导不写入答案。",
-  "成功生成画布后请完成讲解。没有画布时，请说明缺少的条件。",
+  "生成画布后，说明该观察什么、如何改变一个条件、预期读数及适用范围。未通过复核时说明原因，不引用失效的读数。超出工具范围时明确边界。",
 ].join("\n");
 
 export function hostedAgent({ endpoint, makeTurn = createTurn } = {}) {

@@ -351,3 +351,15 @@ test("带 slide 的滑块贴着导轨，其投影按实际导向轴核查；连�
   assert.ok(lab, error);
   pass(auditWorkshop(lab.input, { question: "活塞持续贴着导轨滑动，连杆与活塞保持接触。" }));
 });
+
+test("亚采样宽度的快件穿过薄墙时在扫掠区间补帧，相切和明确分层不误报", () => {
+  const points = y => scene([block("滑块"),block("挡板","wall")],
+    [1,99].map(x=>[pose(x,y,.06,.1),pose(50.2,30,.04,12)]));
+  const question="滑块撞击挡板，不得穿透。";
+  const report=auditWorkshop(points(30),{question});
+  fail(report,"penetration");
+  const issue=report.issues.find(x=>x.code==="penetration");
+  assert.ok(Math.abs(issue.progress-(50.2-1)*100/98)<.01);
+  pass(auditWorkshop(points(36.05),{question}));
+  pass(auditWorkshop(points(30),{question:"滑块与背景中的挡板沿视线重叠。"}));
+});

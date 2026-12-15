@@ -1,3 +1,4 @@
+import {LabCheck} from "./LabCheck.jsx";
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
   PanelRightClose,
@@ -859,6 +860,8 @@ export default function CanvasPane({
             unavailableSteps={unavailableSteps} reason={trajectory?.reason} practicing={practicing}
             preparing={preparingLesson} playback={playback} play={play} pause={pause} />}
           {!steps?.length && trajectory?.reason && <p role="status" className="lab-notice">{trajectory.reason}</p>}
+          {data.canVerify&&!sample&&data.id===id&&<LabCheck key={id} data={data}
+            snapshot={snapshot} restore={restoreReading} ready={!!loaded&&!frameFailed}/>}
           <div className={"experiment-stage" + (compareSource ? " comparing" : "")}>
           {compareSource && data.sourceDocument && (
             <figure>

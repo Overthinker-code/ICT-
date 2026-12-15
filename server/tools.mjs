@@ -1,3 +1,4 @@
+import { verifyToolExperiment } from "./experiment-verification.mjs";
 import { agentArtsFetch } from "./agentarts-iam.mjs";
 import { subjectCatalog, subjectEndpoint } from "./subject-tools.mjs";
 import { lessonTargets } from "../shared/canvas-lesson.mjs";
@@ -217,6 +218,15 @@ export async function connectTools(servers, signal) {
       const sceneIsValid = scene && typeof scene === "object" && !Array.isArray(scene)
         && typeof scene.version === "string" && scene.version.length <= 96
         && Buffer.byteLength(JSON.stringify(scene)) <= 96 * 1024;
+      // Do not add fields to the signed MCP scene: revise expects its exact schema.
+      // The hosted MCP serves both subjects under a single "labs" connection.
+      const subject = request.server === "labs" ? tool.name.split("_")[0] : request.server;
+      const verification = sceneIsValid && verifyToolExperiment(subject, data);
+      if (verification && !verification.ok) {
+        const summary="场景读数未通过独立复核，已停止展示。"+verification.issues[0].message;
+        return { server:request.server,tool:tool.name,html:null,scene:null,
+          status:"needs_clarification",summary,displaySummary:summary,verification };
+      }
       const summary =
         typeof data.summary === "string"
           ? data.summary.slice(0, 3000)
@@ -234,6 +244,7 @@ export async function connectTools(servers, signal) {
         topic: String(data.topic || "").slice(0, 60),
         html: html || null,
         scene: sceneIsValid ? scene : null,
+        ...(verification && {verification}),
         ...(html && sceneIsValid && { lessonTargets: lessonTargets(scene, data.events) }),
         status: data.status === "needs_clarification" ? data.status : undefined,
         ...((request.server === "physics" && request.name === "physics_build" && ["magnetic","magnetic_gap","mechanics_track","field_stages","spring_ramp_return","spring_friction_track","faraday_half_loop","banded_friction_track"].includes(scene?.type) ||
@@ -241,6 +252,7 @@ export async function connectTools(servers, signal) {
              ["spatial_construction","right_pyramid_sphere","ellipse_chord"].includes(scene?.type)) && sceneIsValid &&
           html && typeof data.explanation === "string" && { explanation: data.explanation.slice(0, 4000) }),
         ...(sceneIsValid && { verified: {
+          ...(verification && {verification}),
           type: String(scene.type || "").slice(0, 80),
           ...(scene.type === "calculus" && Array.isArray(data.signedRegions) && {
             signedRegions: data.signedRegions.slice(0, 8).filter(region =>

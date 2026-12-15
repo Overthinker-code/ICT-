@@ -729,7 +729,7 @@ function AccountMistakes({
             {query
               ? "没有匹配的错题"
               : !counts.total
-                ? "还没有错题"
+                ? "还没有收录练习错题"
                 : filter === "pending"
                   ? "目前没有待复习的题"
                   : "还没有答对的变式"}

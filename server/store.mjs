@@ -268,7 +268,8 @@ export function remember(
           user,
         )?.project
       : project;
-    if (locked.project && originProject !== locked.project) return;
+    // A manually selected personal scope (null) is also a boundary.
+    if (originProject !== locked.project) return false;
     project = locked.project;
   }
   run(

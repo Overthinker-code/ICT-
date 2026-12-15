@@ -875,6 +875,7 @@ function App() {
     messageId = null,
     account = state?.accountKey,
     requestedArtifact = null,
+    replay = null,
   ) {
     const resumeDraft=c.id===chat && hasDraft();
     if(resumeDraft) {
@@ -903,6 +904,7 @@ function App() {
         if (requestedArtifact && rows.some(message => message.artifacts?.some(artifact => artifact.id===requestedArtifact))) {
           followCanvas(null);
           setOpen(requestedArtifact);
+          if(replay)setRequestedStep({id:requestedArtifact,reading:replay});
         } else if (!focusExercise.current && rows.some(message => message.artifacts?.some(artifact => artifact.id === savedPane)))
           setOpen(savedPane);
         const active = rows.findLast((m) => m.run?.status === "running")?.run;
@@ -2123,7 +2125,7 @@ function App() {
                 resumeFigure={item=>{
                   const entry=state.chats.find(c=>c.id===item.chat);
                   if (!entry) return notify("原对话已不可用，请刷新图解列表。");
-                  void history(entry,null,state.supportsEffort,item.message,state.accountKey,item.id);
+                  void history(entry,null,state.supportsEffort,item.message,state.accountKey,item.id,item.reading);
                 }}
                 {...{ mutate, notify }}
                 sample={(s) => {
@@ -2181,7 +2183,7 @@ function App() {
                 openFigure={item=>{
                   const c=state.chats.find(chat=>chat.id===item.chat);
                   if(!c)return notify("未找到原对话，请刷新后再试。");
-                  void history(c,null,state.supportsEffort,item.message,state.accountKey,item.id);
+                  void history(c,null,state.supportsEffort,item.message,state.accountKey,item.id,item.reading);
                 }}
                 mutate={mutate}
                 resume={(...args) => {

@@ -120,6 +120,10 @@ function body(c,b,x,y,r){
 
 function layout(w,h,s,n){
   const angle=s.slopeAngle*Math.PI/180,co=Math.cos(angle),si=Math.sin(angle);
+  // A newly mounted iframe can report a zero-sized canvas before layout.
+  // Fit in a safe logical viewport until the first ResizeObserver callback.
+  w=Math.max(w,180);
+  h=Math.max(h,170);
   const width=w-26,height=h-48,ratio=s.wheelRadius/s.slopeLength;
   // All lanes lie in one rotated frame. Fit the true body size when legible
   // and disclose enlargement for very small objects or long inclines.

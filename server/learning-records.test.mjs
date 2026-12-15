@@ -433,6 +433,32 @@ test("学习记忆通过真实 HTTP 和独立临时库保存、带入回答和�
     assert.deepEqual((await a(path + "/history")).versions, []);
   });
 
+  await t.test("将课题偏好手动转为个人后，原课题不能覆盖它或改变其他课题的讲解偏好", async () => {
+    const { api: a } = await user();
+    const project = (await a("projects", "POST", { name: "力学" })).id;
+    const other = (await a("projects", "POST", { name: "几何" })).id;
+    const key = "style:" + project;
+    const path = location(key);
+    await chat(a, "以后我喜欢图解。", { project });
+    const moved = record(await a(path, "PATCH", { project: null }), key);
+    assert.equal(moved.project, null);
+    assert.equal(moved.value, "图示");
+    await chat(a, "以后我喜欢分步讲解。", { project });
+    assert.deepEqual(record(await a("boot"), key), moved);
+    await chat(a, "继续学习", { project: other });
+    assert.equal(requests.at(-1).context.find(m => m.key === key)?.value, "图示");
+    await a(path, "PATCH", { paused: true });
+    await chat(a, "以后我偏好简洁讲解。", { project });
+    assert.equal(record(await a("boot"), key).value, "图示");
+    assert.ok(!keys((await preview(a, "下一题", other)).items).includes(key));
+    await a(path, "DELETE", {});
+    await chat(a, "以后我喜欢分步讲解。", { project });
+    const fresh = record(await a("boot"), key);
+    assert.equal(fresh.value, "分步");
+    assert.equal(fresh.project, project);
+    assert.ok(!keys((await preview(a, "下一题", other)).items).includes(key));
+  });
+
   await t.test("主题足迹按知识点隔离，同一主题的暂停不影响其他提问", async () => {
     const { api: a } = await user();
     await chat(a, "我最近在学圆周运动，如何理解？");

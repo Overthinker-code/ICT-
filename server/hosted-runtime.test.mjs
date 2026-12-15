@@ -54,6 +54,8 @@ test("hosted box sections match vertex labels without repeated tool calls", asyn
   const body = await res.json();
   assert.equal(res.status, 200);
   assert.deepEqual(body.trace.map(t => t.status), ["done"]);
+  assert.equal(body.labs[0].verification.checked,true);
+  assert.equal(body.labs[0].verification.ok,true);
   assert.match(body.answer, /46\.861498/);
   assert.match(body.labs[0].html, /"sectionNames":\["G","T_1","T_2","E","F","T_3"\]/);
 });

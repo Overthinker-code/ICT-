@@ -99,7 +99,7 @@ export function rollingRaceLesson(question,previous){
   const friction="沿坡向上的静摩擦力提供转动力矩。"+(input.smooth?"":"令 $k=I/(mR^2)$，")+"由 $fR=Ia/R$ 和 $mg\\sin\\theta-f=ma$ 得 "+
     "$\\mu_s\\geq \\dfrac{k}{1+k}\\tan\\theta$。各自所需的最小静摩擦因数（向上取四位小数）为 "+thresholdText+"。";
   const base={kind:"rollingRace",title:order.map(b=>b.name).join("与")+" · 同坡滚动",defaults:s,input,
-    quantities:{raceTime:{label:"已用时间",unit:"s"},arrivalGap:{label:"首尾用时差",unit:"s"},minFriction:{label:"最低静摩擦因数"}}};
+    quantities:{distanceGap:{label:"沿坡位移差",unit:"m"},raceTime:{label:"已用时间",unit:"s"},arrivalGap:{label:"首尾用时差",unit:"s"},minFriction:{label:"最低静摩擦因数"}}};
   if(input.smooth){
     const distance=order.map(b=>b.name+" "+fmt(s.slopeLength/(1+b.k))+" m").join("，");
     base.quantities.minFriction.label="纯滚动所需 μₛ";

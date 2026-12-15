@@ -13,7 +13,8 @@ import {
   Target,
 } from "lucide-react";
 import FigureShelf from "./FigureShelf.jsx";
-import { StudyPlan, EvidenceList } from "./StudyPlan.jsx";
+import { EvidenceList } from "./StudyPlan.jsx";
+import LearningPath from "./LearningPath.jsx";
 import { api } from "./api.js";
 
 const format = (n) => Number(n.toFixed(2));
@@ -489,7 +490,7 @@ export default function StudyHome({
             <ArrowUpRight size={17} />
           </button>
         )}
-        {state.today.length > 0 && <StudyPlan items={state.today} notify={notify} {...actions} />}
+        <LearningPath key={state.accountKey} {...{ state, goal, actions, openFigure, notify }} />
         {populated && <FigureShelf {...{ openFigure, openLibrary, notify }} />}
         {populated ? (
           <details className="more-starters">

@@ -1,10 +1,11 @@
+import {mountAdaptive} from "./adaptive-plan.mjs";
+import {canVerify,experimentValues,currentObservation} from "./lab-replay.mjs";
+import {mountEvidence,experiments,reviewPrediction} from "./lab-evidence.mjs";
 import {mountLearningRecords} from "./learning-records.mjs";
 import {mountFigureLibrary} from "./figure-library.mjs";
 import { gzip } from "node:zlib";
 import {workshopIntent,workshopSnapshot} from "./workshop.mjs";
-import { explainState,explainTrial } from "../labs/coach.mjs";
 import { prediction } from "../labs/prediction.mjs";
-import { deriveObservation } from "./scene-observation.mjs";
 import { buildConceptArtifact, conceptSource, conceptLab, conceptLesson, diagramCandidate, planDiagram, readConceptScene, refreshConceptView } from "./concept-lab.mjs";
 import { circleRevision, localMathLesson } from "../local-math.mjs";
 import { crossCheckExercise, sourceExercise } from "./source-practice.mjs";
@@ -18,7 +19,7 @@ import {
   contextFor,
   studyTopic,
 } from "./memory.mjs";
-import { registry, connectTools, scalars, validExercise } from "./tools.mjs";
+import { registry, connectTools, validExercise } from "./tools.mjs";
 import { readSpringGraph, readSpringSetup } from "./graph-reading-review.mjs";
 import { renderSpatial } from "../math-mcp/spatial.mjs";
 import { solidHTML } from "../math-mcp/solid-canvas.mjs";
@@ -41,9 +42,9 @@ import { translationLesson } from "./translation-lesson.mjs";
 import { reciprocalLesson } from "./reciprocal-lesson.mjs";
 import { domainTypes, renderDomain } from "../math-mcp/domains/index.mjs";
 import { evaluate as evaluatePhysics } from "../physics-mcp/service.mjs";
-import { instruments, lightObservation } from "../shared/instrument-scenes.mjs";
+import { instruments } from "../shared/instrument-scenes.mjs";
 import { models as benchModels } from "../physics-mcp/models.mjs";
-import { isLight, lightMetadata, lightDefaults, lightReadings } from "../physics-mcp/studio/light.mjs";
+import { isLight, lightMetadata } from "../physics-mcp/studio/light.mjs";
 import { instrumentIntent, instrumentPlan, instrumentBody } from "./instrument-lesson.mjs";
 import { physicsStatementKind, physicsStatementPlan } from "../physics-mcp/statement-plans.mjs";
 import { applySpringGraphReview, checkedCommonSpeed, springGraphLabels, springGraphReview } from "../physics-mcp/spring-ramp-source.mjs";
@@ -91,7 +92,6 @@ import { prefs } from "./store.mjs";
 import { runTurn } from "./turn.mjs";
 import { bandedTrackGuide, canvasGuideFromTargets, focusedPhysicsGuide, frustumGuide, planCanvasLesson, springRampGuide } from "./canvas-lesson.mjs";
 import { checkCanvasClaims } from "./visual-answer.mjs";
-import { labViewSnapshot, validParameter } from "../shared/lab-parameters.mjs";
 import { calculusMode, chatTool, independentExplanation, presentationMode, shortAnswerRequested, toolsForPrompt, translationRequest } from "./subject-tools.mjs";
 import { canvasCue, lessonTargets } from "../shared/canvas-lesson.mjs";
 import { sceneDetails, recentScene, subjectRequest } from "./scene-history.mjs";
@@ -197,6 +197,8 @@ app.put("/api/instructions", (req, res) => {
   run("UPDATE users SET instructions=? WHERE id=?", text.trim(), req.user.id);
   res.json(dashboard(req.user.id));
 });
+mountEvidence(app,{artifact});
+mountAdaptive(app,experiments);
 mountLearningRecords(app,{bad,str,ownedProject});
 app.put("/api/tools/:id", (req, res) => {
   const id = req.params.id;
@@ -395,54 +397,6 @@ function artifact(uid, id) {
   }
   return a;
 }
-function experimentValues(
-  a,
-  values,
-  keys = JSON.parse(a.parameter_keys ?? a.preference_keys),
-) {
-  const defaults = JSON.parse(a.defaults), optional = JSON.parse(a.optional_parameters || "{}");
-  if (!values || typeof values !== "object" || Array.isArray(values)) return {};
-  // Iterate this scene's declared inputs first. Multi-head attention can contain
-  // 8 × 12 scores, which the generic tool payload limit would silently truncate.
-  const declared=keys.filter(key=>Object.hasOwn(values,key)&&validParameter(defaults,optional,key,values[key]));
-  return scalars(Object.fromEntries(declared.map(key=>[key,values[key]])),a.server==="visual"?100:28);
-}
-function currentObservation(item, body) {
-  const values = experimentValues(item, body.values);
-  const allowed = item.measurement_keys ? JSON.parse(item.measurement_keys) : Object.keys(JSON.parse(item.measurements));
-  const measurements = Object.fromEntries(
-    Object.entries(scalars(body.measurements)).filter(
-      ([k, v]) => allowed.includes(k) && Number.isFinite(v),
-    ),
-  );
-  if (!Object.keys(values).length && !Object.keys(measurements).length)
-    throw bad(400, "还没有可以引用的参数或读数");
-  if(item.server==="physics" && item.scene && isLight(JSON.parse(item.scene).type)){
-    const base=JSON.parse(item.scene);
-    const state=lightDefaults({...base,parameters:{...base.parameters,...values}});
-    return {values:lightObservation(state),measurements:lightReadings(state),...labViewSnapshot(body)};
-  }
-  if(item.server==="visual" && Object.keys(values).length){
-    const lab=readConceptScene(item.html);
-    let derived;
-    try{derived=deriveObservation(lab,values);}
-    catch{throw bad(400,"这组实验参数无法计算，请重置后再试。");}
-    if(derived){
-      const snapshot={values,measurements:derived,...labViewSnapshot(body)};
-      // Only carry an attempted prediction when the recomputed transition
-      // matches this exact scene. Historical measurements stand on their own.
-      if(body.trial&&typeof body.trial==="object"&&!Array.isArray(body.trial)){
-        const {kind,choice}=body.trial;
-        const before=experimentValues(item,body.trial.before);
-        snapshot.coaching=explainTrial(lab,values,derived,{kind,before,...(choice!==undefined&&{choice})});
-      }
-      snapshot.coaching??=explainState(lab,values,derived);
-      if(!snapshot.coaching)delete snapshot.coaching;
-      return snapshot;
-    }
-  }
-  return { values, measurements, ...labViewSnapshot(body) };
-}
 function readingView(r) {
   return { id: r.id, captured: r.captured, ...JSON.parse(r.snapshot) };
 }
@@ -545,6 +499,7 @@ app.get("/api/artifacts/:id", (req, res) => {
       defaults[k] = saved[k];
   const payload={
     id: a.id,
+    canVerify: canVerify(a),
     saved: a.library_removed_at||a.library_purged?0:a.bookmarked_at,
     ...(a.lesson && { lesson: JSON.parse(a.lesson) }),
     ...sceneDetails(req.user.id, a),
@@ -1309,6 +1264,10 @@ function prepareTurn(user, body, continued) {
       });
       observation = { values: {}, measurements: {}, readings, readingIds: ids };
     } else observation = currentObservation(item, body.experiment);
+    if(body.useMemory!==false && !body.experiment.trial){
+      const review=reviewPrediction(user.id,item,observation,q);
+      if(review)observation.coaching=review;
+    }
     experiment = {
       id: item.id,
       title: item.title,
@@ -1551,7 +1510,11 @@ async function answer(context, entry, runtime, continued) {
   const knownLab = canVisualize && !unitCircle?.render && !exact && !physics ? conceptLab(context.q,previous) : null;
   const instrument=physics?.args?.type || physical && !knownLab && !exact && instrumentIntent(context.q,priorBench);
   if(instrument)context={...context,labDisplay:"canvas",instrument,priorBench};
-  const calculus = canVisualize && !exact && !instrument && solverReady && !context.user.instructions && !context.memory.length && !context.history.length
+  // Offline, a formatting preference must not disable the only exact solver.
+  // Keep the original routing for restrictions and for cloud personalization.
+  const allowsCalculus=!context.memory.length || provider==="offline" && context.memory.every(m=>
+    !/提示|不要|禁止|仅|只能|别[画给]|不[画用给要]|不需要|先让我|不要直接|不直接|[a-z]/i.test(m.value));
+  const calculus = canVisualize && !exact && !instrument && solverReady && !context.user.instructions && allowsCalculus && !context.history.length
     && context.enabled.some(server => server.id === "math") && !wantsRelatedPapers(context.q) ? directCalculus(context.q) : null;
   const wantsDiagram = canVisualize && !exact && !instrument && !calculus && supportsEffort && diagramCandidate(context.q, context.labDisplay);
   const discoverEarly = !knownLab && !wantsDiagram && !continued && provider !== "offline" && context.mode === "explain" &&
@@ -1809,11 +1772,11 @@ async function writeAnswer(context, entry, { signal, emit, checkpoint }, continu
     !shortAnswerRequested(q) && independentExplanation(q);
   const checkTrial=experiment?.coaching && !continued && !origin && !files.length && !image && !evidence.selected.length &&
     !lookup && !studentTest && context.mode==="explain" && context.labDisplay!=="canvas" &&
-    /这组|当前|读数|为什么|刚才|这样|下一步|预测|验证|选错|我的判断|哪里错|我错|达标|还差/.test(q) &&
+    /这组|当前|读数|为什么|刚才|这样|下一步|预测|验证|选错|我的判断|哪里错|我错|达标|还差|我的依据|复盘实验/.test(q) &&
     !shortAnswerRequested(q) && independentExplanation(q) && !/另画|再做一个|换个实验|换一道/.test(q);
   if (checkTrial && (provider==="maas"||provider==="offline")){
     const coach=experiment.coaching;
-    const statement=coach.verdict==="incorrect"?"你的预测是「"+coach.selected+"」。":
+    const statement=coach.historical?"":coach.verdict==="incorrect"?"你的预测是「"+coach.selected+"」。":
       coach.verdict==="correct"?"你选的「"+coach.selected+"」与读数一致。":"";
     text=statement+coach.finding+"\n\n"+coach.next;
     emit({type:"text",text});
@@ -1845,46 +1808,57 @@ async function writeAnswer(context, entry, { signal, emit, checkpoint }, continu
     signal.throwIfAborted();
     const started = Date.now(), action = { id: "concept-canvas", server: "visual", name: lab.kind, label: "绘制"+lab.title, started };
     emit({ ...action, type:"tool-start" });
-    const result = buildConceptArtifact(lab);
-    const ref = storeArtifact(entry.reply, result, {});
-    result.artifactId = ref;
-    const lesson = conceptLesson(lab, ref);
-    result.displaySummary=lesson.steps.map(step=>step.title).join(" → ");
-    run("UPDATE artifacts SET lesson=? WHERE id=?", JSON.stringify(lesson.steps), ref);
-    const record={...action,status:"done",view:true,duration:Date.now()-started,details:toolOutput(action,result)};
-    trace.push(record);
-    results.push(result);
-    emit({...record,type:"tool-end"});
-    emit({type:"canvas-lesson",artifact:ref,pending:false,steps:lesson.steps,guideFrom:"solver"});
-    reportedTopic = lab.title;
-    if (provider==="maas") {
-      emit({type:"model-step",step:1,canvasAnswer:true});
-      if(!knownLab || directed || preparedGuides.has(lab.kind)) {
-        text=lesson.answer;
-        emit({type:"text",text});
-      } else {
-        text=await liveFigure({lab,steps:lesson.steps});
-        if(!text){
+    let result;
+    try { result=buildConceptArtifact(lab); }
+    catch(error){
+      if(error.code!=="SCENE_VERIFICATION_FAILED")throw error;
+      text="这组参数生成的图未通过复核，已暂停展示。"+(error.verification?.issues?.[0]?.message||"请检查题设和单位。");
+      const record={...action,status:"failed",duration:Date.now()-started,details:{summary:text}};
+      trace.push(record);
+      emit({...record,type:"tool-end"});
+      emit({type:"text",text});
+    }
+    if(result){
+      const ref = storeArtifact(entry.reply, result, {});
+      result.artifactId = ref;
+      const lesson = conceptLesson(lab, ref);
+      result.displaySummary=lesson.steps.map(step=>step.title).join(" → ");
+      run("UPDATE artifacts SET lesson=? WHERE id=?", JSON.stringify(lesson.steps), ref);
+      const record={...action,status:"done",view:true,duration:Date.now()-started,details:toolOutput(action,result)};
+      trace.push(record);
+      results.push(result);
+      emit({...record,type:"tool-end"});
+      emit({type:"canvas-lesson",artifact:ref,pending:false,steps:lesson.steps,guideFrom:"solver"});
+      reportedTopic = lab.title;
+      if (provider==="maas") {
+        emit({type:"model-step",step:1,canvasAnswer:true});
+        if(!knownLab || directed || preparedGuides.has(lab.kind)) {
           text=lesson.answer;
-          emit({type:"answer",text});
+          emit({type:"text",text});
+        } else {
+          text=await liveFigure({lab,steps:lesson.steps});
+          if(!text){
+            text=lesson.answer;
+            emit({type:"answer",text});
+          }
         }
-      }
-      const heading=lab.kind==="transformer"?"把原理连起来":"再想一步";
-      const contrast=prediction(lab,lab.defaults);
-      const more=await liveFigure({solved:{title:lab.title,explanation:text,heading,
-        ...(contrast && {verifiedTrial:{operation:contrast.prompt,observation:contrast.result}}),
-        controls:Object.fromEntries(result.parameterKeys.flatMap(key=>{
-          const field=result.quantities[key];
-          return field?.label && !/seed|chosen|outcome/i.test(key)?[[field.label,field.states?.[result.defaults[key]]??String(result.defaults[key])+(field.unit||"")]]:[];
-        })),
-        sequence:lab.kind==="sequence",
-        variant:lab.kind==="transformer"?lab.input.variant:null,
-        ...(lab.kind==="workshop" && {demonstration:{...workshopSnapshot(lab,lab.defaults),
-          interaction:"只能播放、逐步回看、点选物件、沿既定动画拖动，不支持独立调参或真实测量"}}),
-        ...(lab.kind==="transformer" && lab.input.variant==="classic" &&
-          {example:{source:lab.input.source,target:lab.input.target}})}});
-      if(more)text+="\n\n**"+heading+"**\n\n"+more;
-    } else text=lesson.answer;
+        const heading=lab.kind==="transformer"?"把原理连起来":"再想一步";
+        const contrast=prediction(lab,lab.defaults);
+        const more=await liveFigure({solved:{title:lab.title,explanation:text,heading,
+          ...(contrast && {verifiedTrial:{operation:contrast.prompt,observation:contrast.result}}),
+          controls:Object.fromEntries(result.parameterKeys.flatMap(key=>{
+            const field=result.quantities[key];
+            return field?.label && !/seed|chosen|outcome/i.test(key)?[[field.label,field.states?.[result.defaults[key]]??String(result.defaults[key])+(field.unit||"")]]:[];
+          })),
+          sequence:lab.kind==="sequence",
+          variant:lab.kind==="transformer"?lab.input.variant:null,
+          ...(lab.kind==="workshop" && {demonstration:{...workshopSnapshot(lab,lab.defaults),
+            interaction:"只能播放、逐步回看、点选物件、沿既定动画拖动，不支持独立调参或真实测量"}}),
+          ...(lab.kind==="transformer" && lab.input.variant==="classic" &&
+            {example:{source:lab.input.source,target:lab.input.target}})}});
+        if(more)text+="\n\n**"+heading+"**\n\n"+more;
+      } else text=lesson.answer;
+    }
   } else if (updatedDistance) {
     text = updatedDistance;
     publish({type:"text",text});
