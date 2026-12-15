@@ -233,3 +233,37 @@ test("矩形分区中的原点必须是精确零点，不抹去邻近的真实�
   const tiny=solve("定积分 y=x−0.00000000000001 在 [-3,2] 上").result.signedRegions;
   assert.ok(Math.abs(tiny[0].to-1e-14)<1e-22);
 });
+
+test("指定的分段数和取样位置传入画布，正文按相同参数复算误差方向与分数", () => {
+  for (const q of [
+    "在 [0,1] 将 y=x² 等分为4段作右端点矩形，比较近似值与定积分。",
+    "x² 从0到1，用四个右端小矩形，误差多少？",
+    "我在 [0,1] 上用4个等宽右矩形算 x² 面积，得到的值会偏小吗？",
+  ]) {
+    const { result, lesson } = solve(q);
+    assert.equal(result.defaults.n, 4);
+    assert.equal(result.defaults.sample, 2);
+    assert.equal(result.measurements.riemann, 15 / 32);
+    assert.match(lesson, /高估/);
+    assert.ok(lesson.includes("\\frac{13}{96}"));
+  }
+  const { result, lesson } = solve("在 [0,π] 上用两个等宽中点矩形估计 sin x 积分并给出真值。");
+  assert.ok(Math.abs(result.measurements.riemann - Math.PI / Math.sqrt(2)) < 1e-10);
+  assert.match(lesson, /中点取样/);
+  assert.doesNotMatch(lesson, /精确计算得/);
+  const left=solve("在 [-2,1] 用 12 个左端点矩形估计定积分 y=3x+2。");
+  assert.equal(left.result.defaults.sample,0);
+  assert.equal(left.result.measurements.riemann,0.375);
+  assert.match(left.lesson,/低估/);
+});
+
+test("取样口径有歧义、复合表达式或数量越界时不擅自采用默认值", () => {
+  for(const query of [
+    "用201个左端矩形求 y=x 在 [0,2] 的定积分",
+    "用零个右端矩形求 y=x 在 [0,2] 的定积分",
+    "用3个中点矩形和4个左端矩形比较 y=x 在 [0,2] 的积分",
+    "在[0,2]用4个右端矩形计算 2 x² 的积分",
+    "在[0,2]用4个右端矩形计算 x² + 4 的积分",
+    "在[0,2]用4个右端矩形计算 x² 的积分，不要画图",
+  ]) assert.equal(directCalculus(query),null,query);
+});

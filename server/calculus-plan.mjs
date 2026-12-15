@@ -123,10 +123,43 @@ function derivativeData(q) {
   return plan;
 }
 
+// Only attach a partition when both the number of strips and the sampling
+// position are explicit. Never substitute the default midpoint for a request.
+function rectangleRequest(text) {
+  const positions = [...text.matchAll(/左端点?|中点|右端点?|[左右](?=(?:小)?矩形)/g)];
+  const counts = [...text.matchAll(/(?<![\d.+\-一二三四五六七八九十百])(\d{1,3}|[一二两三四五六七八九十])\s*(?:段|份|等份|个|块)(?=\s*(?:等宽|[左右中]|小?矩形|作|取|用|[，,。]|$))/g)];
+  if (positions.length !== 1 || counts.length !== 1 ||
+      /不等|非均匀|梯形|辛普森|上和|下和|以外|改用|不用|别用|不要用|分段函数|极限|[<>≤≥]|n\s*=/.test(text)) return null;
+  const raw=counts[0][1], n=raw==="两"?2:Number(raw)||"零一二三四五六七八九十".indexOf(raw);
+  if(n<1||n>200) return null;
+  const sample="左中右".indexOf(positions[0][0][0]);
+  // Remove instructions before parsing the formula and interval. Keep the
+  // ordinary ambiguity checks (second formula, extra interval, etc.) intact.
+  const rest=text.replace(counts[0][0],"").replace(positions[0][0],"")
+    .replace(/(?:等分为?|分成|分为|划分为?)\s*(?:作|取|用)?\s*(?:法|小?矩形)?/g,"，");
+  if(!/积分|黎曼和|矩形|误差|∫/.test(text) || /(?:\d|[一二两三四五六七八九十])\s*(?:段|份|等份|个|块)/.test(rest))return null;
+  return {rest,n,sample};
+}
+
 export function directCalculus(query) {
   if (query.length > 190 || presentationMode(query) === "text" || /(?:只|仅)(?:要|看|需|给我?|输出)?(?:最终)?(?:答案|结果|数值)/.test(query)) return null;
+  const strips=rectangleRequest(query);
+  if (strips) query=strips.rest;
+  else if (/(?:左端点?|右端点?|中点|[左右](?=小?矩形))/.test(query) && /矩形|分为|等分|黎曼|取样|中点法/.test(query)) return null;
   if (/(?:只要|只用|仅用)文字|不要画|别画|不画图|严格|证明|符号积分|求原函数|逐项|极限定义|反常积分|分段函数|积分中值|额外|另外|同时.{0,8}(?:证明|再画)|路程|位移|第[一二三四1-4]问|上一(?:题|轮|个)|再(?:用|做|问|给|求|比较)|(?:分割|划分|(?<!积)分成|(?<!积)分为)\s*\d|\d+\s*(?:个|块)(?:小)?矩形|用(?:左端点|中点|右端点)|(?:左端点|中点|右端点)(?:法|取样|矩形)|n\s*=|取样(?:为|取)/.test(query)) return null;
-  const q = normalize(query.trim());
+  let q = normalize(query.trim());
+  if(strips) {
+    if (/导数|累积|微积分|求导|净流入|总流量|证明|反常|不定积分/.test(q))return null;
+    if (!/[=＝∫]/.test(q)) {
+      // Require exactly one self-contained expression in the remaining text.
+      const expressions=[...q.matchAll(/(?<![a-z0-9*/^.+-])(?:sin\s+x|cos\s+x|x(?:\^\d+)?)(?![a-z0-9*/^.+-])/g)];
+      if(expressions.length!==1)return null;
+      const [{index,0:term}]=expressions;
+      if (/[+\-*/^a-z0-9.(]\s*$/i.test(q.slice(0,index)) || /^\s*[+*/^a-z0-9.)-]/i.test(q.slice(index+term.length)))return null;
+      q=q.replace(term,"，y="+term.replace(/^(sin|cos)\s+x$/,"$1(x)")+"，");
+    }
+    q+="，定积分";
+  }
   if (overview.test(q)) return build("relationship", "x^2", [-2, 2], { a: 0, b: 1.5, x0: 1, h: .5 });
   const derivative=derivativeData(q);
   if(derivative)return derivative;
@@ -146,7 +179,8 @@ export function directCalculus(query) {
   const margin=start===end?1:Math.max(.001,(end-start)/5);
   const flow = variable === "t" && /净流入|流过的总量/.test(q);
   const domain = [Math.max(flow && start >= 0 ? 0 : -10000, start - margin), Math.min(10000, end + margin)];
-  return {...build("integral",expression,domain,{a,b},variable,flow),
+  return {...build("integral",expression,domain,strips?{a,b,n:strips.n,sample:strips.sample}:{a,b},variable,flow),
+    explicitSample:!!strips,
     functionName:q.match(/\b([a-z])\s*\([xt]\)\s*[=＝]/)?.[1]??(flow?"q":"f"),
     explainCancellation:/积分.{0,5}(?:0|零).{0,24}面积|面积.{0,16}积分.{0,5}(?:0|零)|(?:正负|两[边侧]).{0,4}抵消/.test(q),
     compareGap:/差多少|相差|差额|差值|两者.{0,4}差多少/.test(q)};

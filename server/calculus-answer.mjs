@@ -110,6 +110,31 @@ function completeTrigPeriods(expression,a,b,measured){
   return {cycles,half:"\\frac{"+half+"}{\\pi}",area:"\\frac{"+2*half+"}{\\pi}"};
 }
 
+function partitionComparison(expression, {a,b,n,sample}, m) {
+  const direction=m.error===0?"在当前计算精度内两者一致":m.riemann>m.integral?"此次取样高估了有向积分":"此次取样低估了有向积分";
+  const width=Math.abs(b-a)/n;
+  const first=Math.min(a,b)+width*sample/2;
+  const explanation="每段宽度约为 $"+number(width)+"$，最左一段在 $x\\approx "+number(first)+"$ 取高。"+direction+"。";
+  if (![a,b].every(Number.isSafeInteger)) return explanation;
+  try {
+    const t=polynomialTools(), coefficients=t.parse(expression).map(t.read);
+    const F=t.primitive(coefficients);
+    const exact=t.add(t.evaluate(F,t.decimal(b)),t.neg(t.evaluate(F,t.decimal(a))));
+    let heights=t.decimal(0);
+    for(let i=0;i<n;i++){
+      const point=t.fraction(BigInt(2*n*Math.min(a,b)+(2*i+sample)*Math.abs(b-a)),BigInt(2*n));
+      heights=t.add(heights,t.evaluate(coefficients,point));
+    }
+    const sum=t.fraction(heights[0]*BigInt(b-a),heights[1]*BigInt(n));
+    const diff=t.add(sum,t.neg(exact));
+    const readings=[m.riemann,m.integral,m.riemann-m.integral];
+    if(![sum,exact,diff].every((v,i)=>Number.isFinite(t.number(v))&&Math.abs(t.number(v)-readings[i])<=1e-9*Math.max(1,Math.abs(t.number(v)))))return explanation;
+    const values=[sum,exact,diff].map(t.texFraction);
+    if(values.some(s=>s.length>45))return explanation;
+    return explanation+"精确计算得矩形和 $"+values[0]+"$，定积分 $"+values[1]+"$，前者减后者为 $"+values[2]+"$。";
+  }catch{return explanation;}
+}
+
 export function verifiedCalculusLesson(result, plan) {
   if (!result.html || !result.verified || !result.lessonTargets?.length) return;
   const { scene, measurements: m, defaults: p } = result;
@@ -159,7 +184,7 @@ export function verifiedCalculusLesson(result, plan) {
     const rectangles = readLesson(result, "rectangles",
       "**用矩形逼近。** 等分区间后，每块的有向面积是 $" + (plan.flow ? "q" : "f") + "(" + v + "_i)\\,\\Delta " + v + "$。以 " + p.n +
       " 个矩形为例，" + calculusSampling(p) + "取样，黎曼和约为 $" + number(m.riemann) + "$，和参考值相差约 $" +
-      number(m.error) + "$。保持区间，先切换取样位置，再增加矩形数量。曲线连续时，各种固定取样规则都会趋向同一个有向积分。");
+      number(m.error) + "$。"+(plan.explicitSample?partitionComparison(expression,p,m):"")+"保持区间，先切换取样位置，再增加矩形数量。曲线连续时，各种固定取样规则都会趋向同一个有向积分。");
     const drag = readLesson(result, "signed", "**拖动上限检验。** 看新划入的区域在横轴上方还是下方。当上限向右移时，新增的轴上部分让有向积分增加，轴下部分让它减少。几何面积随两端围住的区域大小变化。交换上下限时，有向积分变号，两侧区域的几何面积大小保持不变。");
     if(p.b<p.a){
       const exact=exactPolynomialIntegral(expression,p.a,p.b,m.integral);
