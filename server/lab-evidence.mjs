@@ -1,4 +1,6 @@
 import { db, rows, row, run, atomic } from "./store.mjs";
+import { validParameter } from "../shared/lab-parameters.mjs";
+import { predictChange } from "./counterfactual.mjs";
 import { assessment, gradePrediction } from "./lab-assessment.mjs";
 import { labState, contrasts, currentObservation } from "./lab-replay.mjs";
 const bad = (status, message) => Object.assign(new Error(message), { status });
@@ -82,6 +84,17 @@ export function mountEvidence(app, { artifact }) {
       item = artifact(owner, req.params.id);
     if (!req.body?.values || typeof req.body.values !== "object" || Array.isArray(req.body.values))
       throw bad(400, "没有可复核的画布状态。");
+    const declared = JSON.parse(item.parameter_keys ?? item.preference_keys ?? "[]");
+    const defaults = JSON.parse(item.defaults);
+    const optional = JSON.parse(item.optional_parameters || "{}");
+    if (
+      declared.some(
+        (key) =>
+          Object.hasOwn(req.body.values, key) &&
+          !validParameter(defaults, optional, key, req.body.values[key]),
+      )
+    )
+      throw bad(422, "参数类型或范围与实验不符，请恢复题设。");
     const reading = currentObservation(item, req.body);
     delete reading.coaching;
     if (
@@ -97,7 +110,11 @@ export function mountEvidence(app, { artifact }) {
     const version = scene?.version ?? null;
     const now = Date.now();
     const eligible = verification?.checked && !verification.noTrial;
-    const question = eligible && assessment(kind, input, prior?.sceneVersion === version ? prior : null, now);
+    const last = prior?.sceneVersion === version ? prior : null;
+    const question =
+      eligible &&
+      (assessment(kind, input, last, now, { p, reading }) ??
+        predictChange(item, kind, p, input, reading, last, now));
     const { attempt } = req.body;
     if (!attempt)
       return res.json({ version, verification, reading, save, question: question?.public || null });
@@ -113,6 +130,7 @@ export function mountEvidence(app, { artifact }) {
       attempt.version !== version ||
       attempt.previous !== q.previous ||
       attempt.index !== q.index ||
+      attempt.fingerprint !== q.fingerprint ||
       attempt.skill !== q.skill
     )
       throw bad(409, "实验或复习进度已变化，请重新复核。");
@@ -138,19 +156,22 @@ export function mountEvidence(app, { artifact }) {
       basis: q.reasons[attempt.reason],
       answer: q.choices[question.answer],
       explanation: question.explanation,
-      comparisons: contrasts(kind, p, input).flatMap(([label, values]) => {
-        try {
-          const other = currentObservation(item, { values: { ...reading.values, ...values } });
-          if (
-            !other.verification?.checked ||
-            !Object.entries(values).every(([k, v]) => other.values[k] === v)
-          )
+      ...(q.controlled && { controlled: true }),
+      comparisons:
+        question.comparisons ??
+        contrasts(kind, p, input).flatMap(([label, values]) => {
+          try {
+            const other = currentObservation(item, { values: { ...reading.values, ...values } });
+            if (
+              !other.verification?.checked ||
+              !Object.entries(values).every(([k, v]) => other.values[k] === v)
+            )
+              return [];
+            return [{ label, values: other.values, measurements: other.measurements }];
+          } catch {
             return [];
-          return [{ label, values: other.values, measurements: other.measurements }];
-        } catch {
-          return [];
-        }
-      }),
+          }
+        }),
     };
     const persist = save && attempt.save === true;
     if (persist)

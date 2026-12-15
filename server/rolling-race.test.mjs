@@ -181,3 +181,28 @@ test("narrow matching leaves cycloids, slip, mixed systems and malformed givens 
       "半径30厘米，半径5厘米","半径为2","坡长两米","坡长2m，长度3m","前者初速度1m/s","μs=-.2","g=0","半径不等","滑动摩擦因数0.1"].map(x=>original+x)
   ])assert.equal(rollingRaceLesson(q),null,q);
 });
+
+test("同一时刻的位置题保留题给里程、坡长和单位，按加速度比暂停",()=>{
+  for(const q of ["让一个圆环和实心圆盘在同一斜面上从静止纯滚动，算圆盘走完 8 米时圆环走了多少米。",
+    "均质实心圆盘与薄圆环同坡静止释放无滑滚动，盘到8 m时环行多远？",
+    "坡长12米，圆盘和铁环从静止沿斜面纯滚动，当圆盘滚过800厘米时圆环走了多少米？"]){
+    const plan=conceptLab(q);
+    assert.equal(plan?.kind,"rollingRace",q);
+    assert.equal(plan.defaults.slopeLength,q.startsWith("坡长")?12:8);
+    assert.match(plan.opening,/圆盘走完 8 m 时，圆环走了 6 m/);
+    for(const b of sample(plan).bodies)near(b.distance,b.id==="disk"?8:6);
+    near(deriveObservation(plan,{}).distanceGap,2);
+  }
+  const switched=rollingRaceLesson("圆盘与薄环从静止在斜面滚下，圆环运动3米时圆盘走多远？");
+  assert.match(switched.opening,/圆环走完 3 m 时，圆盘走了 4 m/);
+  for(const extra of ["坡长6米","坡长200米","初速1米每秒","同时还受推力","坡角100°","在不同斜面上"]){
+    assert.equal(rollingRaceLesson("圆盘和圆环沿斜面纯滚动，圆盘滚过8m时圆环走了多少？"+extra),null,extra);
+  }
+});
+
+test("口语铁圈和硬币沿坡滚动时按立起的圆盘、薄环建模",()=>{
+  const lab=conceptLab("有个斜坡，放下一个铁圈和一枚硬币，滚到底谁赢？请画出来。");
+  assert.deepEqual(lab.input.labels,{ring:"铁圈",disk:"硬币"});
+  assert.match(lab.opening,/硬币先到底/);
+  assert.equal(rollingRaceLesson("斜坡上铁圈和一枚平放的硬币，谁滚到底更快？"),null);
+});

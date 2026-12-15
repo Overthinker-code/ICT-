@@ -2,6 +2,8 @@
 .lab-bar,.lab-options,.lab-check button,.lab-history button {display:flex;align-items:center;gap:6px}
 .lab-bar {padding:4px 13px;gap:12px;flex-wrap:wrap}
 .lab-bar button,.lab-clear {font-size:12px;padding:4px 0;color:var(--pine);font-weight:550}
+.lab-bar small {flex:1 1 210px;min-width:0;overflow-wrap:anywhere}
+.lab-observation {color:#1b635a;font-variant-numeric:tabular-nums}
 .lab-bar button:last-child {margin-left:auto}
 .lab-bar [aria-expanded=true] svg:last-child {transform:rotate(180deg)}
 .lab-check small,.lab-history small {font-weight:400;font-size:12px;color:#5b706b}

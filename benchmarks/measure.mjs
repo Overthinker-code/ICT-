@@ -10,14 +10,14 @@ const root = fileURLToPath(new URL("../",import.meta.url));
 export const baseline = "0fff0e6";
 export const preference = "我希望先用身边的具体例子说明，再推导公式，最后给一个可以自己检查的步骤。";
 
-export async function offline(group, run) {
+export async function offline(group, run, revision = baseline) {
   const dir = await mkdtemp(join(tmpdir(),"huiyu-eval-"));
   let child;
   try {
     let cwd = root;
     if (group==="B") {
       cwd = dir;
-      const bundle = execFileSync("git",["archive",baseline],{cwd:root,maxBuffer:64*1024*1024});
+      const bundle = execFileSync("git",["archive",revision],{cwd:root,maxBuffer:64*1024*1024});
       execFileSync("tar",["-xf","-"],{cwd,input:bundle});
       await symlink(join(root,"node_modules"),join(cwd,"node_modules"),"dir");
     }
@@ -87,6 +87,7 @@ export function observe(now) {
       if(event.type==="done")result=event.result;
       if(event.type==="error")throw Error("服务流错误");
     },
+    get artifacts(){return result?.messages?.at(-1)?.artifacts??[];},
     finish(){
       const reply=result?.messages?.at(-1);
       if(!reply)throw Error("输出中断");
@@ -107,7 +108,7 @@ export function observe(now) {
   };
 }
 
-export async function measure(url, group, query, timeout, local) {
+export async function measure(url, group, query, timeout, local, inspect) {
   const signal=AbortSignal.timeout(timeout);
   const request=async(path,cookie,body,accept="application/json")=>{
     const r=await fetch(url+"/api/"+path,{
@@ -133,7 +134,9 @@ export async function measure(url, group, query, timeout, local) {
     query,effort,labDisplay:"auto",useMemory:group==="D"
   },"application/x-ndjson");
   await stream(res,watcher.emit);
-  return {provider,model,effort,...watcher.finish()};
+  const report={provider,model,effort,...watcher.finish()};
+  if(inspect)await inspect(watcher.artifacts,async(path,body)=>(await request(path,cookie,body)).json());
+  return report;
 }
 
 // A requires an explicitly selected local OpenAI-compatible text server.

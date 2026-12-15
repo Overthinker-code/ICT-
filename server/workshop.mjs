@@ -1,12 +1,12 @@
 import {pairRope,verifyRope,pairReading} from "./workshop-rope.mjs";
 import {prepareParallel,verifyParallel} from "./workshop-parallel.mjs";
 import {positionIssue,alignCarriages,alignRockers} from "./workshop-narration.mjs";
-import {frameAt} from "../labs/workshop.mjs";
+import {frameAt,guideEnvelope} from "../labs/workshop.mjs";
 import {stationText,carriageReading,rockerReading,transferReading,transferChapter} from "../labs/workshop-motion.mjs";
 import {z} from "zod";
 import {alignAnnotations,attach,sweptFrames,repairWorkshopTravel} from "./workshop-joints.mjs";
-import {auditWorkshop,workshopAuditFeedback} from "./scene-audit.mjs";
-import {assemble} from "./workshop-assembly.mjs";
+import {assertedContacts,auditWorkshop,workshopAuditFeedback} from "./scene-audit.mjs";
+import {assemble,projectSupport} from "./workshop-assembly.mjs";
 import {presentationMode,shortAnswerRequested,independentExplanation} from "./subject-tools.mjs";
 
 // A compact description of a demonstration, never executable model output.
@@ -46,6 +46,7 @@ export const workshopGuide=[
   '检查装配方向。水平导轨角度为 0 时，滑块在驱动销右边就填 1，在左边填 -1。竖直导轨角度为 90 时，下方填 1，上方填 -1。整圈旋转时，杆长须大于曲柄半径加轴心到导轨直线的垂距，导轨两端还要留出足够行程。画面角度从右向下为正，所以初始右缘上的销在 90 度时位于正下方，在 180 度时位于左侧。先核对滑块移动方向再写步骤，不能只按转向猜测伸出或缩回。',
   '转动与摆动相连时使用四杆机构，不添加滑块或导轨。摇杆是一个 rod，一端 pin 到固定支座，另一端接定长连杆。连接杆写 bar:["驱动轮",1,0,"摇杆",1]。最后的 1 表示从摇杆固定支点朝驱动销看，活动铰点在顺时针一侧，-1 表示另一侧。例：支点 [20,20,4,4,0,0]，摇杆长 26 且 pin:["支点",0,0,-1,0]，驱动轮 [56,20,16,16,0,0]，连接杆长 28。固定支点与销的距离全程必须处于两杆长度之差的绝对值与长度之和之间。每步只给不同的轮角，连杆和摇杆的姿态自动求解。即使由摇杆输入也用轮角指定演示进度，学生可反向拖动摇杆。只描述几何关系，不承诺摇杆能自行越过死点。',
   "连杆和弹簧都是实体。没有实体连接就不要添加，不能用弹簧表示弹性、连杆表示作用力。用 links 连接物件的中心，from/to 是两个不同物件的 label 原文。kind 只可用 "+linkTypes.join("、")+"，可附 via:[[x,y],[x,y]] 表示折点。flow 是有方向的流动，pipe 是静态管道。物体静止时不要编造形变或多余的手。用 force 表示受力或传力方向，用 via 让箭头沿实物延伸，按传递顺序切换焦点。没有连接就写 []。",
+  "连续贴面运动要说明哪个物件始终贴着哪个支承面，并使用完整物件名。紧贴固定斜面时，方块与斜面同角度，中心到斜面中线的垂距等于二者厚度之和的一半。只有确实贴合时才说明全程接触。发生碰撞时写清两个物件，在接触处单独写一步，再改变方向，不能让两个物件交叉穿过。",
   "写3至5步，每步 focus 是应高亮的物件名。首步 move 为空数组，后续每步 move 填全部发生变化的物件新状态 [[物件名,x,y,w,h,角度,量],...]。例：水槽的液面从20%升到65%，只改变最后一项，move 写 [[\"水槽\",20,35,26,34,0,65]]。未变的物件自动沿用。各步之间会连续插值，必须能看到变化。涉及转轴时，按画布上实际抬起、放下、摆到左侧或右侧来描述，别混用数学坐标的转角正负。仅在演示静态传力、流动、光路并且有方向连线时才允许所有 move 为空。优先选择可让学生亲手拖动的运动。",
   "控件由页面提供，拖动只能沿演示进度回看。每步 text 两句话以内，说明观察到的现象及其因果联系。示意图只支持播放、拖动和逐步选择，不承诺独立参数、改变物理定律、声音或未提供的操作。无代码、HTML、链接和公式，不要猜实测读数。若题意不明、必须定量求解、或形状不足以正确演示，返回 {}。"
 ].join("\n");
@@ -72,7 +73,10 @@ function fitWorld(frames,links){
   const articulated=!!frames[0].joints;
   let left=articulated?Infinity:0,right=articulated?-Infinity:100;
   let top=articulated?Infinity:0,bottom=articulated?-Infinity:60;
-  for(const [i,f] of frames.entries())for(const [id,[x,y,w,h,a]] of f.poses.entries()){
+  const rails=frames[0].joints?.filter(j=>j.kind==="slide")??[];
+  for(const [i,f] of frames.entries())for(const [id,[x,y,w,thickness,a]] of f.poses.entries()){
+    let h=thickness;
+    for(const j of rails)if(j.base===id)h=Math.max(h,guideEnvelope(f.poses[id],f.poses[j.part]).height);
     const c=Math.abs(Math.cos(a*Math.PI/180)),s=Math.abs(Math.sin(a*Math.PI/180));
     const turning=!articulated&&[frames[i-1],frames[i+1]].some(k=>k&&k.poses[id][4]!==a);
     const halfX=(turning?Math.hypot(w,h):w*c+h*s)/2;
@@ -264,10 +268,32 @@ function inspectOnce(value,question) {
   }
   alignCarriages(input);
   alignRockers(input);
-  const report=auditWorkshop(input,{question});
+  let report=auditWorkshop(input,{question});
+  const adjustments=[...(rope.changes??[]),...(parallel.changes??[])];
+  if(!report.ok&&report.issues.every(i=>["missing-contact","penetration"].includes(i.code))){
+    const contacts=assertedContacts(question,input.actors);
+    // A generic question may not name the parts yet. Accept a relationship
+    // only if the explanation explicitly states it at every authored step.
+    const stated=frames.map(f=>assertedContacts(f.text,input.actors));
+    for(const c of stated[0]){
+      if(c.continuous&&stated.every(list=>list.some(t=>t.continuous&&t.ids[0]===c.ids[0]&&t.ids[1]===c.ids[1])))
+        contacts.push(c);
+    }
+    const correction=projectSupport(input,contacts,question);
+    if(correction){
+      const {candidate,mover,base}=correction;
+      // Recheck the full path, including any third-party obstacle. A
+      // correction must not hide a second failure or create a new overlap.
+      const checked=auditWorkshop(candidate,{question,clearance:{mover,base}});
+      if(checked.ok&&!checked.issues.length&&!positionIssue(actors,candidate.frames,question)){
+        frames.forEach((f,i)=>{ f.poses=candidate.frames[i].poses; });
+        report=checked;
+        adjustments.push(...correction.changes);
+      }
+    }
+  }
   if(!report.ok)return {error:workshopAuditFeedback(report),report};
   // Record a bounded audit summary, not the raw planner response.
-  const adjustments=[...(rope.changes??[]),...(parallel.changes??[])];
   input.audit={frames:report.sampledFrames,warnings:report.issues.map(i=>i.message),
     ...(adjustments.length&&{adjustments})};
   return {report,lab:{kind:"workshop",title,opening,defaults:{progress:0,selected:0},quantities:{},input,

@@ -9,7 +9,7 @@ import { offline } from "../benchmarks/measure.mjs";
 
 const { values: o } = parseArgs({
   options: {
-    out: {type:"string"},
+    out: { type: "string" },
     playwright: { type: "string" },
     browser: { type: "string", default: "chromium" },
     executable: { type: "string" },
@@ -26,13 +26,13 @@ await offline("D", async (base) => {
   try {
     const page = await browser.newPage({ viewport: { width: 1520, height: 950 } });
     const errors = [];
-    const capture = async name=>{
-      if(!o.out)return;
-      await mkdir(o.out,{recursive:true});
-      await page.evaluate(()=>document.fonts.ready);
-      await page.screenshot({path:resolve(o.out,name+".png"),animations:"disabled"});
+    const capture = async (name) => {
+      if (!o.out) return;
+      await mkdir(o.out, { recursive: true });
+      await page.evaluate(() => document.fonts.ready);
+      await page.screenshot({ path: resolve(o.out, name + ".png"), animations: "disabled" });
     };
-    let sample=0;
+    let sample = 0;
     page.on("pageerror", (e) => errors.push(e.message));
     page.setDefaultTimeout(8000);
     const api = async (path, data) => {
@@ -58,9 +58,9 @@ await offline("D", async (base) => {
       await click("核对判断");
       await click(match);
       await pane.locator("button:enabled").filter({ hasText: "作答时" }).waitFor();
-      await page.locator(".experiment-stage iframe").evaluate(frame=>frame.blur());
-      await page.mouse.move(0,0);
-      await capture("scene-"+(++sample));
+      await page.locator(".experiment-stage iframe").evaluate((frame) => frame.blur());
+      await page.mouse.move(0, 0);
+      await capture("scene-" + ++sample);
       await click("作答时");
       await click("收起复核");
       assert.ok(await page.locator(".experiment-stage iframe").isVisible());
@@ -74,9 +74,18 @@ await offline("D", async (base) => {
     );
     assert.equal((await api("adaptive")).items.length, 3);
     await profile();
-    const task=page.getByRole("button",{name:"回到实验"}).first();
+    const task = page.getByRole("button", { name: "回到实验" }).first();
     await task.waitFor();
     await capture("plan");
+    await page.locator("summary").filter({ hasText: "成长报告" }).click();
+    const chart = page.getByRole("group", { name: "最近十四天作答情况" }).getByRole("button");
+    assert.equal(await chart.count(), 14);
+    await chart.first().click();
+    assert.equal(await chart.first().getAttribute("aria-pressed"), "true");
+    await page.locator("summary").filter({ hasText: "两周安排" }).click();
+    await page.getByRole("button", { name: "接下来 7 天" }).click();
+    assert.equal(await page.locator(".path-calendar .path-day").count(), 7);
+    await capture("outlook");
     await task.click();
     await pane.waitFor();
     await profile();
@@ -86,8 +95,59 @@ await offline("D", async (base) => {
     await capture("history");
     await history.getByRole("button", { name: "作答时" }).click();
     await pane.waitFor();
+    const car = await api("chat", {
+      query: "公交车向右加速时车里挂着的单摆向哪边偏？",
+      labDisplay: "canvas",
+    });
+    await page.goto(base + "/?chat=" + car.id);
+    const open = page.getByText("打开实验", { exact: true }).first();
+    await pane.or(open).first().waitFor();
+    if (!(await pane.isVisible())) await open.click();
+    const frame = page.frameLocator(".experiment-stage iframe");
+    await frame.getByRole("button", { name: "加速度反向", exact: true }).click();
+    await pane
+      .locator(".lab-observation")
+      .filter({ hasText: /偏角.*→/ })
+      .waitFor();
+    await capture("cart");
+    await click("复核当前实验");
+    await click("变小");
+    await pane.getByRole("button", { name: /平衡时 tan/ }).click();
+    await click("核对判断");
+    await pane.getByText("再试一个条件").waitFor();
+    const [current] = await api("lab-history");
+    assert.equal(current.status, "correct");
+    assert.ok(current.reading.measurements.tilt > 0);
+    await click(current.comparisons[0].label);
+    await capture("contrast");
+    const route = await api("chat", {
+      query: "速度从−3 m/s 在6 s内均匀变为3 m/s，求路程和位移。",
+      labDisplay: "canvas",
+    });
+    await page.goto(base + "/?chat=" + route.id);
+    await pane.or(open).first().waitFor();
+    if (!(await pane.isVisible())) await open.click();
+    await frame.getByRole("button", { name: "速度为零" }).click();
+    await pane.locator(".lab-observation").waitFor();
+    await capture("route");
+    await api("memory", { text: "我喜欢先用具体例子，再讲物理公式", pinned: true });
+    await page.reload();
+    await profile();
+    await page
+      .getByRole("button", { name: /学习记忆/ })
+      .first()
+      .click();
+    await page.getByRole("button", { name: "试问一句" }).click();
+    await page.locator(".mem-form textarea").fill("双缝干涉的条纹间距和波长有什么关系？");
+    await page.getByRole("button", { name: "查看会用到的记忆" }).click();
+    await page.getByRole("button", { name: "临时排除" }).first().click();
+    await page.locator(".mem-compare").waitFor();
+    await capture("preview");
+    await page.locator(".mem-compare").click();
+    await page.locator(".mem-compare").waitFor({ state: "hidden" });
+    await page.getByRole("button", { name: "临时排除" }).first().waitFor();
     assert.deepEqual(errors, []);
-    console.log(o.browser, "三组预测、对照、复位、计划、错题回放通过");
+    console.log(o.browser, "实验预测、对照、复位、成长报告、两周计划、错题回放、操作反馈、记忆预览通过");
   } finally {
     await browser.close();
   }

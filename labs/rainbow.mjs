@@ -118,6 +118,10 @@ function drawRainbow(ctx,w,h,{altitude,droplets}) {
   ctx.restore();
 }
 
+export function rainbowReading({altitude,droplets}) {
+  return {anti:-altitude,red:droplets?42-altitude:null,violet:droplets?40-altitude:null};
+}
+
 export function rainbow(lab) {
   const paint=lab.canvasView(lab.stage,drawRainbow);
   lab.control("altitude","太阳高度",0,90,.1,"°");
@@ -139,7 +143,7 @@ export function rainbow(lab) {
       lab.status.textContent=!droplets?"前方无水滴，主虹消失。蓝天依然可见。":
         altitude>=42?"红色虹顶已降至地平线或以下。向下拖动左侧太阳，找回主虹。":
         "上下拖动左侧太阳，观察前方的主虹。太阳每升高 1°，虹顶就降低 1°。";
-      return {anti:-altitude,red:droplets?42-altitude:null,violet:droplets?40-altitude:null};
+      return rainbowReading(state);
     }
   };
 }

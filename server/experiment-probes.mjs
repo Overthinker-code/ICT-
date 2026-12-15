@@ -1,5 +1,13 @@
 // Exercise the same solvers as a drag on the canvas; verify their outputs
 // independently before serialising the interactive scene.
+import { extraLive, extraControls } from "./extra-probes.mjs";
+import { triangleReadings } from "../labs/triangle-pair.mjs";
+import { fourierReadings } from "../labs/fourier-square.mjs";
+import { marketCeiling } from "../labs/models.mjs";
+import { curveAreaReadings } from "../labs/curve-area.mjs";
+import { circuitReadings } from "../labs/lamps.mjs";
+import { routeReading } from "../labs/route-motion.mjs";
+import { cartReadings } from "../labs/cart-pendulum.mjs";
 import { rollingRaceReadings } from "../labs/rolling-race.mjs";
 import { sliceModel } from "../labs/slice.mjs";
 import { linkageSolver, linkageLimits } from "../labs/linkage.mjs";
@@ -13,6 +21,20 @@ import { verifyExperiment, hasPhysicsCheck } from "./experiment-verification.mjs
 
 export function liveConcept(kind, input, p) {
   switch (kind) {
+    case "trianglePair":
+      return { measurements: triangleReadings(p) };
+    case "fourierSquare":
+      return { measurements: fourierReadings(p) };
+    case "ceiling":
+      return { measurements: marketCeiling(p.cap, input.supply, input.intercept, input.demand) };
+    case "curveArea":
+      return { measurements: curveAreaReadings(p, input) };
+    case "lamps":
+      return { measurements: circuitReadings(p) };
+    case "routeMotion":
+      return { measurements: routeReading(p, input) };
+    case "cartPendulum":
+      return { measurements: cartReadings(p) };
     case "rollingRace":
       return { measurements: rollingRaceReadings(p, input) };
     case "slice": {
@@ -46,12 +68,31 @@ export function liveConcept(kind, input, p) {
     case "transformer":
       return { measurements: { rows: attentionExample(p.mode, p.head, p.mask, p.scale) } };
     default:
-      return null;
+      return extraLive(kind, input, p);
   }
 }
 
 function controls(kind, p, input) {
   switch (kind) {
+    case "trianglePair":
+      return [p, ...[-40, 0, 140].map((apexRatio) => ({ ...p, apexRatio, joining: 100 }))];
+    case "fourierSquare":
+      return [p, ...[0, 1, 1 / (2 * p.termCount), -0.5].map((phasePi) => ({ ...p, phasePi }))];
+    case "ceiling":
+      return [p, { cap: 0 }, { cap: input.intercept / (input.supply + input.demand) }];
+    case "curveArea":
+      return [p, ...[0, 25, 50, 100].map((sweep) => ({ sweep, probePercent: sweep }))];
+    case "lamps":
+      return [
+        p,
+        ...[0, 1].flatMap((parallel) =>
+          [0, 1, 2, 3].map((i) => ({ ...p, parallel, removedA: i & 1, removedB: i >> 1 })),
+        ),
+      ];
+    case "routeMotion":
+      return [p, ...[0, 25, 50, 75, 100].map((travelPercent) => ({ travelPercent }))];
+    case "cartPendulum":
+      return [p, { ...p, cartAccel: 0 }, { ...p, cartAccel: -p.cartAccel || 4 }];
     case "rollingRace": {
       const model = rollingRaceReadings(p, input);
       const first = model.blocked ? [] : [100 * (model.first / model.last)];
@@ -99,7 +140,7 @@ function controls(kind, p, input) {
     case "workshop":
       return [p];
     default:
-      return [];
+      return extraControls(kind, p, input) ?? [];
   }
 }
 

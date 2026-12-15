@@ -439,7 +439,7 @@ function mountLight(initial,bounds) {
   const knob=()=>281+140*Math.min(1,p.reverse/voltageMax());
   function tube(){
     const on=!!(p.frequency&&p.brightness), light=on?hue(nm()):"#506074", emit=r.energy>0&&on;
-    const speed=1.45,delay=1/speed,interval=3/Math.max(1,p.brightness)**.72;
+    const speed=1.45,delay=1/speed,interval=initial.fluxFactor?10/Math.max(1,p.brightness):3/Math.max(1,p.brightness)**.72;
     // Under very small excess energies, 60 recent emitted electrons would
     // disappear before reaching either plate. Compress only the display clock.
     const flightRate=emit?Math.max(.6,.66/Math.sqrt(r.energy)):1;
@@ -701,6 +701,9 @@ function mountLight(initial,bounds) {
       const key=d.actions?.find(a=>a.kind==="plot")?.key;
       const rule={slits:[0,"separation"],hits:[1,"hits"],single:[1,"slitWidth"],marker:[1,"marked"],eject:[2,"frequency"],flux:[2,"brightness"],stop:[2,"reverse"]}[key];
       if(Array.isArray(rule)){
+        if(initial.fluxFactor && (key==="eject"||key==="flux")){
+          p.brightness=key==="flux"?100:initial.brightness;
+        }
         mode(key==="single"&&initial.panel===0?0:rule[0],key==="marker"?1:0,key==="single"?initial.blocked||initial.nextSlit||1:0);
         focus=rule[1];controls();
         if(d.playing && !reduce)play();

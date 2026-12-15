@@ -560,27 +560,70 @@ function connector(c,link,poses,progress,lit,actors){
     }
   }
 }
-// Place small legends in unused space. Compare rotated object extents
-// rather than putting a fixed label on top of the next moving part.
-export function labelPlacement(poses,id,width,height,shape){
+// Test both sets of separating axes. An inclined rod or connector need
+// not reserve its entire bounding rectangle. When no free space remains,
+// keep the active button in the legend instead of covering the apparatus.
+export function labelPlacement(poses,id,width,height,shape,physical=poses.length){
+  const a=width/2,b=height/2;
+  if(!(a>0&&a<49.5&&b>0&&b<29.5))return null;
   const bounds=poses.map(([x,y,w,h,angle])=>{
-    const c=Math.abs(Math.cos(angle*Math.PI/180)),s=Math.abs(Math.sin(angle*Math.PI/180));
-    return [x,y,(c*w+s*h)/2,(s*w+c*h)/2];
+    const theta=angle*Math.PI/180,c=Math.cos(theta),s=Math.sin(theta);
+    const C=Math.abs(c),S=Math.abs(s);
+    return {x,y,c,s,w,h,rx:(C*w+S*h)/2,ry:(S*w+C*h)/2,
+      along:w/2+C*a+S*b,across:h/2+S*a+C*b};
   });
-  const [x,y,rx,ry]=bounds[id],a=width/2,b=height/2;
+  const {x,y,rx,ry}=bounds[id];
   let best;
-  for(const [dx,dy] of [[0,-1],[0,1],[1,0],[-1,0],[1,-1],[-1,-1],[1,1],[-1,1]]){
-    const pos=clamp(x+dx*(rx+a+3),a,100-a),py=clamp(y+dy*(ry+b+3),b,60-b);
+  function consider(px,py0){
+    const pos=clamp(px,a+.5,99.5-a),py=clamp(py0,b+.5,59.5-b);
     let score=Math.hypot(pos-x,py-y);
-    for(const [k,[u,v,r,t]] of bounds.entries()){
-      const overlap=Math.min(2*a,2*r,a+r+1-Math.abs(pos-u))*Math.min(2*b,2*t,b+t+1-Math.abs(py-v));
-      if(Math.abs(pos-u)<a+r+1&&Math.abs(py-v)<b+t+1)score+=overlap*(k===id?15:1);
+    if(best&&score>=best.score)return;
+    for(const q of bounds){
+      const u=pos-q.x,v=py-q.y;
+      if(Math.abs(u)<a+q.rx+.8&&Math.abs(v)<b+q.ry+.8&&
+         Math.abs(u*q.c+v*q.s)<q.along+.8&&Math.abs(v*q.c-u*q.s)<q.across+.8)return;
     }
-    if(!best||score<best.score)best={pos,py,score};
+    let bend;
+    if(blocked(x,y,pos,py)){
+      // Use one right-angle bend through a free aisle in a crowded assembly.
+      // Both segments must clear their neighbours.
+      if(Math.abs(pos-x)>rx+.5&&!blocked(x,y,pos,y)&&!blocked(pos,y,pos,py))bend=[pos,y];
+      else if(Math.abs(py-y)>ry+.5&&!blocked(x,y,x,py)&&!blocked(x,py,pos,py))bend=[x,py];
+      score=bend?Math.abs(x-pos)+Math.abs(y-py)+1:score+150;
+      if(best&&score>=best.score)return;
+    }
+    best={pos,py,score,bend};
   }
+  function blocked(ax,ay,bx,by){
+    for(let i=0;i<physical;i++){
+      if(i===id)continue;
+      const q=bounds[i],dx=ax-q.x,dy=ay-q.y,u=bx-ax,v=by-ay;
+      const sx=dx*q.c+dy*q.s,sy=dy*q.c-dx*q.s;
+      if(ax===x&&ay===y&&Math.abs(sx)<=q.w/2+.3&&Math.abs(sy)<=q.h/2+.3)continue;
+      let lo=0,hi=1;
+      for(const [start,d,extent] of [[sx,u*q.c+v*q.s,q.w/2+.3],[sy,v*q.c-u*q.s,q.h/2+.3]]){
+        if(Math.abs(d)<1e-9){
+          if(Math.abs(start)>extent)lo=2;
+        }else{
+          const t=(-extent-start)/d,r=(extent-start)/d;
+          lo=Math.max(lo,Math.min(t,r));hi=Math.min(hi,Math.max(t,r));
+        }
+      }
+      if(lo<hi)return true;
+    }
+    return false;
+  }
+  for(const [dx,dy] of [[0,-1],[0,1],[1,0],[-1,0],[1,-1],[-1,-1],[1,1],[-1,1]])
+    consider(x+dx*(rx+a+3),y+dy*(ry+b+3));
+  if(!best||best.score>=150){
+    // Nearby candidates can all be blocked at a crowded joint. Bound
+    // work per frame even for plans with many bends and trail samples.
+    for(let i=0;i<=20;i++)for(let j=0;j<=12;j++)consider(5*i,5*j);
+  }
+  if(!best)return null;
   // Intersect the leader with the real rotated boundary, not its bounding box.
   const pose=poses[id];
-  const [u,v]=relative(pose,best.pos,best.py);
+  const [u,v]=relative(pose,...(best.bend??[best.pos,best.py]));
   const elliptical=["gauge","ball","cell","heat","lamp","seed","lens"].includes(shape);
   const round=shape==="wheel"||shape==="fan";
   const extent=round?Math.hypot(u*pose[2],v*pose[3])/Math.min(pose[2],pose[3]):
@@ -589,13 +632,19 @@ export function labelPlacement(poses,id,width,height,shape){
   best.start=anchor(pose,u/k,v/k);
   return best;
 }
+// An authored rail specifies its centreline and stroke. Its rendered
+// channel also needs to clear the carriage, including at an inclined angle.
+export function guideEnvelope(rail,slider,scale=3){
+  const delta=(slider[4]-rail[4])*Math.PI/180;
+  const t=clamp(rail[3]/2,2/scale,1.1);
+  const r=(slider[2]*Math.abs(Math.sin(delta))+slider[3]*Math.abs(Math.cos(delta)))/2+2/scale;
+  return {r,t,height:2*r+3*t};
+}
 function guideRail(c,rail,slider,col,scale){
-  const [x,y,w,h,angle]=rail;
-  const delta=(slider[4]-angle)*Math.PI/180;
+  const [x,y,w,,angle]=rail;
   const [q]=railCoordinates(rail,slider);
   c.save();c.translate(x,y);c.rotate(angle*Math.PI/180);
-  const limit=w/2,t=clamp(h/2,2/scale,1.1);
-  const r=(slider[2]*Math.abs(Math.sin(delta))+slider[3]*Math.abs(Math.cos(delta)))/2+2/scale;
+  const limit=w/2,{r,t,height}=guideEnvelope(rail,slider,scale);
   box(c,-limit,-r,w,2*r,.4,"#e8f0f4a0");
   path(c,[[-limit,0],[limit,0]],"#7f9a9f",1/scale,[5/scale,3/scale]);
   for(const sign of [-1,1]){
@@ -605,6 +654,7 @@ function guideRail(c,rail,slider,col,scale){
   }
   path(c,[[-limit,r+t/2],[q,r+t/2]],col,1.9/scale);
   c.restore();
+  return height;
 }
 function hinge(c,x,y,col,scale){
   const r=clamp(.9*scale,3.4,6.8)/scale;
@@ -679,7 +729,20 @@ export function workshop({stage,scene,state,status,canvasView,button,animate,set
     // Underlay the travel envelope, leaving the objects and their links on
     // top. The only foreground affordance is a hollow ring at the grab point.
     const labelColor=colors[selected];
-    const avoid=marker?[...poses,[...marker,15/scale,15/scale,0]]:poses;
+    const avoid=poses.slice();
+    if(marker)avoid.push([...marker,15/scale,15/scale,0]);
+    const avoidSegment=([x,y],[u,v],thickness)=>{
+      avoid.push([(x+u)/2,(y+v)/2,Math.hypot(u-x,v-y),thickness,Math.atan2(v-y,u-x)*180/Math.PI]);
+    };
+    for(const l of links){
+      const route=[poses[l.from-1],...(l.kind==="spring"?[]:l.via??[]),poses[l.to-1]];
+      for(let i=1;i<route.length;i++)avoidSegment(route[i-1],route[i],l.kind==="spring"?3.8:2);
+    }
+    if(scene.input.rope){
+      const {wheel,left,right}=scene.input.rope,[x,y,w]=poses[wheel];
+      avoidSegment([x-w/2,y],poses[left],1);
+      avoidSegment([x+w/2,y],poses[right],1);
+    }
     if(active){
       const guide=handles[selected]??active;
       const circular=["wheel","fan","gauge"].includes(actors[selected].shape);
@@ -711,7 +774,9 @@ export function workshop({stage,scene,state,status,canvasView,button,animate,set
     };
     for(const index of rails){
       const travel=slides.find(j=>j.base===index&&j.part===selected)??slides.find(j=>j.base===index);
-      guideRail(c,poses[index],poses[travel.part],colors[index],scale);
+      const height=guideRail(c,poses[index],poses[travel.part],colors[index],scale);
+      avoid[index]=poses[index].slice();
+      avoid[index][3]=height;
     }
     order.filter(a=>a.base&&!rails.has(a.i)).forEach(paint);
     for(const [i,a] of actors.entries())if(a.inlet!==undefined){
@@ -767,11 +832,14 @@ export function workshop({stage,scene,state,status,canvasView,button,animate,set
     const name=actors[selected].label;
     c.font="600 "+clamp(12/scale,2.4,4.2)+"px system-ui";
     const width=Math.min(50,c.measureText(name).width+4),height=Math.max(5.2,20/scale);
-    const {pos,py,start}=labelPlacement(avoid,selected,width,height,actors[selected].shape);
-    path(c,[[pos,py],start],labelColor,.26);
-    box(c,pos-width/2,py-height/2,width,height,1.3,"#fff",labelColor,.25);
-    c.textAlign="center";c.textBaseline="middle";c.fillStyle=labelColor;
-    c.fillText(name,pos,py,width-2);
+    const caption=labelPlacement(avoid,selected,width,height,actors[selected].shape,actors.length);
+    if(caption){
+      const {pos,py,start,bend}=caption;
+      path(c,bend?[[pos,py],bend,start]:[[pos,py],start],labelColor,.26);
+      box(c,pos-width/2,py-height/2,width,height,1.3,"#fff",labelColor,.25);
+      c.textAlign="center";c.textBaseline="middle";c.fillStyle=labelColor;
+      c.fillText(name,pos,py,width-2);
+    }
     if(marker){
       const [x,y]=marker,r=(grip?5.2:4.2)/scale;
       ellipse(c,x,y,r,r,null,"#ffffffef",4/scale);

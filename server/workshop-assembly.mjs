@@ -93,3 +93,54 @@ export function assemble(actors,frames,links) {
   }
   return {actors:members,links:links.filter(link=>!exclude.has(link)),frames};
 }
+
+// Solve one unambiguous contact with a stationary face. Orthogonally
+// project the free object's centre, preserving its authored travel along
+// the face. Constant radii or face-parallel blocks make this exact over
+// every interpolated segment. Coupled mechanisms must use their own solver.
+export function projectSupport(input, contacts, question) {
+  const { actors, frames, links } = input;
+  if (!question.trim() || input.rope || frames[0].joints?.length || links.length ||
+      actors.some(a => a.contact !== undefined || a.masonry || a.attached)) return;
+  const text = [question,...frames.map(f=>f.text)].join(" ").normalize("NFKC");
+  if (/\d|[°=<>≤≥%]|[零一两二三四五六七八九十百千万半]+(?:米|毫米|厘米|分米|寸|度|倍|分之|格|单位)|比例|给定|尺寸|按图|如图|原图|上图|照片|图片|之前|上次|刚才|沿用|附件|题设|标注|反弹|弹起|分离|脱离|离开|原样|卡住|间隙|悬空|保持原|能否|是否|碰撞|撞击|间距|无滑动|纯滚动/.test(text)) return;
+  const pairs = new Map(contacts.filter(t=>t.continuous).map(t=>[t.ids.join(","),t.ids]));
+  if (pairs.size !== 1) return;
+  const ids = [...pairs.values()][0];
+  const base = ids.find(i=>["surface","wall"].includes(actors[i].shape));
+  const mover = ids.find(i=>["wheel","ball","block","piston"].includes(actors[i].shape));
+  if (base === undefined || mover === undefined) return;
+  const plane = frames[0].poses[base], init = frames[0].poses[mover];
+  const [x,y,w,h,a] = plane;
+  if (Math.max(w,h)<3*Math.min(w,h)) return;
+  const theta = (a + (h>w ? 90 : 0))*Math.PI/180;
+  const u = Math.cos(theta), v = Math.sin(theta);
+  const circle = ["wheel","ball"].includes(actors[mover].shape);
+  if (circle && Math.abs(init[2]-init[3])>1e-7) return;
+  // Aligned faces only. A corner balanced on an edge is ambiguous.
+  const angle = init[4]*Math.PI/180-theta;
+  if (!circle && Math.abs(Math.sin(2*angle))>1e-8) return;
+  const across = (circle || Math.abs(Math.cos(angle))>.5 ? init[3] : init[2])/2;
+  const along = (circle || Math.abs(Math.cos(angle))>.5 ? init[2] : init[3])/2;
+  const distance = (p)=> (p[1]-y)*u - (p[0]-x)*v;
+  const sign = Math.sign(distance(init));
+  if (!sign) return;
+  const contact = sign*(Math.min(w,h)/2+across);
+  const corrected = [], changes = [];
+  for (const [i, f] of frames.entries()) {
+    const p = f.poses[mover];
+    if (f.poses[base].some((n,k)=>n!==plane[k]) || p[2]!==init[2] || p[3]!==init[3] ||
+        (!circle && p[4]!==init[4]) || Math.sign(distance(p))!==sign) return;
+    if (Math.abs((p[0]-x)*u + (p[1]-y)*v) + along > Math.max(w,h)/2 + 1e-8) return;
+    const delta = contact-distance(p);
+    if (Math.abs(delta)>Math.min(2,across*.5)) return;
+    const result = [p[0]-delta*v,p[1]+delta*u,...p.slice(2)];
+    corrected.push(result);
+    if (Math.abs(delta)>1e-7) changes.push({field:"contact",label:actors[mover].label,
+      support:actors[base].label,step:i+1,from:p.slice(0,2),to:result.slice(0,2)});
+  }
+  if (!changes.length) return;
+  const candidate = structuredClone(input);
+  candidate.frames.forEach((f,i)=>{ f.poses[mover]=corrected[i]; });
+  return {candidate,changes,mover,base};
+}

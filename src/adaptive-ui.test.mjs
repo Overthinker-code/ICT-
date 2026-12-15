@@ -49,3 +49,30 @@ test("无任务、预算不足、关闭自动记忆时分别给出正确状态",
   assert.match(html({ minutes: 1, remaining: 1, backlog: [experiment] }), /时间不足以安排/);
   assert.equal(renderToStaticMarkup(createElement(LearningPath, { state: { user: { auto: false }, today: [experiment] } })), "");
 });
+
+test("展示真实周报和预排，不推断学习时长或完成率", () => {
+  const period = {checked:4, days:2, correct:3, independent:2, verified:1, pending:2};
+  const output = html({
+    report:{today:period,current:period,previous:period,daily:[{...period,at:Date.now()}]},
+    schedule:[{at:Date.now(), minutes:3, tasks:["光的波粒二象性"]}],
+  });
+  assert.match(output,/今日核对 4 次/);
+  assert.match(output,/此前 7 天/);
+  assert.match(output,/最近十四天作答情况/);
+  assert.match(output,/光的波粒二象性/);
+  assert.doesNotMatch(output,/掌握率|已学习时长/);
+});
+
+test("错因复盘优先定位首错，排除连带误差、待确认和手动收录", async () => {
+  const { diagnosis } = await import("./mistake-diagnosis.mjs");
+  const wrong = {kind:"variant",status:"wrong",steps:[
+    {skill:"速度",status:"wrong",reason:"量纲不同"},
+    {skill:"距离",status:"carried"},
+  ]};
+  const result = diagnosis([{kind:"repeat",status:"correct"},wrong]);
+  assert.match(result.base,/速度/);
+  assert.match(result.extra,/1 步/);
+  assert.match(result.suggestion,/单位/);
+  assert.equal(diagnosis([{kind:"manual",status:"wrong"}]),null);
+  assert.equal(diagnosis([{kind:"transfer",status:"check"},wrong]),null);
+});

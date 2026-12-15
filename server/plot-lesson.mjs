@@ -1,3 +1,4 @@
+import { singleSine, fociQuestion } from "./wave-foci.mjs";
 import { presentationMode } from "./subject-tools.mjs";
 import { explorationDomains } from "../math-mcp/domains/explorations.mjs";
 import { cuboidPathDomain } from "../math-mcp/domains/cuboid-path.mjs";
@@ -38,8 +39,11 @@ function ellipsePlan(q) {
     "两条半轴同为 $"+f(a)+"$，曲线是圆。两焦点都在圆心，$PF_1=PF_2="+f(a)+"$。",
     "拖动 P，两段长度分别保持不变，因此 $PF_1+PF_2=2a="+f(2*a)+"$。"
   ]);
+  const sign=n=>Number.isInteger(n)?"=":"\\approx ";
   const wide=rx>ry,trig=wide?"\\cos\\theta":"\\sin\\theta",other=wide?"\\sin\\theta":"\\cos\\theta";
+  const pair=wide?"(-"+f(c)+",0)$、$(" +f(c)+",0)":"(0,-"+f(c)+")$、$(0,"+f(c)+")";
   return plan("ellipse_foci",params,[
+    "以原点为中心，两焦点"+(Number.isInteger(c)?"为":"约为")+" $"+pair+"$，到两焦点的距离和 $2a"+sign(2*a)+f(2*a)+"$。注意长轴顶点到中心的距离是 $a$，焦点到中心的距离是 $c$。",
     "长半轴 $a\\approx "+f(a)+"$，短半轴 $b\\approx "+f(b)+"$。半焦距 $c=\\sqrt{a^2-b^2}\\approx "+f(c)+"$，"+(wide?"焦点在横轴上，$F_1=(-c,0)$、$F_2=(c,0)$。":"焦点在纵轴上，$F_1=(0,-c)$、$F_2=(0,c)$。"),
     "拖动 P，参数角 $\\theta$ 从横轴正方向计起。取长轴坐标 $u="+(wide?"x":"y")+"=a"+trig+"$，短轴坐标 $v="+(wide?"y":"x")+"=b"+other+"$。将两式及 $b^2=a^2-c^2$ 代入距离公式，得到 $PF_1^2=(u+c)^2+v^2=(a+c"+trig+")^2$。",
     "由于 $a>c$，两段长度分别为 $a+c"+trig+"$ 和 $a-c"+trig+"$。它们相加得到 $PF_1+PF_2=2a\\approx "+f(2*a)+"$。"
@@ -319,7 +323,7 @@ function cuboidLesson(question) {
 
 export function graphLesson(q){
   if(typeof q!=="string"||q.length>320||presentationMode(q)==="text"||/只(?:给|要|求)(?:最终)?(?:答案|结果|结论)|不用工具|别用工具|只讲文字/.test(q))return null;
-  return polynomialLesson(q)??velocityLesson(q)??cuboidLesson(q)??aroundPole(q)??transformSine(q)??linePlan(normalPolynomial(q))??brakePlan(normalPolynomial(q));
+  return singleSine(q)??ellipsePlan(fociQuestion(q)??"")??polynomialLesson(q)??velocityLesson(q)??cuboidLesson(q)??aroundPole(q)??transformSine(q)??linePlan(normalPolynomial(q))??brakePlan(normalPolynomial(q));
 }
 
 

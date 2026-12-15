@@ -1,5 +1,6 @@
 // Keep independent reference checks separate from the rendering solvers.
 // Rules identify what was checked; a skipped model is never a verified result.
+import { extraKinds, extraCheck } from "./extra-verification.mjs";
 import { scalarCompiler } from "../math-mcp/scalar-expression.mjs";
 import { auditWorkshop } from "./scene-audit.mjs";
 
@@ -556,8 +557,132 @@ const physicsChecks = {
 export const hasPhysicsCheck = (kind) => Object.hasOwn(physicsChecks, kind);
 
 function verifyModel(kind, p, m, input, section, signedRegions) {
+  if (extraKinds.includes(kind)) return extraCheck(kind, p, m, input);
   if (Object.hasOwn(physicsChecks, kind)) return physicsChecks[kind](p, m);
   switch (kind) {
+    case "lamps": {
+      const { supply: U, ohmsA: r, ohmsB: s, removedA: x, removedB: y, parallel } = p;
+      if (
+        !(U >= 1 && U <= 12 && r >= 2 && r <= 100 && s >= 2 && s <= 100) ||
+        ![x, y, parallel].every((v) => v === 0 || v === 1)
+      )
+        fail("circuit", "请核对电源、电阻和接线。");
+      const I = parallel ? U * ((1 - x) / r + (1 - y) / s) : ((1 - x) * (1 - y) * U) / (r + s);
+      same("回路电流", m.totalCurrent, I);
+      same("电源输出功率", m.powerA + m.powerB, U * I);
+      same("A 功率", m.powerA, parallel ? ((1 - x) * U * U) / r : I * I * r);
+      same("B 功率", m.powerB, parallel ? ((1 - y) * U * U) / s : I * I * s);
+      return result("串并联电路", "断路与接线", "欧姆定律", "功率守恒");
+    }
+    case "routeMotion": {
+      const u = p.travelPercent / 100;
+      if (!(u >= 0 && u <= 1)) fail("progress", "进度超出行程。");
+      let segments;
+      if (input.legs) {
+        if (
+          !Array.isArray(input.legs) ||
+          input.legs.length < 2 ||
+          input.legs.length > 6 ||
+          !input.legs.every(finite)
+        )
+          fail("legs", "请核对各段行程。");
+        const count = input.legs.length * u,
+          i = Math.floor(count);
+        segments = input.legs.slice(0, i);
+        if (i < input.legs.length) segments.push(input.legs[i] * (count - i));
+      } else {
+        const { speed: v, acceleration: a, duration: T, stop } = input;
+        if (!positive(T) || !finite(v) || !finite(a) || a === 0 || (stop && !(v > 0 && a < 0)))
+          fail("route", "请核对初速度、时长与加速度。");
+        const t = T * u,
+          v1 = stop ? Math.max(0, v + a * t) : v + a * t;
+        same("时刻", m.time, t);
+        same("速度", m.velocity, v1, Math.abs(v));
+        // Independently sum signed areas under the velocity graph.
+        const first = -v / a;
+        segments = first > 0 && first < t ? [(first * v) / 2, ((t - first) * v1) / 2] : [((v + v1) * t) / 2];
+      }
+      const length = segments.reduce((s, d) => s + Math.abs(d), 0);
+      same("路程", m.distance, length);
+      same(
+        "位移",
+        m.displacement,
+        segments.reduce((s, d) => s + d, 0),
+        length,
+      );
+      return result("一维分段运动", "逐段路程", "有向位移", input.legs ? "方向与起点" : "速度图面积");
+    }
+    case "trianglePair": {
+      const { triBase: b, triHeight: h, apexRatio: r, joining: j } = p;
+      if (!(b >= 1 && b <= 20 && h >= 1 && h <= 20 && r >= -40 && r <= 140 && j >= 0 && j <= 100))
+        fail("triangle", "请核对底、高与顶点位置。");
+      const x = (b * r) / 100;
+      same("三角形面积", 2 * m.area, (b - x) * h + x * h);
+      same("两块拼合", m.pairArea, 2 * m.area);
+      return result("等底等高的三角形", "平移顶点面积不变", "拼合面积");
+    }
+    case "fourierSquare": {
+      const { termCount: n, squareAmplitude: A, phasePi: x } = p;
+      if (!(Number.isInteger(n) && n > 0 && n <= 51 && A >= 0.1 && A <= 5 && Math.abs(x) <= 1.2))
+        fail("harmonics", "请核对谐波数、幅值和相位。");
+      // Generate odd sines by recurrence, independently of the direct renderer.
+      const reference = (t) => {
+        const k = 2 * Math.cos(2 * Math.PI * t);
+        let u = Math.sin(Math.PI * t),
+          prev = -u,
+          total = 0;
+        for (let i = 1; i < 2 * n; i += 2) {
+          total += u / i;
+          [prev, u] = [u, k * u - prev];
+        }
+        return (total * 4) / Math.PI;
+      };
+      same("最高频次", m.harmonic, 2 * n - 1);
+      same("局部和", m.partial, A * reference(x), A);
+      same("首个峰值过冲", m.overshoot, 50 * (reference(1 / (2 * n)) - 1));
+      return result("对称方波 · 奇次谐波", "频次", "递推求和", "峰值过冲");
+    }
+    case "ceiling": {
+      if (![input.supply, input.demand, input.intercept].every(positive) || !finite(p.cap) || p.cap < 0)
+        fail("market", "请检查限价和供需斜率。");
+      same("供需交点", m.equilibrium * (input.supply + input.demand), input.intercept);
+      same("成交价", m.price, Math.min(p.cap, m.equilibrium));
+      same("供给量", m.supply, m.price * input.supply);
+      same("需求量", m.demand + input.demand * m.price, input.intercept);
+      same("短缺量", m.shortage, m.demand - m.supply, input.intercept);
+      return result("线性供需 · 价格上限", "限价约束", "交点与短缺量");
+    }
+    case "curveArea": {
+      const { upper, lower, left, right } = input;
+      if (
+        ![upper, lower].every((c) => c?.length === 3 && c.every(finite)) ||
+        !(left < right) ||
+        ![p.sweep, p.probePercent].every((v) => finite(v) && v >= 0 && v <= 100)
+      )
+        fail("curves", "请核对曲线和交点范围。");
+      // Independent Simpson quadrature is exact for a difference of quadratics.
+      const [a, b, c] = upper.map((v, i) => v - lower[i]);
+      const gap = (x) => (a * x + b) * x + c;
+      const scale = Math.max(Math.abs(a * left ** 2), Math.abs(a * right ** 2), Math.abs(c));
+      same("左交点", gap(left), 0, scale);
+      same("右交点", gap(right), 0, scale);
+      if (!(gap((left + right) / 2) > 0)) fail("order", "请确认两条曲线之间有正面积。");
+      const at = (percent) => left + ((right - left) * percent) / 100;
+      const area = (x) => ((x - left) * (gap(left) + 4 * gap((left + x) / 2) + gap(x))) / 6;
+      same("总面积", m.area, area(right));
+      same("涂色面积", m.painted, area(at(p.sweep)), m.area);
+      same("探针位置", m.probeX, at(p.probePercent), right - left);
+      same("纵向间距", m.gap, gap(m.probeX), scale);
+      return result("二次及一次曲线 · 两交点之间", "交点与上下关系", "独立求积", "探针与涂色范围");
+    }
+    case "cartPendulum": {
+      if (!(Math.abs(p.cartAccel) <= 20 && p.gravity >= 1 && p.gravity <= 20 && Math.abs(m.tilt) < 90))
+        fail("pendulum", "仅适用于水平匀加速、相对静止的摆球。");
+      const theta = (m.tilt * Math.PI) / 180;
+      same("竖直平衡", m.effective * Math.cos(theta), p.gravity);
+      same("水平平衡", m.effective * Math.sin(theta), -p.cartAccel);
+      return result("水平加速车厢 · 平衡位置", "水平分量", "竖直分量");
+    }
     case "photoelectric":
     case "double_slit":
       return light(p, m, kind);

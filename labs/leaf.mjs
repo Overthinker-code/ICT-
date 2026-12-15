@@ -2,7 +2,7 @@ import { dragOnCanvas } from "./experiments.mjs";
 import { clamp } from "./models.mjs";
 
 // A dimensionless saturating response, with light 20 chosen as the balance point.
-function exchange(light) {
+export function exchange(light) {
   const gross=6*light/(light+40);
   const respiration=2;
   return {gross,respiration,net:gross-respiration};

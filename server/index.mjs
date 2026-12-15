@@ -1,3 +1,5 @@
+import { sceneConflict, offlineDefinition } from "./scene-intent.mjs";
+import { lessonGuidance } from "./lesson-guidance.mjs";
 import {mountAdaptive} from "./adaptive-plan.mjs";
 import {canVerify,experimentValues,currentObservation} from "./lab-replay.mjs";
 import {mountEvidence,experiments,reviewPrediction} from "./lab-evidence.mjs";
@@ -1507,7 +1509,8 @@ async function answer(context, entry, runtime, continued) {
   if(unitCircle?.render)context={...context,labDisplay:"canvas",resolvedCircle:unitCircle};
   const physics=physical && standalone && !exact && (inclineLesson(context.q) ?? orbitLesson(context.q) ?? electrostaticLesson(context.q) ?? apparentLesson(context.q) ?? oscillatorLesson(context.q) ?? prismLesson(context.q) ?? throwLesson(context.q) ?? circuitLesson(context.q) ?? impactLesson(context.q));
   if (exact || physics)context={...context,labDisplay:"canvas",resolvedMath:exact,resolvedPhysics:physics};
-  const knownLab = canVisualize && !unitCircle?.render && !exact && !physics ? conceptLab(context.q,previous) : null;
+  const candidate = canVisualize && !unitCircle?.render && !exact && !physics ? conceptLab(context.q,previous) : null;
+  const knownLab = candidate && !sceneConflict(context.q,candidate.kind) ? candidate : null;
   const instrument=physics?.args?.type || physical && !knownLab && !exact && instrumentIntent(context.q,priorBench);
   if(instrument)context={...context,labDisplay:"canvas",instrument,priorBench};
   // Offline, a formatting preference must not disable the only exact solver.
@@ -1532,7 +1535,7 @@ const preparedGuides=new Set([
   "accumulation","balance","bounces","capillary","condensation","diffusion","dissection",
   "doppler","drive","eclipses","expansion","fluids","flux","freeSurface",
   "hydrogen","journey","lamps","linkage","liquid","machines","neutralization",
-  "opticalBench","pivot","pricing","projection","referenceFrames","river","rollingRace",
+  "opticalBench","pivot","pricing","projection","cartPendulum","curveArea","trianglePair","fourierSquare","routeMotion","referenceFrames","river","rollingRace",
   "sampling","seasons","slice","sorting","sound","stoma","strings",
   "tides","unet","windowLab",
 ]);
@@ -1700,6 +1703,7 @@ async function writeAnswer(context, entry, { signal, emit, checkpoint }, continu
   }
   const clarification=evidence.clarification || supplied?.clarification;
   let rejectedExercise=false;
+  let appliedPreference;
   let lab = knownLab, suggestedBench;
   async function liveFigure(options) {
     try {
@@ -1742,7 +1746,7 @@ async function writeAnswer(context, entry, { signal, emit, checkpoint }, continu
     ]),outlineProgress(design,emit),()=>emit({type:"tool-progress",id:design.id,
       progress:{message:network?"正在复核模块编号与连线":spatial?"正在复核物件位置和阶段变化":"正在核对比较对象与维度"}}))).catch(() => { signal.throwIfAborted(); return {}; });
     if(planned.repairUsage)lessons.push(Promise.resolve(planned.repairUsage));
-    lab = planned.lab;
+    lab = planned.lab && !sceneConflict(q,planned.lab.kind) ? planned.lab : null;
     suggestedBench=planned.bench;
     const summary = suggestedBench ? "已匹配物理装置，接下来核算实验参数" :
       lab?.kind==="workshop"?lab.input.actors.length+" 个物件 · "+lab.steps.length+" 个演示阶段"+
@@ -1857,6 +1861,10 @@ async function writeAnswer(context, entry, { signal, emit, checkpoint }, continu
           ...(lab.kind==="transformer" && lab.input.variant==="classic" &&
             {example:{source:lab.input.source,target:lab.input.target}})}});
         if(more)text+="\n\n**"+heading+"**\n\n"+more;
+      } else if (provider === "offline" && !user.instructions) {
+        const guide=lessonGuidance(lab.kind,q,memory,lesson.answer);
+        text=guide.answer;
+        appliedPreference=guide.memory;
       } else text=lesson.answer;
     }
   } else if (updatedDistance) {
@@ -2213,6 +2221,8 @@ async function writeAnswer(context, entry, { signal, emit, checkpoint }, continu
               }
             }
           }
+          const conflict = result.html && result.scene && sceneConflict(q,result.scene.type);
+          if (conflict) return {error:true,repairCanvas:true,summary:conflict,status:"needs_clarification"};
           if (context.labDisplay === "text" || (studentTest && result.exercise)) result.html = null;
           if (context.mode !== "explain" || sourcePractice || lookup) delete result.explanation;
           if (directLesson && call === firstCall) {
@@ -2332,6 +2342,8 @@ async function writeAnswer(context, entry, { signal, emit, checkpoint }, continu
     } finally {
       if (!discovery) await clients.close();
     }
+  } else if(context.labDisplay==="text" && !image && !experiment && !evidence.refs.length && context.mode==="explain" && offlineDefinition(q)) {
+    text=offlineDefinition(q);
   } else {
     text =
       "已把你的问题保存到" +
@@ -2409,9 +2421,7 @@ async function writeAnswer(context, entry, { signal, emit, checkpoint }, continu
       JSON.stringify(trace),
       Number(!!auto),
       JSON.stringify(
-        provider === "offline"
-          ? []
-          : memory
+        (provider === "offline" ? (appliedPreference ? [appliedPreference] : []) : memory)
               .filter((m) =>
                 row(
                   "SELECT 1 FROM memories WHERE user=? AND key=? AND revision=? AND paused=0 AND NOT EXISTS(SELECT 1 FROM forgotten_memories WHERE user=? AND key=? AND through_message>=?)",

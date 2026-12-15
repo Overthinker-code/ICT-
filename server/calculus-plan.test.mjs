@@ -222,3 +222,14 @@ test("单点切线由同一多项式精确求出，包含负横坐标与水平�
     assert.match(lesson,/点斜式/);
   }
 });
+
+test("矩形分区中的原点必须是精确零点，不抹去邻近的真实非零根",()=>{
+  const {result,lesson}=solve("给我用矩形演示定积分，算一下 y=x 从 -3 到 2 的有向面积和几何面积。");
+  assert.deepEqual(result.signedRegions,[{from:-3,to:0,area:-4.5},{from:0,to:2,area:2}]);
+  assert.ok(Math.abs(result.measurements.integral+2.5)<1e-12);
+  assert.ok(Math.abs(result.measurements.geometricArea-6.5)<1e-12);
+  assert.match(lesson,/\[-3,0\].+\[0,2\]/);
+  assert.deepEqual(solve("定积分 y=x³−x 在 [-2,2] 上").result.signedRegions.map(r=>r.to),[-1,0,1,2]);
+  const tiny=solve("定积分 y=x−0.00000000000001 在 [-3,2] 上").result.signedRegions;
+  assert.ok(Math.abs(tiny[0].to-1e-14)<1e-22);
+});

@@ -1,3 +1,4 @@
+import { exploration } from "./exploration.mjs";
 import {LabCheck} from "./LabCheck.jsx";
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
@@ -250,6 +251,8 @@ export default function CanvasPane({
   const [moreControls,setMoreControls]=useState(false);
   const [adjusted,setAdjusted]=useState(false);
   const held=useRef(false);
+  const [explored,setExplored]=useState(null);
+  const gesture=useRef(null), settle=useRef(null);
   const gestureUntil=useRef(0);
   const [currentReading, setCurrentReading] = useState("");
   const trial=useRef(null);
@@ -573,6 +576,11 @@ export default function CanvasPane({
         return;
       }
       if (e.data?.type === "learning:user-control") {
+        if(data.canVerify && !sample && valid.current) {
+          gesture.current ??= snapshot();
+          clearTimeout(settle.current);
+          settle.current=setTimeout(()=>{gesture.current=null},1500);
+        }
         held.current=true;
         // Stop narration only. The embedded player owns its pointer and keyboard
         // events. Echoing a pause here can cancel play just after the click.
@@ -629,6 +637,18 @@ export default function CanvasPane({
       for (const key of missing) delete values.current[key];
       if (changed.length || missing.length || readings.length) setEdited(true);
       setAvailable(canMeasure(data, values.current, measurements.current));
+      if(gesture.current && changed.length) {
+        clearTimeout(settle.current);
+        const savedEpoch=restoreEpoch.current;
+        settle.current=setTimeout(()=>{
+          const start=gesture.current;
+          gesture.current=null;
+          if(start && active && savedEpoch===restoreEpoch.current && valid.current){
+            const finish=snapshot();
+            setExplored(last=>exploration(start,finish,data.quantities,last));
+          }
+        },400);
+      } else if(!gesture.current && changed.length) setExplored(null);
       const view = e.data.trackState;
       const camera = e.data.camera;
       if (camera && ["plot", "spatial"].includes(camera.kind)) cameraView.current = camera;
@@ -668,6 +688,8 @@ export default function CanvasPane({
     window.addEventListener("pagehide", savePosition);
     return () => {
       active = false;
+      clearTimeout(settle.current);
+      gesture.current=null;
       clearTimeout(timer);
       savePosition();
       window.removeEventListener("message", receive);
@@ -719,12 +741,13 @@ export default function CanvasPane({
       setCue({index:position.step,ticket:++nextTicket.current,local:true,applied:true,locate:false});
     else setCue(null);
     const parameters={...data.defaults,...restored};
-    if(fromChat && !position.view && Number.isFinite(reading.measurements?.t))
+    if((fromChat || data.server==="physics") && !position.view && Number.isFinite(reading.measurements?.t))
       position.view={time:reading.measurements.t};
     // A previous animation can still report stale readings after a pause.
     // Recreate just the sandbox, starting it at the chosen snapshot.
     clearTrial();
     restoreEpoch.current++;
+    setExplored(null);
     held.current=true;
     setAdjusted(true);
     syncCurrentReading(reading.measurements??{}, data.quantities);
@@ -860,7 +883,7 @@ export default function CanvasPane({
             unavailableSteps={unavailableSteps} reason={trajectory?.reason} practicing={practicing}
             preparing={preparingLesson} playback={playback} play={play} pause={pause} />}
           {!steps?.length && trajectory?.reason && <p role="status" className="lab-notice">{trajectory.reason}</p>}
-          {data.canVerify&&!sample&&data.id===id&&<LabCheck key={id} data={data}
+          {data.canVerify&&!sample&&data.id===id&&<LabCheck key={id} data={data} explored={explored}
             snapshot={snapshot} restore={restoreReading} ready={!!loaded&&!frameFailed}/>}
           <div className={"experiment-stage" + (compareSource ? " comparing" : "")}>
           {compareSource && data.sourceDocument && (

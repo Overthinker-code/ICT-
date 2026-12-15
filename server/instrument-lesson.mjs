@@ -23,7 +23,7 @@ export function instrumentIntent(text,previous) {
   if (slit)return "double_slit";
   if(/光弹性|应力双折射|(?:偏振|太阳镜|偏光镜|偏光片).{0,25}(?:塑料|薄膜|透明|彩色|应力|玻璃纸)|(?:透明|塑料|薄膜|胶带|玻璃纸).{0,26}(?:太阳镜|偏振|偏光镜|偏光片)/.test(q))return "stress_optics";
   if (/凸透镜|凹透镜|棱镜|彩虹|偏振相机|平面镜/.test(q))return;
-  if (/全反射|光.{0,6}折射|折射角|斯涅尔|折射率|折射定律|^折射[？?]?$/.test(q))return "refraction";
+  if (/全反射|光.{0,6}折射|折射角|折射线|斯涅尔|折射率|折射定律|^折射[？?]?$/.test(q))return "refraction";
   if (/偏振|马吕斯|检偏器/.test(q))return "polarization";
   if (/注射器|针筒/.test(q) && /活塞|回弹|顶回|弹回/.test(q) && /空气|气体|封闭|堵住|封住/.test(q) &&
       !/漏气|抽水|液体|针头|通气|放气|开口|开放|未堵|没堵|不堵|不封|等温|缓慢|打针|药物|抽气泵|液压/.test(q))return "piston";
@@ -38,21 +38,45 @@ export function instrumentIntent(text,previous) {
 function opticalInputs(text,kind,previous) {
   const q=text.normalize("NFKC").replace(/[\s$]/g,"").replace(/\\times/g,"×");
   const entered={};
-  let rest=q.replace(/W_?0|ν_?0/g,"");
+  let rest=q.replace(/W_?0/g,"W").replace(/ν_?0/g,"");
   function read(key,pattern,scale=1){
     const m=rest.match(pattern);
     if(!m)return;
     entered[key]=Number(m[1])*scale;
     rest=rest.replace(m[0]," ");
   }
+  if(kind==="double_slit"){
+    const prediction=rest.match(/(?:条纹|亮纹|暗纹)(?:间隔|间距|距离)(?:是|为|=)(\d+(?:\.\d+)?)(?:mm|毫米)(?=吗|么|对吗|\?)/i);
+    if(prediction)rest=rest.replace(prediction[0],"求条纹间距");
+  }
   read("wavelength",/(\d+(?:\.\d+)?)(?:nm|纳米)/i);
   read("slitWidth",/(?:缝宽度?|缝的宽度|a)(?:=|是|为)?(\d+(?:\.\d+)?)(?:mm|毫米)/i);
   if(entered.slitWidth===undefined)read("slitWidth",/(?:缝宽度?|缝的宽度|a)(?:=|是|为)?(\d+(?:\.\d+)?)(?:μm|um|微米)/i,.001);
-  read("separation",/(?:缝距|缝间距|双缝间隔|缝的间距|两缝相距|双缝距离|双缝相距|d)(?:=|是|为)?(\d+(?:\.\d+)?)(?:mm|毫米)/i);
-  read("distance",/(?:屏距|到屏(?:的距离)?|距屏|屏幕?距(?:离)?双缝|缝屏(?:距离)?|相距|L)(?:=|是|为)?(\d+(?:\.\d+)?)(?:m(?!m)|米)/i);
+  read("separation",/(?:缝距|缝间距|双缝间隔|双缝隔|两缝隔|缝的间距|两缝相距|双缝距离|双缝相距|d)(?:=|是|为)?(\d+(?:\.\d+)?)(?:mm|毫米)/i);
+  read("distance",/(?:屏距|屏幕?在|到屏(?:的距离)?|距屏|屏幕?距(?:离)?双缝|缝屏(?:距离)?|相距|L)(?:=|是|为)?(\d+(?:\.\d+)?)(?:m(?!m)|米)/i);
   read("frequency",/(\d+(?:\.\d+)?)(?:×|\*|x|·)10\^?\{?14\}?(?:Hz|赫兹)/i);
   if(entered.frequency===undefined)read("frequency",/(\d+(?:\.\d+)?)THz/i,.01);
   read("work",/(?:逸出功|脱出功|功函数|W)(?:为|=|是)?(\d+(?:\.\d+)?)(?:eV|电子伏)/i);
+  let photonEnergy=false;
+  if(kind==="photoelectric"){
+    if(entered.frequency===undefined){
+      const perEV=1/(6.62607015e-34/1.602176634e-19*1e14);
+      read("frequency",/(?:光子(?:的)?能量|光子能|单光子模型(?:中|里)(?:的)?能量|单光子|每个光子|入射光子)(?:为|=|是|只有|仅有|携带)?(\d+(?:\.\d+)?)(?:eV|电子伏)/i,perEV);
+      if(entered.frequency===undefined)read("frequency",/(\d+(?:\.\d+)?)(?:eV|电子伏)(?:的)?(?:光子|单色光)/i,perEV);
+      photonEnergy=entered.frequency!==undefined;
+      if(photonEnergy&&(!entered.frequency||entered.frequency<1e-4))return;
+    }
+    rest=rest.replace(/(光强(?:度)?|光子通量|光照强度)翻(?:一|1)?倍(?!数)/,"$1变为两倍");
+    const match=rest.match(/(?:光强(?:度)?|光子通量|光照强度)(?:提高到?|增大到?|增加到?|变为|变成|增至|调至|调到|改成|是)(?:原来(?:的)?)?(\d+(?:\.\d+)?|[一二两三四五六七八九十百]+)倍/);
+    if(match){
+      const digits={二:2,两:2,三:3,四:4,五:5,六:6,七:7,八:8,九:9,十:10,一百:100};
+      const n=digits[match[1]]??Number(match[1]);
+      if(!(n>1&&n<=100))return;
+      entered.fluxFactor=n;
+      rest=rest.replace(match[0]," ");
+    }
+    if(/(?:光强|光照强度|通量).{0,12}倍/.test(rest))return;
+  }
   read("reverse",/(?:反向电压|反压|反向偏压|反向电势差)(?:大小)?(?:为|=|是)?(\d+(?:\.\d+)?)(?:V|伏)/i);
   if(kind==="photoelectric"&&entered.wavelength!==undefined){
     if(entered.frequency!==undefined || /折射率|介质中/.test(q))return;
@@ -61,17 +85,18 @@ function opticalInputs(text,kind,previous) {
   }
   // Unparsed values, unknowns and symbolic constraints stay with the model.
   if (/\d|[+\-−=<>]|求证|从图|严谨证明|严格推导|相位差|光程差为|材料未知|题给|第二步只|分别求|不确定度|最大速度|电子速度|频率之比|证明|动量|求出射角|电流大小|最大波长|增至|改成|增大到|下降到|翻倍|几倍|减半|各是|各为|有没有错误|选项|电流表|求普朗克|题设|根据图/.test(rest))return;
-  const allowed=kind==="duality"?Object.keys(opticalFields):kind==="photoelectric"?["work","frequency","reverse"]:["separation","wavelength","distance","slitWidth"];
+  const allowed=kind==="duality"?Object.keys(opticalFields):kind==="photoelectric"?["work","frequency","reverse","fluxFactor"]:["separation","wavelength","distance","slitWidth"];
   if(Object.keys(entered).some(k=>!allowed.includes(k)||entered[k]<opticalFields[k].min||entered[k]>opticalFields[k].max))return;
   const reuse=isLight(previous?.type) && /原来|上[面个]|刚才|保持|换|再|接着|继续|同样|调|这个|那种/.test(q);
   const base=lightDefaults(reuse?previous:{type:kind});
   const required=kind==="photoelectric"?["work","frequency"]:["separation","wavelength","distance"];
   const incomplete=required.some(k=>entered[k]===undefined && !(reuse&&previous.parameters?.[k]!==undefined));
+  if(incomplete && (photonEnergy||entered.fluxFactor||/几毫米|几厘米/.test(q)))return;
   if(incomplete && /求|多少|能否|可否|能不能|计算|测得|为多大|是多少|算出|能打出/.test(q)&&
       (Object.keys(entered).length||!/实验|演示|给我看|搭建/.test(q)))return;
   if(kind==="photoelectric" && ((/红光|绿光|紫光|蓝光|紫外线|激光笔|波长为/.test(q)&&!entered.frequency) ||
     /钠|锌|铯|铝|铜|白金|铁板|铂|银板/.test(q)&&!entered.work))return;
-  if(/增大|改变|减小|降低|提高/.test(q)&&Object.keys(entered).length&&/到|至/.test(q))return;
+  if(/增大|改变|减小|降低|提高/.test(rest)&&Object.keys(entered).length&&/到|至/.test(rest))return;
   const p={...base,...entered};
   if(kind==="photoelectric" && !reuse && entered.frequency===undefined &&
     /打不出|照不出|没有电子|不逸出|看不到.{0,4}电子|电子.{0,6}(?:出不来|不出来)|低于.{0,5}(?:阈值|截止)/.test(q))
@@ -84,6 +109,7 @@ function opticalInputs(text,kind,previous) {
   const panel=kind==="photoelectric"?2:mark||particle||compare?1:0;
   const duality=Number(kind==="duality"&&(!shutter||/光电|逸出|遏止/.test(q)));
   const params=Object.fromEntries(allowed.filter(k=>["work","frequency","wavelength","separation","distance","reverse"].includes(k)).map(k=>[k,p[k]]));
+  if(entered.fluxFactor)Object.assign(params,{fluxFactor:entered.fluxFactor,brightness:100/entered.fluxFactor});
   if(shutter||mark||entered.slitWidth!=null||reuse&&base.slitWidth&&kind!=="photoelectric"){
     if(entered.slitWidth===0||entered.slitWidth!=null&&entered.slitWidth<.001)return;
     if(entered.slitWidth>=p.separation && !entered.separation && !reuse && /单缝衍射/.test(q))
@@ -98,6 +124,30 @@ function opticalInputs(text,kind,previous) {
   return {parameters:{...params,panel,duality},example:incomplete || !!duality || !!params.slitWidth&&!entered.slitWidth&&!reuse};
 }
 
+// Read the ordered media on either side of one flat interface. Air and
+// vacuum may supply n≈1, other media require a supplied refractive index.
+function boundaryInputs(text){
+  let q=text.normalize("NFKC").toLowerCase().replace(/\s/g,"").replace(/根号/g,"√");
+  if(/双折射|光纤|棱镜|曲面|多层|平行板|求折射率|界面成|与界面|反向|改变|图中|射出后|再射|波长|颜色|频率|光速|偏振|[+\-−/]/.test(q))return;
+  const incident=q.match(/(?:入射角?|[和与]法线(?:的夹角|成)?)(?:为|是|=|:)?(\d+(?:\.\d+)?)(?:°|度)/);
+  if(!incident)return;
+  q=q.replace(incident[0],"");
+  const sides=q.split(/射向|射入|射到|射进|进入|传入|到/);
+  if(sides.length!==2)return;
+  const indices=sides.map((s,i)=>{
+    const n=s.match(/(?:折射率|n_?[12]?)(?:为|是|=|:)?(√?)(\d+(?:\.\d+)?)/);
+    const rest=n?s.replace(n[0],""):s;
+    if(/[\d=√°]|[一二三四五六七八九十]+度/.test(rest))return;
+    const air=/空气|真空/.test(s);
+    if(!n)return air?1:undefined;
+    if(/^n_?[12]/.test(n[0])&&!n[0].startsWith("n"+(i+1)+"=")&&!n[0].startsWith("n_"+(i+1)+"="))return;
+    const x=n[1]?Math.sqrt(+n[2]):+n[2];
+    return air&&Math.abs(x-1)>.01?undefined:x;
+  });
+  const p={n1:indices[0],n2:indices[1],angle:+incident[1]};
+  if(Object.entries(models.refraction.fields).every(([k,f])=>p[k]>=f.min&&p[k]<=f.max))return p;
+}
+
 export function instrumentPlan(q,prior) {
   const kind=instrumentIntent(q,prior);
   if(!kind||q.length>240 || /我自己做|别演示|不必演示|别搭建|不要搭建|只看(?:公式|答案|结果|数据)|对不对|判断正误|用英文|分别画|解释图片|测试题|真题|选择题|不使用示例|禁止.{0,5}示例|只给.{0,4}公式|只用表格|(?:不要|不讲|不想看).{0,6}(?:光电|双缝|干涉|波粒)/.test(q))return;
@@ -107,6 +157,10 @@ export function instrumentPlan(q,prior) {
     const inputs=opticalInputs(q,kind,prior);
     if(!inputs)return;
     ({parameters,example}=inputs);
+  }else if(type==="refraction"&&/[\d√]/.test(q)){
+    parameters=boundaryInputs(q);
+    if(!parameters)return;
+    example=false;
   }else if(type==="stress_optics"){
     if(/\d|计算|求|方程|题设|圆偏振|实测|定量/.test(q))return;
     parameters={axis:45,analyzer:/偏振片平行|平行放置/.test(q)?0:90,retardation:500};
@@ -164,7 +218,7 @@ export function instrumentBody(scene) {
       hits:"把光源调到每次只发出一个光子的情形。先清屏，点「发射 1 个」，每次只会在探测屏上增加一个点。再累积一千个，亮纹位置的点明显更密。单次探测是局域事件，许多次的落点分布却表现出干涉。这里按理论分布抽样，无法从一个亮点倒推出它经过了哪条缝。",
       marker:"两条路径不可区分时，先把概率幅相加，再取模平方，即 $P\\propto |\\psi_1+\\psi_2|^2$。点「标记路径」让两条路径留下完全可区分的物理标记。重新累积时，中间给出同样数量的无标记对照，右屏只剩两份概率之和，干涉项消失。关键在于路径信息能否区分，与有没有人去看记录无关。",
       eject:"用频率 $"+f(q.frequency)+"\\times10^{14}\\,\\mathrm{Hz}$ 的光照射金属阴极"+(q.frequency>0?"，对应的真空波长约为 "+f(2997.92458/q.frequency)+" nm":"")+"。一个光子能提供 $h\\nu\\approx "+f(r.photon)+"\\,\\mathrm{eV}$，金属逸出功为 "+f(q.work)+" eV。"+energy+"截止频率为 $\\nu_0=W_0/h\\approx "+limit+"\\times10^{14}\\,\\mathrm{Hz}$。",
-      flux:"保持频率不变，把光子通量提高。单位时间打到金属上的光子更多，但每个光子的能量没变。"+(r.energy===null?"当前频率低于阈值，增加通量也打不出电子。把反向电压调至零，再把光频率升到 "+f(r.threshold/1e14*1.2)+" ×10¹⁴ Hz，比较两种通量下飞出的电子数。":"先把反向电压调至零，比较不同通量下电子的数量和最大初动能。再把光频率降到 "+f(r.threshold/1e14*.8)+" ×10¹⁴ Hz，观察增加通量能否使电子逸出。"),
+      flux:(p.fluxFactor?"按光强变为原来的 "+p.fluxFactor+" 倍演示。频率不变，相对光子通量从 "+f(p.brightness)+"% 增至 100%。在单光子光电效应模型中，":"保持频率不变，把光子通量提高。")+"单位时间打到金属上的光子更多，但每个光子的能量没变。"+(r.energy===null?"当前频率低于阈值，增加通量也打不出电子。把反向电压调至零，再把光频率升到 "+f(r.threshold/1e14*1.2)+" ×10¹⁴ Hz，比较两种通量下飞出的电子数。":"先把反向电压调至零，比较不同通量下电子的数量和最大初动能。再把光频率降到 "+f(r.threshold/1e14*.8)+" ×10¹⁴ Hz，观察增加通量能否使电子逸出。"),
       stop:(r.energy===null?"先把光频率调到截止频率以上，再逐渐加大反向电压。":"给收集极加负电压，电子在飞行中克服电场力做功。最快电子的动能恰好耗尽时，$eU_c=K_{\\max}$，这里 $U_c\\approx "+f(r.stopping)+"\\,\\mathrm V$。"+
         (q.reverse?("当前反向电压大小为 "+f(q.reverse)+" V，"+(r.arrival?"最快的电子仍能到达。":"收集极已收不到电子。")):""))+
         "区分两种零电流情形。频率太低时电子没有飞出，反向电压足够大时，电子飞出后又被挡回。"+(p.duality?"双缝揭示概率幅如何干涉，光电效应揭示能量如何一份份转移。":"")
@@ -177,8 +231,8 @@ export function instrumentBody(scene) {
       parts.marker="再让两缝都通光，只给路径加上完全可区分的标记。两种情况下都没有细条纹，但中央光强不同。以等强双缝未标记时的中央为 1，若一缝的振幅是 $A$，双开为 $|2A|^2$，遮一缝为 $|A|^2$，标记后为 $2|A|^2$，相对值依次是 **1、1/4、1/2**。光点按探测数抽样，比较亮度请把探针归中，读相对光强。";
     }
   }else if(type==="refraction"){
-    parts={incidence:"光从折射率 "+p.n1+" 的介质射向折射率 "+p.n2+" 的介质。所有角都从界面的法线量起。拖动光源，反射光线与入射光线始终分居法线两侧，反射角等于入射角。",
-      snell:"界面两侧的波前必须沿界面保持相位连续，因而 $n_1\\sin i=n_2\\sin r$。入射角为 "+p.angle+"° 时，"+(end.refraction===null?"没有传播进入另一侧的折射光。":"折射角约为 "+f(end.refraction)+"°。"),
+    parts={incidence:"入射侧折射率取 "+f(p.n1)+"，透射侧折射率取 "+f(p.n2)+"。所有角都从界面的法线量起。拖动光源，反射光线与入射光线始终分居法线两侧，反射角等于入射角。",
+      snell:"界面两侧的波前必须沿界面保持相位连续，因而 $n_1\\sin i=n_2\\sin r$。入射角为 "+p.angle+"° 时，"+(end.refraction===null?"发生全反射，没有传播进入另一侧的折射光。":"折射角约为 "+f(end.refraction)+"°。"+(end.refraction===90?"折射光沿界面传播。":!p.angle||p.n1===p.n2?"传播方向不变。":p.n1<p.n2?"折射光靠近法线。":"折射光远离法线。")),
       critical:"当 $n_1>n_2$，把折射角推到 90° 就达到临界状态，$i_c=\\arcsin(n_2/n_1)$。"+(end.critical?"这里临界角约为 "+f(end.critical)+"°。再增大入射角，透射侧不再有传播光线。":"交换两种介质再试。")};
   }else if(type==="polarization"){
     parts={axis:"让线偏振光通过检偏器，圆盘上的轴表示允许通过的电场方向。转动检偏器，观察出射光的亮度。",

@@ -30,6 +30,7 @@
 !server/experiment-rules.mjs
 !server/experiment-subjects.mjs
 !server/experiment-verification.mjs
+!server/extra-verification.mjs
 !server/scene-audit.mjs
 !labs/workshop.mjs
 !labs/joints.mjs

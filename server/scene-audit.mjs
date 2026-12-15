@@ -1,4 +1,4 @@
-import { frameAt } from "../labs/workshop.mjs";
+import { frameAt, guideEnvelope } from "../labs/workshop.mjs";
 import { jointResiduals } from "../labs/joints.mjs";
 import {
   gapOf,
@@ -25,7 +25,7 @@ const layerIntent = /前景|背景|遮挡|投影|前后叠放|叠在一起|同�
 const durableContact = /始终|一直|持续|保持|全程/;
 const absentContact =
   /不再|未(?:曾|能)?|尚|无接触|没有|不接触|不(?:会|与|跟|同|应|必|一定|直接).{0,12}(?:触|碰|贴)|悬在|上方|下方|附近|将要|即将|未必|若|如果|之前|接触前|避免|分离|脱离|松脱|远离|离开|可能|能否|是否|之后/;
-const touches = /紧贴|贴合|贴住|贴着|抵住|顶住|压住|接触|相撞|撞到|正碰|碰到|落在.+[上面]/;
+const touches = /紧贴|贴合|贴住|贴着|贴在|贴靠|抵住|顶住|压住|接触|相撞|撞到|正碰|碰到|落在.+[上面]/;
 const explanations = {
   "invalid-scene": [
     "场景结构、索引或几何数据不完整。",
@@ -210,7 +210,7 @@ function familyPairs(joints, count) {
 
 // Only assert contact when both endpoints are specifically named, or when the
 // assembly declares it. A pipe, arrow, line crossing or common focus is not a contact.
-function assertedContacts(text, actors) {
+export function assertedContacts(text, actors) {
   const contacts = [];
   for (const phrase of String(text ?? "").split(/[，,。；;！？!?\n]/)) {
     if (!touches.test(phrase) || absentContact.test(phrase)) continue;
@@ -330,15 +330,30 @@ function overlapTime(a, b, dx, dy) {
   return (start + end) / 2;
 }
 
+// Predict short-lived intersections in a moving reference frame. For two
+// translates this is exact. For an arc we sweep one short chord at a time,
+// then use the original joint solver and real silhouettes to verify the
+// candidate. No decision is made on the approximate chord itself.
 function contactTimes(pairs, actors, from, to) {
   const times = [];
-  const translation = (i) => isVisible(actors[i], from[i]) &&
-    from[i].slice(2).every((v,k) => v === to[i][k + 2]);
-  for (const { i, j, solidContact } of pairs) {
-    if (!solidContact || !translation(i) || !translation(j)) continue;
-    const delta = (k) => (to[i][k] - from[i][k]) - (to[j][k] - from[j][k]);
-    const u = overlapTime(silhouette(actors[i], from[i]), silhouette(actors[j], from[j]), delta(0), delta(1));
-    if (u > 0 && u < 1) times.push(u);
+  const rotation = (i) => to[i][4] - from[i][4];
+  const leverage = (i) => Math.abs(rotation(i)) * Math.max(from[i][2], from[i][3]);
+  for (const pair of pairs) {
+    if (!pair.solidContact || pair.peak) continue;
+    const {i, j} = pair;
+    if (!isVisible(actors[i], from[i]) || !isVisible(actors[j], from[j])) continue;
+    // Keep the longer rotating body fixed, e.g. a long lever sweeping a stop.
+    const [a,b] = leverage(i) >= leverage(j) ? [i,j] : [j,i];
+    const turn = -rotation(a) * Math.PI / 180, c = Math.cos(turn), s = Math.sin(turn);
+    const x = to[b][0] - to[a][0], y = to[b][1] - to[a][1];
+    const dx = from[b][0] - from[a][0] - (x*c - y*s);
+    const dy = from[b][1] - from[a][1] - (x*s + y*c);
+    if (Math.abs(dx) + Math.abs(dy) < 1e-10) continue;
+    const A = silhouette(actors[a], from[a]), B = silhouette(actors[b], from[b]);
+    if (A.bounds.r + Math.max(0,dx) < B.bounds.l || A.bounds.l + Math.min(0,dx) > B.bounds.r ||
+        A.bounds.b + Math.max(0,dy) < B.bounds.t || A.bounds.t + Math.min(0,dy) > B.bounds.b) continue;
+    const u = overlapTime(A, B, dx, dy);
+    if (u > 1e-8 && u < 1 - 1e-8) times.push(u);
   }
   return times;
 }
@@ -358,8 +373,23 @@ function subdivisions(a, b, actors, drivers) {
   return Math.min(240, spacing);
 }
 
-// A circular rim against a rectangular brake pad needs a signed distance:
-// zero is a good contact, positive is open and negative penetrates the rim.
+// Minimum translation to escape a planar support. A deep indentation in
+// a large wheel may cover only a few percent of its area.
+function contactDepth(a,b) {
+  let depth=Infinity;
+  for (const poly of [a.polygon,b.polygon]) {
+    for (const [i,[x,y]] of poly.entries()) {
+      const [u,v]=poly[(i+1)%poly.length],length=Math.hypot(u-x,v-y);
+      if (length<1e-10) continue;
+      const project=([px,py])=>((v-y)*px-(u-x)*py)/length;
+      const p=a.polygon.map(project),q=b.polygon.map(project);
+      depth=Math.min(depth,Math.max(...p)-Math.min(...q),Math.max(...q)-Math.min(...p));
+    }
+  }
+  return depth;
+}
+
+// Zero is a good brake contact, positive is open and negative penetrates the rim.
 function rimGap(pad, wheel) {
   const angle = (pad[4] * Math.PI) / 180,
     c = Math.cos(angle),
@@ -425,7 +455,7 @@ export function workshopAuditFeedback(report) {
     .join("\n");
 }
 
-export function auditWorkshop(input, { question = "" } = {}) {
+export function auditWorkshop(input, { question = "", clearance } = {}) {
   const found = new Map();
   let sampledFrames = 0;
   function add(code, ids = [], step = 1, progress = 0, score = 0, severity = "error") {
@@ -465,6 +495,7 @@ export function auditWorkshop(input, { question = "" } = {}) {
     add("invalid-joint");
     return result();
   }
+  const guides = joints.filter(j=>j.kind==="slide");
   const drivers = new Set(joints.flatMap((j) => [j.base, j.driver].filter(Number.isInteger)));
   const sameFamily = familyPairs(joints, N),
     linked = new Set(links.map((l) => linkKey(l.from - 1, l.to - 1)));
@@ -479,13 +510,18 @@ export function auditWorkshop(input, { question = "" } = {}) {
     clauses.some(
       (c) => pattern.test(c) && (solidCount === 2 || [i, j].every((k) => c.includes(actors[k].label))),
     );
+  const travelContact = /相撞|碰撞|撞击|不得穿透|不重叠|不可穿过|不能穿过|撞到|碰到|抵住|顶住/;
   for (let i = 0; i < N; i++)
     for (let j = i + 1; j < N; j++) {
+      const collision = pairContext(i, j, travelContact);
+      // Direct hinges and carriages overlap their guides by design. Two
+      // carriages on one guide, however, can collide with each other.
+      const sameRail = guides.some(a=>a.part===i&&guides.some(b=>b.part===j&&a.base===b.base));
       if (
         !isSolid(actors[i]) ||
         !isSolid(actors[j]) ||
-        sameFamily(i, j) ||
-        linked.has(linkKey(i, j)) ||
+        (sameFamily(i, j) && !(sameRail && collision)) ||
+        (linked.has(linkKey(i, j)) && !collision) ||
         pairContext(i, j, layerIntent) ||
         actors[i].contact === j ||
         actors[j].contact === i ||
@@ -499,7 +535,8 @@ export function auditWorkshop(input, { question = "" } = {}) {
         covered: 0,
         total: 0,
         peak: null,
-        solidContact: pairContext(i, j, /相撞|碰撞|撞击|并排|不得穿透|分开摆放|不重叠/),
+        solidContact: (clearance && [i,j].includes(clearance.mover) && ![i,j].includes(clearance.base)) ||
+          collision || pairContext(i, j, /并排|分开摆放/),
       });
     }
   const attachedPairs = new Set(
@@ -538,8 +575,8 @@ export function auditWorkshop(input, { question = "" } = {}) {
       count = subdivisions(previous.poses, next.poses, actors, drivers);
     const stageMotion = Array(N).fill(0);
     const samples = new Set(Array.from({length:count+1}, (_,t)=>t/count));
-    if (!joints.length)
-      for (const u of contactTimes(solidPairs, actors, previous.poses, next.poses)) samples.add(u);
+    const sweep = solidPairs.some(p => p.solidContact);
+    let lastPoses, ordinal=0;
     for (const u of samples) {
       const progress = ((segment + u) * 100) / (frames.length - 1);
       const step = segment + (u ? 2 : 1);
@@ -557,6 +594,14 @@ export function auditWorkshop(input, { question = "" } = {}) {
         add("nonfinite-frame", [], step, progress);
         return result();
       }
+      // Set iteration visits appended candidates after all uniform samples.
+      // Never recursively subdivide supplemental samples.
+      if (sweep && lastPoses && ordinal <= count) {
+        for (const t of contactTimes(solidPairs, actors, lastPoses, poses))
+          samples.add((ordinal-1+t)/count);
+      }
+      ordinal++;
+      lastPoses = poses;
       if (!initial) initial = poses;
       if (u === 0) intervalStart = poses;
       if (joints.length) {
@@ -586,6 +631,15 @@ export function auditWorkshop(input, { question = "" } = {}) {
         if (outside > 0.4) add("out-of-frame", [i], step, progress, outside);
         return body;
       });
+      // The drawn guide surrounds its carriage. Check its painted envelope
+      // for clipping, but keep its centreline for mechanism contact tests.
+      for (const j of guides) {
+        const rail=poses[j.base].slice();
+        rail[3]=guideEnvelope(rail,poses[j.part]).height;
+        const b=silhouette({shape:"surface"},rail).bounds;
+        const outside=Math.max(-b.l,b.r-100,-b.t,b.b-60);
+        if(outside>.4)add("out-of-frame",[j.base],step,progress,outside);
+      }
       for (let i = 0; i < N; i++) {
         peakMotion[i] = Math.max(peakMotion[i], visibleChange(actors[i], poses[i], initial[i]));
         stageMotion[i] = Math.max(stageMotion[i], visibleChange(actors[i], poses[i], intervalStart[i]));
@@ -643,7 +697,9 @@ export function auditWorkshop(input, { question = "" } = {}) {
           add("missing-contact", ids, step, progress, gap);
         else if (gap < 1e-7) {
           const overlap = overlapOf(a, b);
-          if (overlap > 0.18) add("penetration", ids, step, progress, overlap);
+          const support = ids.some(i=>["surface","wall"].includes(actors[i].shape));
+          if (overlap > 0.18 || (support && overlap>1e-8 && contactDepth(a,b)>.55))
+            add("penetration", ids, step, progress, overlap);
         }
       }
       for (const pair of solidPairs) {

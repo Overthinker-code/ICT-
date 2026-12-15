@@ -27,6 +27,7 @@ export function referenceFramesLesson(q){
   const numbers=lift&&/\d/.test(q)?liftParameters(q):null;
   if(!numbers&&lift&&/\d|[一二两三四五六七八九十百半]+(?:千克|公斤|米每)|求.{0,6}(?:质量|加速度)|多少牛|示数是多少/.test(q))return;
   if(/倒车|沿斜面|圆环|沿圆周|卫星|磁场|电场|摩擦力|滑轮|货物|机械能|原题|地球|纬度|碰撞|反弹|证明|代码|实验报告|实测|向下抛|气压|耳朵|液压|绳断|缆断|真空|[一二三四五六七八九十](米|圈|倍|秒)/.test(q)||!numbers&&/计算|求解|[=0-9°]/.test(q))return;
+  if (/单摆|摆锤|摆球|摆绳|悬点|悬线|摆长|悬挂|钉摆|摆线.{0,6}(?:偏转|偏向|偏角|碰钉)/.test(q)) return;
   const wheel=/轮胎|轮子|自行车轮|圆盘|车轮|硬币|摆线|旋轮线/.test(q)&&/边缘|圆周上|轮缘|一个点|一点|标记|红点|摆线|旋轮线/.test(q)&&/滚|摆线|旋轮线/.test(q)&&!/打滑(?!动)|滑动摩擦|空转/.test(q.replace(/不打滑/g,""));
   const disk=/转盘|旋转的?圆盘|旋转参考系/.test(q)&&/沿半径|从中心|从圆心|切换参考系/.test(q)&&/小球|直线|运动|弯|偏转|轨迹/.test(q);
   if(!wheel&&!disk&&!lift)return;

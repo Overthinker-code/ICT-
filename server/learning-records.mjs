@@ -78,9 +78,15 @@ export function mountLearningRecords(app, { bad, str, ownedProject }) {
     const { id, auto } = req.user;
     const text = str(req.body?.query, 1000);
     const project = validProject(id, req.body.project);
+    // Simulate a pause against this account's records only. Re-rank so a
+    // previously shadowed preference can become visible in the comparison.
+    const muted = req.body.muted ?? [];
+    if (!Array.isArray(muted) || muted.length > 8 || muted.some(k => typeof k !== "string" || !k || k.length > 500))
+      throw bad(400, "请选择要排除的记忆，最多 8 条");
+    const eligible = memories(id).filter(m => !muted.includes(m.key));
     res.json({
       enabled: !!auto,
-      items: selectMemories(memories(id), text, auto, project).map(({ key, why, revision }) => ({
+      items: selectMemories(eligible, text, auto, project).map(({ key, why, revision }) => ({
         key,
         why,
         revision,

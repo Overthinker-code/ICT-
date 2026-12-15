@@ -4,7 +4,7 @@ import {instrument,dragInstrument,fmt,aqua,clay,ink,mist,sea} from "./bench-draw
 // Each new acceleration is an independent trial starting at the initial fill.
 export function surfaceTrial(s){
   const {tankWidth:width,tankHeight:height,liquidFill:fill,tankAccel:a,gravity:g}=s;
-  if(![width,height,fill,a,g,s.progress,s.slosh].every(Number.isFinite)||![0,1].includes(s.slosh)||s.progress<0||s.progress>100||!(width>=6&&width<=48&&height>=6&&height<=36&&fill>=10&&fill<=90&&Math.abs(a)<=30&&g>=9&&g<=10))
+  if(![width,height,fill,a,g,s.progress,s.slosh].every(Number.isFinite)||![0,1].includes(s.slosh)||s.progress<0||s.progress>100||!(width>=6&&width<=300&&height>=6&&height<=240&&fill>=10&&fill<=90&&Math.abs(a)<=30&&g>=9&&g<=10))
     throw RangeError("液面模型参数超出量程");
   const depth=height*fill/100,rise=Math.abs(a)*width/g;
   // Integrating the linear surface clipped against bottom and rim gives a
@@ -36,6 +36,7 @@ export function surfaceTrial(s){
   const level=dynamic?x=>depth+modes.reduce((v,[k,A])=>v+A*Math.cos(k*x),0):draw;
   const readings={leftDepth:level(0),rightDepth:level(width),spillAt,
     overflow:Math.max(0,(depth-keep)/depth*100),period,...(dynamic?{elapsed:t}:{})};
+  readings.depthGap=Math.abs(readings.leftDepth-readings.rightDepth);
   if(readings.overflow<1e-10)readings.overflow=0;
   return {readings,depth,high,wet,draw,level,allowed,dynamic,dry};
 }
@@ -129,8 +130,8 @@ export function freeSurface({scene,stage,state,canvasView,control,button,animate
   const edge=button("临界",()=>{stop();set({tankAccel:Math.sign(state.tankAccel||1)*trial.readings.spillAt,slosh:0});});
   control("tankAccel","水平加速度",-30,30,.01,"m/s²",()=>({slosh:0}));
   control("liquidFill","初始水量",10,90,.1,"%",()=>({slosh:0}));
-  control("tankWidth","容器内宽",6,48,.1,"cm",()=>({slosh:0}));
-  control("tankHeight","容器高度",6,36,.1,"cm",()=>({slosh:0}));
+  control("tankWidth","容器内宽",6,300,.1,"cm",()=>({slosh:0}));
+  control("tankHeight","容器高度",6,240,.1,"cm",()=>({slosh:0}));
   dragInstrument(canvas,({x,y,w,h})=>{
     stop();const prev={...state};
     if(y>h-56){
@@ -153,6 +154,7 @@ export function freeSurface({scene,stage,state,canvasView,control,button,animate
       const r=trial.readings;
       const tip=trial.dynamic?"微小加速的慢放示例，绿虚线是平衡位置。":
         (s.tankAccel===0?"两侧齐平。":(s.tankAccel>0?"左高右低。":"右高左低。"))+
+        "两壁水深差 "+fmt(r.depthGap)+" cm。"+
         (r.overflow>0?"强加速时稳态最多能保留原水量的 "+fmt(100-r.overflow,1)+"%。":trial.dry?"较低一端已露底。":"拖动液面或底部橙点。")+
         "各次调参从原水量独立比较。";
       if(status.textContent!==tip)status.textContent=tip;

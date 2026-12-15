@@ -173,3 +173,22 @@ test("接线切换只描述状态变化，电流仍按 B − A 计算差值",()=
   assert.equal(circuit.delta,null);
   near(rows.find(r=>r.key==="totalCurrent").delta,.25);
 });
+
+test("无参数滴定演示明确强酸强碱示例，区分滴定剂与被滴定液",()=>{
+  for(const [q,acid] of [
+    ["演示酸碱中和滴定",false],["能不能给我看看酸碱滴定的 pH 变化曲线？",false],
+    ["模拟强酸滴定强碱的过程",true],["向盐酸中逐滴加入氢氧化钠，观察中和",false],
+    ["往氢氧化钠溶液中滴入盐酸，观察中和",true],["用盐酸滴定氢氧化钠",true],
+  ]){
+    const lab=conceptLab(q);
+    assert.equal(lab?.kind,"neutralization",q);
+    assert.equal(lab.input.acid,acid,q);
+    assert.match(lab.opening,/演示取 25 ℃.+0\.1 mol\/L.+25 mL/);
+    assert.equal(deriveObservation(lab,{addedVolume:24.99}).pH>7,acid);
+    near(deriveObservation(lab,{addedVolume:25}).pH,7);
+    assert.equal(deriveObservation(lab,{addedVolume:25.01}).pH<7,acid);
+  }
+  for(const q of ["酸碱滴定，求未知浓度","盐酸滴定氢氧化钠，需要多少毫升？","演示弱酸强碱滴定",
+    "盐酸滴定氢氧化钠，浓度为0.2mol/L","演示酸碱滴定指示剂的颜色变化","怎么操作酸碱滴定？"])
+    assert.notEqual(conceptLab(q)?.kind,"neutralization",q);
+});

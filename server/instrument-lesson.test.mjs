@@ -103,3 +103,44 @@ test("两种仪器分开存测量，切换装置时不相减",()=>{
   const rows=compareReadings({values:b},{values:{...b,reverse:3}},r.quantities);
   assert.equal(rows.find(r=>r.key==="reverse").delta,3);
 });
+
+test("光子能量换算为频率，光强对照不改变单光子能量和阈值",()=>{
+  const q="光电效应，金属逸出功是 2.5 eV，用光子能量 2 eV 的光照，光强提高十倍会怎样？";
+  for(const [text,photon,factor,expected] of [
+    [q,2,10,/没有光电子逸出/],
+    ["单光子光电效应，光子能量2eV，逸出功2.5eV，光强翻倍会有光电子吗？",2,2,/没有光电子逸出/],
+    ["光电效应，逸出功为2.5电子伏，用3电子伏的光子照射，光强变成原来的4倍。",3,4,/0\.5\\,/],
+    ["光电效应，功函数=2.5eV，光子能量为2.5eV，光子通量增至两倍。",2.5,2,/恰在阈值/],
+  ]){
+    const {args}=instrumentPlan(text),p=args.parameters;
+    assert.equal(p.work,2.5);assert.equal(p.brightness,100/factor);assert.equal(p.fluxFactor,factor);
+    const before=evaluate(args),after=evaluate({...args,parameters:{...p,brightness:100}});
+    assert.equal(before.status,"ok");assert.equal(after.status,"ok");
+    assert.ok(Math.abs(before.measurements.photon-photon)<1e-10);
+    assert.deepEqual(before.measurements,after.measurements);
+    assert.equal(before.defaults.brightness,100/factor);assert.equal(before.defaults.fluxFactor,factor);
+    const body=instrumentBody(before.scene);
+    assert.match(body,expected);assert.match(body,new RegExp("变为原来的 "+factor+" 倍"));
+  }
+  for(const invalid of [q.replace("十倍","101倍"),q.replace("2 eV","25 eV"),q.replace("2 eV","-1 eV"),
+    q.replace("金属逸出功是 2.5 eV，",""),q.replace("光子能量 2 eV","光子能量未知"),q+"同时频率为800THz",q+"多光子过程"]){
+    assert.equal(instrumentPlan(invalid),undefined,invalid);
+  }
+});
+
+test("折射率按光线方向排列，区分折射与全反射",()=>{
+  const ref=instrumentPlan("光从空气射入折射率根号2的介质，和法线45度，折射角多少？");
+  assert.match(instrumentBody(ref.args),/30°。折射光靠近法线/);
+  const total=instrumentPlan("玻璃折射率1.6，入射角60°射向空气，能全反射吗？");
+  assert.match(instrumentBody(total.args),/发生全反射/);
+  for(const text of ["折射率1.6，入射角60°，求折射角","折射率1.6的玻璃射向空气，入射角95°，求折射角","折射率1.6的玻璃射向空气，与界面成60度，求折射角"])
+    assert.equal(instrumentPlan(text),undefined,text);
+});
+
+test("双缝条纹间距预测不能覆盖题给的缝距",()=>{
+  for(const text of ["500纳米的光，双缝隔0.5毫米，屏在2米外，亮纹间有几毫米？","双缝间隔0.5mm，波长500nm，屏距2m，条纹间距是1mm吗？"]){
+    const r=evaluate(instrumentPlan(text).args);
+    assert.equal(r.measurements.spacing,2);
+  }
+  assert.equal(instrumentPlan("双缝隔0.5毫米，屏在2米外，亮纹间有几毫米？"),undefined);
+});

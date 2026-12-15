@@ -2,10 +2,10 @@ import {rollingControls,rollingObjects,rollingRaceReadings} from "../labs/rollin
 
 const names=[
   ["sphere",/实心球|均匀球|小球|钢球|球体|球形刚体|(?:^|[、,与和及])球(?=[、,与和及同沿从在])|solidball|sphere/i],
-  ["disk",/圆盘|圆柱|实心滚筒|圆碟|disc|disk|cylinder/i],
-  ["ring",/圆环|薄环|铁环|薄壁筒|(?:^|[、,与和及])环(?=[、,与和及同沿从在])|hoop|thinring|(?<![a-z])ring/i],
+  ["disk",/硬币|圆盘|圆柱|实心滚筒|圆碟|disc|disk|cylinder/i],
+  ["ring",/铁圈|圆环|薄环|铁环|薄壁筒|(?:^|[、,与和及])环(?=[、,与和及同沿从在])|hoop|thinring|(?<![a-z])ring/i],
 ];
-const physicalExclusions=/滑块|木块|物块|方块|硬币|摆线|旋轮线|绳|滑轮|轨迹|弹簧|碰撞|相撞|撞上|拼接|圆弧|水平轨道|圆轨道|滑板|斜劈|圆锥|粘性|阻尼|滚动阻力|空气阻力|动摩擦|滑动摩擦|摩擦系数随|斜面运动|水平力|起跳|落地|飞出|抛出|推力|拉力|外力|外加|偏心|非均匀|不均匀|空心|球壳|球面|厚壁|内径|内半径|厚度|细杆|滑下|上坡|上滚|滚上|不同(?:的)?(?:半径|大小|斜面|坡度|斜率|角度|长度|高度|时间)|(?:大小|半径|直径|高度|长度|坡度|角度|起点)(?:不相同|不同|不等|不一样)|半径(?:之比|比为|翻倍|减半|相差)|初速|初始速度|初角速度|初始角速度|无摩擦|光滑|先滑|边滚边滑|打滑(?:后|时|运动)|坡高|垂直高度|不同步|先后释放|提前释放|不同时|frictionless|sliding|hollow|cycloid/i;
+const physicalExclusions=/滑块|木块|物块|方块|摆线|旋轮线|绳|滑轮|轨迹|弹簧|碰撞|相撞|撞上|拼接|圆弧|水平轨道|圆轨道|滑板|斜劈|圆锥|粘性|阻尼|滚动阻力|空气阻力|动摩擦|滑动摩擦|摩擦系数随|斜面运动|水平力|起跳|落地|飞出|抛出|推力|拉力|外力|外加|偏心|非均匀|不均匀|空心|球壳|球面|厚壁|内径|内半径|厚度|细杆|滑下|上坡|上滚|滚上|不同(?:的)?(?:半径|大小|斜面|坡度|斜率|角度|长度|高度|时间)|(?:大小|半径|直径|高度|长度|坡度|角度|起点)(?:不相同|不同|不等|不一样)|半径(?:之比|比为|翻倍|减半|相差)|初速|初始速度|初角速度|初始角速度|无摩擦|光滑|先滑|边滚边滑|打滑(?:后|时|运动)|坡高|垂直高度|不同步|先后释放|提前释放|不同时|frictionless|sliding|hollow|cycloid/i;
 const offTopic=/不(?:用|要|必|需要).{0,5}(图|画|演示|动画|可视化)|文字即可|只[给用要]文字|不画图|别画|勿画|纯文字|不展示|求证|出题|编程|代码|翻译|如图|原图|题图|图中|求解方程|题设不足|缺少|未知|考试题|第.{1,3}题|代数|圆盘面积|体积|几何题|只要答案|只给答案|[<>≤≥±%]|[−-]\.?\d/;
 const fmt=x=>Number(x.toPrecision(4));
 const threshold=n=>Math.ceil(n*10000-1e-10)/10000;
@@ -16,6 +16,7 @@ const meters={毫米:.001,厘米:.01,分米:.1,米:1,mm:.001,cm:.01,dm:.1,m:1};
 
 function parse(question,previous){
   let q=question.normalize("NFKC").replace(/\bring\b/gi,"圆环").replace(/\s+/g,"")
+    .replace(/(?:无|不)滑滚动/g,"纯滚动")
     .replace(/薄壁(?:空心)?圆[筒柱]/g,"薄壁筒");
   if(/不(?:是|够)?(?:完全)?光滑|不确定|是否光滑|光滑.{0,8}粗糙|粗糙.{0,8}光滑|先转|预先|带有转速|已经在转|自转着|转动着|光滑球|只考虑静摩擦/.test(q))return null;
   q=q.replace(/(?<![静动])(?:摩擦(?:系数|因数|力)|μ)(?:取|为|是|=|:)?(?:零|0(?:\.0+)?(?![\d.]))/g,"无摩擦");
@@ -26,10 +27,10 @@ function parse(question,previous){
       /弧度|rad|负\.?\d|负的|滚到山顶|环形轨道|偏轴|非匀质|轨道不平|受力图|粗糙程度不同|先后出发|不是纯滚动|滑动和滚动|先滚后滑|滑滚|既滚又滑|停止后|滚出|斜面底端之后|角动量|相遇|变速斜面|反弹|degrees?per/i.test(exclusions))return null;
   const prior=previous?.kind==="rollingRace" && Array.isArray(previous.input?.bodies)?previous:null;
   const follow=prior && /改|换|继续|那|如果|保持|接着|沿用|刚才|前面|再|调|呢|加入|增加|不变/.test(q) &&
-    /坡长|斜面|角度|倾角|坡角|半径|直径|重力加速度|圆盘|实心球|圆柱|圆环|薄环|静摩擦|动能|无摩擦|光滑|纯滚动/.test(q);
+    /坡长|斜面|角度|倾角|坡角|半径|直径|重力加速度|圆盘|硬币|铁圈|实心球|圆柱|圆环|薄环|静摩擦|动能|无摩擦|光滑|纯滚动/.test(q);
   const smooth=free||!!(follow&&prior.defaults?.smooth===1&&!/粗糙|纯滚动|静摩擦|μ_?s/i.test(q));
-  const ramp=/斜面|斜坡|坡道|坡面|下坡|坡底|坡顶|坡角|倾角|坡长|沿坡|滚下|incline|ramp|downhill/i.test(q);
-  const rolling=/滚|到(?:达)?(?:底|终点|坡底)|下坡|先到|谁快|更快|哪个快|谁先|roll|faster|race/i.test(q)||
+  const ramp=/同坡|同样的坡|同一(?:个|条)?坡|斜面|斜坡|坡道|坡面|下坡|坡底|坡顶|坡角|倾角|坡长|沿坡|滚下|incline|ramp|downhill/i.test(q);
+  const rolling=/静止释放|滚|到(?:达)?(?:底|终点|坡底)|下坡|先到|谁快|更快|哪个快|谁先|roll|faster|race/i.test(q)||
     smooth&&/释放|滑下|下滑|打滑|平移|自转|slide/i.test(q);
   if(!follow && (!ramp||!rolling))return null;
   const found=names.map(([id,re])=>({id,index:q.search(re)})).filter(x=>x.index!==-1).sort((a,b)=>a.index-b.index);
@@ -39,13 +40,25 @@ function parse(question,previous){
   else if(/圆盘|disk|disc/i.test(q))labels.disk="圆盘";
   if(/薄壁筒/.test(q))labels.ring="薄壁圆筒";
   else if(/圆环|薄环/.test(q))labels.ring="圆环";
-  if(/圆盘/.test(q)&&/圆柱/.test(q))return null;
+  if(/硬币/.test(q))labels.disk="硬币";
+  if(/铁圈/.test(q))labels.ring="铁圈";
+  if(/硬币/.test(q)&&/圆盘|圆柱|平放|滑行|平躺|躺着|倒下|侧翻|倒地|平着|翻滚/.test(q))return null;
+  if(/圆盘/.test(q)&&/圆柱/.test(q)||/铁圈/.test(q)&&/圆环|薄环|薄壁筒/.test(q))return null;
   if(follow && bodies.length<2){
     if(!bodies.length)bodies=prior.input.bodies.slice();
     else if(/加入|加上|增加|再加/.test(q))bodies=Array.from(new Set([...prior.input.bodies,...bodies]));
     else return null;
   }
   if(bodies.length<2||bodies.length>3||bodies.some(key=>!Object.hasOwn(rollingObjects,key))||new Set(bodies).size!==bodies.length)return null;
+  // A position reached by one wheel fixes the common time, not necessarily the ramp length.
+  let target;
+  const checkpoint=/(实心球|小球|球|实心圆柱|圆柱|圆盘|硬币|盘|铁圈|铁环|圆环|薄环|环)(?:先|已经|刚好|恰好)?(?:滚|走|行驶|行|前进|滑行|运动|移动|到达|到)(?:完|到|过|出|至)?了?(\d+(?:\.\d+)?)(毫米|厘米|分米|米|mm|cm|dm|m)(?=时|的?时候|处|后|[,。?]|$)/i;
+  q=q.replace(checkpoint,(_,name,distance,u)=>{
+    const id=/环|圈/.test(name)?"ring":/球/.test(name)?"sphere":"disk";
+    target={id,distance:Number(distance)*meters[u.toLowerCase()]};
+    return "#";
+  });
+  if(target&&(!bodies.includes(target.id)||!(target.distance>0)||smooth))return null;
   const values={};
   let invalid=false;
   function assign(key,x){
@@ -55,12 +68,12 @@ function parse(question,previous){
   }
   function metric(key,value,u){
     const n=Number(value)*meters[u.toLowerCase()];
-    return /长|l/i.test(key)?assign("slopeLength",n):assign("wheelRadius",key==="直径"?n/2:n);
+    return /长|斜[坡面]|l/i.test(key)?assign("slopeLength",n):assign("wheelRadius",key==="直径"?n/2:n);
   }
   q=q.replace(/(?:初|高)[1-3](?!\d)|(?:[1-9]|1[012])年级|(?<![\d.])[23](?:个|种|只)(?![毫厘分]?米)/g,"")
     .replace(new RegExp("(半径|直径|坡长|斜面(?:的)?长(?:度)?|斜坡长(?:度)?|[rl])"+phrase+numeric+unit,"gi"),
       (_,key,value,u)=>metric(key,value,u))
-    .replace(new RegExp(numeric+unit+"(?:的)?(半径|直径|长(?:的)?斜[坡面]|坡长)","gi"),
+    .replace(new RegExp(numeric+unit+"(?:的)?(半径|直径|(?:长)?(?:的)?斜[坡面]|坡长)","gi"),
       (_,value,u,key)=>metric(key,value,u))
     .replace(new RegExp("(?:(?:斜面)?(?:倾角|坡角|角度)|[θα])"+phrase+numeric+"(?:°|度)?","gi"),
       (_,v)=>assign("slopeAngle",+v))
@@ -77,10 +90,16 @@ function parse(question,previous){
   if(staticFriction!=null&&!(Number.isFinite(staticFriction)&&staticFriction>=0))return null;
   if(smooth&&staticFriction>0)return null;
   const defaults={slopeAngle:22,slopeLength:4,wheelRadius:.2,accelG:9.8,...(follow?prior.defaults:null),...parameters,raceProgress:0};
+  if(target){
+    const fastest=Math.min(...bodies.map(id=>rollingObjects[id].k));
+    const finish=target.distance*(1+rollingObjects[target.id].k)/(1+fastest);
+    if(parameters.slopeLength===undefined&&!follow)defaults.slopeLength=finish;
+    if(finish>defaults.slopeLength+1e-10)return null;
+  }
   if(smooth)defaults.smooth=1;
   else delete defaults.smooth;
   if(Object.entries(rollingControls).some(([key,[,lo,hi]])=>!Number.isFinite(defaults[key])||defaults[key]<lo||defaults[key]>hi))return null;
-  return {defaults,input:{bodies,labels,...(smooth?{smooth:true}:staticFriction!=null?{staticFriction}:{})},follow};
+  return {defaults,input:{bodies,labels,...(target?{target}:{}),...(smooth?{smooth:true}:staticFriction!=null?{staticFriction}:{})},follow};
 }
 
 export function rollingRaceLesson(question,previous){
@@ -92,7 +111,7 @@ export function rollingRaceLesson(question,previous){
   const order=m.bodies.slice().sort((a,b)=>a.k-b.k);
   const first=order[0],last=order.at(-1);
   const thresholdText=order.map(b=>b.name+" "+threshold(b.needed)).join("，");
-  const setup=(follow?"沿用上次比较，":"")+"取同一条长 "+s.slopeLength+" m、坡角 "+s.slopeAngle+"° 的固定斜面，半径均为 "+s.wheelRadius+" m，"+
+  const setup=(input.labels.disk==="硬币"?"假设硬币立起，沿边缘滚动。":"")+(follow?"沿用上次比较，":"")+"演示取同一条长 "+fmt(s.slopeLength)+" m、坡角 "+s.slopeAngle+"° 的固定斜面，半径均为 "+s.wheelRadius+" m，"+
     "$g="+s.accelG+"\\,\\mathrm{m/s^2}$。各物体从静止同时释放，忽略滚动阻力和空气阻力。"+
     order.filter(b=>b.id!=="ring").map(b=>b.name).join("和")+"按均匀实心体处理"+
     (order.some(b=>b.id==="ring")?"，"+last.name+"按薄环处理。":"。");
@@ -124,10 +143,20 @@ export function rollingRaceLesson(question,previous){
         (input.testAngle?"把坡角减至 "+reduced+"°，其余条件不变，再播放比较。":"当前系数过小，画布可调范围内无法让所有物体纯滚动。")]]};
   }
   const atFirst=rollingRaceReadings({...s,raceProgress:first.finishProgress},input);
-  const positions=atFirst.bodies.filter(b=>!b.arrived).map(b=>b.name+"还差 "+fmt(s.slopeLength-b.distance)+" m").join("，");
+  const positions=atFirst.bodies.filter(b=>!b.arrived).map(b=>b.name+"还差 "+fmt(s.slopeLength-b.distance)+" m，已走 "+fmt(b.distance)+" m").join("，");
+  let snapshot="";
+  if(input.target) {
+    const ref=order.find(b=>b.id===input.target.id);
+    s.raceProgress=ref.finishProgress*Math.sqrt(input.target.distance/s.slopeLength);
+    const frame=rollingRaceReadings(s,input);
+    snapshot="**"+ref.name+"走完 "+fmt(input.target.distance)+" m 时，"+
+      frame.bodies.filter(b=>b.id!==ref.id).map(b=>b.name+"走了 "+fmt(b.distance)+" m").join("，")+
+      "。** 从静止同时释放，同一时刻位移之比等于加速度之比，"+
+      "即 $s_i/s_j=(1+k_j)/(1+k_i)$，不需要给定坡角。画布从这一刻暂停，可回到起点重放。\n\n";
+  }
   const energy=order.map(b=>b.name+" "+fmt(100*b.k/(1+b.k))+"%").join("，");
   return {...base,
-    opening:"**"+first.name+"先到底。** 在静摩擦足够、始终纯滚动的条件下，"+order.map(b=>b.name+"用时 "+fmt(b.arrival)+" s").join("，")+"。"+setup,
+    opening:snapshot+"**"+first.name+"先到底。** 在静摩擦足够、始终纯滚动的条件下，"+order.map(b=>b.name+"用时 "+fmt(b.arrival)+" s").join("，")+"。"+setup,
     steps:[
       ["initial","质量分布决定加速度","比较 $k=I/(mR^2)$。"+order.map(b=>b.name+"为 "+rollingObjects[b.id].fraction).join("，")+"。"+
         "同一坡角下，$a=g\\sin\\theta/(1+k)$，所以"+first.name+"的加速度最大。拖动任一物体，其他物体按同一时钟移动。"],

@@ -1,3 +1,5 @@
+import { trianglePair } from "./triangle-pair.mjs";
+import { fourierSquare } from "./fourier-square.mjs";
 import { transformer, network } from "./architecture.mjs";
 import { sendWidgetAction } from "./actions.mjs";
 import { challengeFor } from "./challenges.mjs";
@@ -32,6 +34,8 @@ import { tides } from "./tides.mjs";
 import { neutralization } from "./neutralization.mjs";
 import { projection } from "./projection.mjs";
 import { fluids } from "./fluids.mjs";
+import { routeMotion } from "./route-motion.mjs";
+import { cartPendulum } from "./cart-pendulum.mjs";
 import { referenceFrames } from "./reference-frames.mjs";
 import { flux } from "./flux.mjs";
 import { drive } from "./drive.mjs";
@@ -48,6 +52,7 @@ import {predictionPanel} from "./prediction.mjs";
 import {explainState,explainTrial} from "./coach.mjs";
 import { liquid,columnReadings } from "./liquid.mjs";
 import { opticalBench } from "./optical-bench.mjs";
+import { curveArea } from "./curve-area.mjs";
 import { rollingRace } from "./rolling-race.mjs";
 import { freeSurface } from "./free-surface.mjs";
 import { balance } from "./balance.mjs";
@@ -67,7 +72,7 @@ import { attention, binarySearch, clamp, diceSupport, factorialTrace, fibonacciT
 import { busBraking, lunar, supplyDemand, waves } from "./visuals.mjs";
 import { coast, pendulumFrame, pendulums } from "./dynamics.mjs";
 
-const makers = { unet, stoma, capillary, balance, freeSurface, rollingRace, opticalBench, liquid, pivot, slice, accumulation, sound, expansion, windowLab, linkage, sampling, doppler, drive, flux, referenceFrames, fluids, projection, workshop, neutralization, tides, condensation, river, pricing, bounces, machines, hydrogen, lamps, strings, journey, diffusion, dissection, sorting, eclipses, transformer, network, mirror:mountMirror, gas, lens, largeAngle, lookup, diceLesson, lunar:lunarPhases, permutation, statistics, perspective, division, cellMap, leaf, ecology, rainbow, acidity, curve, interference, seasons, sky: atmosphere };
+const makers = { routeMotion, trianglePair, fourierSquare, unet, stoma, capillary, balance, freeSurface, curveArea, rollingRace, opticalBench, liquid, pivot, slice, accumulation, sound, expansion, windowLab, linkage, sampling, doppler, drive, flux, cartPendulum, referenceFrames, fluids, projection, workshop, neutralization, tides, condensation, river, pricing, bounces, machines, hydrogen, lamps, strings, journey, diffusion, dissection, sorting, eclipses, transformer, network, mirror:mountMirror, gas, lens, largeAngle, lookup, diceLesson, lunar:lunarPhases, permutation, statistics, perspective, division, cellMap, leaf, ecology, rainbow, acidity, curve, interference, seasons, sky: atmosphere };
 const palette = ["#157b70","#365d9c","#a36434","#9c4669"];
 function element(tag, text, className) {
   const node = document.createElement(tag);
@@ -1296,7 +1301,7 @@ function coachSummary(note,m){
   const key={
     liquid:"freeGap",sampling:"standardError",pivot:"tension",
     slice:"area",opticalBench:"focal2" in state?"imageDistance":"transmission",capillary:"rise",
-    freeSurface:"leftDepth",rollingRace:"raceTime",balance:"margin"
+    freeSurface:"leftDepth",curveArea:"painted",rollingRace:"raceTime",balance:"margin"
   }[scene.kind];
   const field=scene.quantities[key];
   if(!field||!Number.isFinite(m[key]))return "";

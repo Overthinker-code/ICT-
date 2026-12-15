@@ -1,3 +1,4 @@
+import { diagnosis } from "./mistake-diagnosis.mjs";
 import { StepHistory } from "./StepExercise.jsx";
 import React, { useState, useEffect } from "react";
 import {
@@ -293,6 +294,7 @@ function MistakeCard({ item, onReview, onOriginal, onSaved, repeat, attemptIndex
     });
   }
   const [attempts, setAttempts] = useState(null);
+  const diagnosisResult = diagnosis(attempts);
   const [panel, setPanel] = useState(null);
   const [failure, setFailure] = useState("");
   const [retry, reload] = useState(0);
@@ -385,6 +387,17 @@ function MistakeCard({ item, onReview, onOriginal, onSaved, repeat, attemptIndex
         {failure ? <p role="alert">{failure} <button onClick={()=>reload(n=>n+1)}>重试</button></p> :
           !attempts ? <small role="status">正在读取作答…</small> :
           !attempts.length && <small>暂无作答记录。</small>}
+        {diagnosisResult && <div className="mistake-next">
+          <strong>{diagnosisResult.base}</strong>
+          <p>{diagnosisResult.reason} {diagnosisResult.extra}</p>
+          <p>{diagnosisResult.suggestion}</p>
+          <button type="button" disabled={saving || note.includes(diagnosisResult.suggestion) ||
+            note.length + diagnosisResult.suggestion.length + 6 > 500}
+            onClick={() => {
+              setPanel("note");
+              addCause("下次检查：" + diagnosisResult.suggestion);
+            }}>加入错因笔记草稿 <NotebookPen size={13}/></button>
+        </div>}
         {attempts?.map((a, i) => (
           <div className="attempt-row" data-status={a.status} key={a.id+"-"+i}>
             <small>
@@ -677,6 +690,13 @@ function AccountMistakes({
           />
           {query && <button aria-label="清空错题搜索" onClick={() => { setQuery(""); setPage(1); }}><X size={15} /></button>}
         </div>
+      </div>}
+      {counts.total > 0 && <div className="mistake-cause-filter" role="group" aria-label="按自己的错因标签检索">
+        <small>错因标签</small>
+        {causes.slice(0,4).map(([label, prefix]) => (
+          <button key={prefix} aria-pressed={query === prefix}
+            onClick={() => { setQuery(query === prefix ? "" : prefix); setPage(1); }}>{label}</button>
+        ))}
       </div>}
       {error ? (
         <p role="alert">

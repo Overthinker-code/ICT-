@@ -516,3 +516,21 @@
     margin: 4pt 0;
   }
 }
+
+.mistake-cause-filter, .mistake-next button {
+  display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
+}
+.mistake-cause-filter { margin: 0 0 12px; }
+.mistake-cause-filter button, .mistake-next button {
+  padding: 5px 9px;
+  border-radius: 8px;
+  background: #eff6f3;
+  font-size: 13px;
+  color: #16695f;
+}
+.mistake-cause-filter button:is([aria-pressed="true"],:hover), .mistake-next button:hover {
+  background: #d8ebe5;
+  color: #004e45;
+}
+.mistake-next { background:#f5f8f7; border-radius:12px; padding:14px; line-height:1.55; }
+.mistake-next p { color:#526a63; margin:5px 0; }

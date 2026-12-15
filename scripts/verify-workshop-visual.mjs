@@ -8,6 +8,7 @@ import { parseArgs } from "node:util";
 import { inspectWorkshop } from "../server/workshop.mjs";
 import { buildConceptArtifact } from "../server/concept-lab.mjs";
 import { frameAt } from "../labs/workshop.mjs";
+import { silhouette, gapOf, isVisible } from "../labs/scene-audit.mjs";
 
 const { values: options } = parseArgs({
   options: {
@@ -22,7 +23,7 @@ const { values: options } = parseArgs({
 });
 if (options.help || !options.out) {
   console.log(
-    "node scripts/verify-workshop-visual.mjs --out <输出目录> [--case arm|slider | --input <workshop.json>] [--browser chromium|webkit] [--playwright <本地 playwright/index.mjs>] [--executable <浏览器可执行文件>]",
+    "node scripts/verify-workshop-visual.mjs --out <输出目录> [--case arm|slider|support|crowded | --input <workshop.json>] [--browser chromium|webkit] [--playwright <本地 playwright/index.mjs>] [--executable <浏览器可执行文件>]",
   );
   console.log(
     "对新图可提供构图 JSON。默认内置铰接摆臂，slider 验证整圈曲柄。脚本保存六张 Canvas 截图、可见像素及拖动结果。",
@@ -30,7 +31,7 @@ if (options.help || !options.out) {
   process.exit(options.help ? 0 : 2);
 }
 if (!["chromium", "webkit"].includes(options.browser)) throw new Error("browser 必须为 chromium 或 webkit");
-if (!["arm", "slider"].includes(options.case)) throw new Error("case 必须为 arm 或 slider");
+if (!["arm", "slider", "support", "crowded"].includes(options.case)) throw new Error("case 必须为 arm、slider、support 或 crowded");
 const progressStops = [0, 15, 37.5, 50, 75, 100];
 const arm = {
   layout: "workshop",
@@ -74,16 +75,46 @@ const slider = {
     },
   ],
 };
+const support = {
+  layout: "workshop",
+  title: "斜面推料",
+  opening: "检查推块底边与支承面之间有没有缝隙。",
+  actors: [
+    { label:"支承面", shape:"surface", at:[50,30,54,2,30,0] },
+    { label:"推块", shape:"block", at:[37.412,15.804,8,8,30,0] },
+  ],
+  links: [],
+  steps: [
+    { label:"起点", text:"观察推块底边。", focus:"推块", move:[] },
+    { label:"推送", text:"推块沿着支承面移动。", focus:"推块", move:[["推块",68.588,33.804,8,8,30,0]] },
+  ],
+};
+const crowded = {
+  layout: "workshop",
+  title: "夹具布局",
+  opening: "观察定位销在密集夹具中的位移。",
+  actors:[{label:"中央定位销",shape:"block",at:[50,29,4,4,0,0]}],
+  links:[],
+  steps:[
+    {label:"起点",text:"观察中央定位销。",focus:"中央定位销",move:[]},
+    {label:"上移",text:"中央定位销上移。",focus:"中央定位销",move:[["中央定位销",50,26,4,4,0,0]]},
+  ],
+};
+for(const x of [36,50,64])for(const y of [19,29,39]){
+  if(x!==50||y!==29)crowded.actors.push({label:"夹具"+crowded.actors.length,shape:"block",at:[x,y,9,8,0,0]});
+}
 async function readScene() {
-  if (!options.input) return options.case === "slider" ? slider : arm;
+  if (!options.input) return {arm, slider, support, crowded}[options.case];
   if ((await stat(options.input)).size > 100000) throw new Error("构图 JSON 超过 100 KB");
   return JSON.parse(await readFile(options.input, "utf8"));
 }
-const compiled = inspectWorkshop(await readScene());
+const fixture = options.input ? "custom" : options.case;
+const compiled = inspectWorkshop(await readScene(),fixture==="support"?"演示推块始终贴着支承面滑动。":"");
 assert.ok(compiled.lab, compiled.error);
 const { input } = compiled.lab;
 const { frames } = input;
-const target = options.input ? null : options.case === "arm" ? 0 : 2;
+const target = fixture === "arm" ? 0 : fixture === "slider" ? 2 : null;
+if(fixture==="support")assert.equal(input.audit.adjustments?.filter(c=>c.field==="contact").length,2);
 function expectedPoint(progress) {
   if (target === null) return null;
   const first = frames[0].poses;
@@ -112,7 +143,7 @@ const out = resolve(options.out);
 await mkdir(out, { recursive: true });
 const summary = {
   browser: options.browser,
-  fixture: options.input ? "custom" : options.case,
+  fixture,
   report: compiled.report,
   samples: [],
   drag: null,
@@ -135,9 +166,48 @@ try {
   const frame = page.frameLocator("iframe"),
     canvas = frame.locator(".ws-surface canvas");
   await canvas.waitFor({ state: "visible" });
+  // Passively observe drawing calls in the isolated test frame. This catches
+  // actual font widths, browser scaling and missed repaints independently of
+  // the server's predicted placement, without modifying production code.
+  await canvas.evaluate(el=>{
+    const ctx=el.getContext("2d");
+    let route=[],previous=[];
+    for(const method of ["clearRect","roundRect","fillText","beginPath","lineTo"]){
+      const draw=ctx[method].bind(ctx);
+      ctx[method]=(...args)=>{
+        if(method==="clearRect"){el.auditBox=null;el.auditLabel=null;el.auditPaint=true;}
+        if(method==="beginPath"){ previous=route;route=[]; }
+        if(method==="lineTo")route.push(args);
+        if(method==="roundRect"){
+          el.auditBox=args.slice(0,4);
+          if(args[4]===1.3){
+            // Inspect the pixels *before* the white tag hides them. Exclude
+            // its own leader. This catches rendered geometry (e.g. rails)
+            // whose paint footprint is larger than the nominal actor.
+            const m=ctx.getTransform(),[x,y,w,h]=el.auditBox;
+            const left=Math.ceil(m.a*x+m.e),top=Math.ceil(m.d*y+m.f);
+            const image=ctx.getImageData(left,top,Math.max(1,w*m.a),Math.max(1,h*m.d));
+            const [a,b]=previous[1]??[x,y],u=a-x-w/2,v=b-y-h/2;
+            let hidden=0;
+            for(let i=0;i<image.data.length;i+=4){
+              const rgba=image.data;
+              if(rgba[i+3]<150 || Math.min(rgba[i],rgba[i+1],rgba[i+2])>182)continue;
+              const dx=left+i/4%image.width+.5-(m.a*(x+w/2)+m.e);
+              const dy=top+Math.floor(i/4/image.width)+.5-(m.d*(y+h/2)+m.f);
+              if(Math.abs(dx*v-dy*u)>2*Math.hypot(u,v))hidden++;
+            }
+            el.auditOcclusion=hidden;
+          }
+        }
+        if(method==="fillText")el.auditLabel={name:args[0],box:el.auditBox,occludedPixels:el.auditOcclusion,
+          matrix:Array.from(ctx.getTransform().toFloat64Array())};
+        return draw(...args);
+      };
+    }
+  });
   const range = frame.getByRole("slider", { name: "演示进度", exact: true });
   const select = async (p) => {
-    const selected = options.input ? 0 : options.case === "arm" ? 3 : 2;
+    const selected = fixture === "arm" ? 3 : fixture === "slider" ? 2 : 0;
     await page
       .locator("iframe")
       .evaluate(
@@ -156,8 +226,12 @@ try {
     }, p);
     assert.ok(Math.abs(Number(await range.inputValue()) - p) < 0.05);
   };
+  await select(1); // force a fresh frame even if the fixture starts at 0
   for (const progress of progressStops) {
     await select(progress);
+    const legend = frame.locator('.ws-legend button[aria-pressed="true"]');
+    const activeName = await legend.innerText();
+    assert.ok(activeName.length>0);
     const expected = expectedPoint(progress);
     if (expected) {
       const pose = frameAt(frames, progress).poses[target];
@@ -169,6 +243,23 @@ try {
         cssW = el.clientWidth,
         cssH = el.clientHeight;
       const data = el.getContext("2d").getImageData(0, 0, w, h).data;
+      const label=el.auditLabel;
+      if (!el.auditPaint) throw new Error("画面未重绘");
+      el.auditPaint=false;
+      if (label) {
+        const [x,y,width,height]=label.box, m=label.matrix;
+        const left=x*m[0]+m[12], top=y*m[5]+m[13];
+        const right=left+width*m[0],bottom=top+height*m[5];
+        if(left<0||top<0||right>w||bottom>h)throw new Error("标注越界");
+        let pixels=0;
+        for(let v=Math.ceil(top+2);v<bottom-2;v++)for(let u=Math.ceil(left+3);u<right-3;u++){
+          const i=(v*w+u)*4;
+          if(data[i+3]>150&&Math.min(data[i],data[i+1],data[i+2])<175)pixels++;
+        }
+        if(pixels<4)throw new Error("没有检测到可见的标注字形");
+        label.pixels=pixels;
+        delete label.matrix;
+      }
       let ink = 0,
         red = 0,
         sumX = 0,
@@ -192,10 +283,22 @@ try {
       }
       return {
         ink,
+        label,
         red,
         markerErrorPx: red ? Number(Math.hypot(sumX / red - px, sumY / red - py).toFixed(2)) : null,
       };
     }, expected);
+    if(measured.label){
+      const {box:[x,y,w,h],name}=measured.label;
+      assert.equal(activeName,name);
+      assert.ok(measured.label.occludedPixels<=3,"标注覆盖了可见像素 "+JSON.stringify(measured.label));
+      const caption=silhouette({shape:"block"},[x+w/2,y+h/2,w,h,0,0]);
+      const {poses}=frameAt(frames,progress);
+      const distances=poses.flatMap((pose,i)=>isVisible(input.actors[i],pose)?
+        [gapOf(caption,silhouette(input.actors[i],pose))]:[]);
+      measured.label.clearance=Math.min(...distances);
+      assert.ok(measured.label.clearance>.3,"标注遮住实体 "+JSON.stringify(measured.label));
+    }else assert.ok(options.input,"内置场景应保留可见标注");
     assert.ok(measured.ink > 100, "画布没有足够的实际绘制像素");
     if (expected)
       assert.ok(

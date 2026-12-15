@@ -22,6 +22,9 @@ function Answer({ event, restore, ready }) {
         {event.reason} · 正解为{event.answer}
       </strong>
       <p>{event.explanation}</p>
+      <small>
+        你的判断 · {event.choice}　依据 · {event.basis}
+      </small>
       {event.kind === "double_slit" && (
         <small>以下对照固定中央探针和入射条件。数值为理论相对光强，光点是抽样结果。</small>
       )}
@@ -41,7 +44,7 @@ function Answer({ event, restore, ready }) {
     </>
   );
 }
-export function LabCheck({ data, snapshot, restore, ready }) {
+export function LabCheck({ data, snapshot, restore, ready, explored }) {
   const [session, setSession] = useState(null),
     [busy, setBusy] = useState(false),
     [error, setError] = useState("");
@@ -79,6 +82,7 @@ export function LabCheck({ data, snapshot, restore, ready }) {
               hinted,
               index: q.index,
               skill: q.skill,
+              fingerprint: q.fingerprint,
               version: session.version,
               save: session.save,
               previous: q.previous,
@@ -126,12 +130,18 @@ export function LabCheck({ data, snapshot, restore, ready }) {
           {busy ? "复核中…" : expanded ? "收起复核" : "复核当前实验"}
           <ChevronDown size={13} />
         </button>
-        <small>
-          {expanded
-            ? "本次复核使用点击时的参数"
-            : guided
-              ? "核对读数，试着预测下一步"
-              : "查看核对依据和适用范围"}
+        <small aria-live="polite">
+          {expanded ? (
+            "本次复核使用点击时的参数"
+          ) : explored ? (
+            <span className="lab-observation">
+              {explored.finding}　{explored.cue}
+            </span>
+          ) : guided ? (
+            "核对读数，试着预测下一步"
+          ) : (
+            "查看核对依据和适用范围"
+          )}
         </small>
         {expanded && (
           <button disabled={busy || !ready} onClick={() => check(false)}>
@@ -166,7 +176,9 @@ export function LabCheck({ data, snapshot, restore, ready }) {
                     ? "已加入实验复盘，建议现在对照再试。"
                     : event.verified
                       ? "7 天后再练。"
-                      : "明天可试迁移题。"
+                      : event.controlled
+                        ? "明天再换一个条件练习。"
+                        : "明天可试迁移题。"
                   : "这次仅展示反馈，不保存。"}
               </small>
             </>
@@ -174,7 +186,8 @@ export function LabCheck({ data, snapshot, restore, ready }) {
             q && (
               <>
                 <strong>
-                  {q.delayed ? "隔日迁移" : q.index ? "换个条件" : "先预测"} · {q.prompt}
+                  {q.delayed ? "隔日迁移" : q.controlled ? "改变一个量" : q.index ? "换个条件" : "先预测"} ·{" "}
+                  {q.prompt}
                 </strong>
                 <Choices label="预测" options={q.choices} selected={choice} choose={choose} />
                 <Choices label="依据" options={q.reasons} selected={reason} choose={setReason} />

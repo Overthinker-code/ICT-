@@ -273,3 +273,73 @@ test("计划编辑独立校验，空改动不消耗撤销记录，已失效的�
   assert.equal(afterUndo.targetDate, "");
   assert.deepEqual(afterUndo.items, []);
 });
+
+test("跨周学习日只预排有记录的任务，未到期不提前复测，休息日可以手动固定", async () => {
+  const get = create("weekly");
+  const today = new Date(now).getDay();
+  const tomorrow = (today + 1) % 7;
+  exercise("weekly", "ready", "二次函数");
+  const later = new Date(now);
+  later.setDate(later.getDate() + 7);
+  trials.get("weekly").push(trial("light", "光电效应", { status: "correct", due: later.getTime() }));
+  for (const weekdays of [[], [8], [0, 0], [2.5]]) await get({revision:0,weekdays}, 400);
+  const plan = await get({revision:0,weekdays:[tomorrow],minutes:3});
+  assert.equal(plan.rest, true);
+  assert.equal(plan.items.length, 0);
+  assert.equal(plan.schedule.length, 14);
+  assert.deepEqual(plan.schedule[1].tasks, ["二次函数"]);
+  assert.deepEqual(plan.schedule[8].tasks, ["光电效应"]);
+  assert.equal(plan.schedule.filter(d=>d.tasks.length).length,2);
+  assert.ok(plan.schedule.every(d=>d.minutes<=3));
+  assert.ok(plan.changes.some(c=>c.includes("学习日")));
+  const fixed = await get({revision:1,lock:{id:"ready",locked:true}});
+  assert.deepEqual(fixed.schedule[0].tasks,["二次函数"]);
+  assert.deepEqual(fixed.schedule[1].tasks,[]);
+  const reset = await get({revision:2,undo:true});
+  assert.deepEqual(reset.schedule,plan.schedule);
+  run("UPDATE chats SET archived=1 WHERE id='ready'");
+  assert.deepEqual((await get()).schedule[1].tasks,[]);
+});
+
+test("成长报告严格使用可见作答，区分待确认、原题重做、提示和独立完成", async () => {
+  const get=create("growth");
+  exercise("growth","first","定积分",{at:now-9*day});
+  exercise("growth","repeat","定积分",{kind:"repeat",review:"first",correct:1});
+  exercise("growth","revise","定积分",{kind:"variant",review:"first",correct:1,hinted:1});
+  exercise("growth","private","保密题",{learn:0});
+  exercise("growth","future","未来题",{at:now+day});
+  trials.get("growth").push(trial("a","光电效应",{status:"correct",verified:true,due:now+day,reading:{values:{panel:2}}}),
+    trial("b","双缝",{status:"pending"}));
+  const result = await get();
+  assert.equal(result.report.today.checked,2);
+  assert.equal(result.report.daily.length,14);
+  assert.equal(result.report.daily.at(-1).checked,2);
+  assert.equal(result.report.daily.reduce((sum,d) => sum+d.checked,0),3);
+  assert.equal(result.report.today.pending,1);
+  assert.equal(result.report.today.independent,1);
+  assert.equal(result.report.today.verified,1);
+  assert.equal(result.report.previous.checked,1);
+  assert.equal(result.report.previous.correct,0);
+  assert.equal(result.report.current.days,1);
+  assert.equal(result.skills.find(s=>s.name==="光电效应").history[0].reading.values.panel,2);
+  assert.ok(!JSON.stringify(result).includes("保密题"));
+  run("UPDATE users SET auto=0 WHERE id='growth'");
+  assert.equal((await get()).report,undefined);
+});
+
+test("跨周独立订正基于同一题或同一实验面板，重复答对不多计", async () => {
+  const get=create("corrections");
+  exercise("corrections","x0","抛体",{at:now-10*day});
+  exercise("corrections","x1","抛体",{at:now-day,kind:"variant",review:"x0",correct:1,hinted:1});
+  exercise("corrections","x2","抛体",{at:now-1,kind:"variant",review:"x0",correct:1});
+  exercise("corrections","x3","抛体",{at:now,kind:"variant",review:"x0",correct:1});
+  trials.get("corrections").push(
+    trial("photo","光电效应",{artifact:"shared",kind:"photoelectric",status:"correct"}),
+    trial("slit","双缝干涉",{artifact:"shared",kind:"double_slit",at:now-2*day}),
+  );
+  assert.equal((await get()).report.current.corrected,1);
+  trials.get("corrections").unshift(trial("slit2","双缝干涉",{artifact:"shared",kind:"double_slit",status:"correct"}));
+  assert.equal((await get()).report.current.corrected,2);
+  run("UPDATE chats SET deleted=1 WHERE id='x0'");
+  assert.equal((await get()).report.current.corrected,1);
+});

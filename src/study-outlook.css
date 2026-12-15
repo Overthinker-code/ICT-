@@ -1,0 +1,178 @@
+.path-calendar,
+.path-days,
+.path-entry {
+  display: grid;
+  gap: 6px;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+}
+.path-days span {
+  grid-column: 1/-1;
+  font-weight: 550;
+}
+.path-day {
+  text-align: center;
+  padding: 8px 0;
+  font-size: 12px;
+}
+.path-day i {
+  display: block;
+  width: 100%;
+  height: 5px;
+  border-radius: 4px;
+  margin: 6px 0;
+  background: linear-gradient(90deg, #287f72 var(--load), #e9efed var(--load));
+}
+.path-day[data-today="true"] small {
+  color: var(--path-green);
+  font-weight: 650;
+}
+.path-entry {
+  grid-template-columns: 100px minmax(0, 1fr);
+  align-items: baseline;
+  border-top: 1px solid var(--hair);
+}
+.path-growth {
+  border-collapse: collapse;
+  width: 100%;
+  margin: 10px 0;
+  font-variant-numeric: tabular-nums;
+}
+.path-growth :is(td, th) {
+  text-align: right;
+  padding: 6px 3px;
+  border-bottom: 1px solid var(--hair);
+}
+.path-growth th:first-child {
+  text-align: left;
+  font-weight: 500;
+}
+.path-growth thead {
+  color: var(--path-muted);
+  background: #f5f8f7;
+}
+.path-range,
+.path-relations {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px;
+}
+.learning-path :is(.path-range, .path-days, .path-relations) button {
+  justify-content: center;
+  padding: 5px 8px;
+  border-radius: 7px;
+  font-size: 12px;
+  background: #edf3f1;
+  white-space: nowrap;
+}
+.learning-path :is(.path-range, .path-days) button[aria-pressed="true"] {
+  background: #126f60;
+  color: white;
+}
+.learning-path :is(.path-range, .path-days) button[aria-pressed="true"]:hover {
+  color: white;
+}
+.path-scope {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: -12px;
+  font-size: 13px;
+  color: #415f5a;
+}
+.path-scope select {
+  max-width: 65%;
+  border: 1px solid var(--hair);
+  padding: 5px;
+  border-radius: 8px;
+  background: white;
+  color: #075d53;
+}
+.path-trace {
+  margin-top: 8px;
+  border-left: 2px solid #c2d8d1;
+  padding: 2px 0 2px 12px;
+}
+.path-trace button:not(.primary) {
+  text-align: left;
+  font-size: 12px;
+}
+.path-trace p {
+  margin: 0;
+}
+.path-task .path-trace p {
+  font-size: 13px;
+}
+@media (max-width: 500px) {
+  .learning-path .path-days button {
+    padding: 5px 1px;
+  }
+}
+.growth-trace {
+  margin: 6px 0 14px;
+}
+.growth-trace [role="group"] {
+  display: grid;
+  grid-template-columns: repeat(14, minmax(0, 1fr));
+  gap: 3px;
+}
+.learning-path .growth-trace button:not(.primary) {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: flex-end;
+  padding: 6px 4px;
+  gap: 4px;
+  height: 85px;
+  min-width: 0;
+  border-radius: 7px;
+}
+.learning-path .growth-trace button:is([aria-pressed="true"], :hover) {
+  background: #edf6f2;
+}
+.growth-trace small {
+  font-variant-numeric: tabular-nums;
+  margin: 0;
+  line-height: 14px;
+}
+.growth-trace button[aria-pressed="true"] small {
+  font-weight: 650;
+  color: #075e51;
+}
+.growth-trace i {
+  width: 65%;
+  max-width: 20px;
+  background: #bad4ca;
+  display: flex;
+  align-items: end;
+  border-radius: 4px;
+  overflow: hidden;
+}
+.growth-trace b {
+  background: #14776a;
+  width: 100%;
+}
+.growth-trace p {
+  text-align: center;
+  padding: 3px 0;
+}
+.growth-legend {
+  display: flex;
+  justify-content: center;
+  gap: 14px;
+  color: var(--path-muted);
+  font-size: 12px;
+}
+.growth-legend span::before {
+  content: "";
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  margin-right: 5px;
+  background: #bad4ca;
+  border-radius: 2px;
+}
+.growth-legend span:last-child::before {
+  background: #14776a;
+}

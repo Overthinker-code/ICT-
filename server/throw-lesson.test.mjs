@@ -99,3 +99,17 @@ test("修改角度时遇到附加设问、改变初态或输出限制，留给�
     assert.equal(apply("仰角变为42度，射程怎么变？"+more),null,more);
   assert.equal(apply("把仰角调成0.00001°，比较轨迹。"),null);
 });
+
+test("空白条件仅可做清楚标注的抛体演示，不能给残缺题目补数",()=>{
+  for(const [q,distance] of [["演示斜抛运动",21.6],["给我画一下平抛轨迹",10],["想看小球斜向上抛的动画",21.6]]){
+    const plan=throwLesson(q);
+    assert.match(plan.args.source.scaleNote,/演示.+初速.+重力加速度/);
+    assert.ok(plan.body.startsWith(plan.args.source.scaleNote));
+    const scene=evaluate(plan.args);
+    assert.equal(scene.status,"ok");
+    near(scene.samples.at(-1).x,distance);
+  }
+  for(const q of ["斜抛怎么算射程？","演示斜抛运动，仰角30°","画斜抛轨迹，初速十米每秒","平抛运动飞行时间是多少？",
+    "演示有风时的斜抛运动","只用文字解释斜抛运动","演示斜抛从高台落下","图中斜抛的轨迹"])
+    assert.equal(throwLesson(q),null,q);
+});

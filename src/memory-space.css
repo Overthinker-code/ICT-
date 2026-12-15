@@ -627,3 +627,17 @@
     max-width: none;
   }
 }
+
+.mem-preview-line {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 9px;
+  border-bottom: 1px solid var(--profile-border);
+}
+.mem-preview-line button:last-child, .mem-matches button.mem-compare {
+  color: var(--profile-accent, #075d54);
+  font-size: 13px;
+  padding: 7px 8px;
+  background: var(--profile-faint, #f5f8f7);
+}

@@ -82,7 +82,9 @@ export function calculusDomain(h, inputs, lessonTargets) {
     return direction * area;
   }
   function crossing(left,right,sign) {
-    for(let i=0;i<45;i++){
+    // Certify a zero at the origin before bisection. Never round a nearby nonzero root to 0.
+    if (left<=0 && right>=0 && f(0)===0) return 0;
+    for(let i=0;i<80;i++){
       const mid=left+(right-left)/2;
       if(mid===left||mid===right)break;
       const y=f(mid);if(!Number.isFinite(y))return null;

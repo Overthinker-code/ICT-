@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 // Each check has an initial prediction, a contrasting case and a delayed
 // transfer. The key stays server-side. Never infer a misconception from motion.
 const slit = [
@@ -184,7 +185,7 @@ const bank = {
   solid_section: ["立体截面", geometry],
   box_section: ["立体截面", geometry],
 };
-export function assessment(kind, input = {}, last, now = Date.now()) {
+export function assessment(kind, input = {}, last, now = Date.now(), context) {
   if (!Object.hasOwn(bank, kind)) return null;
   if (
     kind === "rollingRace" &&
@@ -194,7 +195,37 @@ export function assessment(kind, input = {}, last, now = Date.now()) {
   const [skill, list] = bank[kind];
   const delayed = !!last && last.status === "correct" && last.due <= now;
   const index = delayed ? 2 : last ? (last.index === 0 ? 1 : 0) : 0;
-  const [prompt, right, wrong, basis, distractor, explanation, hint] = list[index];
+  let [prompt, right, wrong, basis, distractor, explanation, hint] = list[index];
+  const p = context?.p,
+    m = context?.reading.measurements;
+  if (p && index === 0) {
+    if (kind === "rollingRace" && p.slopeLength !== 4) {
+      const length = p.slopeLength,
+        distance = Number((length * 0.75).toPrecision(6));
+      prompt = "圆盘刚滚完 " + length + " m 时，同坡同时从静止纯滚动的薄圆环走了多远？";
+      right = distance + " m";
+      wrong = length + " m";
+      explanation += " 所以是 " + length + " × ¾ = " + distance + " m。";
+    }
+    if (kind === "calculus" && Number.isFinite(m.integral) && Math.abs(m.integral) > 1e-9) {
+      const area = Number(m.integral.toPrecision(6));
+      prompt = "画布当前的有向积分约为 " + area + "。只交换积分上下限，新结果约为多少？";
+      right = String(-area);
+      wrong = String(area);
+    }
+    if (kind === "photoelectric" && m.photon < p.work) {
+      prompt =
+        "当前单个光子能量 " +
+        Number(m.photon.toPrecision(4)) +
+        " eV，逸出功 " +
+        p.work +
+        " eV。保持频率不变，增加光强能否使电子逸出？";
+      right = "不能";
+      wrong = "能";
+      basis = "单个光子的能量低于逸出功";
+      explanation = "在单光子模型中，提高光强只增加入射光子数。单个光子的能量仍不足以使电子逸出。";
+    }
+  }
   const answer = Number((kind.length + index) % 3 === 0),
     reason = Number((skill.length + index) % 2 === 0);
   const choices = answer ? [wrong, right] : [right, wrong];
@@ -205,7 +236,19 @@ export function assessment(kind, input = {}, last, now = Date.now()) {
     answer,
     reason,
     explanation,
-    public: { skill, index, delayed, prompt, choices, reasons, hint, previous: last?.id ?? null },
+    public: {
+      skill,
+      index,
+      delayed,
+      prompt,
+      choices,
+      reasons,
+      hint,
+      previous: last?.id ?? null,
+      ...(prompt !== list[index][0] && {
+        fingerprint: createHash("sha256").update(prompt).digest("hex").slice(0, 16),
+      }),
+    },
   };
 }
 

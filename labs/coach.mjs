@@ -39,8 +39,8 @@ function matches(scene, s) {
         s.gravity === d.gravity &&
         [0, 1].includes(s.slosh) &&
         ranges({
-          tankWidth: [6, 48],
-          tankHeight: [6, 36],
+          tankWidth: [6, 300],
+          tankHeight: [6, 240],
           tankAccel: [-30, 30],
           liquidFill: [10, 90],
           progress: [0, 100],

@@ -1,0 +1,35 @@
+name: 绘语回归
+on:
+  push:
+    branches: [main]
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  offline:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      MODEL_PROVIDER: offline
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm test
+      - run: npm run build
+      - run: node scripts/verify-personas.mjs
+      - run: npm install --prefix "$RUNNER_TEMP/pw" playwright@1.62.1
+      - run: "$RUNNER_TEMP/pw/node_modules/.bin/playwright install --with-deps chromium webkit"
+      - name: 桌面实验与学习回放
+        run: |
+          for engine in chromium webkit; do
+            node scripts/verify-study.mjs --browser "$engine" --playwright "$RUNNER_TEMP/pw/node_modules/playwright/index.mjs"
+            for scene in arm slider support crowded; do
+              node scripts/verify-workshop-visual.mjs --browser "$engine" --playwright "$RUNNER_TEMP/pw/node_modules/playwright/index.mjs" --case "$scene" --out "$RUNNER_TEMP/checks/$engine/$scene"
+            done
+          done

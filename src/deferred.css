@@ -1,0 +1,43 @@
+.page-placeholder,
+.page-retry {
+  display: grid;
+  gap: 14px;
+  align-content: start;
+  width: min(100%, 960px);
+  margin: 36px auto;
+  padding: 16px;
+  color: var(--pine);
+}
+.page-placeholder strong,
+.page-retry strong {
+  font-size: 21px;
+}
+.page-placeholder i {
+  display: block;
+  height: 50px;
+  border-radius: 12px;
+  background: linear-gradient(100deg, #eef4f1, #f7faf9 40%, #eef4f1);
+  background-size: 200% 100%;
+}
+.page-placeholder i:last-child {
+  width: 70%;
+}
+.page-retry button {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  justify-self: start;
+  padding: 8px 12px;
+  border: 1px solid #a4cdc3;
+  border-radius: 9px;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .page-placeholder i {
+    animation: load-panel 1.4s ease-in-out infinite alternate;
+  }
+}
+@keyframes load-panel {
+  to {
+    background-position: 100% 0;
+  }
+}

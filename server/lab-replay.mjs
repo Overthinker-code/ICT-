@@ -1,3 +1,4 @@
+import { extraKinds } from "./extra-verification.mjs";
 import { explainState, explainTrial } from "../labs/coach.mjs";
 import { deriveObservation } from "./scene-observation.mjs";
 import { labViewSnapshot, validParameter } from "../shared/lab-parameters.mjs";
@@ -20,6 +21,14 @@ function opticalState(scene, values) {
 }
 
 const kinds = new Set([
+  ...extraKinds,
+  "lamps",
+  "routeMotion",
+  "cartPendulum",
+  "curveArea",
+  "ceiling",
+  "fourierSquare",
+  "trianglePair",
   "double_slit",
   "photoelectric",
   "solid_section",
@@ -103,15 +112,15 @@ export function contrasts(kind, p, input) {
       ["光强 90%", { brightness: 90, reverse: 0 }],
     ];
   if (kind === "rollingRace") {
-    const race = rollingRaceReadings({ ...p, slopeLength: 4 }, input);
+    const race = rollingRaceReadings(p, input);
     if (race.blocked) return [];
     return [
-      ["同时释放", { raceProgress: 0, slopeLength: 4 }],
+      ["同时释放", { raceProgress: 0 }],
       [
         "圆盘到达",
         {
           raceProgress: (100 * race.bodies.find((b) => b.id === "disk").arrival) / race.last,
-          slopeLength: 4,
+          slopeLength: p.slopeLength,
         },
       ],
     ];

@@ -77,3 +77,10 @@ test("给定物距时解释该位置的像距与放大率，焦点内用反向�
   assert.match(focal.opening,/没有有限像距/);
   assert.doesNotMatch(focal.opening,/Infinity|NaN/);
 });
+
+test("口语物距和明确物距给出同一像距，仍需焦距",()=>{
+  const lab=lensLesson("凸透镜焦距8厘米，东西放24厘米外，像在哪里？");
+  assert.match(lab.opening,/透镜右侧 12 cm/);
+  assert.match(lab.opening,/倒立缩小实像/);
+  assert.equal(lensLesson("凸透镜，东西放24厘米外，像在哪里？"),null);
+});

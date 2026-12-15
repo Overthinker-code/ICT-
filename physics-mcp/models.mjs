@@ -31,6 +31,7 @@ export const opticalFields = {
   slitWidth: parameter("单缝宽度","mm",0,9.99),
   nextSlit: {...parameter("讲解中要遮住的缝","",1,2),integer:true},
   blocked: {...parameter("遮挡","",0,2),integer:true,states:["双缝全开","遮住上缝","遮住下缝"]},
+  fluxFactor: parameter("光强对照倍数","倍",1,100),
   duality: {...parameter("波粒对照（1 同时讲解）","",0,1),integer:true},
 };
 const opticalInputs=required=>Object.fromEntries([...required,...Object.keys(opticalFields).filter(k=>!required.includes(k))]

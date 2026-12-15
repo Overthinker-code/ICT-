@@ -15,10 +15,12 @@ import { api } from "./api.js";
 import Answer from "./AnswerView.jsx";
 import { StudyPlan } from "./StudyPlan.jsx";
 import "./learning-path.css";
+import { Growth, Outlook, Weekdays, week } from "./StudyOutlook.jsx";
 
 function ScheduleForm({ plan, goal, busy, save, close }) {
   const [minutes, setMinutes] = useState(String(plan.minutes));
   const [focus, setFocus] = useState(plan.goal);
+  const [weekdays, setWeekdays] = useState(plan.weekdays ?? week);
   const [date, setDate] = useState(plan.targetDate);
   const locked = plan.items.reduce((total, t) => total + (t.locked ? t.minutes : 0), 0);
   const exceeds = locked > Number(minutes);
@@ -27,7 +29,8 @@ function ScheduleForm({ plan, goal, busy, save, close }) {
       className="path-form"
       onSubmit={async (e) => {
         e.preventDefault();
-        if (!exceeds && (await save({ minutes: Number(minutes), goal: focus, targetDate: date }))) close();
+        if (!exceeds && (await save({ minutes: Number(minutes), goal: focus, targetDate: date, weekdays })))
+          close();
       }}
     >
       <label>
@@ -46,6 +49,7 @@ function ScheduleForm({ plan, goal, busy, save, close }) {
         目标日期（选填）
         <input type="date" value={date} onChange={(e) => setDate(e.target.value)} />
       </label>
+      <Weekdays selected={weekdays} change={setWeekdays} />
       <label className="path-focus">
         优先复习（选填）
         <input
@@ -77,7 +81,10 @@ function ScheduleForm({ plan, goal, busy, save, close }) {
   );
 }
 
-function SkillNotes({ skills }) {
+function SkillNotes({ skills, actions, openFigure }) {
+  const [focus, setFocus] = useState("");
+  const active = new Set(skills.map((s) => s.name));
+  const selected = active.has(focus) ? skills.filter((s) => s.name === focus) : skills;
   const [limit, setLimit] = useState(5);
   if (!skills.length) return null;
   return (
@@ -89,20 +96,47 @@ function SkillNotes({ skills }) {
       <p>
         按最近一次记录排序。待确认的预测不计对错，独立完成要求未用提示且未返工。延迟迁移还需间隔一段时间后，在新情境下独立答对。
       </p>
-      {skills.slice(0, limit).map((skill) => (
-        <details key={skill.id} className="path-skill">
+      {active.has(focus) && <button onClick={() => setFocus("")}>返回全部技能</button>}
+      {selected.slice(0, limit).map((skill) => (
+        <details key={skill.id} className="path-skill" open={focus === skill.name || undefined}>
           <summary>
             <strong>{skill.name}</strong>
             <span data-state={skill.status}>{skill.status}</span>
             <ChevronDown size={14} />
           </summary>
-          <p>{skill.reason}</p>
+          <p>
+            {skill.reason} {skill.next}
+          </p>
           <p>
             已核对 {skill.tried} 次 · 答错 {skill.wrong} 次 · 独立答对 {skill.independent} 次 · 延迟迁移通过{" "}
             {skill.verified} 次
           </p>
           {skill.prerequisites.length > 0 && <p>相关基础 · {skill.prerequisites.join("、")}</p>}
-          {skill.at > 0 && (
+          <div className="path-relations">
+            {skills
+              .filter((s) => skill.prerequisites.includes(s.name) || s.prerequisites.includes(skill.name))
+              .map((s) => (
+                <button key={s.id} onClick={() => setFocus(s.name)}>
+                  {skill.prerequisites.includes(s.name) ? "回看基础" : "继续探索"} · {s.name}
+                </button>
+              ))}
+          </div>
+          {skill.history?.map((h, i) => (
+            <div className="path-trace" key={i}>
+              <button
+                onClick={() =>
+                  h.artifact
+                    ? openFigure({ id: h.artifact, chat: h.chat, reading: h.reading })
+                    : actions.source({ id: h.exercise, chat: h.chat })
+                }
+              >
+                {new Date(h.at).toLocaleDateString("zh-CN")} · {h.status} ·{" "}
+                {h.artifact ? "回到实验" : "查看作答"} <ArrowUpRight size={12} />
+              </button>
+              {h.reason && h.reason !== h.status && <p>{h.reason}</p>}
+            </div>
+          ))}
+          {!skill.history?.length && skill.at > 0 && (
             <small>
               最近记录 ·{" "}
               {new Date(skill.at).toLocaleString("zh-CN", { dateStyle: "medium", timeStyle: "short" })}
@@ -110,7 +144,7 @@ function SkillNotes({ skills }) {
           )}
         </details>
       ))}
-      {skills.length > limit && <button onClick={() => setLimit(limit + 10)}>更多技能</button>}
+      {selected.length > limit && <button onClick={() => setLimit(limit + 10)}>更多技能</button>}
     </details>
   );
 }
@@ -193,9 +227,14 @@ export function Schedule({ plan, goal, actions, save, busy, openFigure, postpone
   const [editing, setEditing] = useState(false);
   const { items, backlog, skills, minutes, used, daysLeft } = plan;
   const taskActions = { actions, save, busy, openFigure, postpone };
+  const header = useRef(null);
+  function adjust() {
+    setEditing(true);
+    header.current?.scrollIntoView({ block: "nearest" });
+  }
   return (
     <section className="learning-path" aria-label="今日学习安排" aria-busy={busy}>
-      <header>
+      <header ref={header}>
         <h2>今日学习安排</h2>
         <button disabled={busy} aria-expanded={editing} onClick={() => setEditing(!editing)}>
           <SlidersHorizontal size={15} />
@@ -255,9 +294,13 @@ export function Schedule({ plan, goal, actions, save, busy, openFigure, postpone
       <TaskList items={items} {...taskActions} />
       {!items.length && (
         <p className="path-empty">
-          {backlog.length
-            ? "今天的时间不足以安排一项练习。可以增加时间，或直接从备选任务开始。"
-            : "暂时没有到期任务。完成练习或提交实验预测后，可在这里查看诊断和复习建议。"}
+          {plan.rest
+            ? backlog.length
+              ? "今天是休息日。你仍可以从备选任务中选一项练习。"
+              : "今天是休息日。下次复习可以查看两周安排。"
+            : backlog.length
+              ? "今天的时间不足以安排一项练习。可以增加时间，或直接从备选任务开始。"
+              : "暂时没有到期任务。完成练习或提交实验预测后，可在这里查看诊断和复习建议。"}
         </p>
       )}
       {backlog.length > 0 && (
@@ -270,12 +313,45 @@ export function Schedule({ plan, goal, actions, save, busy, openFigure, postpone
           <TaskList items={backlog} {...taskActions} initial={3} />
         </details>
       )}
-      <SkillNotes skills={skills} />
+      <Growth report={plan.report} />
+      <Outlook plan={plan} adjust={adjust} />
+      <SkillNotes {...{ skills, actions, openFigure }} />
     </section>
   );
 }
 
-export default function LearningPath({ state, goal, actions, openFigure, notify }) {
+export default function LearningPath(props) {
+  const [scope, setScope] = useState("");
+  const projects = props.state.projects?.filter((p) => !p.deleted && !p.archived) ?? [];
+  const project = projects.some((p) => p.id === scope) ? scope : "";
+  if (!props.state.user.auto) return null;
+  return (
+    <>
+      {!!projects.length && (
+        <label className="path-scope">
+          计划与诊断范围
+          <select value={project} onChange={(e) => setScope(e.target.value)}>
+            <option value="">全部学习记录</option>
+            {projects.map((p) => (
+              <option key={p.id} value={p.id}>
+                {p.name}
+              </option>
+            ))}
+          </select>
+        </label>
+      )}
+      <ScopedPlan
+        {...props}
+        goal={!project || !props.goal?.project || project === props.goal.project ? props.goal : null}
+        key={project}
+        project={project}
+      />
+    </>
+  );
+}
+
+function ScopedPlan({ state, project, goal, actions, openFigure, notify }) {
+  const endpoint = project ? "adaptive?project=" + encodeURIComponent(project) : "adaptive";
   const [plan, setPlan] = useState(null);
   const [error, setError] = useState("");
   const [refresh, setRefresh] = useState(0);
@@ -289,7 +365,7 @@ export default function LearningPath({ state, goal, actions, openFigure, notify 
       setPlan(null);
       return;
     }
-    api("adaptive")
+    api(endpoint)
       .then((result) => {
         if (sequence.current === token) {
           setPlan(result);
@@ -312,7 +388,7 @@ export default function LearningPath({ state, goal, actions, openFigure, notify 
     setBusy(true);
     const token = ++sequence.current;
     try {
-      const result = await api("adaptive", "PUT", {
+      const result = await api(endpoint, "PUT", {
         ...update,
         revision: plan.revision,
         requestId: crypto.randomUUID(),
@@ -365,7 +441,13 @@ export default function LearningPath({ state, goal, actions, openFigure, notify 
         ) : (
           <small role="status">正在整理学习安排…</small>
         )}
-        {error && <StudyPlan items={state.today} notify={notify} {...actions} />}
+        {error && (
+          <StudyPlan
+            items={state.today.filter((t) => !project || t.project === project)}
+            notify={notify}
+            {...actions}
+          />
+        )}
       </>
     );
   return <Schedule {...{ plan, goal, actions, save, busy, openFigure, postpone }} />;

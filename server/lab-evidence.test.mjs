@@ -151,3 +151,51 @@ scenario("截面、滚动、积分和跨学科画布的实测回放与临时会�
     assert.ok(verified.verification?.checked, text);
   }
 });
+
+scenario("单变量预测按当前参数复算，拒绝旧题覆盖和篡改，重试只记一次", async ({ api, open, db }) => {
+  const { check, a } = await open("匀加速小车上悬挂单摆，摆线向哪边偏？");
+  const q = await check();
+  assert.ok(q.reading.measurements.tilt < 0);
+  const attempt = { ...answer(q, "变大", "平衡时"), fingerprint: q.question.fingerprint };
+  await check({ ...attempt, fingerprint: "bad" }, a.defaults, 409);
+  await check(attempt, { ...a.defaults, cartAccel: 8 }, 409);
+  await check(attempt, { ...a.defaults, cartAccel: "4" }, 422);
+  const result = await check(attempt);
+  assert.equal(result.event.status, "correct");
+  assert.equal(result.event.verified, false);
+  assert.ok(result.event.comparisons[0].measurements.tilt > 0);
+  assert.deepEqual(await check(attempt), result);
+  assert.equal((await api("lab-history")).length, 1);
+  const immediate = await check();
+  assert.notEqual(immediate.question.prompt, q.question.prompt);
+  assert.equal(immediate.question.delayed, false);
+  db.prepare("UPDATE lab_events SET payload=json_set(payload,'$.due',1,'$.at',?) WHERE id=?").run(
+    Date.now() - 86400001,
+    result.event.id,
+  );
+  const delayed = await check();
+  assert.equal(delayed.question.delayed, true);
+  const response = { ...answer(delayed, "变大", "平衡时"), fingerprint: delayed.question.fingerprint };
+  await check({ ...response, fingerprint: immediate.question.fingerprint }, a.defaults, 409);
+  assert.equal((await check(response)).event.verified, true);
+});
+
+scenario("当前积分、坡长和光子能量改变复核题与答案", async ({ open }) => {
+  for (const [text, prompt, choice, basis] of [
+    ["我在学定积分，画一下 y=x 在 -3 到 2 的正负面积", "-2.5", "2.5", "每个有向"],
+    ["圆盘和圆环从同一斜面静止释放，纯滚动，斜面长8米，谁先到？", "8 m", "6 m", "位移比"],
+    [
+      "光电效应，金属逸出功是 2.5 eV，用光子能量 2 eV 的光照，光强提高十倍会怎样？",
+      "2.5",
+      "不能",
+      "低于逸出功",
+    ],
+  ]) {
+    const { check } = await open(text),
+      q = await check();
+    assert.ok(q.question.prompt.includes(prompt), q.question.prompt);
+    assert.ok(q.question.fingerprint);
+    const attempt = { ...answer(q, choice, basis), fingerprint: q.question.fingerprint };
+    assert.equal((await check(attempt)).event.status, "correct");
+  }
+});

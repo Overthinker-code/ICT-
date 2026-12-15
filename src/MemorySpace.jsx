@@ -224,14 +224,17 @@ function Preview({ projects, scope, items, show, close }) {
   const [result, setResult] = useState(null),
     [busy, setBusy] = useState(false),
     [error, setError] = useState("");
-  async function check(e) {
+  const [muted, setMuted] = useState([]);
+  async function check(e, excluded = []) {
     e.preventDefault();
     if (!query.trim() || busy) return;
     setBusy(true);
     setError("");
     setResult(null);
     try {
-      setResult(await api("memory/preview", "POST", { query, project: project || null }));
+      const preview = await api("memory/preview", "POST", { query, project: project || null, muted: excluded });
+      setMuted(excluded);
+      setResult(preview);
     } catch (err) {
       setError(err.message);
     } finally {
@@ -283,6 +286,10 @@ function Preview({ projects, scope, items, show, close }) {
         {error && <p role="alert">{error}</p>}
         {result && (
           <div className="mem-matches" aria-live="polite">
+            {result.enabled && <p>试着临时排除一条，比较同一问题会参考哪些内容。此处不会修改设置。</p>}
+            {muted.length > 0 && <button type="button" disabled={busy} className="mem-compare" onClick={check}>
+              <RotateCcw size={14}/> 恢复预览 · 已临时排除 {muted.length} 条
+            </button>}
             {!result.enabled ? (
               "自动学习记忆已关闭。"
             ) : !result.items.length ? (
@@ -293,7 +300,8 @@ function Preview({ projects, scope, items, show, close }) {
                 {result.items.map((r) => {
                   const item = items.find((m) => m.key === r.key && m.revision === r.revision);
                   return item ? (
-                    <button key={item.key} type="button" onClick={() => show(item.key)}>
+                    <div className="mem-preview-line" key={item.key}>
+                    <button type="button" onClick={() => show(item.key)}>
                       <Badge item={item} />
                       <span>
                         {display(item)}
@@ -301,6 +309,9 @@ function Preview({ projects, scope, items, show, close }) {
                       </span>
                       <ChevronRight size={15} />
                     </button>
+                    <button type="button" disabled={busy || muted.length >= 8}
+                      onClick={e => check(e, [...muted, item.key])}>临时排除</button>
+                    </div>
                   ) : (
                     <p key={r.key}>这条记忆有更新，请刷新后重试。</p>
                   );

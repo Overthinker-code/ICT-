@@ -44,7 +44,7 @@ import { useNarrationFollow } from "./useNarrationFollow.js";
 import { Dialog } from "./Dialogs.jsx";
 import { useDraft, forgetDraft } from "./drafts.js";
 import WorkspaceNav from "./WorkspaceNav.jsx";
-import { SettingsPage, ToolCenter } from "./WorkspacePages.jsx";
+import { SettingsPage, ToolCenter, Profile } from "./DeferredPage.jsx";
 import { diagramPrompts } from "./DiagramCatalog.jsx";
 import {
   useQueue,
@@ -53,7 +53,7 @@ import {
   LibraryPanel,
 } from "./Materials.jsx";
 import { StudyPlan } from "./StudyPlan.jsx";
-import { Profile } from "./Personal.jsx";
+
 import Answer, { prepareAnswer } from "./AnswerView.jsx";
 import "./style.css";
 import "./workspace.css";

@@ -4,6 +4,7 @@
 import { createHash } from "node:crypto";
 import { z } from "zod";
 import { atomic, db, row, rows, run, studyToday } from "./store.mjs";
+import { growth, outlook, recommendation } from "./adaptive-report.mjs";
 import { progress } from "./steps.mjs";
 
 const day = 86400000;
@@ -132,6 +133,8 @@ function exerciseEvidence(owner, project, now) {
     evidence.push({
       ...skill,
       chat: x.chat,
+      exercise: x.id,
+      series: "exercise:" + (root?.id || x.id),
       at: x.at,
       verified,
       due: x.correct && root ? root.review_due : null,
@@ -147,10 +150,9 @@ function exerciseEvidence(owner, project, now) {
   const quick = new Map(studyToday(owner, project, now).map((task) => [task.id, task]));
   const tasks = [];
   for (const root of roots.values()) {
-    if (root.deferred_until > now) continue;
     const current = root.last || root;
     const due = root.last?.correct ? (root.review_due ?? current.at + day) : null;
-    if (!root.resume && due > now) continue;
+    const availableAt = Math.max(root.deferred_until || 0, root.resume ? 0 : due || 0);
     const action = root.resume ? "resume" : due ? "transfer" : "variant";
     const quickTask = quick.get(root.id);
     const title =
@@ -188,6 +190,7 @@ function exerciseEvidence(owner, project, now) {
       minutes: due || root.repeat ? 3 : 2,
       at: current.at,
       due,
+      availableAt,
     });
   }
   return { tasks, evidence };
@@ -207,12 +210,12 @@ function collect(owner, project, now, experiments) {
     unique.add(event.id);
     const skill = describe(event.skill, event.topic, event.title);
     const e = { ...event, ...skill, experiment: event.id, at: event.at || 0 };
-    history.push(e);
     // One canvas may contain independent labs, e.g. slit and photoelectric.
     const key = JSON.stringify([event.artifact || event.id, event.kind || ""]);
+    history.push({ ...e, series: key });
     if (latest.has(key)) continue;
     latest.add(key);
-    if (event.due > now || (event.status === "correct" && !event.due)) continue;
+    if (event.status === "correct" && !event.due) continue;
     const revisit = event.status === "correct";
     const topic = event.title || event.topic || skill.name;
     const panel =
@@ -234,18 +237,26 @@ function collect(owner, project, now, experiments) {
       evidence: event.reason || event.title,
       at: e.at,
       due: event.due,
+      availableAt: event.due || 0,
       minutes: event.status === "pending" ? 2 : 3,
     });
   }
-  return { tasks, skills: diagnose(evidence.concat(history.reverse()), now) };
+  const records = evidence.concat(history.reverse()).sort((a, b) => a.at - b.at);
+  return {
+    tasks: tasks.filter((t) => t.availableAt <= now),
+    upcoming: tasks.filter((t) => t.availableAt > now).sort((a, b) => a.availableAt - b.availableAt),
+    skills: diagnose(records, now),
+    report: growth(records, now),
+  };
 }
 
 function diagnose(evidence, now) {
   const bySkill = new Map();
-  for (const e of evidence.sort((a, b) => a.at - b.at)) {
+  for (const e of evidence) {
     const found = bySkill.get(e.name) || {
       id: hash(e.name).slice(0, 16),
       name: e.name,
+      history: [],
       prerequisites: e.prerequisites,
       tried: 0,
       wrong: 0,
@@ -274,7 +285,19 @@ function diagnose(evidence, now) {
                 : e.hinted
                   ? "提示后完成"
                   : "订正后完成";
+    found.history.unshift({
+      at: e.at,
+      status,
+      reason: e.reason,
+      exercise: e.exercise,
+      chat: e.chat,
+      artifact: e.artifact,
+      reading: e.reading,
+    });
+    if (found.history.length > 3) found.history.pop();
     Object.assign(found, {
+      next: recommendation(e),
+      exercise: e.exercise,
       status,
       at: e.at,
       due: e.due || null,
@@ -297,8 +320,9 @@ function daysUntil(target, now) {
 }
 
 function distribute(input, config, now) {
-  const { minutes, goal, targetDate, locks } = config;
-  const { skills } = input;
+  const { minutes, goal, targetDate, locks, weekdays = defaults.weekdays } = config;
+  const { skills, report, upcoming = [] } = input;
+  const rest = !weekdays.includes(new Date(now).getDay());
   const daysLeft = daysUntil(targetDate, now);
   const blocked = new Set(
     skills.flatMap((s) => (["需要订正", "待确认", "提示后完成"].includes(s.status) ? s.prerequisites : [])),
@@ -349,7 +373,7 @@ function distribute(input, config, now) {
   let used = 0;
   for (const { item } of ranked) {
     const key = JSON.stringify([item.project, item.skill]);
-    if (!item.locked && (used + item.minutes > minutes || seen.has(key))) {
+    if (!item.locked && (rest || used + item.minutes > minutes || seen.has(key))) {
       backlog.push(item);
     } else {
       items.push(item);
@@ -357,12 +381,33 @@ function distribute(input, config, now) {
       used += item.minutes;
     }
   }
-  return { items, backlog, skills, used, minutes, goal, targetDate, daysLeft, remaining: minutes - used };
+  const forecast = outlook({ backlog, upcoming, minutes, weekdays, used, items }, now);
+  return {
+    items,
+    backlog,
+    skills,
+    report,
+    ...forecast,
+    weekdays,
+    rest,
+    used,
+    minutes,
+    goal,
+    targetDate,
+    daysLeft,
+    remaining: minutes - used,
+  };
 }
 
 const command = z
   .object({
     revision: z.number().int().nonnegative(),
+    weekdays: z
+      .array(z.number().int().min(0).max(6))
+      .min(1)
+      .max(7)
+      .refine((days) => new Set(days).size === days.length)
+      .optional(),
     requestId: z.string().min(1).max(96).optional(),
     minutes: z.number().int().min(1).max(180).optional(),
     goal: z.string().trim().max(80).optional(),
@@ -375,10 +420,11 @@ const command = z
   })
   .strict();
 
-const defaults = { minutes: 15, goal: "", targetDate: "", locks: [] };
+const defaults = { weekdays: [1, 2, 3, 4, 5, 6, 0], minutes: 15, goal: "", targetDate: "", locks: [] };
 
 function diff(previous, plan) {
   const changes = [];
+  if (previous.weekdays.join() !== plan.weekdays.join()) changes.push("已更新每周学习日");
   if (previous.minutes !== plan.minutes)
     changes.push("今日预算从 " + previous.minutes + " 分钟调至 " + plan.minutes + " 分钟");
   if (previous.goal !== plan.goal) changes.push(plan.goal ? "已更新学习目标" : "已取消学习目标");

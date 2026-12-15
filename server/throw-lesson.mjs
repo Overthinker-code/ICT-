@@ -1,8 +1,19 @@
 import { models } from "../physics-mcp/models.mjs";
 import { flightMarks } from "../physics-mcp/studio/projectile.mjs";
 
-// Accept a single, fully specified free flight. Extra measurements, unspecified
-// reference heights and changes to earlier shots belong to the model.
+// Only a parameter-free demonstration may use examples. Partial exercises
+// must never silently acquire a height, angle, launch speed or gravity.
+function sampleFlight(q){
+  const topic=q.match(/斜抛|平抛/g);
+  if(topic?.length!==1)return;
+  const horizontal=topic[0]==="平抛";
+  const residue=q.replace(topic[0],"")
+    .replace(/可视化|演示|模拟|展示|描绘|画出|画图|画|动图|动画|图解|图像|做|搭建|看看|想看|想要|看|动态|可调节|可调|可拖动|互动|交互|实验|过程|飞行|运动|轨迹|方向|小球|物体|一个|一下|一次|举例|示例|讲解|讲讲|讲|解释|请|帮我|给我|让我|来|可以|能不能|能|怎么|如何|用|我|个|图|的|吗|吧|呢|[,.?!。]/g,"");
+  if(residue)return;
+  const params=horizontal?{height:5,vx:10,vy:0,g:10}:{height:0,vx:12,vy:9,g:10};
+  return {parameters:params,v:Math.hypot(params.vx,params.vy),angle:Math.atan2(params.vy,params.vx)*180/Math.PI,example:true};
+}
+
 function parseFlight(question) {
   if (typeof question!=="string" || question.length>240) return null;
   let q=question.normalize("NFKC").toLowerCase().replace(/\s+/g,"")
@@ -11,6 +22,8 @@ function parseFlight(question) {
     .replace(/(?:忽略|不计|不考虑|无)(?:空气的?|风的?)?阻力(?:的影响)?/g,"")
     .replace(/(?:不计|忽略|不考虑)空气影响/g,"")
     .replace(/斜向上抛/g,"斜抛").replace(/(m\/s|米每秒)的初速度(?=斜抛)/g,"$1");
+  const sample=sampleFlight(q);
+  if(sample)return sample;
   if (/(?:最高点|最高处|顶点|落点|着地点|障碍物|门槛)(?:的)?(?:离地|距地|高)|只(?:告诉|需|求|看)|仅(?:求|需|画)|别给|别说|着地.{0,5}速|落地.{0,5}速|曲率|轨迹方程|曲线方程|切线|夹角变化|半径|出一道|变式/.test(q)) return null;
   q=q.replace(/(\d+(?:\.\d+)?)\s*(?:km\/h|千米每小时|公里每小时)/g,(_,n)=>String(Number(n)/3.6)+"m/s")
     .replace(/(\d+(?:\.\d+)?)(毫米|厘米|分米|mm|cm|dm)(?![a-z每/])/g,(_,n,u)=>
@@ -62,11 +75,12 @@ export function throwLesson(question) {
   const readings=[vx,vy,top,apex.x,apex.y,end,landing.x];
   if(readings.some(n=>!Number.isFinite(n)||n>0&&n<.005))return null;
   const f=n=>String(Number(n.toFixed(2)));
+  const note=flight.example?"本次演示以"+(height?"距地 "+height+" 米处水平抛出":"起落点等高的斜抛")+"为例。初速 "+v+" 米每秒，仰角"+(angle?"约 "+f(angle):" 0")+"°，重力加速度取 "+g+" m/s²。":"";
   const body=[
-    (flight.assumed?"为比较不同角度的射程，演示假设起落点等高。高度不同时结论会改变。":"")+"最高点约为 $("+f(apex.x)+", "+f(apex.y)+")$，落点约为 $("+f(landing.x)+", 0)$，坐标单位为米。飞行时间约为 "+f(end)+" 秒。",
+    note+(flight.assumed?"为比较不同角度的射程，演示假设起落点等高。高度不同时结论会改变。":"")+"最高点约为 $("+f(apex.x)+", "+f(apex.y)+")$，落点约为 $("+f(landing.x)+", 0)$，坐标单位为米。飞行时间约为 "+f(end)+" 秒。",
     "取"+(height?"抛出点正下方的地面":"抛出点")+"为原点，水平向前为 $x$ 轴正向，竖直向上为 $y$ 轴正向。忽略空气阻力，取 $g="+g+"\\,\\mathrm{m/s^2}$。",
     "**分解初速度**",
-    "初速"+(Number(f(v))===v?"为 ":"约为 ")+f(v)+" 米每秒，与水平方向夹角为 "+angle+"°。水平方向匀速，竖直方向只受重力作用。",
+    "初速"+(Number(f(v))===v?"为 ":"约为 ")+f(v)+" 米每秒，与水平方向夹角"+(flight.example&&angle?"约为 "+f(angle):"为 "+angle)+"°。水平方向匀速，竖直方向只受重力作用。",
     "$$v_x=v_0\\cos\\theta\\approx "+f(vx)+",\\qquad v_{y0}=v_0\\sin\\theta\\approx "+f(vy)+"$$",
     "速度分量的单位都是米每秒。设初始高度 $h="+height+"\\,\\mathrm{m}$，位置随时间变化为",
     "$$x=v_xt,\\qquad y=h+v_{y0}t-\\frac12gt^2.$$",
@@ -82,7 +96,7 @@ export function throwLesson(question) {
     vy>0?"在画布上点「最高点」核对竖直速度，再点「落地」查看水平位移。":
       "在画布上点「起点」核对初始高度，再点「落地」查看水平位移。",
   ];
-  return {args:{type:"projectile",parameters,output:"canvas"},body:body.join("\n\n")};
+  return {args:{type:"projectile",parameters,output:"canvas",...(note&&{source:{scaleNote:note}})},body:body.join("\n\n")};
 }
 
 // Reuse a verified flight only for an explicit angle edit in its own thread.

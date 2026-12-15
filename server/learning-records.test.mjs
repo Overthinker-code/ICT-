@@ -143,6 +143,23 @@ async function fixture(t) {
 test("学习记忆通过真实 HTTP 和独立临时库保存、带入回答和遗忘", { timeout: 45000 }, async (t) => {
   const { user, db, pauseAt, requests } = await fixture(t);
 
+  await t.test("预览临时排除课题偏好，个人偏好重新参与排序，不修改真实记忆", async () => {
+    const { api: a } = await user();
+    const project=(await a("projects","POST",{name:"力学"})).id;
+    await chat(a,"以后我喜欢图解。");
+    await chat(a,"以后我喜欢分步。",{project});
+    const state=await a("boot");
+    const query="练习一下";
+    const muted=["style:"+project];
+    const before = await preview(a,query,project);
+    assert.deepEqual(keys(before.items),muted);
+    const simulated=await a("memory/preview","POST",{query,project,muted});
+    assert.deepEqual(keys(simulated.items),["style"]);
+    assert.deepEqual(await preview(a,query,project),before);
+    assert.deepEqual((await a("boot")).memories,state.memories);
+    await a("memory/preview","POST",{query,project,muted:Array(9).fill("a")},400);
+  });
+
   await t.test("两个账号和三个课题分别保存相同措辞，预览与实际交给模型的范围一致", async () => {
     const { api: a } = await user(),
       { api: b } = await user();

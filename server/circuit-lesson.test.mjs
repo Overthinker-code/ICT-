@@ -67,3 +67,16 @@ test("并联支持数值省略前导零和共同单位，拒绝烧断或额外�
     assert.equal(circuitLesson(q+more),null);
   assert.equal(circuitLesson(q.replace("并联","未并联")),null);
 });
+
+import { lampsLesson } from "./lamps.mjs";
+import { circuitReadings } from "../labs/lamps.mjs";
+test("串联按题中顺序分压，区分等分猜想和电源条件",()=>{
+  for(const text of ["3 Ω 和 7 Ω 串联接 10 V，求各自电压。","10伏电源串两个电阻3欧和7欧，会各分5伏吗？"]){
+    const lab=lampsLesson(text);
+    near(circuitReadings(lab.defaults).totalCurrent,1);
+    assert.match(lab.opening,/3 V.*7 V/);
+    assert.match(lab.opening,/不会平分/);
+  }
+  for(const text of ["3Ω与7Ω串联，电流多少？","3Ω与7Ω串联接10伏，内阻1欧","3Ω与7Ω串联接20伏","3Ω与7Ω、8Ω串联接10伏"])
+    assert.equal(lampsLesson(text),undefined);
+});

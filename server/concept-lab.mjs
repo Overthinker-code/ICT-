@@ -1,3 +1,4 @@
+import { triangleLesson, seriesLesson } from "./shape-series.mjs";
 import { independentExplanation, presentationIntent, presentationMode, shortAnswerRequested } from "./subject-tools.mjs";
 import { buildSync } from "esbuild";
 import { readFileSync } from "node:fs";
@@ -52,6 +53,8 @@ import { tidesLesson } from "./tides.mjs";
 import { neutralizationLesson } from "./neutralization.mjs";
 import { projectionLesson } from "./projection.mjs";
 import { fluidsLesson } from "./fluids.mjs";
+import { routeLesson } from "./route-motion.mjs";
+import { cartIntent, cartLesson } from "./cart-pendulum.mjs";
 import { referenceFramesLesson } from "./reference-frames.mjs";
 import { fluxLesson } from "./flux.mjs";
 import { driveLesson } from "./drive.mjs";
@@ -66,6 +69,7 @@ import { sliceLesson } from "./slice.mjs";
 import { pivotLesson } from "./pivot.mjs";
 import { liquidLesson } from "./liquid.mjs";
 import { opticalBenchLesson } from "./optical-bench.mjs";
+import { curveAreaLesson } from "./curve-area.mjs";
 import { rollingRaceLesson } from "./rolling-race.mjs";
 import { freeSurfaceLesson } from "./free-surface.mjs";
 import { balanceLesson } from "./balance.mjs";
@@ -108,6 +112,8 @@ export function conceptLab(question, previous) {
   let q = presentationIntent(question.normalize("NFKC"));
   if (!q || q.length>450 || shortAnswerRequested(q) || /高考|证明题|只要结论|只用文字/.test(q))return null;
   if (unrelatedTask.test(q) || !independentExplanation(q) || presentationMode(q)==="text") return null;
+  const cart = cartLesson(q,previous);
+  if (cart || cartIntent(q)) return cart ?? null;
   const windowScene=windowLabLesson(q,previous);
   if(windowScene)return windowScene;
   if (instrumentIntent(q)) return null;
@@ -122,6 +128,10 @@ export function conceptLab(question, previous) {
     capillaryLesson(q,previous) ??
     balanceLesson(q,previous) ??
     freeSurfaceLesson(q,previous) ??
+    routeLesson(q) ??
+    triangleLesson(q) ??
+    seriesLesson(q) ??
+    curveAreaLesson(question) ??
     rollingRaceLesson(q,previous) ??
     opticalBenchLesson(q,previous) ??
     liquidLesson(q,previous) ??
@@ -355,13 +365,14 @@ export function conceptLab(question, previous) {
   if (/骰|色子/.test(q)) return diceLesson(q);
   if (/价格上限|最高限价/.test(q) && !/税|补贴|配给|非线性/.test(q)) {
     const numbers = q.replace(/[\s_]/g,"").replaceAll("−","-").match(/Q[sS]=(?:(\d+(?:\.\d+)?)\*?)?P(?=[，,。.;；、]|需求).*?Q[dD]=(\d+(?:\.\d+)?)-(?:(\d+(?:\.\d+)?)\*?)?P(?=[，,。.;；、]|让|$)/);
-    if (numbers) {
-      const [,s,a,d]=numbers;
+    const example = !numbers && !/[0-9=方程]|最低限价|供需函数|求|计算|几元|多少元|垄断|价格下限/.test(q.replaceAll("需求","")) && /限价|供需|短缺|均衡|供给|需求|影响/.test(q);
+    if (numbers || example) {
+      const [,s,a,d]=numbers || [null,2,12,1];
       const [supply,intercept,demand]=[Number(s??1),Number(a),Number(d??1)];
       if ([supply,intercept,demand].some(value=>value<=0||value>10000) || intercept/demand>10000) return null;
       const eq=marketCeiling(0,supply,intercept,demand).equilibrium;
       const specified=q.match(/(?:价格上限|最高限价|最高价|限价)\s*(?:设为|设置为|定为|为|是|等于|[=:：])?\s*(\d+(?:\.\d+)?)/);
-      if (!specified && /\d/.test(q.replace(/[\s_]/g,"").replaceAll("−","-").replace(numbers[0],""))) return null;
+      if (numbers && !specified && /\d/.test(q.replace(/[\s_]/g,"").replaceAll("−","-").replace(numbers[0],""))) return null;
       const cap=Number(specified?.[1] ?? Number((.6*eq).toPrecision(5)));
       if (cap>10000) return null;
       const initial=marketCeiling(cap,supply,intercept,demand);
@@ -369,7 +380,7 @@ export function conceptLab(question, previous) {
       const binding=cap<eq;
       return demo("ceiling","价格上限与市场短缺",{cap},
         {equilibrium:metric("自由市场均衡价"),price:metric("实际成交价"),supply:metric("供给量"),demand:metric("需求量"),shortage:metric("短缺量")},
-        "按题设供需方程，自由市场的均衡价为 **"+f(eq)+"**。价格上限为 **"+f(cap)+"** 时，需求量为 "+f(initial.demand)+"，供给量为 "+f(initial.supply)+"，短缺量为 **"+f(initial.shortage)+"**。",
+        (example?"以一个简化市场为例，供给量为 $2P$，需求量为 $12-P$，其中 $P$ 是价格。限价只有低于均衡价时才会造成短缺。":"按题设供需方程，")+"自由市场的均衡价为 **"+f(eq)+"**。价格上限为 **"+f(cap)+"** 时，需求量为 "+f(initial.demand)+"，供给量为 "+f(initial.supply)+"，短缺量为 **"+f(initial.shortage)+"**。",
         [["given",specified?"先看题设中的限价":"先看低于均衡价的示例",
           "供需相等时，均衡价为 $"+intercept+"/("+supply+"+"+demand+")\\approx "+f(eq)+"$。"+
           (binding?"限价 "+f(cap)+" 低于均衡价，实际成交价受限。图中红线长度对应短缺量 $"+f(initial.demand)+"-"+f(initial.supply)+"="+f(initial.shortage)+"$。":
@@ -696,6 +707,7 @@ function observedParameters({kind,input,defaults}) {
     bore:["实验管内径","mm"],reference:["对照管内径","mm"],contact:["接触角","°"],
     tankWidth:["水槽内宽","cm"],tankHeight:["水槽高度","cm"],liquidFill:["初始水量","%"],tankAccel:["水平加速度","m/s²"],slosh:["小幅晃动"],
     probeLevel:["探针离底高度","cm"],oilDepth:["油层厚度","cm"],oilDensity:["油的密度","kg/m³"],applied:["左端表压","Pa"],
+    travelPercent:["行程进度","%"],sweep:["涂色进度","%"],probePercent:["截线位置","%"],
     smooth:["无摩擦斜面"],slopeAngle:["坡角","°"],slopeLength:["坡长","m"],raceProgress:["时间进度","%"],accelG:["重力加速度","m/s²"],
     leftLevel:["左侧初始水深","cm"],rightLevel:["右侧初始水深","cm"],areaRatio:["右侧与左侧截面积比"],
     sampleSize:["每组样本量"],population:["总体类型"],sourceSpeed:["波源速率","m/s"],soundSpeed:["声速","m/s"],
@@ -724,6 +736,7 @@ function observedParameters({kind,input,defaults}) {
     k:[input?.parameter?.label??"参数",input?.parameter?.unit],target:["目标"],step:["步骤"],n:["输入"], head:["注意力头"],
     a:["输入 a"],b:["输入 b"],known:["已知条件"],filtered:["仅匹配项"],swapped:["换门"],chosen:["所选门（-1 未选）"],trials:["试验次数"],
     base:["首级通道数"],channels:["输入通道数"],classes:["输出类别数"],valid:["无填充卷积"],
+    triBase:["底","cm"],triHeight:["高","cm"],apexRatio:["顶点位置","%"],joining:["拼合进度","%"],termCount:["奇次项数"],squareAmplitude:["目标振幅"],phasePi:["观察位置","π"],
     stage:["阶段"], outcome:["本次结果"],index:[kind==="windowLab"?"水的折射率":"样本下标"],value:["样本值",input?.unit],
   };
   const options={

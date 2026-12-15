@@ -1,4 +1,35 @@
+import { circuitReadings } from "../labs/lamps.mjs";
+
+// The two-component board displays terminal voltages alongside the current.
+// Treat a proposed equal split as a prediction, never as another source.
+function seriesExample(q){
+  let rest=q.normalize("NFKC").toLowerCase().replace(/\s/g,"").replace(/欧姆定律/g,"").replace(/欧姆|欧/g,"ω").replace(/(?:电源)?内阻(?:不计|忽略)|(?:不计|忽略)(?:电源)?内阻/g,"");
+  if(!/串联|串接|串两/.test(rest)||/并联|并接|混联|三个|内阻|故障|开关|电流表|电压表|断路|短路|灯|滑动|变阻|电机|电功|电容|电感|交流|额定|改变|增加|换成|接错|支路|未知|题图|如图|[+\-−*/×]/.test(rest))return;
+  rest=rest.replace(/(?:各分|各得|各是|各为|各分得)(\d+(?:\.\d+)?)(?:v|伏特?)(?=吗|么|对吗|\?)/,"");
+  const source=rest.match(/(?:电源(?:电压)?|总电压|电动势|接(?:在|上|入)?|u)(?:为|是|=|:)?(\d+(?:\.\d+)?)(?:v|伏特?)/)
+    ??rest.match(/(\d+(?:\.\d+)?)(?:v|伏特?)(?:的)?(?:理想)?电源/);
+  if(!source)return;
+  rest=rest.replace(source[0],"#").replace(/(\d+(?:\.\d+)?)([和与、及])(\d+(?:\.\d+)?)ω/,"$1ω$2$3ω");
+  const pattern=/(?:r_?([12])(?:为|是|=|:))?(\d+(?:\.\d+)?)ω/g;
+  const resistors=[...rest.matchAll(pattern)];
+  if(resistors.length!==2||resistors.some((m,i)=>m[1]&&Number(m[1])!==i+1)||/[\d.=ω]|千欧|兆欧/.test(rest.replace(pattern,"#")))return;
+  const supply=Number(source[1]),[ohmsA,ohmsB]=resistors.map(m=>Number(m[2]));
+  if(!(supply>=1&&supply<=12&&[ohmsA,ohmsB].every(v=>v>=2&&v<=100)))return;
+  const defaults={supply,ohmsA,ohmsB,removedA:0,removedB:0,parallel:0};
+  const {totalCurrent:i}=circuitReadings(defaults);
+  const f=n=>Number(n.toPrecision(6));
+  return {kind:"lamps",title:"串联回路 · 电流与分压",input:{lamps:false},defaults,
+    quantities:{totalCurrent:{label:"总电流",unit:"A"},powerA:{label:"A 消耗功率",unit:"W"},powerB:{label:"B 消耗功率",unit:"W"}},
+    opening:"两只电阻中的电流都约为 **"+f(i)+" A**。A（"+ohmsA+" Ω）分得 **"+f(i*ohmsA)+" V**，B（"+ohmsB+" Ω）分得 **"+f(i*ohmsB)+" V**。"+(ohmsA===ohmsB?"两只电阻相等，正好平分电源电压。":"两只电阻不相等，电压不会平分。"),
+    steps:[
+      ["divide","同一电流流过两处","按理想直流电源和定值电阻计算。串联没有分支，$I=U/(R_A+R_B)="+supply+"/("+ohmsA+"+"+ohmsB+")\\approx "+f(i)+"\\,\\mathrm A$。由 $U_A=IR_A$、$U_B=IR_B$，电压比等于电阻比，两段电压之和应为 "+supply+" V。"],
+      ["remove","断开 A，检查电流","唯一的回路被切断，连着电源一端的 B 也没有电流。"],
+      ["compare","保留缺口，改成并联","此时 B 两端直接接在电源上，通过 B 的电流变为 $U/R_B\\approx "+f(supply/ohmsB)+"\\,\\mathrm A$。切回串联并接回 A，再核对原题。"]
+    ]};
+}
+
 export function lampsLesson(q,previous) {
+  if(/\d/.test(q)&&/串/.test(q))return seriesExample(q);
   const bulbs=/灯泡|小灯|电灯/.test(q);
   const prior=previous?.kind==="lamps"&&/改成|换成|还是|刚才|改为|换为|只把/.test(q);
   if(!prior&&(!/串联|并联/.test(q)||!bulbs&&!/电阻/.test(q)))return;

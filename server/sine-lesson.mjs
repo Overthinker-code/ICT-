@@ -96,3 +96,5 @@ export function sineLesson(question) {
   ].join("\n\n");
   return {args:{type:"sine_wave",parameters:{amplitude:target.amplitude,omega:target.omega,phasePi:target.phase/Math.PI,offset:target.offset,probe:0},inputs:{reference:ref},output:"canvas"},body};
 }
+
+export { curve, equation, exactPi, expressed, rounded, scalar };
