@@ -3,12 +3,12 @@ import { ScanLine, RotateCcw, ChevronDown, Trash2, X } from "lucide-react";
 import { api } from "./api.js";
 import "./lab-check.css";
 
-function Choices({ label, options, selected, choose }) {
+function Choices({ label, options, selected, choose, ready }) {
   return (
     <div className="lab-options" role="group" aria-label={label}>
       <small>{label}</small>
       {options.map((option, i) => (
-        <button key={i} type="button" aria-pressed={selected === i} onClick={() => choose(i)}>
+        <button key={i} type="button" disabled={!ready} aria-pressed={selected === i} onClick={() => choose(i)}>
           {option}
         </button>
       ))}
@@ -53,6 +53,16 @@ export function LabCheck({ data, snapshot, restore, ready, explored }) {
     [hinted, hint] = useState(false);
   const ticket = useRef(0),
     panel = useRef(null);
+  const [presented, setPresented] = useState(null);
+  // The question displaces a separate iframe surface. Let the browser commit
+  // its new hit region before accepting choices over the old frame bounds.
+  useEffect(() => {
+    if (!session?.question || session.event) return;
+    let frame = requestAnimationFrame(() => {
+      frame = requestAnimationFrame(() => setPresented(session.requestId));
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [session]);
   const request = "artifacts/" + data.id + "/check";
   function close() {
     ticket.current++;
@@ -189,8 +199,8 @@ export function LabCheck({ data, snapshot, restore, ready, explored }) {
                   {q.delayed ? "隔日迁移" : q.controlled ? "改变一个量" : q.index ? "换个条件" : "先预测"} ·{" "}
                   {q.prompt}
                 </strong>
-                <Choices label="预测" options={q.choices} selected={choice} choose={choose} />
-                <Choices label="依据" options={q.reasons} selected={reason} choose={setReason} />
+                <Choices ready={presented === session.requestId} label="预测" options={q.choices} selected={choice} choose={choose} />
+                <Choices ready={presented === session.requestId} label="依据" options={q.reasons} selected={reason} choose={setReason} />
                 {hinted && <p>{q.hint}</p>}
                 <div className="lab-options">
                   <small>{session.save ? "提交才记入复盘，拖动不评分" : "本次不保存"}</small>

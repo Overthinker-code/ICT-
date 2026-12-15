@@ -1,3 +1,4 @@
+import { preparePlot } from "./constructed-audit.mjs";
 import { verifyToolExperiment } from "./experiment-verification.mjs";
 import { agentArtsFetch } from "./agentarts-iam.mjs";
 import { subjectCatalog, subjectEndpoint } from "./subject-tools.mjs";
@@ -100,9 +101,13 @@ export async function connectTools(servers, signal) {
       const entry = connections.get(request.server),
         tool = entry?.tools.find((t) => t.name === request.name);
       if (!tool) throw Error("工作流请求了未启用的工具");
-      const args = request.arguments ?? {};
+      let args = request.arguments ?? {};
       if (typeof args !== "object" || Array.isArray(args))
         throw Error("工具参数格式无效");
+      if(request.server==="math" && request.name==="math_build" && args.type==="constructed_plot") {
+        try {args=preparePlot(args);}
+        catch(error){return {status:"needs_clarification",summary:error.message,html:null,scene:null,server:request.server,tool:tool.name};}
+      }
       const result = await entry.client.callTool(
         { name: tool.name, arguments: args },
         undefined,
@@ -262,6 +267,9 @@ export async function connectTools(servers, signal) {
             [quantities[key]?.label || key, { value, unit: quantities[key]?.unit || "" }])),
           ...(html && { controls: parameterKeys.slice(0, 20).map(key => ({
             key, label: quantities[key]?.label || key, unit: quantities[key]?.unit || "",
+            ...(scene.type==="constructed_plot" && scene.inputs?.controls?.[key] && {
+              min:scene.inputs.controls[key].min,max:scene.inputs.controls[key].max,initial:defaults[key]
+            }),
           })) }),
         } }),
         summary,

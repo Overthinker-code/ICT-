@@ -74,6 +74,18 @@ export function constructionDomain(h, inputs, lessonTargets) {
   });
   if (!curves.length && !points.size) throw Error("请至少构造一条曲线或一个点。");
 
+  // A subtriangle may share vertices with a larger frame. Shade only
+  // the named triangle when all three edges are actually present.
+  const namedTriangle=measurements.filter(r=>r.label.includes("面积")).map(r=>r.label.replace(/\s/g,"").match(/(?:△|三角形|面积)([A-Z]{3})(?![A-Z])/)?.[1])
+    .find(s=>s&&new Set(s).size===3&&[...s].every((a,i)=>{
+      const b=s[(i+1)%3];
+      return points.has(a)&&segments.some(e=>e.from===a&&e.to===b||e.to===a&&e.from===b);
+    }));
+  const metricPlane=segments.length>0&&/中点|轨迹|圆心|两圆|双曲线|椭圆|几何|光线|光路|焦点|反射|角度|梯子|垂直|垂足|抛物线|内接|平行四边形/.test(title);
+  const bars=title==="交叉连杆 · 等长中铰机构";
+  const loops=bars?[]:namedTriangle?[[...namedTriangle]]:h.closedLoops(segments);
+  const liquid=title==="旋转液面 · 从静止到刚好溢出" && fields.omega && curves.length===2;
+  const fibre=title==="阶跃光纤 · 导光与漏光" && fields.theta && keys.has("coreIndex") && keys.has("cladIndex");
   return { title, fields, lessonTargets, solve(p) {
     const series = [], markers = [], coordinates = new Map();
     for (const curve of curves) {
@@ -97,17 +109,81 @@ export function constructionDomain(h, inputs, lessonTargets) {
       coordinates.set(label,[x,y]);
       markers.push(h.marker(x,y,label,{color:"amber",dragX:point.dragX,dragY:point.dragY}));
     }
-    for (const {from,to} of segments) series.push(h.line([coordinates.get(from),coordinates.get(to)],"dim",{dash:true}));
+    const fills=loops.map(loop=>({points:loop.map(k=>coordinates.get(k)),color:"mint",alpha:"32"}));
+    const closed=loops.flat();
+    for (const {from,to} of segments) {
+      const edge=closed.includes(from)&&closed.includes(to);
+      series.push(h.line([coordinates.get(from),coordinates.get(to)],liquid?"ink":fibre?"amber":bars&&["AB","CD"].includes(from+to)?"ink":edge?"mint":"blue",{width:liquid||bars?3.8:edge?2.7:2}));
+    }
+    if(liquid&&series[0]?.points.length){
+      const surface=series[0].points;
+      fills.push({color:"blue",alpha:"43",points:[[surface[0][0],0],...surface,[surface.at(-1)[0],0]]});
+      Object.assign(series[1],{color:"dim",dash:true,width:1.4});
+      markers.splice(1,2);
+    }
     if (!series.length && !markers.length) throw Error("当前参数下没有可绘制的实数点，请核对定义域。");
-    const readings = measurements.map(({key,label,evaluate})=>h.reading(key,label,evaluate(p)));
+    const readings = measurements.map(({key,label,evaluate})=>{
+      const v=evaluate(p);
+      return h.reading(key,label,liquid&&key==="clearance"&&Math.abs(v)<1e-12?0:v);
+    });
+    let guide,formula;
+    if(liquid){
+      formula="水量不变，杯壁升高的距离等于中心下降的距离";
+      guide=p.omega===0?"向右拖动角速度，比较蓝色液面和初始水位。":readings.find(r=>r.key==="clearance")?.value===0?"杯壁水面刚好到达杯口。继续加速会溢水，此后的水量将改变。":"观察杯口余量。越靠近外壁，水面上升得越快。";
+    }
+    if(bars){
+      formula="两根杆的长度固定，交点始终位于各杆中点";
+      guide="固定 A，向右拖动滑块 B。每根杆的水平跨度增大，台面降低，铰点高度始终是台面高度的一半。两杆重合或放平是理想极限。";
+    }
+    if(title==="靠墙矩形 · 等分围栏" && fields.depth){
+      formula="靠墙一边免围，另一边与所有竖直围栏共用同一份材料";
+      guide=p.depth===0||p.depth===fields.depth.max?"有一条边缩短到了零，矩形退化。":"拖动上沿。每增加一米宽度，沿墙长度要让出两侧和中间隔栏所用的材料。";
+    }
+    if(fibre){
+      const m=Object.fromEntries(readings.map(r=>[r.key,r.value]));
+      const slope=Math.tan(m.internal*Math.PI/180);
+      const ray=[[0,0]],leaks=m.incidence<m.critical-1e-9;
+      formula="端面看折射，侧壁比较入射角与临界角";
+      const xEnd=bounds[1];
+      guide=p.theta===0?"光沿轴线前进，没有照到侧壁。侧壁入射角显示极限值。":slope*xEnd<=1?"当前光路在图示范围内还没到侧壁，增大端面入射角试试。":leaks?"侧壁入射角低于临界角。红线显示透入包层的光，省略部分反射。":"光线在芯层内传播。向右调过接收半角，观察侧壁处的光路。";
+      fills.push({points:[[0,-1],[xEnd,-1],[xEnd,1],[0,1]],color:"blue",alpha:"24"});
+      for(const side of [-1,1]){
+        fills.push({points:[[0,side],[xEnd,side],[xEnd,2.9*side],[0,2.9*side]],color:"dim",alpha:"17"});
+        series.push(h.line([[0,side],[xEnd,side]],"blue"));
+      }
+      series.push(h.line([[0,-2.9],[0,2.9]],"dim"),h.line([[0,0],[xEnd,0]],"dim",{dash:true,width:1}));
+      let x=0,y=0,d=1;
+      for(let i=0;i<100;i++){
+        const hit=slope>0?x+Math.abs(d-y)/slope:Infinity;
+        if(hit>=xEnd){ray.push([xEnd,y+(xEnd-x)*slope*d]);break;}
+        ray.push([hit,d]);
+        if(!i){
+          series.push(h.line([[hit,-.4],[hit,2.75]],"dim",{dash:true,width:1.3}));
+          markers.push(h.marker(hit,d,leaks?"折射入包层":"全反射",{color:leaks?"rose":"amber"}));
+        }
+        if(leaks){
+          const s=m.coreIndex*Math.cos(m.internal*Math.PI/180)/m.cladIndex;
+          const k=Math.sqrt(Math.max(0,1-s*s))/s;
+          const end=Math.min(xEnd,hit+1.9/k);
+          series.push(h.line([[hit,1],[end,1+k*(end-hit)]],"rose",{arrow:true,width:3}));
+          break;
+        }
+        x=hit;y=d;d=-d;
+      }
+      series.push(h.line(ray,"amber",{width:2.9,arrow:!leaks||ray.length===2&&ray[1][0]===xEnd}));
+    }
+    const group=h.additiveGroup(readings);
+    const parts=group&&group.total.value>0&&group.parts.every(r=>r.value>=0)
+      &&Math.abs(group.parts[0].value+group.parts[1].value-group.total.value)<1e-8*Math.abs(group.total.value)?group.parts:null;
+    if(parts)guide=parts.map(r=>r.label+"占 "+h.format(100*r.value/group.total.value)+"%").join("，")+"。";
     const pointsText = [...coordinates].map(([name,[x,y]])=>name+" ("+h.format(x)+", "+h.format(y)+")");
     const readText = readings.filter(r=>Number.isFinite(r.value)).map(r=>r.label+" = "+h.format(r.value));
     return {
-      diagram:h.plot(bounds,series,markers,{ equal: curves.length === 0 }), readings,
-      formula: inputs.translation ? "移动顶点 P("+h.format(p.h)+", "+h.format(p.k)+")" : title,
-      summary: [...pointsText,...readText].join(" · ") || "已按本题给出的表达式绘制曲线。",
+      diagram:h.plot(bounds,series,markers,{ equal: !!namedTriangle || metricPlane || fibre || liquid || curves.length === 0, fills }), readings, parts,
+      formula: inputs.translation ? "移动顶点 P("+h.format(p.h)+", "+h.format(p.k)+")" : (formula || (markers.some(pt=>pt.dragX||pt.dragY) ? "拖动高亮点，观察图形与读数的变化。" : Object.keys(fields).length ? "调整下方参数，比较图形与读数。" : "")),
+      summary: guide || [...pointsText,...readText].join(" · ") || "已按本题给出的表达式绘制曲线。",
       details:["曲线按当前参数数值采样。辅助点、线段与数值读数由题设表达式重新计算。"],
-      legend:curves.map(c=>[c.color,c.label]),
+      legend:fibre?[["blue","芯层边界"],["amber","入射与导光"],["rose","透入包层"]]:liquid?[["mint","自由液面"],["dim","初始水位"]]:curves.map(c=>[c.color,c.label]),
     };
   } };
 }

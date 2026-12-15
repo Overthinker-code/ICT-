@@ -1,5 +1,6 @@
 // Keep the observation and the counterfactual on the same solver revision.
 // No generated answer or value sent by the client participates in the key.
+import { sweepValues } from "./constructed-audit.mjs";
 import { createHash } from "node:crypto";
 import { currentObservation } from "./lab-replay.mjs";
 import { liveConcept } from "./experiment-probes.mjs";
@@ -295,6 +296,108 @@ const changes = {
 };
 
 function experiment(kind, p, input) {
+  if (kind === "constructed_plot") {
+    if (input.title === "阶跃光纤 · 导光与漏光" && input.controls?.theta)
+      return [
+        "光纤导光",
+        "theta",
+        "端面入射角",
+        "°",
+        sweepValues(input.controls.theta).reverse(),
+        "incidence",
+        "侧壁入射角",
+        "°",
+        "端面角增大时，芯内光与轴夹角增大，而它与侧壁法线的夹角减小。",
+        "端面和侧壁的法线方向相同，所以入射角同步增大。",
+        "找出两个界面各自的法线。",
+      ];
+    if (input.title === "旋转液面 · 从静止到刚好溢出" && input.controls?.omega)
+      return [
+        "旋转液面",
+        "omega",
+        "角速度",
+        " rad/s",
+        sweepValues(input.controls.omega).reverse(),
+        "edge",
+        "杯壁水深",
+        " m",
+        "稳定共转时液面向外升高，水量不变，中心同时降低。",
+        "水量不变意味着各处的水深都不变。",
+        "同时观察杯壁和中心处的液面。",
+      ];
+    if (input.title === "交叉连杆 · 等长中铰机构" && input.controls?.d)
+      return [
+        "定长连杆",
+        "d",
+        "两底端间距",
+        " m",
+        sweepValues(input.controls.d).reverse(),
+        "height",
+        "台面高度",
+        " m",
+        "整杆长度不变，水平跨度和高度的平方和固定。",
+        "水平跨度增大，台面一定随之升高。",
+        "把整杆看成直角三角形的斜边。",
+      ];
+    if (input.title === "靠墙矩形 · 等分围栏" && input.controls?.depth) {
+      const end = input.controls.depth.max;
+      return [
+        "固定用料下的面积",
+        "depth",
+        "菜园宽度",
+        " m",
+        [end / 2, end / 4, (3 * end) / 4],
+        "area",
+        "菜园面积",
+        " m²",
+        "总长度一定，宽度变大会挤占沿墙长度。比较两个长宽乘积。",
+        "宽度增加总能让菜园更大。",
+        "看一眼各道隔栏用了多少篱笆。",
+      ];
+    }
+    if (/平行四边形/.test(input.title) && Object.keys(input.controls ?? {}).length === 1) {
+      const [[key, f]] = Object.entries(input.controls);
+      const area = input.readings?.find((r) => /^面积/.test(r.label));
+      if (area && Number.isFinite(Number(area.expression)))
+        return [
+          "平行四边形面积",
+          key,
+          f.label || key,
+          "",
+          sweepValues(f),
+          area.key,
+          area.label,
+          "",
+          "比较两次的底与对应的高。平行于底的移动不会改变垂直距离。",
+          "边长改变，面积一定也会改变。",
+          "画出高，再比较平移前后的垂直距离。",
+        ];
+    }
+    // Ask about a reading that actually depends on the selected control.
+    for (const [key, f] of Object.entries(input.controls ?? {})) {
+      const metric = [...(input.readings ?? [])].reverse().find(
+        (r) =>
+          String(r.expression).trim() !== key &&
+          String(r.expression)
+            .match(/[A-Za-z][A-Za-z0-9_]*/g)
+            ?.includes(key),
+      );
+      if (!metric) continue;
+      return [
+        "变量与读数",
+        key,
+        f.label || key,
+        "",
+        sweepValues(f),
+        metric.key,
+        metric.label,
+        "",
+        "保持其余参数不变，把两次取值分别代入图中的关系式，再比较读数。",
+        "控件增大时，所有读数都必然增大。",
+        "先固定其他条件，再看这个量怎样参与计算。",
+      ];
+    }
+  }
   if (kind === "progression")
     return input.mode === "interest"
       ? [

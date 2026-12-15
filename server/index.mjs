@@ -1,3 +1,4 @@
+import { fibreLesson } from "./plot-physics.mjs";
 import { sceneConflict, offlineDefinition, modelVisualBrief } from "./scene-intent.mjs";
 import { lessonGuidance } from "./lesson-guidance.mjs";
 import {mountAdaptive} from "./adaptive-plan.mjs";
@@ -1502,7 +1503,7 @@ async function answer(context, entry, runtime, continued) {
     (!context.history.length || !/同样|上次|之前|沿用|再把|这(次|道|里|个)|刚才|参数不变|刚刚|调到|改成|保持|上面/.test(context.q));
   const solverReady=supportsEffort || provider==="offline";
   const exact=standalone && solverReady && context.enabled.some(t=>t.id==="math") &&
-    (graphLesson(context.q) ?? sectionLesson(context.q) ?? reciprocalLesson(context.q) ?? translationLesson(context.q) ?? sineLesson(context.q));
+    (fibreLesson(context.q) ?? graphLesson(context.q) ?? sectionLesson(context.q) ?? reciprocalLesson(context.q) ?? translationLesson(context.q) ?? sineLesson(context.q));
   const unitCircle=standalone && solverReady && !exact && !context.history.length &&
     !context.user.instructions && context.enabled.some(t=>t.id==="math") && /单位圆/.test(context.q) &&
     !/证明|推导|比较|tan|正切|反三角|相位|方程/.test(context.q) && localMathLesson(context.q);

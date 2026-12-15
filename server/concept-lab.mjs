@@ -1,5 +1,5 @@
 import { triangleLesson, seriesLesson } from "./shape-series.mjs";
-import { independentExplanation, presentationIntent, presentationMode, shortAnswerRequested } from "./subject-tools.mjs";
+import { quantitativeInteraction, independentExplanation, presentationIntent, presentationMode, shortAnswerRequested } from "./subject-tools.mjs";
 import { buildSync } from "esbuild";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
@@ -498,7 +498,7 @@ const comparisonRequest=q=>explicitTable.test(q) ||
   /(?:怎么|如何|怎样|帮我|教我)区分/.test(q) && /与|和|、|及|[两三四]者|[」”’][「“‘]|\bvs\b/i.test(q);
 export function diagramCandidate(q, display) {
   if (!independentExplanation(q) || shortAnswerRequested(q)) return false;
-  if (instrumentIntent(q))return false;
+  if (instrumentIntent(q)||quantitativeInteraction(q))return false;
   q = presentationIntent(q);
   if (display==="text" || q.length>250 ||
       /(?:不要|不用|不需要|别|无需)(?:给我|画|做|列|用|生成|任何)*(?:图|表|对照表|对比表|可视化)|只(?:用|要|讲)(?:纯)?文字/.test(q))return false;

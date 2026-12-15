@@ -72,6 +72,8 @@ export function isSubjectTool(server, name) {
 // A model may reference a stored scene. Its immutable geometry, source and
 // original conditions remain server-side, so a revision cannot invent them.
 export function chatTool(tool) {
+  if(tool.server==="math"&&tool.name==="math_build")return {...tool,description:
+    "文字题无需传 source，勿添加 known 或 targets。使用 constructed_plot 时，parameters 与 inputs.controls 的键必须一一对应，固定常量直接写数值，控件用 u、v 等，不能用 x、t、pi、e。曲线 min、max 与 window 只填数字，动态区间可用 t 从0到1插值。每条线段为 {from:'A',to:'B'}，引用 points 已有的 label。每条读数为 {key:'area',label:'面积',expression:'u*u'}，key 唯一且不与控件重名。公式只用已声明的控件、显式乘号和数字，曲线可额外用 t。先验算控制范围两端，避免根号负数、除零及脱离题设。\n"+tool.description};
   if (!isSubjectTool(tool.server, tool.name) || !tool.name.endsWith("_revise") ||
       !tool.inputSchema.properties?.scene) return tool;
   const { scene, ...properties } = tool.inputSchema.properties;
@@ -123,6 +125,16 @@ export function presentationIntent(query) {
 export function shortAnswerRequested(query) {
   return /(?:用|限|不超过|控制在|只需|只要|只说|最多|请|^)[一两二三123]句|[一两二三123]句话?(?:就行|就好|即可|足够|之内|以内|概括|介绍|解释|说明|讲清|说清|回答)/.test(query);
 }
+// Parameter changes with a requested numerical readout need a solver.
+// A process diagram can describe the mechanism but cannot run this trial.
+export function quantitativeInteraction(query){
+  const q=query.replace(/\s/g,"");
+  return /\d/.test(q) && /距离|长度|速[度率]|间距|质量|浓度|高度|宽度|概率|占比|读数|位置|时间|角度|温度|面积|体积|半径|直径|水位|产量/.test(q)
+    && /可调|可从.{1,22}(?:调|变化)|(?:随|让).{0,22}(?:改变|变化)|拖动|滑块|调节|调高|调低/.test(q)
+    && /图|画|演示|观察|可视化|模拟|读数|拖动|滑块|交互/.test(q)
+    && !/不要拖|不用拖|不想拖|不用调|不要调|不要画|不画|只要文字|列成表格|对比表|流程图|关系图|思维导图/.test(q);
+}
+
 export function presentationMode(query, preference = "auto") {
   const text = presentationIntent(query);
   if (/不想(?:看|要|做|用)(?:任何|这个|看)?(?:图|画布|动画|实验|可视化)|只(?:用|要)?(?:回答|输出)?文字|(?:no|without)\s+(?:a\s+|any\s+)?(?:chart|diagram|visual|plot|graph|image)|text[- ]only/i.test(text)) return "text";
@@ -130,6 +142,8 @@ export function presentationMode(query, preference = "auto") {
   const negative = /(?:不(?:用|要|必|需要)|(?<![识区分辨鉴特判])别|无需)(?:再|帮我|给我|另外|生成|打开|使用|用|绘制|展示|显示|任何|附|配|作|做|画|出|示意|函数|可视化|可交互|互动|交互){0,5}(?:图|画布|动画|实验|可视化|轨迹)|只(?:要|需)?(?:用?文字|讲解|推公式)|(?<![识区分辨鉴特判])别(?:再)?画/;
   if (negative.test(text) || /(?:不要|不用|别|无需)把[^，。！？]{0,10}画(?:出来|出|成图)/.test(text) || /(?:请|仅|只)?用纯文字|只看文字/.test(text)) return "text";
   if (preference !== "auto") return preference;
+  if (quantitativeInteraction(text)) return "canvas";
+  if (/(?:让我|能否|可以|能|试着|希望|想|想要|用鼠标)?拖(?:动|一拖|着|开)?(?:一下)?(?:\w+|宽度|高度|角度|位置|入射角|杆长|两脚|间距|顶点|滑块|半径|横坐标|纵坐标)|(?:横向|左右|上下)拖动/.test(text) && /[0-9]|坐标|角度|面积|长度|轨迹|曲线/.test(text) && !/不要拖|不用拖|不想拖/.test(text))return "canvas";
   if (/画布(?:上|里|中)?(?:来|进行|上)?(?:演示|展示|讲解|模拟|还原|重建|呈现|说明|解释|验证|复现)|(?:用|通过|借助)[^，。！？；\n]{0,16}画布(?:[，。！？；]|$)/.test(text)) return "canvas";
   if (calculusMode(text) === "relationship") return "canvas";
   if (/(?:给我|想看|能看|可否|做个|画个|画出|演示|展示|绘制|画|标出|标注)(?:一?[个张幅下]|对应的|一下|出|个)?(?:[一-龥]{0,6})(?:示意图|受力图|光路|轨迹|电路图|函数图|坐标系|几何图|场线|散点图|图像|动画|截面)|画[个张](?:图|示意|三维|立体)|(?:拖一拖|拉动|拖拽|滑动)(?:点|曲线|滑块|图形|角度|参数)/.test(text)) return "canvas";

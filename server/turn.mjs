@@ -78,7 +78,7 @@ export async function runTurn({
   }
   let final = !!resumed;
   let canvasAnswer = false;
-  let calculusAnswer, opening = "";
+  let calculusAnswer, opening = "", constructed;
   let recovery = false, recoveryNext = false, fallbackText = "";
   let repairNext = false, repaired = false;
   const toolSteps = reading ? 2 : maxSteps;
@@ -94,7 +94,7 @@ export async function runTurn({
     const cueOptions = !reading && observations.findLast(item => item.has_view)?.canvasCues;
     const cueNote = cueOptions?.length ? " 按语义选择少量正确的画布标记，原样放在对应段落开头或标题文字前面，并留一个空格。摘要不要加标记。可用标记：" +
       cueOptions.map(({ marker, label }) => marker + label).join("、") : "";
-    const note = canvasAnswer ? canvasPrompt : final ? terminalPrompt : recoveryNext ? canvasRecovery : repairNext
+    const note = canvasAnswer ? canvasPrompt+(constructed?" 初始读数由公式复算，仍要独立核对公式是否满足题设。不要把示意当实测。先直接给所求量与理由，再给可复验的操作。若有 sweep，逐列核对初值和边界值，遵守 linkage.law 约束。若有 areaExtrema，以 control 对应 x，使用已核验的 formula 与 candidates，配方或求导后代回极值点检查，不能改写最值。只推荐范围内能调到的值。只引用已给出的控件与读数，不猜测柱形、颜色、图例或额外操作。":"") : final ? terminalPrompt : recoveryNext ? canvasRecovery : repairNext
       ? "按工具返回的校验提示修正实验参数和结构，保留题设；信息本身不足时先确认。" : "";
     try {
       response = localPlan ? { calls: [firstCall] } : await next(observations, {
@@ -152,6 +152,7 @@ export async function runTurn({
               final: true,
               canvasAnswer: false,
               synthesize: true,
+              opening,
               note: (calculus
                 ? "基于已经核验的画布，直接写清学习者提出的概念、关键公式与对应操作。保留多问的必要结论。控制在约600字以内，以实际画布和工具读数为准。"
                 : "画布已经生成。用中文逐问给出结论和关键公式，再用一句话说明如何操作画布。以已取得的题设和工具测量为准。") + cueNote,
@@ -159,7 +160,7 @@ export async function runTurn({
             metering(concise);
             if (!concise.calls.length && concise.text?.trim() &&
                 (!["length","reasoning-deadline"].includes(concise.finish) || !response.text?.trim()))
-              return { ...concise, trace, results, usage };
+              return { ...concise,...(opening&&{text:opening+"\n\n"+concise.text,closingText:concise.text}), trace, results, usage };
           } catch {
             signal.throwIfAborted();
           } finally {
@@ -205,6 +206,7 @@ export async function runTurn({
     if (response.calls.length > 64)
       throw Error("模型返回了异常数量的工具请求，请重试");
     let calculusScene;
+    constructed = undefined;
     let admitted = 0,
       advanced = false,
       repairable = false,
@@ -302,6 +304,7 @@ export async function runTurn({
       if (entry.view && result.artifactId && !result.error) onCanvas?.(result);
       const verifiedMath = result.server === "math" && !!result.verified && !!result.artifactId && entry.view && !result.error;
       solvedMathCanvas ||= verifiedMath;
+      if(verifiedMath && result.scene?.type==="constructed_plot" && result.verification?.checked) constructed=result;
       if (verifiedMath && result.scene?.type === "calculus") calculusScene = result;
       if (requestCanvas && result.graphClarification) {
         emit?.({ type: "answer", text: result.summary });
@@ -320,7 +323,21 @@ export async function runTurn({
       }
     }
     canvasAnswer = (finishCanvas || localPlan) && !reading && response.calls.length === 1 && solvedMathCanvas &&
-      (requestCanvas || (focusedCalculus && !!calculusScene));
+      (requestCanvas || !!constructed || (focusedCalculus && !!calculusScene));
+    if(canvasAnswer && constructed && !opening){
+      const {values,controls}=constructed.verified;
+      const list=Object.entries(values??{}).filter(([,r])=>Number.isFinite(r.value)).slice(0,3);
+      if(list.length && controls?.length){
+        const clean=s=>String(s).replace(/[\x00-\x1F\x7F<>\[\]*`$\\]/g,"").slice(0,36);
+        const fmt=v=>Number(v.toPrecision(6));
+        const control=controls.find(c=>Number.isFinite(constructed.defaults?.[c.key]));
+        if(control){
+          opening="**先看初始状态。** "+clean(control.label)+"为 "+fmt(constructed.defaults[control.key])+" 时，"+
+            list.map(([key,r])=>clean(key)+"约为 "+fmt(r.value)).join("，")+"。";
+          emit?.({type:"answer",text:opening});
+        }
+      }
+    }
     if (focusedCalculus && canvasAnswer && calculusScene) {
       const { scene, verified, lessonTargets = [] } = calculusScene;
       opening = calculusOpening(calculusScene);

@@ -29,6 +29,7 @@ export function mountDomain(config,family,h) {
       const margin=Math.max(3,(high-low)*.24);
       return [Math.max(spec.min,low-margin),Math.min(spec.max,high+margin)];
     }
+    if(config.type==="constructed_plot")return [spec.min,spec.max];
     if(key==="seed")return [0,Math.max(100,val)];
     if(key==="trials")return [1,10000];
     if(spec.integer || spec.max-spec.min<=80 || key==="angle") return [spec.min,spec.max];
@@ -66,9 +67,9 @@ export function mountDomain(config,family,h) {
         if(!Object.hasOwn(keys,event.key) && event.key!=="Home" && event.key!=="End")return;
         event.preventDefault();stopPlayback();
         const low=Number(range.min),high=Number(range.max);
-        const step=cuboid&&["side","length","width","height"].includes(key)?(high-low)/180:s.step;
+        const step=cuboid&&["side","length","width","height"].includes(key)?(high-low)/180:Number.isFinite(s.step)?s.step:(high-low)/100;
         const next=event.key==="Home"?low:event.key==="End"?high:p[key]+keys[event.key]*step;
-        p[key]=Math.max(low,Math.min(high,Number(next.toPrecision(13))));updateControl(key);schedule(true);
+        p[key]=Math.max(low,Math.min(high,event.key==="End"||event.key==="Home"?next:Number(next.toPrecision(13))));updateControl(key);schedule(true);
       };
     }
     num.onchange=()=>{
@@ -530,7 +531,16 @@ export function mountDomain(config,family,h) {
       div.dataset.reading=r.key;
       if(mainReading.includes(r.key))div.dataset.featured="";
       small.textContent=r.label;b.textContent=h.format(r.value)+(r.unit?" "+r.unit:"");
-      div.append(small,b);return div;
+      div.append(small,b);
+      const parts=current.parts;
+      if(parts?.includes(r)){
+        const bar=document.createElement("span"),share=100*r.value/(parts[0].value+parts[1].value);
+        bar.className="share-bar";
+        bar.style.setProperty("--part",share+"%");
+        bar.style.setProperty("--tint",color(r===parts[0]?"mint":"blue"));
+        div.append(bar);
+      }
+      return div;
     });
     get("metrics").replaceChildren(...metrics);get("basis").replaceChildren(...current.details.map(s=>{const e=document.createElement("p");e.textContent=s;return e;}));
     get("legend").replaceChildren(...current.legend.map(([c,label])=>{const t=document.createElement("span"),icon=document.createElement("i");icon.style.setProperty("--color",color(c));t.append(icon,document.createTextNode(label));return t;}));

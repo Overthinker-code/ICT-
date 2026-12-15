@@ -513,3 +513,28 @@ test("补充讲解只有未写正文且上游静默时重连一次，每个有�
     assert.doesNotMatch(JSON.stringify(events),/private/);
   }
 });
+
+test("构造画布的推理等待有界，回收阶段保留首段且不重复构造", async t => {
+  const previous = process.env.MAAS_PLOT_FIRST_TEXT_MS;
+  process.env.MAAS_PLOT_FIRST_TEXT_MS = "60";
+  t.after(() => {
+    if (previous == null) delete process.env.MAAS_PLOT_FIRST_TEXT_MS;
+    else process.env.MAAS_PLOT_FIRST_TEXT_MS = previous;
+  });
+  const requests=[];
+  const next = maasTurn({...context,effort:"max",emit(){}},async (_,req)=>{
+    requests.push(JSON.parse(req.body));
+    if(requests.length>1)return packet({content:"下一步核对面积。"});
+    return new Response(new ReadableStream({
+      start(controller) {
+        controller.enqueue(new TextEncoder().encode('data: {"choices":[{"delta":{"reasoning_content":"计算"}}]}\n\n'));
+      }
+    }),{headers:{"Content-Type":"text/event-stream"}});
+  });
+  const observations=[{tool:"math_build",has_view:true,verified:{type:"constructed_plot",verification:{checked:true}}}];
+  const opening="当前宽度为 3 米。";
+  assert.equal((await next(observations,{canvasAnswer:true,opening})).finish,"reasoning-deadline");
+  assert.equal((await next(observations,{synthesize:true,final:true,opening})).text,"下一步核对面积。");
+  assert.equal(JSON.parse(requests[1].messages.at(-1).content).visible_opening,opening);
+  assert.equal(requests[1].tools,undefined);
+});

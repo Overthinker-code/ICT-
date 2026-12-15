@@ -51,5 +51,41 @@ export function domainUtilities() {
     let s=seed>>>0;
     return (n)=>{s=(Math.imul(1664525,s)+1013904223)>>>0;return Math.floor(s*n/4294967296);};
   }
-  return {palette,format,field,integer,readParams,reading,line,marker,plot,assertKeys,listNumbers,compactIntervals,reduced,rng};
+  function closedLoops(segments){
+  const adj=new Map();
+  for(const {from,to} of segments)for(const [a,b] of [[from,to],[to,from]]){
+    if(!adj.has(a))adj.set(a,new Set());
+    adj.get(a).add(b);
+  }
+  const paths=[],seen=new Set();
+  for(const k of adj.keys()){
+    if(seen.has(k))continue;
+    let v=k,prev,loop=[];
+    while(!seen.has(v)&&adj.get(v)?.size===2){
+      seen.add(v);loop.push(v);
+      const next=[...adj.get(v)].find(n=>n!==prev);prev=v;v=next;
+    }
+    if(v===k&&loop.length>=3)paths.push(loop);
+  }
+  return paths;
+}
+  // Only compare terms with a declared common total. Do not put unrelated
+  // readings (such as probability and distance) on the same bar scale.
+  function additiveGroup(readings) {
+    const families=[
+      [/次品|不良品/,/总数|总量|合计|总件数/,/数|件/,/概率|比例|率|占比/],
+      [/质量|用量|重量/,/总质量|总重量|总用量/,/质量|用量|重量/,/百分比|浓度|比率/],
+      [/时间|用时/,/总时间|总用时|往返时间/,/去程|回程|返程|逆流|顺流/,/节省|增加|减少|差额/]
+    ];
+    for(const [topic,total,part,exclude] of families){
+      const set=readings.filter(r=>topic.test(r.label)&&!exclude.test(r.label));
+      const totals=set.filter(r=>total.test(r.label));
+      const parts=set.filter(r=>part.test(r.label)&&!total.test(r.label));
+      if(totals.length!==1||parts.length!==2)continue;
+      const units=set.map(r=>r.label.match(/千克|公斤|kg|克|毫秒|小时|分钟|秒|每万件|每千件|每百件/i)?.[0]).filter(Boolean);
+      if(new Set(units).size>1)continue;
+      return {parts,total:totals[0]};
+    }
+  }
+  return {additiveGroup,closedLoops,palette,format,field,integer,readParams,reading,line,marker,plot,assertKeys,listNumbers,compactIntervals,reduced,rng};
 }

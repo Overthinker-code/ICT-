@@ -1,5 +1,6 @@
 // Keep independent reference checks separate from the rendering solvers.
 // Rules identify what was checked; a skipped model is never a verified result.
+import { auditPlot } from "./constructed-audit.mjs";
 import { extraKinds, extraCheck } from "./extra-verification.mjs";
 import { scalarCompiler } from "../math-mcp/scalar-expression.mjs";
 import { auditWorkshop } from "./scene-audit.mjs";
@@ -598,6 +599,8 @@ function verifyModel(kind, p, m, input, section, signedRegions) {
       same("首尾配对", 2 * m.sum, n * (start + m.term), n * Math.abs(start));
       return result("等差数列", "相邻项差值", "配对求和");
     }
+    case "constructed_plot":
+      return auditPlot(p, m, input);
     case "ellipse_foci": {
       const { rx, ry, angle } = p;
       const a = Math.max(rx, ry),
@@ -847,6 +850,23 @@ export function verifyToolExperiment(
   { scene, defaults, measurements, samples, section, signedRegions },
 ) {
   const kind = scene?.type;
+  if (server === "math" && kind === "constructed_plot") {
+    try {
+      return {
+        ok: true,
+        version: VERSION,
+        issues: [],
+        ...auditPlot({ ...scene.parameters, ...defaults }, measurements ?? {}, scene.inputs, true),
+      };
+    } catch (e) {
+      return {
+        ok: false,
+        version: VERSION,
+        checked: false,
+        issues: [{ code: e.rule || "plot", message: e.rule ? e.message : "请检查点、变量与表达式的定义。" }],
+      };
+    }
+  }
   const math =
     server === "math" && ["solid_section", "calculus", "ellipse_foci", "vector_complex"].includes(kind);
   const optics = ["photoelectric", "double_slit"].includes(kind);

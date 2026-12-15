@@ -25,6 +25,7 @@ const kinds = new Set([
   "lamps",
   "progression",
   "routeMotion",
+  "constructed_plot",
   "ellipse_foci",
   "vector_complex",
   "cartPendulum",
@@ -83,7 +84,7 @@ function recompute(item, snapshot) {
     section = result.section;
     snapshot.measurements = result.measurements;
   }
-  if (["ellipse_foci", "vector_complex", "calculus"].includes(kind)) {
+  if (["constructed_plot", "ellipse_foci", "vector_complex", "calculus"].includes(kind)) {
     const model = evaluateDomain(kind, p, input);
     snapshot.measurements = model.measurements;
     signedRegions = model.signedRegions;

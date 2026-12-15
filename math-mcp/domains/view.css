@@ -1,3 +1,10 @@
+.share-bar {
+  display: block;
+  height: 6px;
+  margin: 5px 0 2px;
+  border-radius: 4px;
+  background: linear-gradient(90deg, var(--tint) var(--part), var(--line) var(--part));
+}
 :root {
   color-scheme: light;
   --paper: #fff;

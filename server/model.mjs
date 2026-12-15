@@ -1,3 +1,4 @@
+import {areaCheckFor,checkedAreaText,checkedLinkageText} from "./constructed-audit.mjs";
 import { protectedCall } from "./agent-envelope.mjs";
 import { agentArtsFetch } from "./agentarts-iam.mjs";
 import { checkCalculusArithmetic } from "./calculus-arithmetic.mjs";
@@ -255,6 +256,7 @@ export function maasTurn(
             role: "user",
             content: JSON.stringify({
               instructions: note,
+              ...(opening&&{visible_opening:opening,next:"初始状态已展示，请直接继续。"}),
               evidence: observations.filter(item => !item.error).slice(-6).map(({ tool, summary, verified, has_view }) => ({
                 tool, summary: summary?.slice(0, 2700), verified, has_view,
               })),
@@ -386,6 +388,7 @@ export function maasTurn(
         body.tool_choice = "required";
     }
     if ((synthesize && !canvasAnswer) || verifiedExplanation) body.max_tokens = 4096;
+    const plotted = canvasAnswer && observations.some(o=>o.has_view&&o.verified?.type==="constructed_plot"&&o.verified.verification?.checked);
     const boundedThinking = !!calculusAnswer && effort === "max" && body.thinking.type === "enabled";
     if (boundedThinking) body.max_tokens = 4096;
     if (reading) {
@@ -411,6 +414,8 @@ export function maasTurn(
     let idle,
       lastNotice = 0,
       closed = false;
+    const linkage = (canvasAnswer || synthesize) && !completed && observations.filter(o=>o.has_view).at(-1)?.verified?.verification?.linkage;
+    const areaProof = (canvasAnswer || synthesize) && !completed && areaCheckFor(query,observations);
     const verifyArithmetic = calculusAnswer?.signedRegions?.length > 0;
     let unchecked = "", emittedProse = false;
     function checkedText(text, end = false) {
@@ -426,7 +431,7 @@ export function maasTurn(
     let firstReasoningMs, firstTextMs, firstTextDeadline, retryTimer;
     let attempts = 0, stallTimer, stallWatch, recoveredStall=false;
     const stallMs=supplement?timeoutConfig("MAAS_SUPPLEMENT_IDLE_RETRY_MS",18000):0;
-    const reasoningWait = boundedThinking ? timeoutConfig("MAAS_CALCULUS_FIRST_TEXT_MS", 35000) : 0;
+    const reasoningWait = plotted ? timeoutConfig("MAAS_PLOT_FIRST_TEXT_MS",28000) : boundedThinking ? timeoutConfig("MAAS_CALCULUS_FIRST_TEXT_MS", 35000) : 0;
     const reasoningDeadline = new Error("verified-canvas reasoning deadline");
     function timing() {
       return {
@@ -491,7 +496,10 @@ export function maasTurn(
       });
       attempts++;
       let res = await post();
-      if (res.status === 429 && attempts === 1) {
+      // Retry a transient gateway response only before the first stream.
+      // This is an inference POST, never a replay of an MCP tool call.
+      const gateway=provider==="maas" && !sdk && [502,503,504,524].includes(res.status);
+      if ((res.status === 429 || gateway) && attempts === 1 && !attemptSignal.aborted) {
         clearTimeout(retryTimer);
         const header = res.headers.get("retry-after");
         const seconds = Number(header);
@@ -509,7 +517,7 @@ export function maasTurn(
           throw Object.assign(Error("模型服务当前请求较多，请稍后重试"), {
             status: 429,
           });
-        if (res.status === 504)
+        if ([504,524].includes(res.status))
           throw Object.assign(Error("模型连接在返回前超时"), {
             name: "TimeoutError",
           });
@@ -539,7 +547,7 @@ export function maasTurn(
                   clearTimeout(firstTextDeadline);
                 }
                 if (verifyArithmetic && event.type === "text") checkedText(event.text);
-                else emit?.(event);
+                else if(!(areaProof||linkage) || event.type!=="text") emit?.(event);
               }
             },
             { progress, signal: attemptSignal, onStructuredText:lesson ? onStructuredText : undefined },
@@ -582,6 +590,9 @@ export function maasTurn(
       packet = await Promise.race([requestCompletion(), interrupted]);
       if (verifyArithmetic) checkedText("", true);
     } catch (error) {
+      if (plotted && !signal?.aborted && firstTextMs===undefined &&
+          (error?.name==="TimeoutError" || /HTTP (502|503|504|524)\b|推理流提前结束/.test(error?.message??"")))
+        return {calls:[],text:"",finish:"reasoning-deadline",timing:timing()};
       if (error === reasoningDeadline && !signal?.aborted)
         return { calls: [], text: "", finish: "reasoning-deadline", timing: timing() };
       throw error;
@@ -598,7 +609,8 @@ export function maasTurn(
       msg = choice?.message;
     if (!msg) throw Error("模型暂未返回可用的回答");
     const content = typeof msg.content === "string" ? msg.content : "";
-    const text = (verifyArithmetic ? checkCalculusArithmetic(content) : content).trim();
+    const text = (linkage ? checkedLinkageText(content,linkage) : areaProof ? checkedAreaText(content,areaProof) : verifyArithmetic ? checkCalculusArithmetic(content) : content).trim();
+    if((areaProof||linkage) && text && !msg.tool_calls?.length)emit?.({type:"text",text});
     if (choice.finish_reason === "length") {
       return {
         calls: [],
