@@ -1,3 +1,4 @@
+import { vectorLesson } from "./vector-lesson.mjs";
 import { singleSine, fociQuestion } from "./wave-foci.mjs";
 import { presentationMode } from "./subject-tools.mjs";
 import { explorationDomains } from "../math-mcp/domains/explorations.mjs";
@@ -323,7 +324,7 @@ function cuboidLesson(question) {
 
 export function graphLesson(q){
   if(typeof q!=="string"||q.length>320||presentationMode(q)==="text"||/只(?:给|要|求)(?:最终)?(?:答案|结果|结论)|不用工具|别用工具|只讲文字/.test(q))return null;
-  return singleSine(q)??ellipsePlan(fociQuestion(q)??"")??polynomialLesson(q)??velocityLesson(q)??cuboidLesson(q)??aroundPole(q)??transformSine(q)??linePlan(normalPolynomial(q))??brakePlan(normalPolynomial(q));
+  return vectorLesson(q)??singleSine(q)??ellipsePlan(fociQuestion(q)??"")??polynomialLesson(q)??velocityLesson(q)??cuboidLesson(q)??aroundPole(q)??transformSine(q)??linePlan(normalPolynomial(q))??brakePlan(normalPolynomial(q));
 }
 
 

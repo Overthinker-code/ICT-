@@ -1,3 +1,4 @@
+import { springState } from "./spring-state.mjs";
 import { independentExplanation,presentationMode,shortAnswerRequested } from "./subject-tools.mjs";
 import { oscillatorModel } from "../physics-mcp/studio/oscillator.mjs";
 
@@ -13,6 +14,8 @@ export function oscillatorLesson(question){
     .replace(/\\(?:mathrm|text)\{([^{}]+)\}/g,"$1")
     .replace(/([\d.]+)(厘米|分米|毫米|cm|mm|dm)(?![a-z每/])/g,(_,v,u)=>String(Number(v)/({厘米:100,分米:10,毫米:1000,cm:100,mm:1000,dm:10})[u])+"m")
     .replace(/(?:忽略|不计|不考虑|无)(?:空气阻力|阻尼|摩擦力?|阻力)/g,"");
+  const state=springState(q);
+  if(state)return state;
   if(!/弹簧|弹性振子/.test(q)||!/简谐|周期|频率|振子|振动|振幅|平衡位置|原长.{0,10}位移|能量|势能|动能|回复力/.test(q))return null;
   if(/勿.{0,6}(画|图)|文字|只要|只求|仅需|只给|不要.{0,7}演示|不需要画|不许|无图|代码|出一道|原图|题图|如图|上次|刚才|换成|改为|改成|阻尼|摩擦|粗糙|受迫|简谐驱动|共振|单摆|扭摆|摆球|斜面|斜坡|圆弧|地面反弹|水平抛|绳|碰撞|相碰|撞击|撞上|分离|脱离|不相连|不连接|不粘连|不固定|弹开|弹出|释放后撤|断裂|弹射|串联|并联|耦合|两个|两根|两块|两端各|多根|另一|球[ab]|块[ab]|电场|磁场|电梯|有质量的弹簧|失重|浮力|水中|外力|恒力|拉力|不等高|非线性|振动图像读|未知|不足|没有数据|证明|反求|分之|√|根号|[一二三四五六七八九十百两半]+(?:米|厘米|毫米|千克|牛|秒|次|个周期)/.test(q))return null;
   const hanging=/竖直|垂直|上下|悬挂|挂在|吊着|挂着|挂上|下端|下拉|竖挂|挂一个|最高点|最低点/.test(q);
@@ -33,7 +36,7 @@ export function oscillatorLesson(question){
   const amplitude=take("(?:振幅(?:a)?|a=)"+assign+number+unit);
   const velocity=take("(?:初速(?:度)?|v_?0)"+assign+number+"(?:m/s|米每秒)(?![a-z\\d^])");
   const duration=take("(?:在|经过|观察|演示|第|t=)"+number+"(?:秒|s)(?![a-z])");
-  const direct=take("(?:初始位移|初位移|x_?0=|偏离平衡位置|离开平衡位置)"+assign+number+unit);
+  const direct=take("(?:初始位移|初位移|x=|x_?0=|偏离平衡位置|离开平衡位置)"+assign+number+unit);
   const offset=take("(?:向下|向上|往下|往上|向右|向左|下|上|左|右)(?:拉动|拉长|拉开|拉|移动|压缩|推|移)"+assign+number+unit);
   const extension=take("(?:拉伸量|拉伸|伸长量|伸长|压缩量|压缩)"+assign+number+unit);
   rest=rest.replace(/(?:m|k|a|x_?0)=#/g,"#");
@@ -59,7 +62,7 @@ export function oscillatorLesson(question){
   if(velocity!==undefined&&x===undefined&&!/平衡位置/.test(q))return null;
   if(velocity!==undefined&&x===undefined)x=0;
   const demoMotion=x===undefined;
-  if(demoMotion&&hasNumbers&&/求.{0,8}(?:能量|动能|势能|加速度|位移|速度|振幅)|禁止示例|不要示例|初始|静止释放|由静止/.test(q))return null;
+  if(demoMotion&&hasNumbers&&/回复力|弹力|弹性势能|储能|动能|求.{0,8}(?:能量|动能|势能|加速度|位移|速度|振幅)|禁止示例|不要示例|初始|静止释放|由静止/.test(q))return null;
   if(x===undefined)x=hanging?sag*.55:.08;
   const p={mass:M,stiffness:K,vertical,g:gravity,displacement:x,velocity:velocity??0,length:length??0,duration:duration??0};
   if(Object.entries(oscillatorModel.fields).some(([key,f])=>!(p[key]>=f.min&&p[key]<=f.max)))return null;

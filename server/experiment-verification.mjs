@@ -574,6 +574,30 @@ function verifyModel(kind, p, m, input, section, signedRegions) {
       same("B 功率", m.powerB, parallel ? ((1 - y) * U * U) / s : I * I * s);
       return result("串并联电路", "断路与接线", "欧姆定律", "功率守恒");
     }
+    case "progression": {
+      const n = p.periodIndex,
+        { start, limit, mode, rate, delta } = input;
+      if (
+        !Number.isInteger(n) ||
+        !Number.isInteger(limit) ||
+        limit > 32 ||
+        n < 1 ||
+        n > limit ||
+        !finite(start)
+      )
+        fail("sequence", "项数或起点无效。");
+      if (mode === "interest") {
+        if (!positive(start) || !positive(rate) || rate > 0.3) fail("rate", "请检查本金和年利率。");
+        same("复利本息", m.accrued, start * (1 + rate) ** n);
+        same("单利本息", m.simple, start * (1 + n * rate));
+        same("利息差额", m.extra, m.accrued - m.simple, start);
+        return result("固定年利率", "逐年计息", "本息差额");
+      }
+      if (mode !== "arithmetic" || !finite(delta)) fail("step", "请检查公差。");
+      same("末项", m.term, start + delta * (n - 1));
+      same("首尾配对", 2 * m.sum, n * (start + m.term), n * Math.abs(start));
+      return result("等差数列", "相邻项差值", "配对求和");
+    }
     case "routeMotion": {
       const u = p.travelPercent / 100;
       if (!(u >= 0 && u <= 1)) fail("progress", "进度超出行程。");

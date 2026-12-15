@@ -120,6 +120,14 @@ await offline("D", async (base) => {
     assert.ok(current.reading.measurements.tilt > 0);
     await click(current.comparisons[0].label);
     await capture("contrast");
+    const series = await api("chat", { query: "画等差数列，首项7公差-2，求前8项和", labDisplay: "canvas" });
+    await page.goto(base + "/?chat=" + series.id);
+    await pane.or(open).first().waitFor();
+    if (!(await pane.isVisible())) await open.click();
+    await frame.getByRole("button", { name: "只看首项" }).click();
+    await click("复核当前实验");
+    await pane.getByText(/项数从 1 调到/).waitFor();
+    await capture("sequence");
     const route = await api("chat", {
       query: "速度从−3 m/s 在6 s内均匀变为3 m/s，求路程和位移。",
       labDisplay: "canvas",

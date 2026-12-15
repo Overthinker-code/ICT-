@@ -36,9 +36,11 @@ import { seasonReading } from "../labs/seasons.mjs";
 import { transition,spectralNumber } from "../labs/hydrogen.mjs";
 import { eclipseReading } from "../labs/eclipses.mjs";
 
+import { sequenceReading } from "../labs/progression.mjs";
 import { routeReading } from "../labs/route-motion.mjs";
 import { cartReadings } from "../labs/cart-pendulum.mjs";
 const solvers={
+  progression:sequenceReading,
   routeMotion:routeReading,
   trianglePair:triangleReadings,fourierSquare:fourierReadings,
   cartPendulum:cartReadings,

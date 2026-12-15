@@ -34,6 +34,7 @@ import { tides } from "./tides.mjs";
 import { neutralization } from "./neutralization.mjs";
 import { projection } from "./projection.mjs";
 import { fluids } from "./fluids.mjs";
+import { progression } from "./progression.mjs";
 import { routeMotion } from "./route-motion.mjs";
 import { cartPendulum } from "./cart-pendulum.mjs";
 import { referenceFrames } from "./reference-frames.mjs";
@@ -72,7 +73,7 @@ import { attention, binarySearch, clamp, diceSupport, factorialTrace, fibonacciT
 import { busBraking, lunar, supplyDemand, waves } from "./visuals.mjs";
 import { coast, pendulumFrame, pendulums } from "./dynamics.mjs";
 
-const makers = { routeMotion, trianglePair, fourierSquare, unet, stoma, capillary, balance, freeSurface, curveArea, rollingRace, opticalBench, liquid, pivot, slice, accumulation, sound, expansion, windowLab, linkage, sampling, doppler, drive, flux, cartPendulum, referenceFrames, fluids, projection, workshop, neutralization, tides, condensation, river, pricing, bounces, machines, hydrogen, lamps, strings, journey, diffusion, dissection, sorting, eclipses, transformer, network, mirror:mountMirror, gas, lens, largeAngle, lookup, diceLesson, lunar:lunarPhases, permutation, statistics, perspective, division, cellMap, leaf, ecology, rainbow, acidity, curve, interference, seasons, sky: atmosphere };
+const makers = { progression, routeMotion, trianglePair, fourierSquare, unet, stoma, capillary, balance, freeSurface, curveArea, rollingRace, opticalBench, liquid, pivot, slice, accumulation, sound, expansion, windowLab, linkage, sampling, doppler, drive, flux, cartPendulum, referenceFrames, fluids, projection, workshop, neutralization, tides, condensation, river, pricing, bounces, machines, hydrogen, lamps, strings, journey, diffusion, dissection, sorting, eclipses, transformer, network, mirror:mountMirror, gas, lens, largeAngle, lookup, diceLesson, lunar:lunarPhases, permutation, statistics, perspective, division, cellMap, leaf, ecology, rainbow, acidity, curve, interference, seasons, sky: atmosphere };
 const palette = ["#157b70","#365d9c","#a36434","#9c4669"];
 function element(tag, text, className) {
   const node = document.createElement(tag);

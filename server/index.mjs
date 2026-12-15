@@ -1535,7 +1535,7 @@ const preparedGuides=new Set([
   "accumulation","balance","bounces","capillary","condensation","diffusion","dissection",
   "doppler","drive","eclipses","expansion","fluids","flux","freeSurface",
   "hydrogen","journey","lamps","linkage","liquid","machines","neutralization",
-  "opticalBench","pivot","pricing","projection","cartPendulum","curveArea","trianglePair","fourierSquare","routeMotion","referenceFrames","river","rollingRace",
+  "opticalBench","pivot","pricing","projection","cartPendulum","curveArea","trianglePair","fourierSquare","progression","routeMotion","referenceFrames","river","rollingRace",
   "sampling","seasons","slice","sorting","sound","stoma","strings",
   "tides","unet","windowLab",
 ]);

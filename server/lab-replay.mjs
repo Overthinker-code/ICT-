@@ -23,6 +23,7 @@ function opticalState(scene, values) {
 const kinds = new Set([
   ...extraKinds,
   "lamps",
+  "progression",
   "routeMotion",
   "cartPendulum",
   "curveArea",

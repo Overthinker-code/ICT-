@@ -31,3 +31,28 @@ test("unsupported and contradictory questions stay out of the one-body oscillato
     "弹簧与木块不连接，观察原长处分离后的动能","水平弹簧振子，m=1kg，k=100N/m，求动能"])
     assert.equal(plan(q),null,q);
 });
+
+test("水平理想弹簧的任意两项独立读数反推其余量，质量只用于演示时明确标出",()=>{
+  for(const facts of ["k=300 N/m，压缩4厘米","劲度系数300牛每米，拉力12牛","k=300N/m，储能0.24J",
+    "伸长40mm，弹力12N","形变量0.04米，弹性势能0.24焦耳","弹力12N，势能0.24J"]){
+    const p=plan("理想弹簧，"+facts+"，讲解形变量、弹力和储能。");
+    assert.ok(p,facts);
+    const s=evaluate(p.args);
+    assert.equal(s.status,"ok");
+    assert.ok(Math.abs(s.defaults.stiffness-300)<1e-8);
+    assert.ok(Math.abs(s.defaults.displacement-(facts.includes("压缩")?-.04:.04))<1e-10);
+    assert.match(p.body,/12 N.*0\.24 J/);
+    assert.match(p.body,/画布另取 1 kg/);
+    assert.ok(Math.abs(s.samples[0].elastic-.24)<1e-9);
+  }
+});
+test("周期依赖质量，禁止通过默认质量求周期或通过默认形变求能量",()=>{
+  const p=plan("水平弹簧振子，m=2kg，k=200N/m，x=3cm，求回复力、周期和储能。");
+  assert.match(p.body,/6 N.*0\.09 J/);
+  assert.match(p.body,/0\.628319/);
+  assert.doesNotMatch(p.body,/画布另取/);
+  for(const text of ["弹簧k=200N/m伸长3cm，求周期","弹簧劲度系数200N/m，求弹力","弹簧压缩2cm，求储能",
+    "弹簧k=10000N/m，压缩3cm，求弹力","弹簧伸长0米，弹力12N，求劲度系数","竖直弹簧伸长3cm，弹力6N，求周期",
+    "水平弹簧振子，m=1kg，k=100N/m，弹性势能多少？","两个弹簧串联，劲度系数100N/m，伸长2cm，求弹力"])
+    assert.equal(plan(text),null,text);
+});

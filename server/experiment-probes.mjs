@@ -6,6 +6,7 @@ import { fourierReadings } from "../labs/fourier-square.mjs";
 import { marketCeiling } from "../labs/models.mjs";
 import { curveAreaReadings } from "../labs/curve-area.mjs";
 import { circuitReadings } from "../labs/lamps.mjs";
+import { sequenceReading } from "../labs/progression.mjs";
 import { routeReading } from "../labs/route-motion.mjs";
 import { cartReadings } from "../labs/cart-pendulum.mjs";
 import { rollingRaceReadings } from "../labs/rolling-race.mjs";
@@ -31,6 +32,8 @@ export function liveConcept(kind, input, p) {
       return { measurements: curveAreaReadings(p, input) };
     case "lamps":
       return { measurements: circuitReadings(p) };
+    case "progression":
+      return { measurements: sequenceReading(p, input) };
     case "routeMotion":
       return { measurements: routeReading(p, input) };
     case "cartPendulum":
@@ -89,6 +92,8 @@ function controls(kind, p, input) {
           [0, 1, 2, 3].map((i) => ({ ...p, parallel, removedA: i & 1, removedB: i >> 1 })),
         ),
       ];
+    case "progression":
+      return [p, { periodIndex: 1 }, { periodIndex: 2 }, { periodIndex: input.limit }];
     case "routeMotion":
       return [p, ...[0, 25, 50, 75, 100].map((travelPercent) => ({ travelPercent }))];
     case "cartPendulum":

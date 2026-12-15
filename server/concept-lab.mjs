@@ -53,6 +53,7 @@ import { tidesLesson } from "./tides.mjs";
 import { neutralizationLesson } from "./neutralization.mjs";
 import { projectionLesson } from "./projection.mjs";
 import { fluidsLesson } from "./fluids.mjs";
+import { progressionLesson } from "./progression.mjs";
 import { routeLesson } from "./route-motion.mjs";
 import { cartIntent, cartLesson } from "./cart-pendulum.mjs";
 import { referenceFramesLesson } from "./reference-frames.mjs";
@@ -128,6 +129,7 @@ export function conceptLab(question, previous) {
     capillaryLesson(q,previous) ??
     balanceLesson(q,previous) ??
     freeSurfaceLesson(q,previous) ??
+    progressionLesson(q) ??
     routeLesson(q) ??
     triangleLesson(q) ??
     seriesLesson(q) ??
@@ -707,7 +709,7 @@ function observedParameters({kind,input,defaults}) {
     bore:["实验管内径","mm"],reference:["对照管内径","mm"],contact:["接触角","°"],
     tankWidth:["水槽内宽","cm"],tankHeight:["水槽高度","cm"],liquidFill:["初始水量","%"],tankAccel:["水平加速度","m/s²"],slosh:["小幅晃动"],
     probeLevel:["探针离底高度","cm"],oilDepth:["油层厚度","cm"],oilDensity:["油的密度","kg/m³"],applied:["左端表压","Pa"],
-    travelPercent:["行程进度","%"],sweep:["涂色进度","%"],probePercent:["截线位置","%"],
+    periodIndex:[input?.mode==="interest"?"计息年数":"项数"],travelPercent:["行程进度","%"],sweep:["涂色进度","%"],probePercent:["截线位置","%"],
     smooth:["无摩擦斜面"],slopeAngle:["坡角","°"],slopeLength:["坡长","m"],raceProgress:["时间进度","%"],accelG:["重力加速度","m/s²"],
     leftLevel:["左侧初始水深","cm"],rightLevel:["右侧初始水深","cm"],areaRatio:["右侧与左侧截面积比"],
     sampleSize:["每组样本量"],population:["总体类型"],sourceSpeed:["波源速率","m/s"],soundSpeed:["声速","m/s"],

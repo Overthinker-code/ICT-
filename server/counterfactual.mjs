@@ -269,6 +269,34 @@ const changes = {
 };
 
 function experiment(kind, p, input) {
+  if (kind === "progression")
+    return input.mode === "interest"
+      ? [
+          "单利与复利",
+          "periodIndex",
+          "计息年数",
+          " 年",
+          [1, 2, input.limit],
+          "extra",
+          "复利与单利的差额",
+          " 元",
+          "正利率时，复利会在下一年对先前的利息再计息。",
+          "只要利率相同，本息永远相等",
+          "对照两种方式的计息基数。",
+        ]
+      : [
+          "等差数列",
+          "periodIndex",
+          "项数",
+          "",
+          [1, 2, input.limit],
+          "term",
+          "最后一项的值",
+          "",
+          "每增加一项，末项就加一次公差，公差可以是负数或零。",
+          "项数越大，末项一定越大",
+          "先看公差的正负。",
+        ];
   if (kind === "freeSurface" && !p.slosh)
     return [
       "加速水槽",
