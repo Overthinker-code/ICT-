@@ -71,3 +71,18 @@ test("independent minute-by-minute horizon crossing agrees to two minutes",()=>{
     }
   }
 });
+
+test("倾角归零与自转轴垂直轨道面均按全年等昼夜计算", () => {
+  for (const q of [
+    "保持公转并将地轴倾角调为零，忽略折射，比较北纬30°全年昼长。",
+    "地球自转轴垂直轨道面以后北纬30度夏天还会昼长夜短吗？",
+    "地轴倾角调为0，北纬30度昼长是多少？",
+  ]) {
+    const scene = conceptLab(q);
+    assert.equal(scene?.defaults.tilt,0,q);
+    assert.equal(scene.defaults.latitude,30);
+    for (const {day} of terms) assert.equal(seasonReading({...scene.defaults,day}).daylight,12);
+    assert.match(scene.opening,/12小时/);
+  }
+  assert.equal(seasonsLesson("地轴倾角调为20度，北纬30度夏至昼长")?.defaults.tilt,20);
+});

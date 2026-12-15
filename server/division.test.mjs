@@ -141,3 +141,18 @@ test("unsupported species and comparisons do not get the ordinary division lesso
     "人类的成熟红细胞能不能有丝分裂？","人体皮肤细胞为什么要做减数分裂？","细菌有没有有丝分裂？","请讲讲酵母菌的有丝分裂过程",
     "人体的减数第一次分裂末期和第二次中期图解"]) assert.equal(divisionLesson(q),null,q);
 });
+
+test("中期、后期核对染色体与染色单体时同时回答两个计数",()=>{
+  for(const q of [
+    "体细胞2n=4，有丝分裂中期一个细胞有几条染色体和几条染色单体？",
+    "有丝分裂排在中间那会儿，原本4条染色体的细胞现在有几条？单体几条？",
+    "2n=4 的体细胞有丝分裂中期，DNA复制后染色体和染色单体都变8条吗？",
+  ]) {
+    const lab=conceptLab(q);
+    assert.equal(lab?.defaults.step,3,q);
+    assert.match(lab.opening,/4 条染色体.*8 条染色单体/);
+    assert.match(lab.steps.find(step=>step[0]==="s4")[2],/染色单体数为 0/);
+  }
+  assert.match(conceptLab("2n=6 后期有丝分裂尚未分胞，两极各12条染色体吗？").steps[0][2],/两极各有 6 条染色体/);
+  assert.match(conceptLab("2n=6 的减数第二次分裂中期染色单体数是多少？").opening,/3 条染色体.*6 条染色单体/);
+});

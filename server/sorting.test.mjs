@@ -115,3 +115,27 @@ test("all three traces keep each original token exactly once, including the temp
   assert.equal(sorted.frames.at(-1).comparisons, 3);
   assert.equal(sorted.frames.at(-1).swaps, 0);
 });
+
+test("逐趟讲解的每段正文和图解跳转都取自实际执行轨迹", () => {
+  for (const question of [
+    "用直接插入排序升序处理 [4,2,3,1]，展示每趟结果。",
+    "冒泡排序逐轮排 [1,2,3,4]",
+    "选择排序降序排 [3,3,-1,5]，列每一趟。",
+  ]) {
+    const lesson=sortingLesson(question);
+    const {frames,chapters,labels}=sortingTrace(lesson.input);
+    assert.deepEqual(lesson.steps.map(s=>s[0]),Object.keys(chapters));
+    const passes=lesson.steps.filter(s=>s[0].startsWith("pass"));
+    assert.equal(passes.length,question.includes("冒泡")?1:3);
+    for(const [key,,text] of passes) {
+      const frame=frames[chapters[key]];
+      assert.ok(["insert","pass"].includes(frame.phase));
+      assert.ok(text.includes("["+frame.order.map(i=>labels[i]).join(",")+"]"));
+    }
+  }
+  const {steps}=sortingLesson("升序插入排序 [4,2,3,1]，第一轮把1放最前面吗？列每轮。");
+  assert.match(steps[2][2],/第一项实际为 2.*\[2,4,3,1\]/);
+  assert.match(steps[3][2],/\[2,3,4,1\]/);
+  assert.match(steps[4][2],/\[1,2,3,4\]/);
+  assert.equal(sortingLesson("升序插入排序 [4,2,3,1]，第八轮在哪里？列每轮。"),null);
+});

@@ -41,3 +41,18 @@ test("不以通用植物细胞图替代具体题设、其他细胞或操作问�
     "根据图中三组数据，比较渗透作用。","只用文字说明质壁分离。","别画图，说明植物细胞内液泡的渗透作用。",
   ]) assert.equal(conceptLab(q),null,q);
 });
+
+test("口语描述外液浓淡时显示水流方向，避免被细胞壁结构图抢占", () => {
+  for (const [question, direction] of [
+    ["植物细胞外面溶液更浓，溶质进不去，水往哪走？细胞壁会不会一起缩？", 1],
+    ["植物细胞外液比细胞液稀，液泡怎么变？", -1],
+    ["成熟植物细胞置于高渗液，溶质不可透，质壁分离是细胞壁自己缩了吗？", 1],
+  ]) {
+    const lab=conceptLab(question);
+    assert.equal(lab?.kind, "osmosis", question);
+    assert.equal(osmosisFrame(lab.defaults).direction, direction);
+    if (direction === 1) assert.match(lab.steps[0][2],/细胞壁伸缩性小/);
+  }
+  assert.equal(conceptLab("植物细胞外面溶液更浓，但溶质能透过细胞膜，水往哪走？"),null);
+  assert.equal(conceptLab("植物细胞壁和液泡分别有什么作用？")?.kind,"cellMap");
+});

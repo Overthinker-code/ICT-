@@ -8,7 +8,13 @@ export function eclipsesLesson(query,previous) {
   if(typeof query!=="string" || query.length>230 || skip.test(query))return null;
   const q=query.normalize("NFKC").replace(/\s+/g,"");
   if(/几次|多少次|多少年|观测点|紫外线|眼睛|双筒|望远镜|暗红|铜红|月色|颜色|月食色|光谱|日斑|日冕|初亏|复圆|食甚|日偏食.{0,8}日全食|日全食.{0,8}日偏食|同时发生|天文摄影|最近一次|怎么观察|月食带|安全观看|如何看|天狗|为什么.{0,8}倾斜|毫[米秒]/.test(q))return null;
-  const hasSun=sunEvent.test(q),hasMoon=moonEvent.test(q);
+  // A question about the full Moon missing Earth's shadow is about orbital alignment.
+  // Ordinary phases and crescents mistaken for shadows still use the lunar lesson.
+  const shadowCrossing = /满月|月圆|月亮(?:变)?圆了/.test(q) &&
+    /地球的?(?:影子|阴影|本影)|地影|地球(?:会)?挡住阳光/.test(q) &&
+    /每(?:个)?月|每次|总是|每逢|钻进|穿过|进入|避开|错过|躲开|交点|轨道/.test(q) &&
+    !/圆缺|月牙|弯月|盈亏/.test(q);
+  const hasSun=sunEvent.test(q),hasMoon=moonEvent.test(q) || shadowCrossing;
   if (/南半球|北半球|全球次数|发生频率|谁更常见|哪个更常见|为什么.{0,5}食比.{0,5}(?:少|多)|现在|最近|哪一天|几月几号/.test(q))return null;
   const prior=previous?.kind==="eclipses"?previous.defaults:null;
   const follow=prior && /改|换|调|如果|呢|沿用|保持|继续|同样|接着|刚才|上图|变成|设为|设成/.test(q) &&

@@ -133,7 +133,7 @@ test("单点多项式导数先算差商，再把符号结果和数值求导对�
     assert.ok(Math.abs(result.measurements.derivative-expected)<1e-6);
     assert.ok(lesson.includes("test-v1") && lesson.includes("test-v2"));
   }
-  for(const q of ["画 y=abs(x) 在 x=0 处导数","画 y=x^2 在 x=2 处的切线方程","画 y=x² 和 y=x³ 在 x=3 处的导数","求 f(x)=x^2 在 x=1/2 的导数","算 y=x 的不定积分，在 [0,1] 验证"])
+  for(const q of ["画 y=abs(x) 在 x=0 处导数","画 y=x^2 在 x=2 处的法线方程","画 y=x² 和 y=x³ 在 x=3 处的导数","求 f(x)=x^2 在 x=1/2 的导数","算 y=x 的不定积分，在 [0,1] 验证"])
     assert.equal(directCalculus(q),null,q);
 });
 
@@ -207,4 +207,18 @@ test("只有明确要求定点示意时才选择示例点，Q 可从两侧趋近
   assert.equal(solve("画抛物线 y=2(x-2)^2+1，固定一点，让另一个点靠近，观察割线趋向切线。").plan.args.inputs.fixedX,1);
   const explicit=solve("画 y=x²，在 x=-1 处固定一点，拖动另一点看看割线趋向切线。");assert.equal(explicit.plan.args.inputs.fixedX,-1);assert.equal(explicit.plan.examplePoint,false);
   for(const q of ["求 y=x² 在某一点的切线斜率","抛物线 y=x²，在 P(0,0) 固定一点，演示割线趋向切线。","曲线 y=a*x² 上任取一点，演示割线趋向切线。","在 y=x² 和 y=x³ 上固定一点，演示割线趋向切线。"])assert.equal(directCalculus(q),null,q);
+});
+
+test("单点切线由同一多项式精确求出，包含负横坐标与水平切线",()=>{
+  for (const [q,line] of [
+    ["用靠近 x=2 的割线解释 y=x² 在该点的切线斜率，并求切线。","4x-4"],
+    ["画 y=x^2 在 x=2 处的切线方程","4x-4"],
+    ["画 y=x² 在 x=-1 处的切线方程","-2x-1"],
+    ["画 y=x^4+1 在 x=0 处的切线方程","1"],
+    ["画 y=x² 在 x=0.5 处的切线方程","x-\\frac{1}{4}"],
+  ]) {
+    const {lesson}=solve(q);
+    assert.ok(lesson.includes("$y="+line+"$"),q);
+    assert.match(lesson,/点斜式/);
+  }
 });

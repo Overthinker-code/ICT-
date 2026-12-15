@@ -2,7 +2,7 @@
 // every comparison, shift and swap. Both the lesson and the view use this trace.
 export const sortNames = { insertion: "插入排序", bubble: "冒泡排序", selection: "选择排序" };
 
-export function sortingTrace({ algorithm, values, descending = false }) {
+export function sortingTrace({ algorithm, values, descending = false, showPasses = false }) {
   if (
     !Object.hasOwn(sortNames, algorithm) ||
     !Array.isArray(values) ||
@@ -181,13 +181,22 @@ export function sortingTrace({ algorithm, values, descending = false }) {
   );
   const detail =
     tie >= 0 ? tie : frames.findIndex((f, i) => i > first && ["insert", "swap", "pass"].includes(f.phase));
+  const chapters = { start: 0, first };
+  if (showPasses) {
+    frames.forEach(({phase, pass}, i) => {
+      if (phase === "insert" || phase === "pass") chapters["pass" + pass] = i;
+    });
+  } else {
+    chapters.detail = detail;
+  }
+  chapters.done = frames.length - 1;
   return {
     frames,
     labels,
     result,
     changedTies,
     stability,
-    chapters: { start: 0, first, detail, done: frames.length - 1 },
+    chapters,
   };
 }
 

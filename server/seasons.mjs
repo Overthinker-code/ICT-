@@ -34,12 +34,12 @@ function parseConditions(q,previous) {
       levels.push(x<0 && dir!=="纬度"?NaN:dir==="南纬"||hemisphere?.toUpperCase()==="S"?-x:x);
       return "";
     });
-  rest=rest.replace(/(?:黄赤交角|地轴(?:的)?(?:倾角|倾斜角度|倾斜角|倾斜)?)(?:为|是|设为|设成|改成|调到|改为|变成|变为|调成|=|:)?(\d+(?:\.\d+)?)(?:°|度)/g,
+  rest=rest.replace(/(?:黄赤交角|地轴(?:的)?(?:倾角|倾斜角度|倾斜角|倾斜)?)(?:为|是|设为|设成|改成|调到|调为|改为|变成|变为|调成|=|:)?(\d+(?:\.\d+)?)(?:°|度)/g,
     (_,v)=>{tilts.push(+v);return "";});
   if (/\d|[一二三四五六七八九十]+月|(?:南纬|北纬)[一二三四五六七八九十]|黄赤交角.{0,4}[一二三四五六七八九十]+度/.test(rest) || levels.some(x=>!(Math.abs(x)<=90)) ||
     levels.some(x=>Math.abs(x)!==Math.abs(levels[0])) || dates.length>1 || dates.includes(null) || tilts.length>1 || tilts[0]>60 ||
     dates.length && landmarks.length && (landmarks.length>1 || dates[0]!==landmarks[0].day))return null;
-  const zero=/地(?:球|轴).{0,10}(?:不再倾斜|不倾斜|不歪|变直|直立|摆正|扶正|垂直于(?:黄道|公转|轨道))|黄赤交角.{0,3}零|没有黄赤交角/.test(q);
+  const zero=/地(?:球|轴).{0,10}(?:不再倾斜|不倾斜|不歪|变直|直立|摆正|扶正|(?<!不)垂直于?(?:黄道|公转|轨道))|(?:黄赤交角|地轴(?:的)?倾角)(?:为|设为|调为|调到|变为|改为|是|变成)?零(?!点)|没有黄赤交角/.test(q);
   if (zero && tilts[0]>0)return null;
   const tilt=tilts[0]??(zero?0:follow?prior.tilt:earthTilt);
   const landmark=/北极圈|南极圈|北回归线|南回归线|北极(?:点)?|南极(?:点)?|赤道/.exec(q)?.[0];
@@ -73,7 +73,7 @@ export function seasonsLesson(query,previous) {
   if(/影子.{0,4}(?:高度|长度|长短|多长)|正午日影|晷影|影子朝向|[春夏秋冬][分至].{0,3}(?:吃|祭祀)|节气诗|节气的由来/.test(q))return null;
   if(/四季(?:如春|常青|豆|花|酒店|歌|物语|风景|图片)|日照市|日照金山|日照香炉|地球公转.{0,5}(?:一周|一圈).{0,8}(?:多久|多少天)|一天.{0,7}太阳高度|太阳高度.{0,8}(?:一天|一日|日变化|每小时)|正午以外|凌晨|太阳为什么不落山的国家|季节变化.{0,8}(?:植物|动物|皮肤|过敏)|写诗|写一|作文|神话|童话|短文|旅行|旅游|经纬度/.test(q))return null;
   if(outOfScope.test(q) || /地轴.{0,3}(?:为什么|为何|怎么会).{0,2}(?:倾斜|歪)|(?:为什么|为何)地轴.{0,3}(?:倾斜|歪).{0,2}[?？]?$|哪天|几月几|什么时候是|光合作用|叶绿素|植物开花|热力环流|四季.{0,6}如何穿搭|如何穿衣|极光|阴历|地球为何公转|地球为什么公转/.test(q))return null;
-  const conditions=parseConditions(q.replace(/\s+/g,"").replace(/(?:黄赤交角|地轴倾角)(?:为|设为|变成|调到|改为)0(?![.\d度°])/g,s=>s+"°"),previous);
+  const conditions=parseConditions(q.replace(/\s+/g,"").replace(/(?:黄赤交角|地轴倾角)(?:为|设为|变成|调到|调为|改为)0(?![.\d度°])/g,s=>s+"°"),previous);
   if(!conditions)return null;
   const {defaults,polar,place,follow,landmarks}=conditions;
   const {latitude,day,tilt}=defaults;

@@ -119,29 +119,24 @@ export function verifiedCalculusLesson(result, plan) {
   if (!opening) return;
   const finite = (...values) => values.every(Number.isFinite);
   if (mode === "derivative") {
-    let powers=polynomialTerms(expression);
-    if(!powers&&scene.inputs.fixedX!==undefined){
-      try{
-        const tools=polynomialTools(),coeff=tools.parse(expression).map(s=>tools.number(tools.read(s)));
-        powers=new Map(coeff.map((c,i)=>[coeff.length-1-i,c]));
-      }catch{}
+    const tools=polynomialTools(), powers=polynomialTerms(expression);
+    let coeff;
+    if (powers) {
+      const degree=Math.max(...powers.keys());
+      coeff=Array.from({length:degree+1},(_,i)=>tools.decimal(powers.get(degree-i)??0));
+    } else if (scene.inputs.fixedX!==undefined) {
+      try { coeff=tools.parse(expression).map(tools.read); } catch { return; }
     }
-    if(!powers || !finite(m.derivative,m.secant,m.interval))return;
-    let derivative="", slope=0;
-    for(const [n,c] of [...powers].sort((a,b)=>b[0]-a[0])){
-      if(!n || !c)continue;
-      const k=n*c;
-      slope+=k*p.x0**(n-1);
-      derivative+=(k<0?"-":derivative?"+":"")+(Math.abs(k)===1&&n>1?"":number(Math.abs(k)))+
-        (n===1?"":n===2?"x":"x^{"+(n-1)+"}");
-    }
+    if(!coeff || !finite(p.x0,m.derivative,m.secant,m.interval))return;
+    const x=tools.decimal(p.x0),derived=tools.derivative(coeff);
+    const slope=tools.number(tools.evaluate(derived,x));
     if(!finite(slope) || Math.abs(slope-m.derivative)>1e-5*Math.max(1,Math.abs(slope)))return;
-    const at=number(p.x0);
-    const ordinate=[...powers].reduce((sum,[n,c])=>sum+c*p.x0**n,0);
-    const location=plan.examplePoint?"题目没有指定切点，示例取 $P("+at+","+number(ordinate)+")$。":"固定 $P$ 的横坐标 $x_0="+at+"$。";
+    const tangent=tools.tangentAt(coeff,x);
+    const at=tools.texFraction(x), derivative=tools.expression(derived,true);
+    const location=plan.examplePoint?"题目没有指定切点，示例取 $P("+at+","+tangent.y+")$。":"固定 $P$ 的横坐标 $x_0="+at+"$。";
     return [
       readLesson(result,"secant","**先看两点之间。** "+location+"把 $Q$ 放在"+(m.interval<0?"左侧":"右侧")+" $h="+number(m.interval)+"$ 处。图中割线斜率 $\\frac{f(x_0+h)-f(x_0)}{h}$ 约为 $"+number(m.secant)+"$，它描述这段区间的平均变化率。"),
-      readLesson(result,"tangent","**让两点靠近。** 对每项用幂法则 $(x^n)'=n x^{n-1}$，常数项的导数为零。于是 $f'(x)="+(derivative||"0")+"$，代入得 $f'("+at+")\\approx "+number(slope)+"$。分别从两侧将 Q 拖近 P，观察割线斜率趋向这个值。两点重合时差商本身没有定义。")
+      readLesson(result,"tangent","**让两点靠近。** 对每项用幂法则 $(x^n)'=n x^{n-1}$，常数项的导数为零。于是 $f'(x)="+derivative+"$，代入得 $f'("+at+")="+tangent.slope+"$。过切点 $P("+at+","+tangent.y+")$，用点斜式 $y-f(x_0)=f'(x_0)(x-x_0)$ 得切线 $y="+tangent.line+"$。分别从两侧将 Q 拖近 P，观察割线斜率趋向这个值。两点重合时差商本身没有定义。")
     ].join("\n\n");
   }
   if (mode === "integral") {

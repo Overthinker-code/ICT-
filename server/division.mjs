@@ -9,19 +9,26 @@ export function divisionLesson(query) {
   const meiosis=/减数(?:第[一二12]次?)?分裂|减数[与和、]有丝|减(?:数)?(?:II?|[一二])(?:前期|中期|后期|末期|分裂)/.test(q) ||
     !mitosis && distinguish && /同源/.test(q);
   if ((!mitosis && !meiosis) || q.length>240 ||
-      /异常|缺失|易位|结构变异|非整倍|多倍体|受精|交叉|交换|互换|标记|基因型|遗传病|突变|极体|卵细胞|精子|精细胞|性染色体|纺锤体抑制|染色单体数|图像判断|实验步骤|制片|培养|试剂|连续|多次|[+-]\d|药物|抑制剂|显微镜|实验设计|癌|周期调控|蛋白|凋亡|无丝分裂|二分裂|翻译|英文|用英语|出一道|写一|编一|测验|quiz/i.test(q)) return null;
+      /异常|缺失|易位|结构变异|非整倍|多倍体|受精|交叉|交换|互换|标记|基因型|遗传病|突变|极体|卵细胞|精子|精细胞|性染色体|纺锤体抑制|图像判断|实验步骤|制片|培养|试剂|连续|多次|[+-]\d|药物|抑制剂|显微镜|实验设计|癌|周期调控|蛋白|凋亡|无丝分裂|二分裂|翻译|英文|用英语|出一道|写一|编一|测验|quiz/i.test(q)) return null;
   if (/不分离/.test(q) && (!meiosis || !/姐妹染色单体.{0,7}不分离/.test(q) || /如果|假设|导致|后果/.test(q)))return null;
   if (mitosis && meiosis && /基因|遗传|四分体|纺锤|配子|单倍体/.test(q))return null;
   if (/低等植物|细菌|原核|红细胞|神经元|病毒|酵母|真菌|中心粒|中心体|动植物/.test(q) ||
       /动物|人类|人体/.test(q) && /植物|根尖/.test(q) ||
       meiosis && /根尖|根部|皮肤|口腔|表皮|叶肉|体细胞.{0,5}(?:会|进行|做|能)|细胞板|分裂沟|第一次.*第二次.*(?:前期|中期|后期|末期)/.test(q))return null;
-  const input=q.replace(/第1次/g,"第一次").replace(/第2次/g,"第二次").replace(/G1期?/gi,"复制前").replace(/G2期?/gi,"复制后");
+  const input=q.replace(/排在中间(?:那会儿|的时候)?/g,"中期")
+    .replace(/刚拉开(?=还没分成)/g,"后期")
+    .replace(/第1次/g,"第一次").replace(/第2次/g,"第二次").replace(/G1期?/gi,"复制前").replace(/G2期?/gi,"复制后");
   const given=input.match(/(?:^|[^0-9a-z])((2?n)(?:=|为|是|:)(\d+)(?:条)?|(\d+)(条|对)(?:同源)?染色体|染色体(?:总数|数量|数目|数)?(?:为|有|是|:|=)?(\d+)(条|对|(?=[,。;？?]|$)))/i);
   let leftover=given?input.replace(given[1],""):input;
   // An anaphase count in a "why" question is a claim to verify, not a
   // second initial karyotype. Only consume the count if it checks out.
   if (mitosis && !meiosis && given?.[2]?.toLowerCase()==="2n") {
     const count=Number(given[3]);
+    // A proposed count in a yes/no question is not a new initial chromosome count.
+    if (/吗[?。]?$/.test(input)) {
+      if (/中期/.test(input)) leftover=leftover.replace(/(染色单体都变(?:成)?)\d+条(?=吗)/,"$1");
+      if (/后期/.test(input)) leftover=leftover.replace(/(两极各)\d+条染色体(?=吗)/,"$1");
+    }
     leftover=leftover.replace(/后期(?:为什么|为何|怎么)?(?:暂时|会|变为|出现|变成|有|是|达到|变成了|增加到)*(\d+)条(?:染色体)?/,
       (all,value)=>Number(value)===count*2?"后期":all);
   }
@@ -106,9 +113,14 @@ function singleLesson(q,diploid,meiosis,given) {
     ?"减数分裂只复制一次 DNA，却分裂两次。第一次分开同源染色体，第二次分开姐妹染色单体。"
     :"有丝分裂把复制好的染色体均等分给两个子细胞。后期姐妹染色单体分开，染色体数暂时加倍，DNA 含量保持不变。胞质分裂后每个子细胞的条数恢复到原值。")+
     (given?"按":"以")+"二倍体 $2n="+diploid+"$ "+(given?"计算":"为例")+"，每个子细胞最终有 "+(meiosis?diploid/2:diploid)+" 条染色体。";
+  const asksChromatids=/染色单体|单体几条/.test(q);
+  const chromatidReading=({joined,chromosomes})=>!asksChromatids?"":joined
+    ?"每条染色体含两条相连的姐妹染色单体，共 "+(2*chromosomes)+" 条染色单体。"
+    :"按高中教材计数，此时没有相连的姐妹染色单体，染色单体数为 0。";
   const steps=phases.map(([phase,anchor,,title,explain],i)=>{
-    const {chromosomes,dna}=divisionCounts(diploid,anchor)[mode];
-    return ["s"+i,phase+" · "+title,explain+" 每个细胞共 "+chromosomes+" 条染色体，核 DNA 总量为 "+dna+"C。"];
+    const counts=divisionCounts(diploid,anchor)[mode];
+    const {chromosomes,dna}=counts;
+    return ["s"+i,phase+" · "+title,explain+" 每个细胞共 "+chromosomes+" 条染色体，核 DNA 总量为 "+dna+"C。"+chromatidReading(counts)];
   });
   // The transcript follows its first cue on load. Give a targeted question
   // its own cue, then keep the entire chronological lesson for replay.
@@ -117,16 +129,17 @@ function singleLesson(q,diploid,meiosis,given) {
     /前期|中期|后期|末期|复制后|分裂结束|胞质分裂后|两次分裂之间|四分体|细胞板|分裂沟|内凹|凹陷/.test(q);
   if (focused) {
     const [phase,anchor,,title,detail]=phases[point];
-    const {chromosomes,dna}=divisionCounts(diploid,anchor)[mode];
+    const counts=divisionCounts(diploid,anchor)[mode];
+    const {chromosomes,dna}=counts;
     const scope=(given?"按":"以")+"二倍体 $2n="+diploid+"$ "+(given?"计算":"为例")+"，";
     if ((!meiosis && point===4) || (meiosis && point===8)) {
       const middle=meiosis?"减数第二次分裂中期":"有丝分裂中期";
       opening=scope+middle+"每个细胞有 **"+(chromosomes/2)+" 条染色体**，后期暂时变为 **"+chromosomes+
-        " 条**。姐妹染色单体分开后各算一条染色体，DNA 没有再次复制，每个细胞的核 DNA 总量仍为 "+dna+"C。";
+        " 条**。姐妹染色单体分开后各算一条染色体，DNA 没有再次复制，每个细胞的核 DNA 总量仍为 "+dna+"C。"+chromatidReading(counts);
       steps.unshift(["focus","先看"+phase+" · 按整个细胞计数",
         "两极各有 "+(chromosomes/2)+" 条染色体，胞质还没分开，所以两侧要相加。点一下「"+phases[point-1][0]+"」，再切回「"+phase+"」，对照白点数和 DNA 含量。"]);
     } else {
-      opening=scope+phase+"每个细胞有 **"+chromosomes+" 条染色体**，核 DNA 总量为 "+dna+"C。"+detail;
+      opening=scope+phase+"每个细胞有 **"+chromosomes+" 条染色体**，核 DNA 总量为 "+dna+"C。"+chromatidReading(counts)+detail;
       const before=divisionCounts(diploid,phases[point-1][1])[mode];
       const delta=before.chromosomes===chromosomes && before.dna===dna
         ?"两个阶段的数值相同，观察图中染色体的排列与位置。"

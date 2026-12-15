@@ -15,6 +15,8 @@ export function cellMapLesson(question) {
   const plant=/植物细胞|动植物|叶肉细胞|动物与植物|动物和植物|植物与动物|植物和动物/.test(q);
   const animal=/动物细胞|人体细胞|人的细胞|动植物|动物和植物|动物与植物|植物和动物|植物与动物/.test(q);
   if(!plant && !animal)return null;
+  // A structural diagram cannot explain the direction of water transport.
+  if(/溶液|溶质|水往|水流|外液|外面更[浓稀]|细胞外更[浓稀]/.test(q))return null;
   if(q.length>180 || /[\d=]|原核|细菌|真菌|低等|成熟红细胞|组织|分裂|分化|培养|实验步骤|切片|制片|显微镜|电镜|标本|等渗|高渗|低渗|水分子|清水|盐水|渗压|渗透|吸水|失水|质壁|遗传|基因|代谢|净光合|强度|呼吸速率|能量流|循环|反应式|核糖体|高尔基体|溶酶体|中心体|内质网|双层膜|运输过程|排列顺序|完整过程|所有细胞器|画一幅画/.test(q))return null;
   if(!/结构|区别|比较|对比|异同|图解|标注|识图|模式图|读图|哪一层|怎么分|细胞器|画个图|细胞(膜|核|质|壁)|叶绿体|液泡|线粒体/.test(q))return null;
   const both=animal && plant;

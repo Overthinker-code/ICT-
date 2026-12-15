@@ -46,3 +46,19 @@ test("leave rotation, eclipses, live date and unrecognised numeric constraints t
     "Why do we see the same side of the Moon?", "云挡住月亮会影响月相吗？",
   ]) assert.equal(lunarLesson(q),null,q);
 });
+
+test("区分弦月的近似中天时刻和需要日期地点的精确预报", () => {
+  for (const [question,angle,time] of [
+    ["画出上弦月时太阳地球月球的位置，何时大致过中天？",90,/18 时/],
+    ["上弦月为什么只亮一半，太阳和月球在地球看差几度？几点最高？",90,/18 时/],
+    ["下弦月几点最高？",270,/6 时过中天/],
+  ]) {
+    const lab = conceptLab(question);
+    assert.equal(lab?.defaults.elongation,angle,question);
+    assert.match(lab.opening,/90°/);
+    assert.match(lab.opening,time);
+    assert.match(lab.opening,/当地太阳时/);
+  }
+  for(const q of ["上弦月在北京几点过中天？","明天上弦月几点最高？","下弦月几点升起？"])
+    assert.equal(lunarLesson(q),null,q);
+});

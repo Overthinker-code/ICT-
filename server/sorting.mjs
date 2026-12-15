@@ -19,11 +19,15 @@ function validValues(values) {
 }
 export function sortingLesson(query, previous) {
   if (typeof query !== "string" || query.length > 260) return null;
-  const q = query
+  let q = query
     .normalize("NFKC")
     .replaceAll("−", "-")
     .trim()
     .replace(/(?:不想|不要|别|不用)(?:只|光|仅)?(?:看|给我|给|写|是|贴)?(?:纯)?代码/g, "");
+  const showPasses = /(?:每一?|逐|各)(?:趟|轮)/.test(q);
+  // A proposed first move is a claim, not another array or a positional constraint.
+  const claim = showPasses && q.match(/第(?:一|1)(?:轮|趟)(?:先|就)?把([+-]?\d+(?:\.\d+)?)放(?:在|到)?(?:最前面?|第一位)吗/);
+  if (claim) q = q.replace(claim[0], "");
   if (
     /只(?:要|给|看|用|想要|需|输出|返回)(?:我|纯|最终)?(?:答案|结果|文字|代码|文本)|不要(?:图|演示|动画|画|可视化)|不用(?:图|演示|动画|画|可视化)|纯文|不要用|别用|复杂度|程序|代码|翻译|快排|快速排序|归并|二分|折半|希尔|堆排序|桶排序|计数排序|基数排序|随机|倒数|多组|字符串|链表|自定义|绝对值|第[一二三四五六七八九十\d]+[轮步趟]|code only|text only|without (?:a )?(?:visual|diagram)|python|java/i.test(
       q,
@@ -103,12 +107,27 @@ export function sortingLesson(query, previous) {
       ? prior.values
       : [3, 2, 3, 1, 5];
   if (!validValues(values)) return null;
-  const input = { algorithm, descending, values };
+  if (claim && !matches.length) return null;
+  const input = { algorithm, descending, values, ...(showPasses && { showPasses:true }) };
   const { frames, labels, result, chapters, stability } = sortingTrace(input);
   const duplicate = new Set(values).size < values.length;
   const first = frames[chapters.first],
     detail = frames[chapters.detail],
     last = frames.at(-1);
+  const milestones = showPasses
+    ? Object.entries(chapters).filter(([key]) => key.startsWith("pass")).map(([key,index]) => {
+        const frame = frames[index];
+        const order = frame.order.map(i => labels[i]);
+        const correction = claim && frame.pass === 1
+          ? (values[frame.order[0]] === Number(claim[1]) ? "是的。" : "第一项实际为 " + order[0] + "。")
+          : "";
+        return [key, "第 " + frame.pass + " 趟", correction + frame.title + "。" + frame.note + " 此时顺序为 [" + order.join(",") + "]。"];
+      })
+    : [[
+        "detail",
+        detail.phase === "compare" ? "遇到相同的数" : "观察位置变化",
+        "第 " + detail.pass + " 趟，" + detail.title + "。" + detail.note,
+      ]];
   const order = descending ? "从大到小" : "从小到大";
   const title = sortNames[algorithm];
   return {
@@ -136,11 +155,7 @@ export function sortingLesson(query, previous) {
     steps: [
       ["start", "先看规则", frames[0].note],
       ["first", "第一次比较", first.title + "。" + first.note],
-      [
-        "detail",
-        detail.phase === "compare" ? "遇到相同的数" : "观察位置变化",
-        "第 " + detail.pass + " 趟，" + detail.title + "。" + detail.note,
-      ],
+      ...milestones,
       [
         "done",
         "核对结果",

@@ -74,3 +74,15 @@ test("mean-distance finite-Sun projection distinguishes shadow contact from phas
     }
   }
 });
+
+test("未提月食但询问月圆为何没有进入地影时，先展现轨道错位", () => {
+  for(const question of ["月亮圆了为啥不每月都钻进地球影子？画轨道看看。","每次满月月球都会进入地球的阴影吗？"]) {
+    const lab = conceptLab(question);
+    assert.equal(lab?.kind,"eclipses");
+    const reading = eclipseReading(lab.defaults);
+    assert.equal(reading.phase,"满月");
+    assert.equal(reading.event,null);
+    assert.match(lab.opening,/轨道面/);
+  }
+  assert.equal(conceptLab("月亮每月的圆缺是地球的影子挡住了吗？")?.kind,"lunar");
+});

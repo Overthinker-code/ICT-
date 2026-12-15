@@ -97,8 +97,8 @@ function build(mode, expression, domain, parameters, variable = "x", flow = fals
 // A point and a polynomial fully determine this construction. Leave extra
 // constraints, non-smooth functions and unspecified points to model planning.
 function derivativeData(q) {
-  if(!/导数|割线|切线斜率|瞬时变化率/.test(q)||
-      /积分|方程|极值|最值|单调|参数|分段|切点坐标|[<>≤≥\[\]]/.test(q))return null;
+  if(!/导数|割线|切线斜率|切线方程|求切线|瞬时变化率/.test(q)||
+      /积分|(?<!切线)方程|法线|截距|极值|最值|单调|参数|分段|切点坐标|[<>≤≥\[\]]/.test(q))return null;
   const formula=/\b(?:[a-z]\(x\)|y)\s*[=＝]\s*([0-9x^*+().\s/-]+?)(?=\s*(?:在|当|上|的|[,，。！？；;\n]|$))/.exec(q);
   if(!formula)return null;
   const rest=q.replace(formula[0],"");
