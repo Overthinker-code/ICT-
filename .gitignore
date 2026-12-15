@@ -1,3 +1,6 @@
+credentials.csv
+*-accessKeys.csv
+huiyu-personal.csv
 node_modules/
 dist/
 .data/

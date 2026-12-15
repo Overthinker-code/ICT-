@@ -1,3 +1,4 @@
+import { agentArtsFetch } from "../server/agentarts-iam.mjs";
 import assert from "node:assert/strict";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
@@ -13,8 +14,10 @@ const url = new URL(endpoint);
 const local = url.protocol === "http:" && ["127.0.0.1", "localhost", "[::1]"].includes(url.hostname);
 const token = process.env.AGENTARTS_MCP_TOKEN;
 assert(local || url.protocol === "https:", "远程 MCP 需要 HTTPS");
-assert(!url.username && !url.password && !url.search && !url.hash, "URL 不应包含凭证或查询参数");
-if (!local) assert(token, "需要设置 AGENTARTS_MCP_TOKEN");
+const iam = !local && process.env.AGENTARTS_MCP_AUTH === "iam";
+
+assert(!url.username && !url.password && (iam || !url.search) && !url.hash, "URL 不应包含凭证或额外参数");
+if (!local && !iam) assert(token, "需要设置 AGENTARTS_MCP_TOKEN");
 const target = resolve(output);
 await mkdir(target, { recursive: true });
 const client = new Client({ name: "huiyu-exam-verifier", version: "0.1.0" });
@@ -23,29 +26,35 @@ const requestIDs = ["x-request-id", "x-hw-request-id", "x-hw-trace-id", "x-trace
 const transport = new StreamableHTTPClientTransport(url, {
   requestInit: {
     redirect: "error",
-    headers: !local ? { Authorization: "Bearer " + token } : { "mcp-session-id": "huiyu-proxy-contract-test" },
+    headers: iam ? {} : !local ? { Authorization: "Bearer " + token } : { "mcp-session-id": "huiyu-proxy-contract-test" },
   },
-  fetch: async (input, init) => {
-    const sent = new Date().toISOString();
-    const started = performance.now();
-    const response = await fetch(input, init);
-    if (init?.method === "POST") {
-      const request = JSON.parse(init.body);
-      receipts.push({
-        sent,
-        elapsedMs: Math.round(performance.now() - started),
-        method: request.method,
-        ...(request.method === "tools/call" && { tool: request.params.name }),
-        status: response.status,
-        requestIDs: Object.fromEntries(
-          requestIDs.filter((name) => response.headers.has(name))
-            .map((name) => [name, response.headers.get(name)]),
-        ),
-      });
-    }
-    return response;
-  },
+  fetch: iam ? agentArtsFetch(url, { send: record }) : record,
 });
+
+async function record(input, init) {
+  const sent = new Date().toISOString();
+  const started = performance.now();
+  const response = await fetch(input, init);
+  if (init?.method === "POST") {
+    const request = JSON.parse(init.body);
+    receipts.push({
+      sent,
+      elapsedMs: Math.round(performance.now() - started),
+      method: request.method,
+      ...(request.method === "tools/call" && { tool: request.params.name }),
+      status: response.status,
+      ...(iam && {
+        route: response.headers.get("x-policy-match-result"),
+        auth: response.headers.get("x-auth-result"),
+      }),
+      requestIDs: Object.fromEntries(
+        requestIDs.filter((name) => response.headers.has(name))
+          .map((name) => [name, response.headers.get(name)]),
+      ),
+    });
+  }
+  return response;
+}
 
 const cases = [
   {

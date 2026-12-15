@@ -1,3 +1,4 @@
+import { agentArtsFetch } from "./agentarts-iam.mjs";
 import { subjectCatalog, subjectEndpoint } from "./subject-tools.mjs";
 import { lessonTargets } from "../shared/canvas-lesson.mjs";
 import { exercisePlan } from "./steps.mjs";
@@ -33,13 +34,24 @@ export async function connectTools(servers, signal) {
   const connections = new Map(),
     errors = [];
   await Promise.all(
+    // One stateless IAM endpoint exposes both subjects. Share only within
+    // this turn, never across learners or different credentials.
     servers.map(async (s) => {
+      const siblings = s.builtin && s.auth === "agentarts-iam" && !s.tokenEnv
+        ? servers.filter(x => x.builtin && x.auth === s.auth && !x.tokenEnv && x.url === s.url)
+        : [s];
+      if (s !== siblings[0]) return;
       const c = new Client({ name: "huiyu-learning-workspace", version: "0.1.0" });
       try {
         const key = s.tokenEnv && process.env[s.tokenEnv];
         if (s.tokenEnv && !key) throw Error("缺少服务凭证");
+        const endpoint = new URL(await subjectEndpoint(s));
+        const iam = s.auth === "agentarts-iam";
+        if (iam && (s.tokenEnv || endpoint.href !== process.env.AGENTARTS_MCP_URL))
+          throw Error("未配置匹配的 AgentArts 运行时");
         await c.connect(
-          new StreamableHTTPClientTransport(new URL(await subjectEndpoint(s)), {
+          new StreamableHTTPClientTransport(endpoint, {
+            ...(iam && { fetch: agentArtsFetch(endpoint) }),
             requestInit: {
               headers: key ? { Authorization: "Bearer " + key } : {},
             },
@@ -56,10 +68,19 @@ export async function connectTools(servers, signal) {
           tools.push(...page.tools);
           cursor = page.nextCursor;
         } while (cursor && tools.length < 64);
-        connections.set(s.id, { client: c, tools: tools.slice(0, 64) });
+        // The shared cloud runtime exposes both subjects. Keep the learner's
+        // subject selection and stored scene references isolated.
+        for (const sibling of siblings) {
+          const selected = iam && sibling.builtin
+            ? tools.filter(t => t.name === sibling.id + "_build" || t.name === sibling.id + "_revise")
+            : tools;
+          if (iam && !selected.length) errors.push(sibling.title);
+          else connections.set(sibling.id, { client: c, tools: selected.slice(0, 64) });
+        }
+        if (!siblings.some(x => connections.has(x.id))) await c.close().catch(() => {});
       } catch {
         await c.close().catch(() => {});
-        errors.push(s.title);
+        errors.push(...siblings.map(x => x.title));
       }
     }),
   );
@@ -250,7 +271,7 @@ export async function connectTools(servers, signal) {
     },
     async close() {
       await Promise.all(
-        [...connections.values()].map((v) => v.client.close().catch(() => {})),
+        [...new Set([...connections.values()].map(v => v.client))].map(c => c.close().catch(() => {})),
       );
     },
   };

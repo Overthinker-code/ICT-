@@ -174,7 +174,14 @@ export async function explainFigure({context,lab,steps=[],solved,signal,emit,mak
   // A completed lesson only needs the remaining explanation. Repeating the
   // whole design request here makes the model plan a second experiment.
   const extension=solved?.heading && !solved.inspection && !/详细|完整|推导|证明|逐[步问]|分别|每一|计算|举例|深入|derive|detail|step.by.step/i.test(context.q);
-  const query=solved?.operation
+  const verifiedScene = !isGuide && solved?.scene && solved?.verified && !solved?.operation &&
+    !/详细|完整|推导|证明|逐[步问]|分别|每一|深入|derive|detail|step.by.step/i.test(context.q);
+  if (verifiedScene && solved.scene.type === "double_slit" && solved.scene.parameters.slitWidth) {
+    data.comparison = "等强双缝，探针位于中心，固定每条开放狭缝的入射通量。未标记双开、路径完全可分辨的双开、只开一缝的中心强度比为 4:2:1。按相同总探测数归一化后的屏幕分布不能用于比较绝对强度。";
+  }
+  const query=verifiedScene
+    ? "学生原问："+context.q+"\n已在画布和正文中给出求解与操作步骤，见 given。只补充原问中最值得辨析的一个因果关系，用实际可观察的现象验证。不要重算或重复操作步骤。用三到五句完整说明。若有 comparison，只解释为什么要固定其中的条件，用一句话指出改变条件后的误判。"
+    : solved?.operation
     ? "回答学生原问："+context.q+"\n画布已用当次设置复算，结果和引导已显示，详见 checked_operation。结合这个操作给出更深入的因果解释。预测不符时点出关键误区，调参还未达标时只给方向、不要直接公布目标设置，达标时说明依据和适用范围。不要猜测学生掌握程度或未发生的操作，不复述已经显示的文字。"
     : extension && solved.verifiedTrial
     ? "学生原问："+context.q+"\n前面已按题设算完。checked_comparison 是当前装置已核算的一次可复验变化，供你选用。只说原问里一个还没讲透的原因，以及怎样从现象检验它。优先说清推理中容易错的那一步。无需重新推算数值、重述讲稿、另设题目或猜测学生选项。"
@@ -184,7 +191,7 @@ export async function explainFigure({context,lab,steps=[],solved,signal,emit,mak
       "无需重新设计图、列步骤或重算原题。学生原问："+context.q
     : context.q;
   const turn=makeTurn({
-    sessionId:context.id, query, tools:[], history, standaloneText:true, supplement:!isGuide,
+    sessionId:context.id, query, tools:[], history, standaloneText:true, supplement:!isGuide, verifiedSupplement:!!verifiedScene,
     lessonGuide, memory:context.memory, project:context.project?.name||null, effort:isGuide?"none":context.effort,
     instructions:JSON.stringify({material:data,preferences:context.user.instructions||""}),
     emit:handle,signal,

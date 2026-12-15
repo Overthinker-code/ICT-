@@ -1,3 +1,5 @@
+import { protectedCall } from "./agent-envelope.mjs";
+import { agentArtsFetch } from "./agentarts-iam.mjs";
 import { checkCalculusArithmetic } from "./calculus-arithmetic.mjs";
 import { validExercise } from "./tools.mjs";
 import { createHash } from "node:crypto";
@@ -8,6 +10,8 @@ import { invoke } from "./agent.mjs";
 
 if (process.env.MAAS_ENV_FILE) process.loadEnvFile(process.env.MAAS_ENV_FILE);
 
+const hostedURL = process.env.HUIYU_AGENT_URL;
+if (hostedURL) agentArtsFetch(hostedURL);
 const maasKey = process.env.MAAS_API_KEY;
 const hasWorkflow = !!(process.env.AGENTARTS_URL && process.env.AGENTARTS_KEY);
 export const provider =
@@ -16,20 +20,22 @@ export const provider =
 export const modelId = process.env.MAAS_MODEL || "deepseek-v4.1-flash-1017";
 if (!["maas", "agentarts", "agentarts-sdk", "offline"].includes(provider))
   throw Error("MODEL_PROVIDER 无效");
-if (provider === "maas" && !maasKey) throw Error("MaaS 模式缺少 MAAS_API_KEY");
+if (provider === "maas" && !maasKey && !hostedURL && process.env.HUIYU_SEALED !== "1") throw Error("MaaS 模式缺少 MAAS_API_KEY");
 if (provider === "agentarts" && !hasWorkflow)
   throw Error("AgentArts 模式缺少工作流地址或凭证");
 const sdkURL = process.env.AGENTARTS_RUNTIME_URL;
 const localSdk =
   sdkURL &&
   ["127.0.0.1", "localhost", "[::1]"].includes(new URL(sdkURL).hostname);
+const sdkIAM = provider === "agentarts-sdk" && !localSdk && process.env.AGENTARTS_RUNTIME_AUTH === "iam";
+if (sdkIAM && sdkURL) agentArtsFetch(sdkURL);
 const runtimeKey = localSdk
   ? process.env.HUIYU_LOCAL_TOKEN || process.env.WHATIF_LOCAL_TOKEN
   : process.env.AGENTARTS_KEY;
 if (
   provider === "agentarts-sdk" &&
   (!sdkURL ||
-    !runtimeKey ||
+    (!sdkIAM && !runtimeKey) ||
     (!localSdk && new URL(sdkURL).protocol !== "https:"))
 )
   throw Error("AgentArts SDK 缺少有效地址或凭证");
@@ -87,6 +93,7 @@ function timeoutConfig(name, fallback) {
 
 export function maasTurn(
   {
+    modelCredential,
     sessionId,
     query,
     history,
@@ -99,6 +106,7 @@ export function maasTurn(
     resuming = false,
     standaloneText = false,
     supplement = false,
+    verifiedSupplement = false,
     onStructuredText,
     lesson = false,
     lessonGuide = "",
@@ -114,6 +122,13 @@ export function maasTurn(
   },
   fetcher = fetch,
 ) {
+  const remote = provider === "maas" && hostedURL;
+  const signedSend = remote || sdkIAM ? agentArtsFetch(remote || sdkURL, {
+    send: fetcher,
+    session: /^[a-zA-Z0-9_-]{1,64}$/.test(sessionId ?? "") ? sessionId : undefined,
+  }) : fetcher;
+  const send = remote && process.env.HUIYU_SEALED === "1"
+    ? protectedCall(signedSend, maasKey, sessionId) : signedSend;
   const base = new URL(
     process.env.MAAS_BASE_URL || "https://api.modelarts-maas.com/openai/v1",
   );
@@ -381,7 +396,8 @@ export function maasTurn(
       body.stream_options = { include_usage: true };
     }
     const sdk = provider === "agentarts-sdk";
-    const firstMs = timeoutConfig("MAAS_FIRST_FRAME_MS", 90000);
+    const optional = verifiedSupplement && supplement && standaloneText && !lesson && !tools.length;
+    const firstMs = optional ? timeoutConfig("MAAS_EXTRA_FIRST_FRAME_MS", 16000) : timeoutConfig("MAAS_FIRST_FRAME_MS", 90000);
     const idleMs = timeoutConfig("MAAS_IDLE_TIMEOUT_MS", 60000);
     const stepMs = timeoutConfig(
       "MAAS_MAX_STEP_MS",
@@ -449,23 +465,24 @@ export function maasTurn(
       if (active.aborted) onAbort();
     });
     const receive = async (attemptSignal) => {
-      const post = () => fetcher(sdk ? sdkURL : endpoint, {
+      const post = () => send(remote || (sdk ? sdkURL : endpoint), {
         method: "POST",
         redirect: "error",
         headers: {
           "Content-Type": "application/json",
-          Authorization: "Bearer " + (sdk ? runtimeKey : maasKey),
-          ...(sdk && { "x-hw-agentarts-session-id": sessionId }),
+          ...(!sdkIAM && !remote && { Authorization: "Bearer " + (sdk ? runtimeKey : modelCredential || maasKey) }),
+          ...(sdk && !sdkIAM && { "x-hw-agentarts-session-id": sessionId }),
         },
         body: JSON.stringify(
-          sdk
+          sdk || remote
             ? {
-                messages: body.messages.slice(1),
+                ...(remote && { operation: "workspace-turn" }),
+                messages: remote ? body.messages : body.messages.slice(1),
                 ...(reading && { long_reading: true }),
-                effort: planCanvas || verifiedExplanation || (synthesize && !canvasAnswer) ? "none" : effort,
+                effort: remote ? body.reasoning_effort || "none" : planCanvas || verifiedExplanation || (synthesize && !canvasAnswer) ? "none" : effort,
                 maxTokens: body.max_tokens,
                 stream: !!emit,
-                practice,
+                practice: remote ? !!body.response_format : practice,
                 tools: body.tools,
               }
             : body,
@@ -537,6 +554,9 @@ export function maasTurn(
       if ((!planning && (!standaloneText || lesson || final)) || sdk || !emit || practice || resuming ||
           tools.length || observations.length || image || images.length || reading)
         return receive(active);
+      // Once a verified lesson is visible, avoid duplicate billed requests
+      // racing the same AgentArts sandbox for a supplementary paragraph.
+      if (optional && remote) return receive(active);
       const silent = new AbortController();
       const windowMs = planning ? timeoutConfig("MAAS_PLAN_RETRY_MS", 5000) : timeoutConfig("MAAS_TEXT_RETRY_MS", 12000);
       retryTimer = setTimeout(() => silent.abort(), windowMs);

@@ -4,10 +4,14 @@ WORKDIR /app
 COPY package.json package-lock.json ./
 RUN npm ci --omit=dev
 
-COPY server/agent.mjs server/calculus-answer.mjs server/calculus-arithmetic.mjs server/grading.mjs server/methods.mjs server/model.mjs server/steps.mjs server/stream.mjs server/subject-tools.mjs server/tools.mjs server/turn.mjs server/visual-answer.mjs server/
-COPY shared/canvas-lesson.mjs shared/instrument-scenes.mjs shared/
-COPY math-mcp/scalar-expression.mjs math-mcp/
-COPY runtime/hosted-agent.mjs runtime/tutor.txt runtime/
+COPY server/agent-envelope.mjs server/section-lesson.mjs server/agentarts-iam.mjs server/agent.mjs server/calculus-answer.mjs server/calculus-arithmetic.mjs server/grading.mjs server/methods.mjs server/model.mjs server/steps.mjs server/stream.mjs server/subject-tools.mjs server/tools.mjs server/turn.mjs server/visual-answer.mjs server/
+COPY shared/scene-playback.mjs shared/canvas-lesson.mjs shared/instrument-scenes.mjs shared/
+COPY math-mcp/solid-canvas.mjs math-mcp/math-markup.mjs math-mcp/definitions.mjs math-mcp/solid-client.js math-mcp/net.mjs math-mcp/solid.css math-mcp/geometry.mjs math-mcp/scalar-expression.mjs math-mcp/
+COPY math-mcp/domains/polynomial.mjs math-mcp/domains/
+COPY chord-studio.mjs conic-hit.mjs ./
+COPY math-mcp/ math-mcp/
+COPY physics-mcp/ physics-mcp/
+COPY runtime/subject-mcp.mjs runtime/agent-inference.mjs runtime/hosted-agent.mjs runtime/tutor.txt runtime/
 
 ENV NODE_ENV=production MODEL_PROVIDER=maas
 USER node
