@@ -13,6 +13,23 @@ export function projectionGrid({ front, right }, shot) {
   return right.map((_, y) => front.map((_, x) => shot.points["S" + (y * front.length + x)].y));
 }
 
+// Compare full height matrices, never just the total or the selected stop.
+// Two minimum witnesses can use the same number of blocks in different cells.
+export function projectionComparison(protocol, grid) {
+  const initial = protocol.plans[protocol.initial].heights;
+  let taller = 0, shorter = 0, added = 0, removed = 0, footprintChanges = 0;
+  for (const [y, row] of grid.entries()) for (const [x, height] of row.entries()) {
+    const was = initial[y][x];
+    if (height > was) { taller++; added += height - was; }
+    if (height < was) { shorter++; removed += was - height; }
+    if ((height === 0) !== (was === 0)) footprintChanges++;
+  }
+  return {
+    initialCount: totalBlocks(initial), count: totalBlocks(grid), delta: added - removed,
+    changed: taller + shorter, taller, shorter, added, removed, footprintChanges,
+  };
+}
+
 // Every height is an integer in a short interval. Encode each row with
 // mixed radices, so that up to 36 independently edited stacks, the selected
 // cell and the view angle fit the eight numeric controls used for replay.

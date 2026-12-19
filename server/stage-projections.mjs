@@ -4,6 +4,7 @@ import {
   cellLimits,
   encodeProjection,
   orthographic,
+  projectionComparison,
   projectionEncoding,
   projectionGrid,
   totalBlocks,
@@ -177,6 +178,9 @@ function certify(protocol) {
     "正投影中包含未核验的附加结论。",
   );
   for (const key of Object.keys(p)) {
+    // Older archives have no breakdown. Omitted data can be recomputed,
+    // but a supplied count for any total has to match exactly.
+    if (key === "waysByCount" && !Object.hasOwn(protocol, key)) continue;
     if (key !== "source")
       check(equalGrid(protocol[key], p[key]), "投影题设、解的唯一性或极值搭法与重新计算的结果不符。");
   }
@@ -218,10 +222,10 @@ export function verifyProjectionsFrame(protocol, shot, input) {
   same("立体视角横向分量", points.heading.x, Math.cos((vars.yaw * Math.PI) / 180), 1);
   same("立体视角纵向分量", points.heading.y, Math.sin((vars.yaw * Math.PI) / 180), 1);
   for (let i = 0; i < n; i++) same("投影列号", points["S" + i].x, i % w);
-  same("选中格堆高", m.height, height);
-  same("积木总数", m.count, count);
-  same("最少块数", m.minimum, p.minimum);
-  same("最多块数", m.maximum, p.maximum);
+  check(m.height === height, "选中格堆高与实际层数不符。");
+  check(m.count === count, "积木总数与逐格求和不符。");
+  check(m.minimum === p.minimum, "最少块数与复算结果不符。");
+  check(m.maximum === p.maximum, "最多块数与复算结果不符。");
   check(count >= p.minimum && count <= p.maximum, "积木总数超出已证明的可达范围。");
   if (input) {
     check(
@@ -280,11 +284,14 @@ export function verifyProjectionsFrame(protocol, shot, input) {
 export function projectionEvidence(protocol, shot) {
   verifyProjectionsFrame(protocol, shot);
   const heights = projectionGrid(protocol, shot),
+    projection = orthographic(heights),
     { x, y, min, max, height } = cellLimits(protocol, heights, shot.vars.cell);
   return {
     heights,
     rowOrder: "frontFirst",
-    ...orthographic(heights),
+    ...projection,
+    waysAtCount: certificates.get(protocol).p.waysByCount[projection.count - protocol.minimum],
+    comparison: projectionComparison(protocol, heights),
     topGiven: !!protocol.top,
     selected: { row: y + 1, column: x + 1, height, min, max },
     base: protocol.footprint,
@@ -295,7 +302,7 @@ export function projectionEvidence(protocol, shot) {
 }
 
 export function projectionOpening(p, shot) {
-  const { count } = projectionEvidence(p, shot);
+  const { comparison } = projectionEvidence(p, shot);
   const bounds = p.unique
     ? "只有一种搭法，共 " + p.minimum + " 块。"
     : "固定前后和左右方向，共 " +
@@ -304,9 +311,9 @@ export function projectionOpening(p, shot) {
       p.minimum +
       " 块，最多 " +
       p.maximum +
-      " 块。图中当前有 " +
-      count +
-      " 块。";
+      " 块。初始搭法用了 " +
+      comparison.initialCount +
+      " 块。切换搭法后，画布会显示与初始搭法的差别。";
   const orientation = "俯视图下方是前排，右视图从左到右对应前排到后排。";
   if (p.unique) return bounds + orientation + "旋转立体图，逐列核对最高点。";
   const lower = p.top
@@ -316,8 +323,10 @@ export function projectionOpening(p, shot) {
       (p.minimum - p.footprint) +
       " 块。"
     : "未给俯视占位，可以留空。若同一格能同时满足一排和一列的最高点，就能少用积木。";
-  const cardinality =
-    p.minimumWays === "1"
+  const totals = certificates.get(p).p.waysByCount;
+  const cardinality = totals.length <= 6
+    ? "按块数分，" + totals.map((n, i) => p.minimum + i + " 块有 " + n + " 种").join("、") + "。"
+    : p.minimumWays === "1"
       ? "最少块数的搭法只有一种。"
       : "恰好用 " + p.minimum + " 块的有 " + p.minimumWays + " 种。";
   return (

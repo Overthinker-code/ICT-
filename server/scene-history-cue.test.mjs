@@ -95,3 +95,24 @@ test("图解自身的章节按实际键匹配，未渲染或错章的图解不�
   assert.equal(chapter(start), null);
   assert.equal(chapter(ack), true);
 });
+
+test("改序或省略章节时，画布按实际目标键确认，旧版仍按序号核对", () => {
+  const scope = { kind:"widget" };
+  const steps = [{ actions:[plot("stop2")] }, { actions:[plot("stop0")] }];
+  const event = { type:"learning:select-step", index:2, plotKey:"stop2" };
+  assert.equal(selectedStep(steps, scope, event), 0);
+  assert.equal(selectedStep(steps, scope, { ...event, index:1, plotKey:"stop1" }), -1);
+  function verify(msg, catalog=scope) {
+    const receive = cueReceipt(7, steps[0].actions, catalog, 0);
+    assert.equal(receive(start), null);
+    assert.equal(receive({type:"learning:config", values:{cell:3}}), null);
+    return receive(msg) ?? receive(ack);
+  }
+  assert.equal(verify(event), true);
+  assert.equal(verify({ ...event, index:0, plotKey:"stop0" }), false);
+  assert.equal(verify({ ...event, index:0, plotKey:null }), false);
+  assert.equal(verify({ type:event.type, clear:true }), false);
+  assert.equal(verify({ type:event.type, index:0 }), true);
+  assert.equal(verify({ type:event.type, index:2 }), false);
+  assert.equal(verify({ type:event.type, index:2 }, { ...scope, targets:[plot("stop0"),plot("stop1"),plot("stop2")] }), true);
+});

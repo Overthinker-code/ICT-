@@ -5,6 +5,7 @@ import {
   changeStack,
   compactArrangements,
   encodeProjection,
+  projectionComparison,
   projectionEncoding,
   projectionGrid,
 } from "./stage-projections-model.mjs";
@@ -16,7 +17,8 @@ function describe(p, { x, y, min, max, height, rowRequired, colRequired }) {
   const name = "从前数第 " + (y + 1) + " 排、第 " + (x + 1) + " 列";
   if (p.top?.[y][x] === 0) return name + "在俯视图中为空，不能放积木。";
   if (!max) return name + "的限高为 0。这里加一块就会改变轮廓。";
-  const at = name + "有 " + height + " 层。";
+  const initial = p.plans[p.initial].heights[y][x];
+  const at = name + (height === initial ? "有 " : "从初始 " + initial + " 层变为 ") + height + " 层。";
   if (min === max) {
     const face =
       rowRequired && colRequired
@@ -35,8 +37,86 @@ function describe(p, { x, y, min, max, height, rowRequired, colRequired }) {
     " 至 " +
     max +
     " 层。" +
-    (p.top ? "三向投影都不变。" : "正视图和右视图不变，俯视占位可以改变。")
+    (p.top ? "正、右视图和俯视占位不变。" : "正视图和右视图不变，俯视占位可以改变。")
   );
+}
+
+// A saved explanation refers to the starting arrangement. Keep the
+// comparison visible even when a learner expands the proof or rotates a view.
+function comparisonPanel(p, restore, proof) {
+  const panel = element("section", undefined, "projection-compare");
+  panel.setAttribute("aria-label", "与初始搭法对照");
+  panel.style.cssText =
+    "display:flex;align-items:center;flex-wrap:wrap;gap:5px 10px;padding:6px 10px;background:#f1f7f6;border-radius:9px;color:#3c585d;font-size:12px;line-height:1.6;font-variant-numeric:tabular-nums";
+  const message = element("div");
+  message.setAttribute("role", "status");
+  message.setAttribute("aria-atomic", "true");
+  message.style.cssText = "display:flex;align-items:center;gap:3px 10px;flex-wrap:wrap";
+  const title = element("strong"), delta = element("span");
+  title.style.cssText = "font-size:14px;color:#0d5d55";
+  const up = element("span"), down = element("span"), footprint = element("span");
+  up.style.color = "#086f59";
+  down.style.color = "#755095";
+  const reset = element("button", "回到初始搭法");
+  reset.type = "button";
+  reset.title = "仅还原堆高，保留视角和选中的格子";
+  reset.style.cssText = "margin-left:auto;font-size:12px;min-height:28px;border-radius:7px;padding:4px 9px";
+  reset.onclick = restore;
+  message.append(title, delta, up, down, footprint);
+  panel.append(message, reset);
+  const totals = p.waysByCount;
+  const distribution = element("div", undefined, "projection-distribution");
+  distribution.style.cssText = "display:flex;flex-wrap:wrap;gap:5px;align-items:center";
+  if (totals && !p.unique) proof.prepend(distribution);
+  const chips = [];
+  if (totals?.length <= 8) {
+    for (const [i, n] of totals.entries()) {
+      const chip = element("span", p.minimum + i + " 块 · " + n + " 种");
+      chip.style.cssText = "font-size:12px;border-radius:6px;padding:4px 8px;font-variant-numeric:tabular-nums";
+      distribution.append(chip);
+      chips.push(chip);
+    }
+  }
+  let prior;
+  function update(grid) {
+    if (p.unique) return;
+    if (!grid) {
+      prior = undefined;
+      panel.hidden = true;
+      distribution.hidden = true;
+      return;
+    }
+    const key = grid.flat().join(",");
+    if (key === prior) return;
+    prior = key;
+    panel.hidden = false;
+    const c = projectionComparison(p, grid);
+    title.textContent = (c.changed ? "当前 " : "初始搭法 ") + c.count + " 块";
+    delta.textContent = !c.changed ? "切换搭法，比较俯视图中各格的堆高。" :
+      c.delta === 0 ? "总数与初始相同，位置有变化" :
+      "比初始 " + c.initialCount + " 块" + (c.delta > 0 ? "多 " : "少 ") + Math.abs(c.delta) + " 块";
+    up.hidden = !c.taller;
+    down.hidden = !c.shorter;
+    up.textContent = c.taller ? "▲ 增高 " + c.taller + " 格" : "";
+    down.textContent = c.shorter ? "▼ 降低 " + c.shorter + " 格" : "";
+    footprint.hidden = !c.footprintChanges;
+    footprint.textContent = c.footprintChanges ? "俯视占位变化 " + c.footprintChanges + " 格" : "";
+    if (totals) {
+      distribution.hidden = false;
+      const index = c.count - p.minimum;
+      if (chips.length) {
+        for (const [i, chip] of chips.entries()) {
+          chip.setAttribute("aria-current", String(i === index));
+          chip.style.background = i === index ? "#0c7066" : "#e5efef";
+          chip.style.color = i === index ? "#fff" : "#36535a";
+        }
+      } else {
+        distribution.textContent = "使用 " + c.count + " 块的搭法共有 " + totals[index] + " 种。";
+      }
+    }
+    reset.disabled = !c.changed;
+  }
+  return { panel, update };
 }
 
 function countExplanation(p, showPair) {
@@ -113,7 +193,7 @@ function countExplanation(p, showPair) {
     if (p.groups.some((g) => g.shared)) {
       const links = element("div");
       Object.assign(links.style, { display: "flex", alignItems: "center", gap: "6px", flexWrap: "wrap" });
-      links.append(element("span", "点选最少搭法中的共用格"));
+      links.append(element("span", "点选共用格，切回最少搭法"));
       for (const g of p.groups)
         for (const { row, column } of g.pairs) {
           const b = element("button", row + " 排 " + column + " 列 · " + g.height + " 层");
@@ -222,6 +302,8 @@ export function projectionsScene(lab) {
   const nav = element("div"),
     strip = element("div", undefined, "stage-stops");
   const proof = countExplanation(p, (cell) => apply({ ...input.stops[0].set, cell }));
+  const baseline = p.plans[p.initial].heights;
+  const comparison = comparisonPanel(p, () => apply(encodeProjection(codec, baseline)), proof);
   const arrangements = compactArrangements(p);
   const boards = [];
   if (arrangements?.length > 1) {
@@ -233,6 +315,7 @@ export function projectionsScene(lab) {
     for (const [index, item] of arrangements.entries()) {
       const el = button("", () => apply(encodeProjection(codec, item.heights)), false, deck);
       el.setAttribute("aria-label", "搭法 " + (index + 1) + "，共 " + item.count + " 块");
+      el.title = projectionComparison(p, item.heights).changed ? "查看这个高度表" : "初始搭法";
       el.style.cssText =
         "display:grid;justify-items:center;gap:5px;padding:7px 9px;border-radius:9px;font-size:12px;line-height:1.2";
       const tiles = element("span");
@@ -263,6 +346,7 @@ export function projectionsScene(lab) {
   const messageBox = element("div");
   nav.append(strip);
   status.before(nav, proof, messageBox);
+  if (!p.unique) nav.after(comparison.panel);
   messageBox.append(status);
   const toggle = button(
     "",
@@ -425,9 +509,18 @@ export function projectionsScene(lab) {
       apply({ yaw: wrap(state.yaw + (e.key === "ArrowRight" ? 5 : -5)) });
     }
   };
+  let activePlan;
   return {
     stop,
     cues,
+    chapter() {
+      // Only a complete match with a preset can justify its explanation.
+      // During a drag defer the switch until the final height is known.
+      return drag || p.unique ? undefined : activePlan ?? null;
+    },
+    chapterKey(index) {
+      return "stop" + index;
+    },
     reset() {
       drag = null;
       xray = false;
@@ -440,6 +533,13 @@ export function projectionsScene(lab) {
         shot = model.frame(values);
       } catch {
         shot = view = drag = null;
+        activePlan = undefined;
+        comparison.update(null);
+        for (const b of choices) b.setAttribute("aria-pressed","false");
+        for (const {el} of boards) {
+          el.setAttribute("aria-pressed","false");
+          el.style.boxShadow = "inset 0 0 0 1px #d1e0de";
+        }
         cellKey = undefined;
         canvas.getContext("2d").clearRect(0, 0, canvas.width, canvas.height);
         for (const b of cells) b.hidden = true;
@@ -449,6 +549,7 @@ export function projectionsScene(lab) {
       }
       through.disabled = false;
       grid = projectionGrid(p, shot);
+      comparison.update(grid);
       for (const { el, heights } of boards) {
         const active = heights.every((row, y) => row.every((v, x) => grid[y][x] === v));
         el.setAttribute("aria-pressed", String(active));
@@ -469,11 +570,13 @@ export function projectionsScene(lab) {
       if (status.textContent !== message) status.textContent = message;
       minus.disabled = pick.height <= pick.min;
       plus.disabled = pick.height >= pick.max;
+      activePlan = undefined;
       for (const [i, b] of choices.entries()) {
         const selected = p.unique
           ? state.yaw === input.stops[i].set.yaw
           : grid.every((row, y) => row.every((h, x) => p.plans[i].heights[y][x] === h));
         b.setAttribute("aria-pressed", String(selected));
+        if (selected && !p.unique) activePlan = i;
       }
       const nextKey = active + "/" + grid.flat().join(",");
       if (nextKey !== cellKey) {
@@ -483,7 +586,9 @@ export function projectionsScene(lab) {
           b.hidden = false;
           b.tabIndex = i === active ? 0 : -1;
           b.setAttribute("aria-pressed", String(i === active));
-          const caption = "第 " + (y + 1) + " 排第 " + (x + 1) + " 列，" + height + " 层";
+          const was = baseline[y][x];
+          const caption = "第 " + (y + 1) + " 排第 " + (x + 1) + " 列，" + height + " 层" +
+            (was !== height ? "，初始为 " + was + " 层" : "");
           b.setAttribute("aria-label", caption + (min < max ? "，可用加减键调整" : "，当前固定"));
           b.title = caption;
         }

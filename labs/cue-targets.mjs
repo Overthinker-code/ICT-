@@ -78,8 +78,15 @@ export function cueReceipt(ticket, actions, scope, step) {
       const evidence = cueEvidence(actions, scope, message);
       if (evidence !== null) hit = evidence;
     }
-    if (scope?.kind === "widget" && message?.type === "learning:select-step" && message.index !== step)
-      return finish(false);
+    if (scope?.kind === "widget" && message?.type === "learning:select-step") {
+      // A lesson may omit or reorder the renderer's native chapters.
+      // Check the requested plot key when available. Older widgets only
+      // emit an index, in their original order.
+      if (message.clear || (message.plotKey !== undefined && !named(message.plotKey))) return finish(false);
+      if (message.plotKey === undefined && scope.targets && !scope.targets[message.index]) return finish(false);
+      const key = message.plotKey ?? scope.targets?.[message.index]?.key;
+      if (key !== undefined ? key !== actions[0].key : message.index !== step) return finish(false);
+    }
     if (!acknowledged || (needsEvidence && !hit)) return null;
     return finish(true);
   };

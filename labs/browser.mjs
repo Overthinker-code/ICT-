@@ -57,10 +57,15 @@ export function mountLab(maker) {
       parent.postMessage({type:"learning:config",values:{...state},measurements:readings,...(trial&&{trial})},"*");
       if(prediction)queueExplanation(readings);
       const chapter=widget.chapter?.(state);
+      if(chapter===null && widget.chapterKey && lastChapter!==null){
+        lastChapter=null;
+        parent.postMessage({type:"learning:select-step",clear:true},"*");
+      }
       if(Number.isInteger(chapter)&&chapter!==lastChapter){
-        const locate=lastChapter>=0;
+        const locate=lastChapter===null || lastChapter>=0;
         lastChapter=chapter;
-        parent.postMessage({type:"learning:select-step",index:chapter,locate},"*");
+        const plotKey=widget.chapterKey?.(chapter);
+        parent.postMessage({type:"learning:select-step",index:chapter,locate,...(plotKey&&{plotKey})},"*");
       }
     }
   }

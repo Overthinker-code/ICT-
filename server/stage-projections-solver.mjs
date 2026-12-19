@@ -217,26 +217,42 @@ function independentMinimum({ front, right, top }, cap, reference) {
   };
 }
 
-// Independently count oriented height matrices by inclusion-exclusion over
-// columns missing their target. For each subset the rows factor, and within
-// a row we subtract the assignments with no witness of its target height.
+// Coefficient n counts the layouts with exactly n blocks. Multiplication by
+// z^low + ... + z^high adds one stack in a sliding window of integer heights.
+function addStack(poly, low, high) {
+  if (!poly.length || low > high) return [];
+  const out = Array(poly.length + high).fill(0n);
+  let sum = 0n;
+  for (let i = low; i < out.length; i++) {
+    if (i - low < poly.length) sum += poly[i - low];
+    if (i > high) sum -= poly[i - high - 1];
+    out[i] = sum;
+  }
+  return out;
+}
+
+// Inclusion-exclusion over columns missing their maximum. Within each
+// row subtract the layouts missing its own maximum. No enumeration of
+// boards is needed, even for totals whose counts exceed safe integers.
 function countAssignments({ front, right, top }, cap) {
-  let count = 0n;
+  const count = Array(totalBlocks(cap) + 1).fill(0n);
   for (let mask = 0; mask < 1 << front.length; mask++) {
-    let ways = 1n;
-    for (let bits = mask; bits; bits &= bits - 1) ways = -ways;
-    for (let y = 0; y < right.length && ways; y++) {
-      let all = 1n,
-        short = 1n;
+    let sign = 1n;
+    for (let bits = mask; bits; bits &= bits - 1) sign = -sign;
+    let ways = [sign];
+    for (let y = 0; y < right.length && ways.length; y++) {
+      let all = ways,
+        short = ways;
       for (let x = 0; x < front.length; x++) {
         const low = top?.[y][x] ?? 0;
         const high = Math.min(cap[y][x], front[x] - ((mask >> x) & 1));
-        all *= BigInt(Math.max(0, high - low + 1));
-        short *= BigInt(Math.max(0, Math.min(high, right[y] - 1) - low + 1));
+        all = addStack(all, low, high);
+        short = addStack(short, low, Math.min(high, right[y] - 1));
       }
-      ways *= all - short;
+      ways = all.map((v, i) => v - (short[i] ?? 0n));
+      if (!ways.some(Boolean)) break;
     }
-    count += ways;
+    for (const [i, waysAtTotal] of ways.entries()) count[i] += waysAtTotal;
   }
   return count;
 }
@@ -261,9 +277,13 @@ export function solveProjections(raw) {
   const minimum = checkGrid(request, grid, "最少搭法");
   const independent = independentMinimum(request, cap, grid);
   check(minimum === bound && minimum === independent.cost, "最少块数的独立核对不一致，请核对各方向的投影。");
-  const count = countAssignments(request, cap);
+  const totals = countAssignments(request, cap);
+  const count = totals.reduce((sum, n) => sum + n, 0n);
   check(
-    count === independent.ways && (count === 1n) === (minimum === maximum),
+    count === independent.ways &&
+      totals[minimum] === independent.minimumWays &&
+      totals[maximum] === 1n &&
+      totals.every((n, i) => (i < minimum ? n === 0n : n > 0n)),
     "符合投影的搭法计数复核不一致。",
   );
   const plans = [{ kind: "minimum", heights: grid }];
@@ -293,6 +313,7 @@ export function solveProjections(raw) {
     unique: count === 1n,
     ways: String(count),
     minimumWays: String(independent.minimumWays),
+    waysByCount: totals.slice(minimum).map(String),
     plans,
     initial,
     footprint,

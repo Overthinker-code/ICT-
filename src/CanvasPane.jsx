@@ -624,7 +624,16 @@ export default function CanvasPane({
         const geometry=data.server==="math" && scope?.kind==="action";
         const widget=data.server==="visual";
         const index=selectedStep(steps, scope, e.data);
-        if(index<0) return;
+        if(index<0) {
+          // A custom arrangement or an omitted chapter has no matching
+          // paragraph. Leave legacy index-only reports untouched.
+          if(widget && manualTimeline && (e.data.clear===true || typeof plotKey==="string")) {
+            clearClock();
+            setPlayback("manual");
+            setCue(null);
+          }
+          return;
+        }
         // The sandbox reports its chapter both after a learner gesture and
         // when applying our own cue. Don't echo a cue back as a manual jump.
         if (widget && !manualTimeline && !held.current && locate===false) {

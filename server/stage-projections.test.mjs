@@ -7,6 +7,7 @@ import {
   encodeProjection,
   occlusion,
   orthographic,
+  projectionComparison,
   projectionEncoding,
   projectionGrid,
 } from "../labs/stage-projections-model.mjs";
@@ -14,7 +15,12 @@ import { hitProjection, projectionLayout } from "../labs/stage-projections-paint
 import { composeStage, stageLab } from "./stage-tool.mjs";
 import { checkStageFrame, scanStage } from "./stage-audit.mjs";
 import { conceptSource, readConceptScene, refreshConceptView } from "./concept-artifact.mjs";
-import { compileProjections, projectionEvidence, verifyProjectionsFrame } from "./stage-projections.mjs";
+import {
+  compileProjections,
+  projectionEvidence,
+  projectionOpening,
+  verifyProjectionsFrame,
+} from "./stage-projections.mjs";
 import { solveProjections } from "./stage-projections-solver.mjs";
 
 const core = {
@@ -366,6 +372,10 @@ test("六乘六的高塔保持有界，任意合法编辑和相机角均可回�
   // A minimum has one full stack in each row and column, hence 6! layouts.
   assert.equal(p.minimumWays, "720");
   assert.equal(p.ways, "3810409611345623197378623030980464657");
+  assert.equal(p.waysByCount.length, 361);
+  assert.equal(p.waysByCount[0], "720");
+  assert.deepEqual(p.waysByCount.slice(-3), ["666", "36", "1"]);
+  assert.equal(p.waysByCount.reduce((n, s) => n + BigInt(s), 0n), BigInt(p.ways));
   assert.equal(input.controls.length, 8);
   assert.ok(input.points.length <= 44 && input.values.length <= 42);
   let seed = 105;
@@ -394,7 +404,8 @@ test("独立穷举所有二乘三格三层以下的堆叠，按真实投影分�
     const right = board.map((r) => Math.max(...r));
     for (const top of [undefined, board.map((r) => r.map((h) => Number(h > 0)))]) {
       const key = JSON.stringify({ front, right, top });
-      const g = groups.get(key) ?? { min: Infinity, max: 0, n: 0, minWays: 0 };
+      const g = groups.get(key) ?? { min: Infinity, max: 0, n: 0, minWays: 0, byCount: [] };
+      g.byCount[total] = (g.byCount[total] ?? 0) + 1;
       if (total < g.min) g.minWays = 1;
       else if (total === g.min) g.minWays++;
       g.min = Math.min(g.min, total);
@@ -407,6 +418,7 @@ test("独立穷举所有二乘三格三层以下的堆叠，按真实投影分�
   for (const [key, expected] of groups) {
     const p = solveProjections(JSON.parse(key));
     assert.deepEqual([p.ways, p.minimumWays], [String(expected.n), String(expected.minWays)]);
+    assert.deepEqual(p.waysByCount, expected.byCount.slice(expected.min).map(String));
     assert.deepEqual(
       [p.minimum, p.maximum, p.unique, p.plans.length],
       [expected.min, expected.max, expected.n === 1, Math.min(3, expected.n)],
@@ -483,4 +495,61 @@ test("小型歧义投影给出每种搭法，画布、首句和交给讲解器�
     assert.equal(totalBlocks(heights), count);
   }
   assert.equal(compactArrangements(solveProjections({ front: [8, 8, 8], right: [8, 8, 8] })), undefined);
+});
+
+test("块数相同的另一种最少搭法仍须指出位置及占位变化", () => {
+  const { p, codec, frame } = scene({ front: [3, 3], right: [3, 3] });
+  const other = p.plans[2].heights;
+  const evidence = projectionEvidence(p, frame(encodeProjection(codec, other)));
+  assert.deepEqual(evidence.comparison, {
+    initialCount: 6, count: 6, delta: 0, changed: 4, taller: 2, shorter: 2,
+    added: 6, removed: 6, footprintChanges: 4,
+  });
+  assert.equal(evidence.waysAtCount, "2");
+  assert.equal(projectionComparison(p, p.plans[p.initial].heights).changed, 0);
+});
+
+test("给定搭法是对照基准，选中格、相机和其他搭法不能改写初始数量", () => {
+  const source = {
+    front: [2, 3, 3],
+    right: [2, 3],
+    top: [[1, 0, 1], [1, 1, 1]],
+    variant: [[2, 0, 2], [1, 3, 3]],
+  };
+  const { p, frame, input } = scene(source);
+  assert.equal(p.initial, 2);
+  assert.deepEqual(p.waysByCount, ["1", "3", "1"]);
+  const first = frame({ yaw: -180, cell: 5 });
+  assert.equal(projectionEvidence(p, first).waysAtCount, "3");
+  const intro = projectionOpening(p, first);
+  assert.match(intro, /初始搭法用了 11 块/);
+  assert.match(intro, /10 块有 1 种、11 块有 3 种、12 块有 1 种/);
+  for (const [i, delta] of [-1, 1, 0].entries()) {
+    const shot = frame({ ...input.stops[i].set, yaw: 95, cell: i });
+    const { comparison, count, waysAtCount } = projectionEvidence(p, shot);
+    assert.equal(count, 11 + delta);
+    assert.equal(comparison.delta, delta);
+    assert.equal(comparison.footprintChanges, 0);
+    assert.equal(comparison.initialCount, 11);
+    assert.equal(waysAtCount, delta ? "1" : "3");
+    assert.equal(projectionOpening(p, shot), intro);
+  }
+});
+
+test("旧档案可补算分布，伪造分项、改写初始方案或细小非整数读数被拒绝", () => {
+  const { p, frame } = scene(core);
+  const shot = frame();
+  const old = structuredClone(p);
+  delete old.waysByCount;
+  assert.deepEqual(projectionEvidence(old, shot), projectionEvidence(p, shot));
+  old.waysByCount = [...p.waysByCount];
+  verifyProjectionsFrame(old, shot);
+  old.waysByCount[1] = "125";
+  assert.throws(() => verifyProjectionsFrame(old, shot));
+  assert.throws(() => verifyProjectionsFrame({ ...p, initial: 1 }, shot));
+  for (const key of ["count", "height", "minimum", "maximum"]) {
+    const edited = structuredClone(shot);
+    edited.measurements[key] += 1e-9;
+    assert.throws(() => verifyProjectionsFrame(p, edited));
+  }
 });

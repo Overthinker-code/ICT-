@@ -272,7 +272,8 @@ function drawSolid(ctx, b, grid, pick, heading, hits, xray, unique) {
 }
 
 function drawViews(ctx, layout, protocol, grid, pick, tiles) {
-  const { text, box, line } = pen(ctx);
+  const { text, box, line, path } = pen(ctx);
+  const baseline = protocol.plans?.[protocol.initial]?.heights;
   const { u, front, right, top, compact, panel, centres, slots, base } = layout;
   const { x, y, height, min, max } = cellLimits(protocol, grid, pick);
   const hidden = occlusion(grid, pick),
@@ -371,6 +372,26 @@ function drawViews(ctx, layout, protocol, grid, pick, tiles) {
           "center",
           u - 1,
         );
+      const before = baseline?.[row]?.[col];
+      if (before != null && before !== n) {
+        // Changes are encoded by both colour and direction, independently
+        // of the orange selection. Leave the absolute height unobscured.
+        const a = n > before ? 1 : -1;
+        const colour = a > 0 ? "#097761" : "#79509b";
+        if (u < (n >= 10 ? 31 : 24)) {
+          const y = b.y + (a > 0 ? 2.5 : u - 2.5);
+          line(point(b.x + u * 0.32, y), point(b.x + u * 0.68, y), colour, 1.6);
+        } else {
+          const size = Math.min(10, u * 0.23);
+          const cx = b.x + u - size * 0.55 - 2.5;
+          const cy = b.y + 2.5 + size * 0.55;
+          path(
+            [point(cx, cy - a * size * 0.55), point(cx + size * 0.55, cy + a * size * 0.4),
+              point(cx - size * 0.55, cy + a * size * 0.4)],
+            colour,
+          );
+        }
+      }
       tiles[index] = b;
     }
   const active = tiles[pick];
