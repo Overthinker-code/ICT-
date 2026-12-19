@@ -11,6 +11,12 @@ import { proofFromSource } from "../math-mcp/proof-readouts.mjs";
 import { symbolicInclineRig } from "../physics-mcp/incline-collision.mjs";
 import { trackRig } from "../physics-mcp/track-rig.mjs";
 import { physicsStatementKind, physicsStatementPlan } from "../physics-mcp/statement-plans.mjs";
+import { validParameter } from "../shared/lab-parameters.mjs";
+import { lessonTargets } from "../shared/canvas-lesson.mjs";
+import { domainTypes } from "../math-mcp/domains/index.mjs";
+import { sceneChanges } from "./scene-changes.mjs";
+import { prepareRevision } from "./scene-revision.mjs";
+export { revisionError } from "./scene-revision.mjs";
 
 function sceneRecord(owner, chat, server, ref) {
   return row(
@@ -30,6 +36,16 @@ export function recentScene(owner, chat, server) {
   return { sceneRef: record.id, server, title: record.title, type: scene.type, version: scene.version };
 }
 
+// Send only selectable objects. Geometry and solver inputs stay on the server.
+function cueScope(scene, server) {
+  if (server !== "math" && server !== "physics") return;
+  if (["mechanics_track", "spring_capture_track", "spring_ramp_return", "banded_friction_track",
+    "projectile", "spring_friction_track"].includes(scene.type)) return { kind:"trajectory" };
+  const targets = lessonTargets(scene).map(item => item.action);
+  if (scene.type === "spatial_construction") return { kind:"spatial", targets };
+  if (targets.length) return { kind:domainTypes.includes(scene.type) ? "plot" : "action", targets };
+}
+
 export function sceneDetails(owner, item) {
   if (!item.scene) return {};
   const scene = JSON.parse(item.scene);
@@ -45,15 +61,12 @@ export function sceneDetails(owner, item) {
   const parent = item.parent_artifact && sceneRecord(owner, item.chat, item.server, item.parent_artifact);
   let previous;
   if (parent) {
-    const before = JSON.parse(parent.scene).parameters ?? {};
-    const after = scene.parameters ?? {};
-    const changed = Object.keys(after).filter((k) => (typeof after[k] === "number" || typeof after[k] === "string")
-      && typeof after[k] === typeof before[k] && before[k] !== after[k]);
-    previous = { id: parent.id, title: parent.title, visible: !!parent.visible,
-      changes: changed.map((key) => ({ key, before: before[key], after: after[key] })) };
+    const prior = JSON.parse(parent.scene);
+    previous = { id: parent.id, title: parent.title, visible: !!parent.visible, version:prior.version,
+      ...sceneChanges(prior, scene) };
   }
   return {
-    version: scene.version, source: scene.source ?? null, previous,
+    version: scene.version, source: scene.source ?? null, previous, cueScope:cueScope(scene, item.server),
     sourceDocument: source && Number.isInteger(page) && page > 0 && page <= source.pages
       && (source.mime === "application/pdf" || source.mime.startsWith("image/"))
       ? { id: source.id, name: source.name, page, selection } : null,
@@ -62,7 +75,7 @@ export function sceneDetails(owner, item) {
 
 export function subjectRequest(call, { owner, chat, experiment, mode, confirmed, photo, query, tool }) {
   if (!isSubjectTool(call.server, call.name)) return { call };
-  const args = { ...call.arguments };
+  let args = { ...call.arguments };
   if (call.server === "math" && tool?.inputSchema.properties?.question) args.question = query;
   if (call.server === "physics" && call.name === "physics_build" && args.type === "field_stages" &&
       tool?.inputSchema.properties?.question && query?.trim()) args.question = query.slice(0, 4000);
@@ -247,13 +260,19 @@ export function subjectRequest(call, { owner, chat, experiment, mode, confirmed,
     if (!parent) return { error: "当前对话中没有匹配的实验版本，请先构建实验或引用已有实验。" };
     delete args.sceneRef;
     args.scene = JSON.parse(parent.scene);
+    if (experiment?.id === parent.id && experiment.version && experiment.version !== args.scene.version)
+      return { error: "所引用的读数与实验版本不一致，请重新选择原实验。" };
     if (!args.reset && experiment?.id === parent.id) {
       const defaults = JSON.parse(parent.defaults);
       const optional = JSON.parse(parent.optional_parameters || "{}");
+      const keys = JSON.parse(parent.parameter_keys || "null");
       const changed = Object.entries(experiment?.values ?? {}).filter(([key, value]) =>
-        (Object.hasOwn(defaults, key) || Object.hasOwn(optional, key)) && value !== defaults[key]);
+        (!keys || keys.includes(key)) && validParameter(defaults, optional, key, value) && value !== defaults[key]);
       args.changes = { ...Object.fromEntries(changed), ...args.changes };
     }
+    const prepared = prepareRevision(args);
+    if (prepared.error) return { repairCanvas: true, error: prepared.error };
+    args = prepared.args;
   }
   const selection = matched
     ? { id: matched.confirmedQuestion, pages: matched.regions?.map((part) => part.page).slice(0, 12) ?? [],

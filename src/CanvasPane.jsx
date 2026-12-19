@@ -26,6 +26,7 @@ import { readLab, saveLab, readLabProgress, saveLabProgress, selectedReadings, u
 import CanvasLesson, { useCanvasPopup } from "./CanvasLesson.jsx";
 import "./canvas-workbench.css";
 import { labViewSnapshot, validParameter } from "../shared/lab-parameters.mjs";
+import { cueEvidence, cueReceipt, sameFocus, selectedStep, validCue } from "../labs/cue-targets.mjs";
 
 const policy =
   "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; media-src blob: data:; connect-src 'none'; form-action 'none'; base-uri 'none'";
@@ -127,6 +128,24 @@ function canMeasure(data, values, measurements) {
   return (data.parameterKeys ?? data.preferenceKeys ?? []).some((key) => Object.hasOwn(values, key))
     || Object.values(measurements).some(Number.isFinite);
 }
+function scopeFor(data) {
+  if (data?.cueScope) return data.cueScope;
+  if (data?.server === "visual") return { kind:"widget" };
+  if (data?.server === "math" && data.html?.includes('<canvas id="plot"')) return { kind:"plot" };
+}
+function restoreCue(data, steps, position, ticket) {
+  const index = position?.step;
+  const actions = steps?.[index]?.actions, scope = scopeFor(data);
+  if (!Number.isInteger(index) || !validCue(actions, scope)) return null;
+  const cue = { index, targets:actions, ticket, applied:null, locate:false };
+  // Reapply highlights only if this cannot move the learner's controls.
+  if (scope?.kind === "spatial" && sameFocus(actions, position.camera?.lessonFocus)) return cue;
+  if (scope?.kind === "action" && data.server === "math") return cue;
+  // A saved chapter alone is not evidence that this frame reached that view.
+  if (scope?.kind === "plot" || scope?.kind === "trajectory" || scope?.kind === "widget")
+    return { ...cue, local:true, restoring:true };
+  return null;
+}
 function ExperimentSummary({ text }) {
   return String(text).split(/\n+/).map((line,index) => {
     const timed = line.match(/^(t\s*=\s*[-+.\deE]+\s*s)[，,]\s*(.+)$/);
@@ -136,6 +155,28 @@ function ExperimentSummary({ text }) {
       <ul>{timed[2].split("，").map((value,i) => <li key={i}>{value}</li>)}</ul>
     </details>;
   });
+}
+function RevisionSummary({ data, openPrevious }) {
+  const { previous } = data;
+  if (!previous) return null;
+  const value = v => v === null ? "未设置" : typeof v === "boolean" ? (v ? "是" : "否") : String(v);
+  const changes = (previous.changes ?? []).map(({ key, label, before, after, operation }) =>
+    <small key={key}>
+      {label ?? data.quantities?.[key]?.label ?? key}　
+      {operation === "add" ? "新增 " + value(after) : operation === "remove" ? "移除 " + value(before) : value(before) + " → " + value(after)}
+      {!label && data.quantities?.[key]?.unit}
+    </small>);
+  return <>
+    {previous.restored && <strong>已恢复初始题设</strong>}
+    {previous.sourceChanged && <small>题设来源信息有更新</small>}
+    {changes.slice(0, 5)}
+    {changes.length > 5 && <details>
+      <summary>另有 {changes.length - 5} 项修改</summary>
+      {changes.slice(5)}
+    </details>}
+    {!!previous.omitted && <small>还有 {previous.omitted} 项修改未展开</small>}
+    {previous.visible && <button className="chip" type="button" onClick={() => openPrevious?.(previous.id)}>查看上一版实验</button>}
+  </>;
 }
 function ExperimentTitle({ data, openPrevious, notice }) {
   const popup = useCanvasPopup();
@@ -159,10 +200,8 @@ function ExperimentTitle({ data, openPrevious, notice }) {
       {source?.question && <p>{source.question}{source.figure && " · " + source.figure}</p>}
       {selection?.conditions && <p>已确认条件　{selection.conditions}</p>}
       {selection?.target && <p>待求　{selection.target}</p>}
+      <RevisionSummary data={data} openPrevious={openPrevious}/>
       {data.summary && data.summary !== data.title && <ExperimentSummary text={data.summary}/>}
-      {data.previous?.changes?.map(({key, before, after}) =>
-        <small key={key}>{data.quantities?.[key]?.label ?? key}　{before} → {after} {data.quantities?.[key]?.unit}</small>)}
-      {data.previous?.visible && <button className="chip" type="button" onClick={() => openPrevious?.(data.previous.id)}>查看上一版实验</button>}
     </section>}
   </div>;
 }
@@ -245,6 +284,7 @@ export default function CanvasPane({
   const clock = useRef(null);
   const remaining = useRef(null);
   const steps = lessonSteps ?? data?.lesson;
+  const scope = useMemo(() => scopeFor(data), [data]);
   const manualTimeline = usesTimeline(data);
   const [tray,setTray]=useState("closed");
   const [away,setAway]=useState(false);
@@ -287,41 +327,58 @@ export default function CanvasPane({
     if(next==="compare") locateScene();
   }
   const unavailableSteps = new Set(trajectory ? (steps ?? []).flatMap((step, index) =>
-    (step.actions ?? []).some(action => action.kind === "event" &&
+    Array.isArray(step.actions) && step.actions.some(action => action?.kind === "event" &&
       trajectory.events.filter(label => label === action.label).length <= action.occurrence) ? [index] : []) : []);
-  const focusedIndex = trackFocus && steps?.findIndex(step => (step.actions ?? []).some(action => action.kind === "event" &&
-    action.label === trackFocus.label && action.occurrence === trackFocus.occurrence));
-  const activeIndex = cue?.index ?? focusedIndex ?? -1;
+  const focusedIndex = trackFocus && steps?.findIndex(step => sameFocus([trackFocus], step.actions));
+  // A streamed replacement can reuse an index for a different object.
+  const retargeted = !!cue?.targets && !sameFocus(cue.targets, steps?.[cue.index]?.actions);
+  const activeIndex = retargeted ? -1 : cue?.index ?? focusedIndex ?? -1;
   const activeStep = steps?.[activeIndex];
   const nextIndex = steps?.findIndex((_, index) => index > activeIndex && !unavailableSteps.has(index)) ?? -1;
-  const unavailable = unavailableSteps.has(activeIndex) || cue?.applied === false;
+  const unavailable = (frameFailed && !!activeStep) || unavailableSteps.has(activeIndex) || cue?.applied === false;
   const actions = JSON.stringify(activeStep?.actions ?? []);
-  const stepLength = activeStep?.text.length;
+  const stepLength = activeStep?.text?.length;
   const checkpoint = activeStep?.checkpoint;
   const stepCount = steps?.length ?? 0;
-  const focusStatus = unavailable ? "unavailable" : cue && cue.applied !== true ? "pending" : "current";
-  const focusReason = unavailable ? trajectory?.reason || "当前参数下无法定位此步骤。可以恢复题设后重试。" : "";
+  const focusStatus = unavailable ? "unavailable" : !activeStep || (cue && cue.applied !== true) ? "pending" : "current";
+  const confirmedIndex = focusStatus === "current" ? activeIndex : -1;
+  const focusReason = unavailable ? trajectory?.reason || cue?.reason || "当前参数下无法定位此步骤。可以恢复题设后重试。" : "";
   useEffect(() => {
     onFocusStep?.({
       id, index: activeIndex, status: focusStatus, reason: focusReason,
-      ticket: cue?.ticket, locate: !!cue && !cue.automatic && cue.locate !== false,
+      ticket: cue?.ticket, locate: confirmedIndex >= 0 && !!cue && !cue.automatic && cue.locate !== false,
     });
   }, [id, activeIndex, focusStatus, focusReason, cue?.ticket, cue?.automatic, cue?.locate, onFocusStep]);
   function clearClock() {
     clearTimeout(clock.current?.id);
     clock.current = null;
   }
+  useEffect(() => {
+    if (!retargeted) return;
+    sendingCue.current = null;
+    clearClock();
+    setPlayback("manual");
+    setCue(null);
+  }, [retargeted]);
   function jump(index, play = false, automatic = false) {
+    if (!Number.isInteger(index) || !steps?.[index]) return;
+    const missing = unavailableSteps.has(index);
+    const invalid = !validCue(steps[index].actions, scope);
+    clearClock();
+    remaining.current = null;
+    if (missing || invalid || frameFailed) {
+      setPlayback("manual");
+      setCue({ index, automatic, ticket:++nextTicket.current, applied:false,
+        ...(invalid && { reason:"本步指向的对象不在当前画布中。" }) });
+      return;
+    }
     held.current=false;
     clearTrial();
     setAdjusted(false);
     setCurrentReading("");
     if(!automatic && index>=0)locateScene();
-    clearClock();
-    remaining.current = null;
-    const missing = unavailableSteps.has(index);
-    setPlayback(play && !missing ? "playing" : "manual");
-    setCue({ index, automatic, play, ticket: ++nextTicket.current, applied: missing ? false : null });
+    setPlayback(play ? "playing" : "manual");
+    setCue({ index, targets:steps[index].actions, automatic, play, ticket: ++nextTicket.current, applied:null });
   }
   function pause(stopFrame = true) {
     if (clock.current) remaining.current = Math.max(0, clock.current.until - performance.now());
@@ -334,8 +391,9 @@ export default function CanvasPane({
     onFollow?.(false);
     // Preserve the lesson's height while a finger is down. Leaving follow mode
     // must neither shift the plot under the pointer nor replay the previous cue.
-    setCue(current => current && !current.local
-      ? { ...current, local:true, automatic:false, play:false, locate:false, applied:current.applied!==false }
+    sendingCue.current = null;
+    setCue(current => current?.applied === null ? null : current && !current.local
+      ? { ...current, local:true, automatic:false, play:false, locate:false }
       : current);
   }
   function manualJump(index) {
@@ -384,30 +442,41 @@ export default function CanvasPane({
     if (loaded) frame.current?.contentWindow?.postMessage({ type: "learning:follow", enabled: following && !manualTimeline }, "*");
   }, [loaded, following, manualTimeline]);
   useEffect(() => {
-    if (!loaded || !cue || cue.local || cue.applied !== null || (cue.automatic && (!following || manualTimeline)) ||
+    if (!loaded || frameFailed || retargeted || !cue || cue.local || cue.applied !== null || (cue.automatic && (!following || manualTimeline)) ||
         !stepCount || !frame.current || unavailableSteps.has(activeIndex)) return;
     const content = frame.current.contentWindow;
     const { ticket } = cue;
+    const targets = JSON.parse(actions);
+    const receive = cueReceipt(ticket, targets, scope, activeIndex);
     sendingCue.current = ticket;
     const applyResult = applied => {
-      if (sendingCue.current === ticket) sendingCue.current = null;
-      setCue(current => current?.ticket === ticket ? { ...current, applied } : current);
+      if (sendingCue.current !== ticket || nextTicket.current !== ticket) return;
+      sendingCue.current = null;
+      clearTimeout(timeout);
+      setCue(current => current?.ticket === ticket && !current.local ? { ...current, applied,
+        ...(!applied && { reason:"未能确认画布已定位到本步，请重新选择。" }) } : current);
       if (!applied && !cue.automatic) pause();
     };
     const timeout = setTimeout(() => applyResult(false), 1600);
     const listener = event => {
-      if (event.source !== content || event.data?.type !== "learning:cue-result" || event.data.ticket !== ticket) return;
-      clearTimeout(timeout);
-      applyResult(event.data.applied === true);
+      if (event.source !== content || content !== frame.current?.contentWindow || sendingCue.current !== ticket) return;
+      const verdict = receive(event.data);
+      if (verdict !== null) applyResult(verdict && valid.current);
     };
     window.addEventListener("message", listener);
-    content.postMessage({ type: "learning:cue", ticket, automatic: cue.automatic, playing: cue.play, actions: JSON.parse(actions) }, "*");
+    content.postMessage({ type: "learning:cue", ticket, automatic: cue.automatic, playing: cue.play, actions: targets }, "*");
     return () => {
       if (sendingCue.current === ticket) sendingCue.current = null;
       clearTimeout(timeout);
       window.removeEventListener("message", listener);
     };
-  }, [cue?.ticket, loaded, actions, stepCount, unavailableSteps.has(activeIndex), following, manualTimeline]);
+  }, [cue?.ticket, cue?.applied, loaded, frameFailed, retargeted, actions, stepCount, unavailableSteps.has(activeIndex), following, manualTimeline, scope]);
+  useEffect(() => {
+    if (!loaded || !cue?.restoring) return;
+    const timeout = setTimeout(() => setCue(current =>
+      current?.ticket === cue.ticket && current.restoring ? null : current), 1600);
+    return () => clearTimeout(timeout);
+  }, [loaded, cue?.ticket, cue?.restoring]);
   useEffect(() => {
     if (playback !== "playing" || !stepLength || cue?.applied !== true || frameFailed || unavailable) return;
     const duration = remaining.current ?? Math.min(14000, Math.max(4200, stepLength * 125));
@@ -432,6 +501,7 @@ export default function CanvasPane({
     "<script>const reportFrameFailure=()=>parent.postMessage({type:'learning:render-error'},'*');" +
     "addEventListener('error',reportFrameFailure);addEventListener('unhandledrejection',reportFrameFailure);" +
     "let followNarration=false;addEventListener('message',event=>{if(event.source!==parent)return;const d=event.data;if(d?.type==='learning:follow')followNarration=d.enabled===true;if(d?.type==='learning:cue'&&d.automatic&&!followNarration){event.stopImmediatePropagation();parent.postMessage({type:'learning:cue-result',ticket:d.ticket,applied:false},'*')}},{capture:true});" +
+    "addEventListener('message',e=>{if(e.source===parent&&e.data?.type==='learning:cue')parent.postMessage({type:'learning:cue-start',ticket:e.data.ticket},'*')},{capture:true});" +
     "(" + watchViewport.toString() + ")();" +
     "let touching=false;addEventListener('pointerdown',event=>{if(event.isTrusted&&event.target.closest?.('canvas,svg,input[type=range]')){touching=true;parent.postMessage({type:'learning:manipulate',held:true},'*')}},{capture:true,passive:true});" +
     "for(const type of ['pointerup','pointercancel','lostpointercapture','blur'])addEventListener(type,e=>{if(touching&&(type!=='blur'||e.target===window)){touching=false;parent.postMessage({type:'learning:manipulate',held:false},'*')}},{capture:true,passive:true});" +
@@ -469,9 +539,8 @@ export default function CanvasPane({
             (a.parameterKeys ?? a.preferenceKeys ?? []).includes(key) && validParameter(a.defaults, a.optionalParameters ?? {}, key, value)));
           trackView.current = savedSession?.view ?? null;
           cameraView.current = savedSession?.camera ?? null;
-          const previousStep = savedSession?.step;
-          if (Number.isInteger(previousStep) && previousStep >= 0 && previousStep < (steps??a.lesson??[]).length)
-            setCue(current => current ?? { index:previousStep, ticket:++nextTicket.current, local:true, locate:false, applied:true });
+          sendingCue.current = null;
+          setCue(restoreCue(a, lessonSteps ?? a.lesson, savedSession, ++nextTicket.current));
           setAdjusted(savedSession?.adjusted===true);
           held.current=savedSession?.adjusted===true;
           if (savedSession?.view?.time > 0 || savedSession?.camera || Object.keys(adjusted).some(key => adjusted[key] !== a.defaults[key]))
@@ -550,15 +619,19 @@ export default function CanvasPane({
       }
       if (e.data?.type === "learning:select-step") {
         const { locate, plotKey } = e.data;
-        const light=data.server==="physics" && data.tool==="physics_build" && data.quantities?.duality &&
-          ["slits","hits","single","marker","eject"].includes(plotKey);
-        const index=light ? steps?.findIndex(step=>step.actions?.some(action=>action.kind==="plot" && action.key===plotKey)) : e.data.index;
-        if(!Number.isInteger(index) || index<0 || !steps?.[index]) return;
-        const geometry=data.server==="math" && data.tool==="math_build";
-        const widget=data.server==="visual" && steps[index].actions?.some(action=>action.kind==="plot");
+        if (!valid.current || sendingCue.current !== null) return;
+        const light=data.server==="physics" && data.quantities?.duality && !!plotKey;
+        const geometry=data.server==="math" && scope?.kind==="action";
+        const widget=data.server==="visual";
+        const index=selectedStep(steps, scope, e.data);
+        if(index<0) return;
         // The sandbox reports its chapter both after a learner gesture and
         // when applying our own cue. Don't echo a cue back as a manual jump.
-        if (widget && !manualTimeline && !held.current && (sendingCue.current!==null || locate===false)) return;
+        if (widget && !manualTimeline && !held.current && locate===false) {
+          setCue(current => current?.restoring && current.index === index
+            ? { ...current, restoring:false, applied:true } : current);
+          return;
+        }
         if (geometry || widget || light) {
           if (!manualTimeline) manualControl();
           clearClock();
@@ -567,7 +640,8 @@ export default function CanvasPane({
           held.current=!!trial.current;
           setAdjusted(!!trial.current);
           setPlayback("manual");
-          setCue({ index, ticket: ++nextTicket.current, local: true, applied: true, locate:locate!==false && performance.now()>gestureUntil.current });
+          setCue({ index, targets:steps[index].actions, ticket: ++nextTicket.current, local:true,
+            applied:true, locate:locate!==false && performance.now()>gestureUntil.current });
         }
         return;
       }
@@ -591,6 +665,8 @@ export default function CanvasPane({
       if (e.data?.type === "learning:render-error") {
         clearTrial();
         pause();
+        valid.current = false;
+        setTrackFocus(null);
         setFrameFailed(true);
         setAvailable(false);
         measurements.current = {};
@@ -604,6 +680,8 @@ export default function CanvasPane({
       if (e.data.valid === false) {
         clearTrial();
         valid.current = false;
+        setTrackFocus(null);
+        setCue(current => current && { ...current, applied:false, restoring:false, reason:"请先检查画布中的参数。" });
         measurements.current = {};
         setAvailable(false);
         setEdited(true);
@@ -651,6 +729,16 @@ export default function CanvasPane({
       } else if(!gesture.current && changed.length) setExplored(null);
       const view = e.data.trackState;
       const camera = e.data.camera;
+      if (camera || view) {
+        setCue(current => {
+          if (!current || (!current.restoring && current.applied !== true) || scope?.kind === "widget") return current;
+          const match = cueEvidence(steps?.[current.index]?.actions, scope, e.data);
+          if (current.restoring) return match ? { ...current, restoring:false, applied:true } : current;
+          // Trajectory changes below distinguish seeking away from an event
+          // from changing a parameter that makes the event impossible.
+          return match === false && scope?.kind !== "trajectory" ? null : current;
+        });
+      }
       if (camera && ["plot", "spatial"].includes(camera.kind)) cameraView.current = camera;
       if (view && Number.isFinite(view.time) && view.time >= 0) trackView.current = view;
       if (changed.length || missing.length || view || camera || (held.current&&readings.length)) {
@@ -667,7 +755,8 @@ export default function CanvasPane({
           const reason = typeof report.reason === "string" ? report.reason.slice(0, 350) : "";
           setTrajectory(old => old?.reason === reason && JSON.stringify(old.events) === JSON.stringify(events)
             ? old : { events, reason });
-          setTrackFocus(view.focus?.kind === "event" ? view.focus : null);
+          setTrackFocus(view.focus?.kind === "event" && cueEvidence([view.focus], { kind:"trajectory" }, e.data)
+            ? view.focus : null);
           setCue(current => {
             if (!current || current.index < 0 || current.applied !== true) return current;
             const target = steps?.[current.index]?.actions?.find(action => action.kind === "event");
@@ -696,13 +785,13 @@ export default function CanvasPane({
       window.removeEventListener("pagehide", savePosition);
       save();
     };
-  }, [id, sample, auto, data, onEngage, sessionKey, steps]);
+  }, [id, sample, auto, data, onEngage, sessionKey, steps, scope]);
   useEffect(() => {
-    if (!data || !sessionKey || (!activeStep && !cue && !adjusted)) return;
+    if (!data || !sessionKey || (cue && confirmedIndex < 0) || (!activeStep && !adjusted)) return;
     saveLabProgress(sessionKey, data.version, {
-      ...readLabProgress(sessionKey, data.version), step:activeStep?activeIndex:-1, adjusted,
+      ...readLabProgress(sessionKey, data.version), step:confirmedIndex, adjusted,
     });
-  }, [data, sessionKey, activeIndex, !!activeStep, adjusted]);
+  }, [data, sessionKey, confirmedIndex, !!activeStep, adjusted]);
   useEffect(() => {
     if (data?.id === id && sessionKey) {
       saveLab(sessionKey + ":readings", picked);
@@ -717,7 +806,7 @@ export default function CanvasPane({
     );
     const active=data.server==="physics" && data.quantities?.duality ? lightObservation(valuesToUse) : valuesToUse;
     return { values: active, measurements: { ...measurements.current },
-      ...labViewSnapshot({view:trackView.current,camera:cameraView.current,step:activeIndex}) };
+      ...labViewSnapshot({view:trackView.current,camera:cameraView.current,step:confirmedIndex}) };
   }
   const restoredRequest=useRef(null);
   useEffect(()=>{
@@ -737,9 +826,7 @@ export default function CanvasPane({
     const restored = Object.fromEntries(Object.entries(reading.values??{}).filter(([key,value]) =>
       (data.parameterKeys??data.preferenceKeys).includes(key) && validParameter(data.defaults,data.optionalParameters??{},key,value)));
     const position=labViewSnapshot(reading);
-    if(position.step!=null && steps?.[position.step])
-      setCue({index:position.step,ticket:++nextTicket.current,local:true,applied:true,locate:false});
-    else setCue(null);
+    setCue(restoreCue(data, steps, position, ++nextTicket.current));
     const parameters={...data.defaults,...restored};
     if((fromChat || data.server==="physics") && !position.view && Number.isFinite(reading.measurements?.t))
       position.view={time:reading.measurements.t};
@@ -765,7 +852,7 @@ export default function CanvasPane({
     setAway(false);
     setAvailable(canMeasure(data,parameters,measurements.current));
     saveLabProgress(sessionKey,data.version,{
-      values:parameters, view:trackView.current, camera:cameraView.current, step:position.step??-1, adjusted:true,
+      values:parameters, view:trackView.current, camera:cameraView.current, step:-1, adjusted:true,
     });
     setVersion(value=>value+1);
     setNotice(fromChat?"已恢复提问时的实验参数":"已恢复这次测量的参数");
@@ -858,7 +945,10 @@ export default function CanvasPane({
             valid.current = true;
             setAvailable(canMeasure(data, values.current, measurements.current));
             setAway(false);
-            setCue(current => current && { ...current, local:true, locate:false, applied:true });
+            setTrackFocus(null);
+            setTrajectory(null);
+            sendingCue.current = null;
+            setCue(restoreCue(data, steps, { step:confirmedIndex, camera:cameraView.current }, ++nextTicket.current));
             setVersion(v => v + 1);
           }}
         >
@@ -878,9 +968,9 @@ export default function CanvasPane({
       </header>
       {data ? (
         <>
-          {!manualTimeline && <CanvasLesson adjusted={adjusted} currentReading={currentReading} feedback={adjusted&&!following?feedback:null} steps={steps} active={activeIndex} jump={manualJump} following={following} changeMode={changeMode} unavailable={unavailable}
+          {!manualTimeline && <CanvasLesson adjusted={adjusted} currentReading={currentReading} feedback={adjusted&&!following?feedback:null} steps={steps} active={confirmedIndex} jump={manualJump} following={following} changeMode={changeMode} unavailable={unavailable}
             canFollow={!!onReadStep}
-            unavailableSteps={unavailableSteps} reason={trajectory?.reason} practicing={practicing}
+            unavailableSteps={unavailableSteps} reason={focusReason || trajectory?.reason} practicing={practicing}
             preparing={preparingLesson} playback={playback} play={play} pause={pause} />}
           {!steps?.length && trajectory?.reason && <p role="status" className="lab-notice">{trajectory.reason}</p>}
           {data.canVerify&&!sample&&data.id===id&&<LabCheck key={id} data={data} explored={explored}

@@ -52,7 +52,7 @@ import { activityTopic, explicitGuidance, preferredStyle, studyTopic } from "./m
 import { createTurn, provider, supportsEffort } from "./model.mjs";
 import { plotLesson } from "./plot-lesson.mjs";
 import { reciprocalLesson } from "./reciprocal-lesson.mjs";
-import { recentScene, subjectRequest } from "./scene-history.mjs";
+import { recentScene, revisionError, subjectRequest } from "./scene-history.mjs";
 import { modelVisualBrief, offlineDefinition, sceneConflict } from "./scene-intent.mjs";
 import { sectionLesson } from "./section-lesson.mjs";
 import { sineLesson } from "./sine-lesson.mjs";
@@ -334,8 +334,8 @@ export async function writeAnswer(context, entry, { signal, emit, checkpoint }, 
     emit({type:"tool-start",...design});
     const planned = await timedPreparation(emit, "visual_plan", () => planDiagram(q, context, AbortSignal.any([
       signal, AbortSignal.timeout(network||spatial?30000:21000),
-    ]),outlineProgress(design,emit),()=>emit({type:"tool-progress",id:design.id,
-      progress:{message:network?"正在复核模块编号与连线":spatial?"正在复核物件位置和阶段变化":"正在核对比较对象与维度"}}))).catch(() => { signal.throwIfAborted(); return {}; });
+    ]),outlineProgress(design,emit),({mode,expand})=>emit({type:"tool-progress",id:design.id,
+      progress:{message:expand?"正在搭建物件与运动约束":mode==="network"?"正在复核模块编号与连线":mode==="workshop"?"正在复核物件位置和阶段变化":mode==="curve"?"正在复核函数的定义域和参数":"正在核对图解结构与讲解顺序"}}))).catch(() => { signal.throwIfAborted(); return {}; });
     if(planned.repairUsage)lessons.push(Promise.resolve(planned.repairUsage));
     lab = planned.lab && !sceneConflict(q,planned.lab.kind) ? planned.lab : null;
     suggestedBench=planned.bench;
@@ -832,6 +832,8 @@ export async function writeAnswer(context, entry, { signal, emit, checkpoint }, 
           if (result.status === "needs_clarification") {
             return { ...result, html:null, scene:null, error:true, repairCanvas:!result.graphClarification };
           }
+          const revisionIssue = revisionError(request, result);
+          if (revisionIssue) return {error:true, repairCanvas:true, summary:revisionIssue, status:"needs_clarification"};
           if (mathPlan?.sectionNames && call===firstCall && result.html && result.scene?.type==="solid_section" &&
               Object.entries(mathPlan.args.parameters).every(([key,v])=>result.defaults[key]===v))
             result.html=solidHTML(result.scene,mathPlan.sectionNames);
