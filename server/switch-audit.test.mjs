@@ -26,6 +26,10 @@ test("同一原始采样作用于多路回差比较，严格不等号、保持�
     r.verified.evidence.channels.map((x) => x.released),
     [[3, 6], [6]],
   );
+  assert.deepEqual(r.verified.evidence.firstDifferentSample, {
+    sample:3,reading:2,
+    states:[{label:"单阈",before:1,after:0},{label:"保温",before:1,after:1}],
+  });
   assert.deepEqual(r.verified.evidence.channels[1].states, [0, 0, 1, 1, 1, 1, 0, 1, 1]);
   for (let i = 0; i <= raw.samples.length; i++) {
     const p = { cursor: i };

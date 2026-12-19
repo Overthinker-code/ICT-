@@ -13,7 +13,7 @@ import {
 } from "../labs/stage-trends-model.mjs";
 
 export const trendsGuide =
-  "同一纵轴的多组观测、训练/验证曲线只传 trends:{series:[{label,values:[数…]}],x?:递增时刻数组(默认1起),xLabel?,yLabel?,unit?,monitor?:从1计序列号默认2,direction?:'min'或'max',patience?:正整数,selected?:从1计选中项,threshold?:数,thresholdOn?:'monitor'(默认)或'gap'(第2减第1)或'absoluteGap',comparison?:'gt'|'gte'|'lt'|'lte'}。2–6组等长，各2–256项。早停要给direction和patience，连续未严格改善达到该项数即停止。只录题给数据，缺失勿补。";
+  "同一纵轴的多组观测、训练/验证曲线只传 trends:{series:[{label,values:[数…]}],x?:递增时刻数组(默认1起),xLabel?,yLabel?,unit?:仅纵轴单位，损失等无量纲读数省略，横轴轮次不要填入,monitor?:从1计序列号默认2,direction?:'min'或'max',patience?:正整数,selected?:从1计选中项,threshold?:数,thresholdOn?:'monitor'(默认)或'gap'(第2减第1)或'absoluteGap',comparison?:'gt'|'gte'|'lt'|'lte'}。2–6组等长，各2–256项。早停要给direction和patience，连续未严格改善达到该项数即停止。只录题给数据，缺失勿补。";
 
 const check = (ok, message) => {
   if (!ok) fail("trends", message);
@@ -82,7 +82,13 @@ function observations(raw, unit) {
   }
   for (const k of ["xLabel", "yLabel"]) if (raw[k] != null) source[k] = name(raw[k], "坐标轴名称");
   const label = raw.unit ?? unit;
-  if (label !== "") source.unit = name(label, "纵轴单位", 12);
+  if (label !== "") {
+    const yUnit=name(label, "纵轴单位", 12);
+    const score = /损失|准确率|正确率|精确率|召回率|概率|\bloss\b|\baccuracy\b/iu;
+    const dimensionless=score.test(source.yLabel ?? "") || (!source.yLabel && series.every(r=>score.test(r.label)));
+    // Epoch counts index observations. A measured duration per cycle still has its own unit.
+    if (!dimensionless || !/^(轮|轮次|步|次|回合|代|epochs?|steps?)$/iu.test(yUnit)) source.unit=yUnit;
+  }
   for (const [k, max, title] of [
     ["monitor", series.length, "监测序列"],
     ["selected", n, "选中项"],

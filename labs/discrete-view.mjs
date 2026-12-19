@@ -18,6 +18,7 @@ import {
 import { drawSwitches } from "./switch-view.mjs";
 import { drawDraws } from "./draws-view.mjs";
 import { drawMemory } from "./memory-view.mjs";
+import { drawMixture } from "./mixture-view.mjs";
 const centered = (k, count) => (width * (k + 0.5)) / count;
 function edge(box, x1, y1, x2, y2, on) {
   const m = (y2 + y1) / 2;
@@ -318,6 +319,7 @@ function drawDial(host, model, f, set) {
   text(box, 338, 231, neat(full) + " × 360° + " + neat(f.read.phase) + "°", ink, 19, 550, "start", 330);
 }
 export const views = {
+  mixture: drawMixture,
   deque: drawMemory,
   forest: drawMemory,
   heap: drawMemory,

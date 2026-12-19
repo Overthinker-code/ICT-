@@ -4,6 +4,14 @@ import { discretePrompt, discreteSchema } from "./discrete-schema.mjs";
 // equations and steps are extracted by the model and checked by the solver.
 // Uncertain or competing fits retain the normal menu. A retry always reopens it.
 const contracts = [
+  ["layers",
+   /透明度|半透明|alpha|opacity/i,
+   /底色|黑底|白底|背景|覆盖|叠加|图层|layer|composit/i,
+   /RGB|颜色通道|通道值|重叠|source.over|混色/i],
+  ["trace:sparse",
+   /稀疏|有序下标|非零项|sparse|nonzero|非零元素/i,
+   /点积|内积|交集|dot product|inner product|intersection/i,
+   /下标|向量|索引|坐标|双指针|vector|tuple|indice/i],
   [
     "quotient",
     /(?:x\s*(?:\^\s*[2²]|²|\*\s*x)|[（(].*x.*[)）]|\\frac[^{}]*\{[^}]*x)/i,
@@ -74,6 +82,12 @@ const contracts = [
     /删除|删掉|取出|移除|插入|出堆|入堆|弹出|extract|pop|insert/i,/\d/
   ],
   [
+    "discrete:mixture",
+    /调匀|浓度|溶液|溶质|盐水|糖水|糖浆|混合液|果汁|牛奶|纯度|solution|mixture/i,
+    /倒[出掉去]|抽[出去取]|取出|加入|换出|舀出|稀释|补水|补液|pour|remove|replace|dilut/i,
+    /\d/,
+  ],
+  [
     "discrete:parts",
     /分数|分走|取走|用掉|分掉|吃掉|剩下|还剩|再取|每.{0,7}一[段份]|等长|按.{0,8}(?:重量|质量|权重|比例)|fraction|of the rest/i,
     /分之|一半|\/\d|%|百分|质量|比重|\d+\.\d+|fraction/i,
@@ -105,6 +119,12 @@ const contracts = [
     /每|步|推进|each|every/i,
     /角|方位|位置|圈|position|angle/i,
     /\d/,
+  ],
+  [
+    "accumulation",
+    /折线|分段线性|分段一次|分段直线|帐篷|三角波|绝对值函数|\|[^|\n]*[xtu][^|\n]*\||piecewise.linear|polyline/i,
+    /移动|平移|窗口|矩形|条带|竖条|区间|覆盖|拖动|滑动|moving|sliding/i,
+    /面积|累计|积分|积累|integral|area/i,/\d/,
   ],
   [
     "imaging",
@@ -310,7 +330,7 @@ const incompatible = {
   "discrete:heap":/二项堆|斐波那契|可并堆|合并堆|左偏|底向上|建堆|堆排序|binomial|fibonacci|heapify|heap sort/i,
   "discrete:forest":/路径减半|路径分裂|带权|可撤销|回滚|持久化|删除|rollback|weighted/i,
   "discrete:marks": /函数|解集|不等|实根|坐标系|直线方程|场强|电荷|运动|轨迹|斜率|区间端点|绝对值|幂|对数|温度变化/,
-  "discrete:parts": /合做|工程队|补充|又加|增加|翻倍|概率|随机|利率|浓度|水箱|等比数列|切成.{0,9}(?:三角形|圆形|方形)|轨迹|分段函数|细胞|血|遗传/,
+  "discrete:parts": /纵轴|纵坐标|截断|柱[形状]图|条形图|饼图|均匀混合|抽出|补水|换水|倒掉|合做|工程队|补充|又加|增加|翻倍|概率|随机|利率|浓度|水箱|等比数列|切成.{0,9}(?:三角形|圆形|方形)|轨迹|分段函数|细胞|血|遗传/,
   "discrete:index":
     /插入|删除|分裂|重平衡|区间查询|范围查询|范围搜索|四阶|四层|insert|delete|range (?:scan|search)/i,
   "discrete:merge": /三叉|多叉|自适应|三元|动态编码|adaptive|ternary/i,
@@ -321,7 +341,11 @@ const incompatible = {
   trends:/预测未来|多项式拟合|非线性回归|残差图|置信区间|最小二乘|方差分析|插值多项式/,
   slider:/摩擦|动力学|受力|弹力|碰撞|角速度|加速度|速度|质量|斜墙|斜地|多级|双层|多层|转动惯量|转矩|滑轮|伸缩|套筒|friction|speed|acceleration/i,
   span: /四杆|四连杆|对角线|动力学|受力|外接圆|内切圆|周长固定|铰链力|滑轮|三棱锥/,
+  "discrete:mixture": /反应|蒸发|扩散|摩尔|密度|饱和|沉淀|收缩|速率|连续流|每(?:秒|分钟|小时)|流量|diffus|reaction|evaporat|mol\b/i,
+  accumulation:/二次|三次|抛物|正弦|平方|根号|椭圆|跳跃|断点|不连续|空心|(?:x|t)\s*\^|sin|cos|exp\s*\(|discontinuous/i,
   imaging:/凹透镜|厚透镜|组合透镜|两个?透镜|透镜组|色散|像差|非近轴|凹面镜|移动(?:物体|光屏)|concave|thick lens|two lenses/i,
+  layers:/伽马校正|光谱|滤光片|正片叠底|滤色模式|非线性空间|sRGB.{0,6}(直接|编码)|multiply mode|screen mode/i,
+  "trace:sparse":/逆序|降序|无序|重复下标|复向量|complex vector|descending|unsorted/i,
   "trace:binary": /降序|递减|旋转数组|无序|浮点二分|二分图|descending|rotated/i,
   "trace:roundrobin":/多核|双核|优先级|多级反馈|阻塞|上下文切换(?:需要|耗时)|priority|multi.?core/i,
   "trace:dijkstra":/负权边|负环|有负边|含负权|bellman|floyd|negative edge|negative cycle|有向无环图计数/i,
@@ -391,10 +415,15 @@ export function stagePrompt(focus) {
     return "用 compose_scene 的 affine.pipeline 逐层表示题设函数，按从内到外的实际运算次序，同一函数每用一次占一项。只传 title、affine.pipeline，自动求不动点。";
   if (focus.kind === "triangle")
     return "用 compose_scene 的 affine 直线族及 triangle:true。保留原斜率、截距与参数初值。可自由改变的截距未给范围时，演示区间包含零与初值的相反数。";
+  if (field === "accumulation")
+    return "用 compose_scene 的 accumulation。将给出的函数化成点列，列出所有折点及定义域端点。mode=absolute 求几何面积，signed 为带符号的积分。width 是窗口宽度，range 是允许的左边界区间。";
   if (field === "imaging")
     return "用 compose_scene 的 imaging 录入物与屏的固定坐标，长度单位给外层 unit。给的是清晰位置就传 positions 数组，由它们反求焦距。不要把尝试位置当作清晰位置。";
   if (field === "projections")
     return "用 compose_scene 的 projections，按视线方向列出每一列的最大高度。俯视图只传占位，说明前后排次序。";
+  if (field === "layers")
+    return "用 compose_scene 的 layers。在不透明底色上按从下到上排列色层，名称短，alpha是不透明度，0全透、1不透。输入线性 RGB 原数值，不预乘。";
+  if(focus.kind==="sparse")return "用 compose_scene 的 trace，kind=sparse。每个向量只录入给出的非零项 [下标,值]，保留单位下标、顺序及正负号。点积 op=dot，公共下标 op=intersection，没给维度就省略 size。";
   if (field === "quotient")
     return "用 compose_scene 的 quotient，分子依次为二次项、一次项和常数项，分母依次为一次项、常数项。务必填写约分前的原式，不得将已约去的点补回。";
   if (field === "levels")
@@ -462,6 +491,23 @@ export function focusedDefinitions(focus, definitions, functions) {
   const properties = Object.fromEntries(
     ["title", "unit", protocol].filter((k) => schema.properties[k]).map((k) => [k, schema.properties[k]]),
   );
+  if(protocol==="layers"){
+    const unit={type:"number",minimum:0,maximum:1},rgb={type:"array",items:unit,minItems:3,maxItems:3};
+    properties.layers={...properties.layers,required:["background","layers"],additionalProperties:false,
+      properties:{background:rgb,layers:{type:"array",minItems:2,maxItems:4,items:{type:"object",
+        required:["label","rgb","alpha"],additionalProperties:false,properties:{label:{type:"string"},rgb,alpha:unit}}}}};
+  }
+  if(protocol==="trace"&&focus.kind==="sparse"){
+    const vector={type:"array",maxItems:32,items:{type:"array",minItems:2,maxItems:2,items:{type:"number"}}};
+    properties.trace={type:"object",required:["kind","u","v"],additionalProperties:false,properties:{
+      kind:{type:"string",enum:["sparse"]},u:vector,v:vector,op:{type:"string",enum:["dot","intersection"]},
+      base:{type:"integer",enum:[0,1]},size:{type:"integer"},labels:{type:"array",items:{type:"string"}}}};
+  }
+  if(protocol==="accumulation"){
+    const num={type:"number"},pair={type:"array",items:num,minItems:2,maxItems:2};
+    properties.accumulation={...properties.accumulation,required:["vertices","width","mode"],additionalProperties:false,
+      properties:{vertices:{type:"array",items:pair,minItems:2,maxItems:24},width:num,mode:{type:"string",enum:["signed","absolute"]},range:pair,start:num}};
+  }
   if(protocol==="imaging"){
     const length={type:"number"};
     properties.imaging={...properties.imaging,required:["object","screen"],additionalProperties:false,

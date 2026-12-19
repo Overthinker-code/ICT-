@@ -1,5 +1,4 @@
-import { element } from "./lab-dom.mjs";
-import { stageCompiler, stageReadings } from "./stage-model.mjs";
+import { scanScene, horizontalDrag } from "./stage-scan.mjs";
 import { el, stroke, text, pill, ink, muted, line, sea, blue, gold, light } from "./figure.mjs";
 import { quotientValue, quotientStatus, qtext as fmt, polynomial } from "./stage-quotient-model.mjs";
 
@@ -108,22 +107,10 @@ function plot(stage, p, move) {
   small(328, yIntercept == null ? "与纵轴无交点" : "纵轴截距   " + display.intercept, ink);
   const target = pill(s, left, top, right - left, bottom - top + 9, "transparent", "none", 0);
   const stops = [h, 0, ...roots];
-  target.style.cursor = "ew-resize";
-  const pick = (e) => {
-    const transform = s.getScreenCTM();
-    if (!transform) return;
-    const px = new DOMPoint(e.clientX, e.clientY).matrixTransform(transform.inverse()).x;
+  horizontalDrag(s, target, (px) => {
     const nearest = stops.reduce((a, b) => (Math.abs(X(b) - px) < Math.abs(X(a) - px) ? b : a));
     const x = x0 + ((px - left) * (x1 - x0)) / (right - left);
     move(Math.abs(X(nearest) - px) <= 7 ? nearest : Number(x.toPrecision(6)));
-  };
-  target.addEventListener("pointerdown", (e) => {
-    if (!e.isPrimary || e.button !== 0) return;
-    target.setPointerCapture(e.pointerId);
-    pick(e);
-  });
-  target.addEventListener("pointermove", (e) => {
-    if (target.hasPointerCapture(e.pointerId)) pick(e);
   });
   return (x) => {
     const xPx = X(x),
@@ -141,59 +128,19 @@ function plot(stage, p, move) {
 }
 
 export function quotientScene(lab) {
-  const {
-    stage,
-    state,
-    set,
-    button,
-    status,
-    scene: { input, defaults },
-  } = lab;
-  const p = input.quotient,
-    model = stageCompiler(input);
-  stage.style.cssText = "display:block;overflow:hidden;height:auto;min-height:0";
-  const speed = (p.x1 - p.x0) / 9;
-  const stop = lab.animate("移动探针", "probe", p.x1, speed, { min: p.x0, once: true });
-  const go = (x) => {
-    stop();
-    set({ probe: x });
-  };
-  const renderPlot = plot(stage, p, go);
-  lab.control("probe", "探针 x", p.x0, p.x1, (p.x1 - p.x0) / 1000);
-  const anchors = element("div", undefined, "stage-stops");
-  status.before(anchors);
-  const cues = {};
-  const buttons = input.stops.map(({ title, set: at, note }, i) => {
-    cues["stop" + i] = () => ({ ...at });
-    const btn = button(title, () => go(at.probe), false, anchors);
-    btn.title = note;
-    return btn;
+  const p = lab.scene.input.quotient;
+  return scanScene(lab, {
+    play: "移动探针",
+    seconds: 9,
+    mount: (stage, move) => plot(stage, p, move),
+    caption: (x) => quotientStatus(p, x),
+    extras(go) {
+      for (const sign of [-1, 1])
+        lab.button(sign < 0 ? "从左靠近" : "从右靠近", () => {
+          const dx = (lab.state.probe - p.excluded) * sign;
+          const dist = dx > 0 ? dx / 2 : (p.x1 - p.x0) * 0.07;
+          go(dist > 1e-7 ? p.excluded + sign * dist : p.excluded);
+        });
+    },
   });
-  for (const sign of [-1, 1])
-    button(sign < 0 ? "从左靠近" : "从右靠近", () => {
-      const dx = (state.probe - p.excluded) * sign;
-      const dist = dx > 0 ? dx / 2 : (p.x1 - p.x0) * 0.07;
-      go(dist > 1e-7 ? p.excluded + sign * dist : p.excluded);
-    });
-  return {
-    stop,
-    cues,
-    reset() {
-      stop();
-      set(defaults);
-    },
-    chapter() {
-      const i = input.stops.findIndex((s) => s.set.probe === state.probe);
-      return i < 0 ? undefined : i;
-    },
-    render() {
-      const shot = model.frame(state);
-      renderPlot(state.probe);
-      buttons.forEach((b, i) =>
-        b.setAttribute("aria-pressed", String(input.stops[i].set.probe === state.probe)),
-      );
-      status.textContent = quotientStatus(p, state.probe);
-      return stageReadings(input, shot.measurements);
-    },
-  };
 }

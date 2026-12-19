@@ -1,5 +1,8 @@
 import { tableCheck, tableSamples } from "./trace-dp-audit.mjs";
 import { auditRoute, checkRouteFrame, routeLandmarks } from "./trace-route-audit.mjs";
+import { isStepTrace } from "../labs/trace-steps-model.mjs";
+import { auditSteps, checkStepsFrame, stepsLandmarks } from "./trace-steps-audit.mjs";
+import { auditSparse, checkSparseFrame, sparseLandmarks } from "./trace-sparse-audit.mjs";
 import { traceModel } from "../labs/trace-model.mjs";
 import { fail, same, result } from "./experiment-rules.mjs";
 
@@ -217,11 +220,15 @@ function check(model, p, m, audit = tableAudit(model.source)) {
 }
 export function checkTraceFrame(input, p, m) {
   if (input.source?.kind === "dijkstra") return checkRouteFrame(input, p, m);
+  if (isStepTrace(input.source?.kind)) return checkStepsFrame(input, p, m);
+  if (input.source?.kind === "sparse") return checkSparseFrame(input, p, m);
   check(traceModel(input.source), p, m);
   return result("离散过程 · 当前位置", ...rules);
 }
 export function auditTrace(input, defaults) {
   if (input.source?.kind === "dijkstra") return auditRoute(input, defaults);
+  if (isStepTrace(input.source?.kind)) return auditSteps(input, defaults);
+  if (input.source?.kind === "sparse") return auditSparse(input, defaults);
   const report = { version: "trace-1", checked: false, ok: false, scope: "离散过程", rules: [], issues: [] };
   try {
     const model = traceModel(input.source);
@@ -266,6 +273,8 @@ export function auditTrace(input, defaults) {
 
 export function traceLandmarks(model) {
   if (model.source?.kind === "dijkstra") return routeLandmarks(model);
+  if (isStepTrace(model.source?.kind)) return stepsLandmarks(model);
+  if (model.source?.kind === "sparse") return sparseLandmarks(model);
   const focus = model.source.at ?? 1;
   const count = model.total;
   const keys = new Set([1, focus, count]);

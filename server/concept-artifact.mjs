@@ -1,4 +1,5 @@
 import { isProgramKind } from "./scene-kinds.mjs";
+import { mixtureQuantities } from "../labs/mixture-model.mjs";
 import { assetsFor } from "./scene-assets.mjs";
 import { createHash } from "node:crypto";
 import { verifyConcept } from "./experiment-probes.mjs";
@@ -113,7 +114,10 @@ export function buildConceptArtifact(lab) {
       {code:"SCENE_VERIFICATION_FAILED",verification});
   }
   const assets = assetsFor(lab.kind, lab.input);
-  const {kind,title,defaults,quantities,input}=lab;
+  const {kind,title,defaults,input}=lab;
+  // Validate any supplied labels before filling gaps in older records.
+  const quantities=kind==="discreteScene" && input.source?.kind==="mixture"
+    ? mixtureQuantities(input.source.unit) : lab.quantities;
   const data=JSON.stringify({kind,title,defaults,quantities,input}).replaceAll("<","\\u003c");
   const main= ["binary","recursion","signal","sorting","journey","workshop"].includes(kind)||isProgramKind(kind) ? "<main data-interactive-timeline>" : "<main>";
   return {

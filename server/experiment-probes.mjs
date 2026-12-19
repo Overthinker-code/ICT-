@@ -177,8 +177,8 @@ function probes(kind, p, input) {
   }));
 }
 
-export function verifyConcept({ kind, defaults, input }) {
-  if(kind==="discreteScene")return auditDiscrete(input,defaults);
+export function verifyConcept({ kind, defaults, input, quantities }) {
+  if(kind==="discreteScene")return auditDiscrete(input,defaults,quantities);
   if(kind==="affineScene")return auditAffine(input,defaults);
   if(kind==="traceScene")return auditTrace(input,defaults);
   if(kind==="dynamicScene")return auditStage(input,defaults);

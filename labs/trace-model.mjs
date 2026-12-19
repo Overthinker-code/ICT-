@@ -1,5 +1,7 @@
 import { dpModel } from "./trace-dp.mjs";
 import { routeModel } from "./trace-route-model.mjs";
+import { isStepTrace, stepsModel } from "./trace-steps-model.mjs";
+import { sparseModel } from "./trace-sparse-model.mjs";
 import { probabilities, series } from "./trace-data.mjs";
 // Bounded discrete experiments. The model supplies the input, never the
 // snapshots or lesson values. Replay can seek to any step in either direction.
@@ -387,6 +389,8 @@ const keys = {
 };
 export function traceModel(source) {
   if (source?.kind === "dijkstra") return routeModel(source);
+  if (isStepTrace(source?.kind)) return stepsModel(source);
+  if (source?.kind === "sparse") return sparseModel(source);
   ok(
     source &&
       typeof source === "object" &&

@@ -1,3 +1,5 @@
+import { verifyLayers } from "./stage-layers.mjs";
+import { verifyAccumulation } from "./stage-accumulation.mjs";
 import { verifyImaging } from "./stage-imaging.mjs";
 import { verifyQuotient } from "./stage-quotient.mjs";
 import { verifyLevelFrame } from "./stage-levels.mjs";
@@ -77,6 +79,8 @@ function inspectFrame(model, p) {
     );
   }
   inspectGeometry(model, shot);
+  if(model.input.layers) verifyLayers(model.input.layers,shot);
+  if(model.input.accumulation) verifyAccumulation(model.input.accumulation,shot);
   if(model.input.imaging) verifyImaging(model.input.imaging,shot);
   if(model.input.quotient) verifyQuotient(model.input.quotient,shot);
   if(model.input.levels) verifyLevelFrame(model.input.levels,shot);
@@ -334,6 +338,8 @@ export function scanStage(input, defaults) {
   const rules = [
     "控件边界与组合",
     "运动与读数联动",
+    ...(input.layers ? ["图层顺序、透过权重和合成通道"] : []),
+    ...(input.accumulation ? ["原折线裁剪面积、过零点、两端变化率"] : []),
     ...(input.imaging ? ["光心射线、平行入射光与物像共轭"] : []),
     ...(input.quotient ? ["原分母定义域、截距及交叉相乘"] : []),
     ...(input.levels ? ["横线交点、孤立值与开闭端点"] : []),

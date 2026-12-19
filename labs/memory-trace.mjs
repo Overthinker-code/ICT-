@@ -25,7 +25,7 @@ function recorder() {
 function deque(s) {
   const { capacity: n, base = 0, start = base, items = [], reserve = 0 } = s;
   demand(
-    fields(s, ["capacity", "base", "start", "items", "reserve"]) &&
+    fields(s, ["capacity", "base", "start", "items", "reserve", "resume"]) &&
       index(n, 2, 12) &&
       index(base, 0, 1) &&
       index(start, base, n + base - 1) &&
@@ -229,7 +229,7 @@ function forest(s) {
 function heap(s) {
   const { order = "min", items, tie = "left", base = 0 } = s;
   demand(
-    fields(s, ["items", "order", "tie", "base"]) &&
+    fields(s, ["items", "order", "tie", "base", "resume"]) &&
       fits(items, 0, 15) &&
       items.every((x) => index(x, -999, 999)) &&
       ["min", "max"].includes(order) &&
@@ -311,17 +311,52 @@ function heap(s) {
 }
 
 export const memoryTypes = ["deque", "forest", "heap"];
+export function memoryDetail(model, frame) {
+  const at = model.resumeAt;
+  if (at === undefined || frame.cursor < at) return frame.detail;
+  const lead = frame.cursor === at ? "承接上轮末态。" : "";
+  if (lead && frame.slots) {
+    const { head, tail, size } = frame.read;
+    const order = frame.order.length ? "从头读 " + frame.order.join(" → ") + "。" : "当前为空。";
+    return lead + order + "头 " + head + "，尾 " + tail + "，计数 " + size + "。";
+  }
+  if (!frame.items) return lead + frame.detail;
+  return lead + frame.detail + "本次追加交换 " + frame.read.addedSwaps +
+    " 次，全程累计 " + frame.read.swaps + " 次。";
+}
+
 export function memoryPlan(source, plan) {
   demand(fits(source.events, 1, 24), "请给 1–24 个原始操作，保留未成功的操作。");
   const { heading, frames, quantities } = { deque, forest, heap }[source.kind](source);
   const max = frames.length - 1;
-  const initial = source.initial ?? 0;
+  // An operation is not necessarily a single frame. In particular, heap
+  // replacement, each swap and its completion are separate frames.
+  let resumeAt;
+  if (Object.hasOwn(source, "resume")) {
+    demand(index(source.resume, 1, source.events.length - 1), "承接位置必须是追加前已经完成的操作数。");
+    resumeAt = source.kind === "heap"
+      ? frames.findIndex((f) => f.event > source.resume) - 1
+      : source.resume;
+    demand(index(resumeAt, 1, max - 1), "找不到追加操作之前的末态。");
+    if (source.kind === "heap") {
+      const previous = frames[resumeAt].read.swaps;
+      quantities.swaps = quantity("全程累计交换");
+      quantities.addedSwaps = quantity("本次追加交换");
+      for (const f of frames.slice(resumeAt)) f.read.addedSwaps = f.read.swaps - previous;
+    }
+  }
+  const initial = source.initial ?? resumeAt ?? 0;
   demand(index(initial, 0, max), "起始操作越界。");
-  const highlight = frames.findIndex((f) => f.rejected);
-  const choices = [0, highlight > 0 && highlight < max ? highlight : Math.ceil(max / 2), max];
+  const start = resumeAt ?? 0;
+  const highlight = frames.findIndex((f) => f.cursor > start && f.rejected);
+  const choices = resumeAt !== undefined && max - start <= 4
+    ? Array.from({ length: max - start + 1 }, (_, i) => i + start)
+    : [start, highlight > start && highlight < max ? highlight : Math.ceil((start + max) / 2), max];
   const steps = Array.from(new Set(choices), (cursor) => ({
     label:
-      cursor === 0
+      cursor === resumeAt
+        ? "上轮末态"
+        : cursor === 0
         ? "初态"
         : cursor === max
           ? "末态"
@@ -335,6 +370,6 @@ export function memoryPlan(source, plan) {
     quantities,
     steps,
     ({ cursor }) => frames[cursor],
-    { heading, frames },
+    { heading, frames, ...(resumeAt !== undefined && { resumeAt }) },
   );
 }

@@ -1,4 +1,5 @@
 import { discreteModel, explainFrame, neat } from "./discrete-model.mjs";
+import { memoryDetail } from "./memory-trace.mjs";
 import { views } from "./discrete-view.mjs";
 
 function block(parent, name) {
@@ -7,8 +8,12 @@ function block(parent, name) {
   parent.append(item);
   return item;
 }
-const memoryCaption = (m, f) => [m.heading, "第 " + f.cursor + " 步 · " + f.action];
+const memoryCaption = (m, f) => [
+  m.heading,
+  "第 " + f.cursor + " 步 · " + (m.resumeAt === f.cursor ? "上轮末态" : f.action),
+];
 const captions = {
+  mixture: (m, f) => ["均匀混合 · " + m.basis, "已完成 " + f.cursor + " / " + m.count + " 次"],
   deque: memoryCaption,
   forest: memoryCaption,
   heap: memoryCaption,
@@ -52,12 +57,14 @@ export function discreteScene(lab) {
   const diagram = block(stage, "diagram");
   const row = block(stage, "events");
   const play =
-    key === "cursor" ? animate("播放", key, max, 1.1, { min, once: true, discrete: true }) : () => {};
+    key === "cursor" ? animate("播放", key, max, kind === "mixture" ? Math.min(36, Math.max(1.1, max / 20)) : 1.1,
+      { min, from: model.resumeAt ?? min, once: true, discrete: true }) : () => {};
   const go = (value) => {
     play();
     set({ [key]: Math.min(max, Math.max(min, Math.round(value))) });
   };
   const changes = steps.map((s) => button(s.label, () => go(s.set[key]), false, row));
+  if (model.resumeAt !== undefined) button("回看原操作", () => go(0), false, row);
   if (kind === "portion") block(row, "hint").textContent = "点击绿色条带改变第二组";
   if (kind === "index") block(row, "hint").textContent = "点击叶页中的键试查";
   const back = button("上一步", () => go(state[key] - 1)),
@@ -70,6 +77,47 @@ export function discreteScene(lab) {
   } else control(key, label, min, max, 1, unit);
   const cues = Object.fromEntries(steps.map(({ set }, i) => ["stop" + i, () => ({ ...set })]));
   let prev, frame;
+  if (kind === "mixture") {
+    let small = diagram.clientWidth < 540;
+    const landmarks = () => {
+      // A short history already has a keyboard button for every round.
+      row.hidden = max <= (small ? 4 : 7);
+      row.style.display = row.hidden ? "none" : "";
+    };
+    landmarks();
+    let pending = false;
+    if (typeof ResizeObserver === "function")
+      new ResizeObserver(() => {
+        if (pending || small === (diagram.clientWidth < 540)) return;
+        // Redrawing changes the diagram height. Leave the notification
+        // cycle first to avoid a resize loop in WebKit.
+        pending = true;
+        requestAnimationFrame(() => {
+          pending = false;
+          const compact = diagram.clientWidth < 540;
+          if (compact === small) return;
+          small = compact;
+          landmarks();
+          prev = undefined;
+          set({}, false);
+        });
+      }).observe(diagram);
+    const scrub = e => {
+      const track = diagram.querySelector("[data-track=cursor]");
+      if (!track) return;
+      const box = track.getBoundingClientRect();
+      if (box.width) go(((e.clientX - box.left) / box.width) * max);
+    };
+    diagram.style.touchAction = "pan-y";
+    diagram.addEventListener("pointerdown", e => {
+      if (!e.isPrimary || e.button !== 0 || !e.target.closest('[role="slider"]')) return;
+      diagram.setPointerCapture(e.pointerId);
+      scrub(e);
+    });
+    diagram.addEventListener("pointermove", e => {
+      if (diagram.hasPointerCapture(e.pointerId)) scrub(e);
+    });
+  }
   if (kind === "parts" || kind === "marks" || kind === "switches") {
     const choose = (event) => {
       const figure = diagram.querySelector("svg");
@@ -127,7 +175,9 @@ export function discreteScene(lab) {
       back.disabled = prev <= min;
       next.disabled = prev >= max;
       changes.forEach((item, i) => item.setAttribute("aria-pressed", String(steps[i].set[key] === prev)));
-      lab.status.textContent = explainFrame(kind, model, frame);
+      lab.status.textContent = model.resumeAt !== undefined
+        ? memoryDetail(model, frame)
+        : explainFrame(kind, model, frame);
       return frame.read;
     },
   };

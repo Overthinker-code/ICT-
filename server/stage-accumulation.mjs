@@ -1,0 +1,171 @@
+import { fail, same } from "./experiment-rules.mjs";
+import { accumulationCaption, accumulationTerms } from "../labs/stage-accumulation-model.mjs";
+export const accumulationGuide =
+  "固定宽度的移动积分、覆盖面积或移动累计量。连续分段直线只录入 accumulation:{vertices:[[x,y],…],width:区间宽度,mode:'signed'积分或'absolute'几何面积,start?:左界初值,range?:左界范围[最小,最大]}。含绝对值的一次式可化为折线，必须包括定义域端点与全部折点。系统求极值，勿填答案。";
+const real = (x) => Number.isFinite(x) && Math.abs(x) <= 1e5;
+const pair = (v) => Array.isArray(v) && v.length === 2 && real(v[0]) && real(v[1]);
+function need(ok, why) {
+  if (!ok) fail("accumulation", why);
+}
+function insertRoots(points) {
+  const nodes = [];
+  for (const [x, y] of points) {
+    const [a, b] = nodes.at(-1) ?? [x, y];
+    if (y * b < 0) nodes.push([a + (x - a) * (b / (b - y)), 0]);
+    nodes.push([x, y]);
+  }
+  return nodes;
+}
+// A'(u) = g(u+w)-g(u). The two heights are affine between consecutive
+// endpoint events. Thus at most one isolated critical point per interval.
+// Retain entire flat intervals rather than reporting just a sample point.
+function candidates(p) {
+  const { low, high, nodes, width, xtol, ytol } = p;
+  const events = [
+    low,
+    high,
+    ...nodes.flatMap(([x]) => [x, x - width]).filter((x) => x > low + xtol && x < high - xtol),
+  ].sort((a, b) => a - b);
+  const cuts = events.filter((x, i) => i === 0 || x - events[i - 1] > xtol);
+  const rows = [];
+  const measure = (x) => accumulationTerms(p, { start: x });
+  const vertex = (x) => rows.push({ from: x, to: x, value: measure(x).areaNow });
+  vertex(low);
+  for (let i = 1; i < cuts.length; i++) {
+    const a = cuts[i - 1],
+      b = cuts[i],
+      L = measure(a).marginal,
+      R = measure(b).marginal;
+    if (Math.abs(L) <= ytol && Math.abs(R) <= ytol) rows.push({ from: a, to: b, value: measure(a).areaNow });
+    else if (L * R < 0) vertex(a + (b - a) * (L / (L - R)));
+    vertex(b);
+  }
+  function extrema(fn) {
+    const value = fn(...rows.map((v) => v.value)),
+      intervals = [];
+    for (const row of rows) {
+      if (Math.abs(row.value - value) > p.atol) continue;
+      const prev = intervals.at(-1);
+      if (prev && row.from <= prev[1] + xtol) prev[1] = Math.max(row.to, prev[1]);
+      else intervals.push([row.from, row.to]);
+    }
+    return { value, intervals };
+  }
+  return { maximum: extrema(Math.max), minimum: extrema(Math.min), events: cuts };
+}
+export function compileAccumulation(source) {
+  need(
+    source && Object.keys(source).every((k) => ["vertices", "mode", "start", "width", "range"].includes(k)),
+    "只传完整折线、窗口宽度、模式、左界范围与初值。",
+  );
+  const { vertices: v, width, mode, range } = source;
+  need(
+    Array.isArray(v) &&
+      v.length >= 2 &&
+      v.length <= 24 &&
+      Array.from(v).every(pair) &&
+      v.every(([x], i) => !i || x - v[i - 1][0] >= 1e-6),
+    "按横坐标递增顺序输入 2 到 24 个折点，包含两端点。",
+  );
+  need(mode === "signed" || mode === "absolute", "请说明是定积分 signed 还是绝对面积 absolute。");
+  const min = v[0][0],
+    max = v.at(-1)[0],
+    span = max - min;
+  need(real(width) && width >= 1e-6 && span - width > 1e-6, "窗口需要正宽度且能在原区间内平移。");
+  need(range === undefined || pair(range), "range 是允许的左界范围。");
+  const [low, high] = range ?? [min, max - width];
+  const xtol = span * 1e-12,
+    scale = Math.max(...v.map(([, y]) => Math.abs(y)), 1e-5);
+  need(
+    low >= min - xtol && high <= max - width + xtol && high - low > Math.max(xtol, 1e-6),
+    "窗口不能超出已知折线或没有可移动区间。",
+  );
+  const initial = source.start ?? low;
+  need(real(initial) && initial >= low && initial <= high, "窗口初值越界。");
+  const p = {
+    source,
+    nodes: insertRoots(v),
+    width,
+    low,
+    high,
+    absolute: mode === "absolute",
+    xtol,
+    ytol: scale * 1e-12,
+    atol: scale * width * 1e-11,
+  };
+  Object.assign(p, candidates(p));
+  p.law =
+    "以 u 为左边界，固定宽度 w，A′(u)=g(u+w)−g(u)，" +
+    (p.absolute ? "g(x)=|f(x)|。" : "g(x)=f(x)。") +
+    "每当左端或右端越过折点，换一段线性导数；比较端点、导数零点与恒定区间。";
+  const stops = [];
+  function stop(start, title) {
+    if (!stops.some((s) => Math.abs(start - s.set.start) < xtol))
+      stops.push({ title, set: { start }, note: accumulationCaption(p, start) });
+  }
+  stop(low, "左端");
+  stop(p.maximum.intervals[0][0], "最大值");
+  stop(p.minimum.intervals[0][0], "最小值");
+  stop(high, "右端");
+  if (stops.length < 3) stop((low + high) / 2, "中间位置");
+  return {
+    accumulation: p,
+    driver: "start",
+    controls: [{ key: "start", label: "左边界 u", value: initial, min: low, max: high }],
+    points: [
+      { id: "A", x: 0, y: 0 },
+      { id: "B", x: 8, y: 0 },
+      { id: "Probe", x: "(start-(" + low + "))*" + 8 / (high - low), y: 1 },
+    ],
+    objects: [
+      { type: "guide", from: "A", to: "B" },
+      { type: "point", at: "Probe" },
+    ],
+    stops,
+    readings: [
+      { key: "integral", label: p.absolute ? "几何面积" : "定积分", expr: "areaNow" },
+      { key: "rate", label: "变化率", expr: "marginal" },
+      { key: "left", label: "左端高度", expr: "leftHeight" },
+      { key: "right", label: "右端高度", expr: "rightHeight" },
+    ],
+  };
+}
+// An independent calculation over the original (unsplit) segments. A
+// crossing contributes two triangles for geometric area, one signed
+// trapezoid otherwise. Endpoint height is interpolated in barycentric form.
+export function verifyAccumulation(p, shot) {
+  const {
+      measurements: r,
+      vars: { start: u },
+    } = shot,
+    v = p.source.vertices;
+  const end = u + p.source.width;
+  let area = 0,
+    L,
+    R;
+  const g = (y) => (p.source.mode === "absolute" ? Math.abs(y) : y);
+  for (let i = 1; i < v.length; i++) {
+    const [a, b] = v[i - 1],
+      [c, d] = v[i],
+      lo = Math.max(a, u),
+      hi = Math.min(c, end);
+    if (hi <= lo) continue;
+    const y = (x) => (b * (c - x) + d * (x - a)) / (c - a);
+    const l = y(lo),
+      h = y(hi);
+    if (L == null) L = l;
+    R = h;
+    const sum = p.source.mode === "absolute" && l * h < 0 ? (l * l + h * h) / Math.abs(h - l) : g(l) + g(h);
+    area += ((hi - lo) * sum) / 2;
+  }
+  need(L != null && R != null, "移动区间与已知函数没有交集。");
+  const scale = Math.max(...v.map(([, y]) => Math.abs(y)), 1e-5);
+  same("窗口左边", r.left, L, scale);
+  same("窗口右边", r.right, R, scale);
+  same("累计读数", r.integral, area, scale * p.source.width);
+  same("窗口两边之差", r.rate, g(R) - g(L), scale);
+  need(
+    r.integral <= p.maximum.value + p.atol && r.integral >= p.minimum.value - p.atol,
+    "累积量超过了已求出的极值范围。",
+  );
+}

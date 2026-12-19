@@ -1,5 +1,4 @@
-import { element } from "./lab-dom.mjs";
-import { stageCompiler, stageReadings } from "./stage-model.mjs";
+import { scanScene, horizontalDrag } from "./stage-scan.mjs";
 import { fmtLens, imagingStatus, atScreen } from "./stage-imaging-model.mjs";
 import { el, stroke, text, pill, ink, muted, line, sea, blue, gold, light } from "./figure.mjs";
 const axis = 159,
@@ -76,23 +75,11 @@ function drawBench(host, p, min, max, change) {
   const screen = el(s, "g", { "clip-path": "url(#screen-mask)" });
   const fx = el(s, "g");
   const target = pill(s, left, 44, right - left, 259, "transparent", "none", 0);
-  target.style.cursor = "ew-resize";
   const stops = [...p.sharp, p.object + p.focal, p.object + p.length / 2].filter((x) => x >= min && x <= max);
-  function select(e) {
-    const matrix = s.getScreenCTM();
-    if (!matrix) return;
-    const t = new DOMPoint(e.clientX, e.clientY).matrixTransform(matrix.inverse()).x;
+  horizontalDrag(s, target, (t) => {
     const z = p.object + ((t - left) / (right - left)) * p.length;
     const hit = stops.reduce((a, b) => (Math.abs(X(a) - t) < Math.abs(X(b) - t) ? a : b));
     change(Math.abs(X(hit) - t) < 6 ? hit : Math.min(max, Math.max(min, +z.toPrecision(6))));
-  }
-  target.addEventListener("pointerdown", (e) => {
-    if (!e.isPrimary || e.button !== 0) return;
-    target.setPointerCapture(e.pointerId);
-    select(e);
-  });
-  target.addEventListener("pointermove", (e) => {
-    if (target.hasPointerCapture(e.pointerId)) select(e);
   });
   return (z, r) => {
     const x = X(z);
@@ -221,53 +208,12 @@ function drawBench(host, p, min, max, change) {
   };
 }
 export function imagingScene(lab) {
-  const {
-    stage,
-    state,
-    set,
-    button,
-    status,
-    scene: { input, defaults },
-  } = lab;
-  stage.style.cssText = "display:block;overflow:hidden;height:auto;min-height:0";
-  const p = input.imaging,
-    model = stageCompiler(input),
-    { min, max } = model.driver;
-  const stop = lab.animate("扫描光具座", "lens", max, (max - min) / 12, { min, once: true });
-  const move = (x) => {
-    stop();
-    set({ lens: x });
-  };
-  const paint = drawBench(stage, p, min, max, move);
-  lab.control("lens", "透镜位置", min, max, (max - min) / 1000, p.unit);
-  const anchors = element("div", undefined, "stage-stops");
-  status.before(anchors);
-  const cues = {};
-  const buttons = input.stops.map(({ title, set: at, note }, i) => {
-    cues["stop" + i] = () => ({ ...at });
-    const btn = button(title, () => move(at.lens), false, anchors);
-    btn.title = note;
-    return btn;
+  const p = lab.scene.input.imaging;
+  return scanScene(lab, {
+    play: "扫描光具座",
+    seconds: 12,
+    tolerance: 1e-10 * p.length,
+    mount: (stage, move, { min, max }) => drawBench(stage, p, min, max, move),
+    caption: (z) => imagingStatus(p, z),
   });
-  const current = () => input.stops.findIndex((s) => Math.abs(s.set.lens - state.lens) < 1e-10 * p.length);
-  return {
-    stop,
-    cues,
-    reset() {
-      stop();
-      set(defaults);
-    },
-    chapter() {
-      const i = current();
-      return i < 0 ? undefined : i;
-    },
-    render() {
-      const r = model.frame(state).measurements;
-      paint(state.lens, r);
-      const index = current();
-      buttons.forEach((b, i) => b.setAttribute("aria-pressed", String(index === i)));
-      status.textContent = imagingStatus(p, state.lens);
-      return stageReadings(input, r);
-    },
-  };
 }

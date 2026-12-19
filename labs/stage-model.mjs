@@ -1,9 +1,11 @@
+import {accumulationKeys,accumulationTerms} from "./stage-accumulation-model.mjs";
 import {imagingKeys,imagingTerms,imagingReadings} from "./stage-imaging-model.mjs";
 import {quotientKeys,quotientTerms,quotientReadings} from "./stage-quotient-model.mjs";
 import {trendsKeys,trendsTerms} from "./stage-trends-model.mjs";
 import {levelKeys,levelTerms,levelReadings} from "./stage-levels.mjs";
 import { intersectionKeys,intersectionTerms,intersectionReadings } from "./stage-intersections.mjs";
 import { stageCaptions } from "./stage-captions.mjs";
+import { layerTerms, layerKeys } from "./stage-layers-model.mjs";
 import { scalarCompiler } from "../math-mcp/scalar-expression.mjs";
 
 // An acyclic, data-only scene graph. The same bounded expressions drive
@@ -55,14 +57,14 @@ export function onGrid(knob, value) {
   const n = step ? knob.min + Math.round((value - knob.min) / step) * step : value;
   return Math.min(knob.max, Math.max(knob.min, Number(n.toPrecision(12))));
 }
-export function stageCompiler(input) {
+export function stageCompiler(input, observeCall) {
   const controls = requireList(input.controls, 1, 8, "可操作参数 controls");
   const names = Object.create(null),
     anchors = new Set(),
     operations = [],
     geometric = [];
   const operands = [];
-  const compile = scalarCompiler(names, limit, (op, tokens) => operands.push([op, tokens]), math);
+  const compile = scalarCompiler(names, limit, (op, tokens) => operands.push([op, tokens]), math, observeCall);
   const safeName = (key) =>
     test(
       typeof key === "string" &&
@@ -109,13 +111,13 @@ export function stageCompiler(input) {
   const keys = new Set(controls.map((k) => k.key));
   test(keys.has(input.driver), "driver 须引用一个控件。");
   const driver = controls.find((c) => c.key === input.driver);
-  for(const [family,termsFor,keys] of [[input.imaging,imagingTerms,imagingKeys],[input.quotient,quotientTerms,quotientKeys],[input.trends,trendsTerms,trendsKeys],[input.levels,levelTerms,levelKeys],[input.intersections,intersectionTerms,intersectionKeys]]){
+  for(const [family,termsFor,keys] of [[input.layers,layerTerms,layerKeys],[input.accumulation,accumulationTerms,accumulationKeys],[input.imaging,imagingTerms,imagingKeys],[input.quotient,quotientTerms,quotientKeys],[input.trends,trendsTerms,trendsKeys],[input.levels,levelTerms,levelKeys],[input.intersections,intersectionTerms,intersectionKeys]]){
     if(!family)continue;
     for (const key of keys){safeName(key);names[key]=true;}
     operations.push(s=>{
       const terms=termsFor(family,s);
       for(const key of keys){
-        test(within(terms[key]),"交点读数超出范围。");
+        test(within(terms[key]),"动态场景读数超出范围。");
         s[key]=terms[key];
       }
     });

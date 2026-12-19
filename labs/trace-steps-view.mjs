@@ -1,0 +1,449 @@
+import { element } from "./lab-dom.mjs";
+import {
+  intervalText,
+  predicateText,
+  binaryDetail,
+  scheduleDetail,
+  sliceText,
+} from "./trace-steps-model.mjs";
+import { stepStyles } from "./trace-steps-style.mjs";
+
+function add(host, cls, text, tag = "div") {
+  const n = element(tag, text, cls);
+  host.append(n);
+  return n;
+}
+function action(host, cls, label, text, key, run) {
+  const btn = add(host, cls, text, "button");
+  btn.type = "button";
+  btn.dataset.focus = key;
+  btn.setAttribute("aria-label", label);
+  btn.onclick = run;
+  return btn;
+}
+const pressed = (node, picked) => node.setAttribute("aria-pressed", String(picked));
+const show = (x) => (x == null ? "—" : String(x));
+const head = (panel, title, legend, counter) => {
+  const bar = add(panel, "st-head"),
+    name = add(bar, "");
+  add(name, "", title, "strong");
+  add(name, "st-sub", legend);
+  add(bar, "st-pill", counter);
+};
+const cells = (row, values, bold = -1) =>
+  values.forEach((x, i) => add(row, "", show(x), i === bold ? "b" : "span"));
+function searchBoard(panel, model, f, go) {
+  const { source: s, final, total } = model;
+  const closed = s.interval === "closed",
+    n = s.items.length,
+    limit = n + s.base;
+  const bound = s.op !== "equal";
+  const mode = closed ? "闭区间" : "左闭右开";
+  const counter = f.done
+    ? "已结束 · " + final.comparisons + " 次比较"
+    : "第 " + f.cursor + " / " + final.comparisons + " 次比较";
+  head(
+    panel,
+    "二分查找 · " + predicateText(s),
+    "下标从 " + s.base + " 起　·　" + mode + "　·　中点向下取整",
+    counter,
+  );
+  const board = add(panel, "st-board");
+  const line = add(board, "st-key");
+  add(line, "", "当前区间　" + intervalText(s, f), "b");
+  add(
+    line,
+    "st-sub",
+    !f.done ? "区间内 " + f.read.width + " 项" : f.read.width ? "已命中目标" : "区间为空，不再读取中点",
+  );
+  const scroll = add(board, "st-scroll");
+  const ruler = add(scroll, "st-ruler");
+  const indices = Array.from({ length: n }, (_, i) => s.base + i);
+  if (f.hi < s.base) indices.unshift(s.base - 1);
+  if (!closed || f.lo === limit) indices.push(limit);
+  const compact = scroll.clientWidth < 460;
+  const longest = s.items.reduce((max, x) => Math.max(max, String(x).length), 1);
+  ruler.style.minWidth =
+    indices.length * Math.max(compact ? 41 : 58, Math.min(172, longest * 10 + 17)) + "px";
+  ruler.style.maxWidth = Math.max(240, indices.length * 136) + "px";
+  ruler.style.margin = "auto";
+  for (const i of indices) {
+    const sentinel = i === limit || i < s.base,
+      selected = f.done && final.position === i,
+      excluded = i < f.lo || i >= f.hi + Number(closed);
+    const card = add(ruler, "st-cell");
+    card.dataset.index = String(i);
+    const pins = add(card, "st-bound");
+    if (i === f.lo) add(pins, "st-left", "lo", "span");
+    if (i === f.hi) add(pins, "st-right", "hi", "span");
+    let styles = "st-card";
+    if (sentinel) styles += " st-gap";
+    if (selected) styles += " st-answer";
+    else if (f.mid === i) styles += " st-mid";
+    else if (excluded && !sentinel) styles += bound && i >= f.lo ? " st-good" : " st-gone";
+    const box = add(card, styles);
+    add(box, "", sentinel ? (i === limit ? "末后" : "之前") : s.items[i - s.base], "b");
+    add(box, "", String(i), "small");
+    const mark = add(
+      card,
+      "st-midtext" + (selected ? " st-result" : ""),
+      selected ? "返回" : f.mid === i ? "↑ mid" : "",
+    );
+    if (selected || f.mid === i) mark.dataset.active = "";
+  }
+  const note = add(board, "st-note");
+  add(note, "", "上方是边界，格内是值，下方小字是下标。", "span");
+  const convention =
+    f.done && f.read.width === 0
+      ? closed
+        ? "lo > hi，搜索结束。"
+        : "lo = hi，搜索结束。"
+      : closed
+        ? "右端点包含在区间内。"
+        : "右端点不在区间内。";
+  add(note, "", convention, "span");
+  const work = add(panel, "st-work");
+  if (f.done) {
+    const result =
+      final.position === null
+        ? "未命中"
+        : final.index === null
+          ? "返回 " + final.position + "，没有符合条件的元素"
+          : "返回下标 " + final.index + "　·　a[" + final.index + "] = " + final.item;
+    add(work, "", result, "strong");
+    if (final.index !== null && bound) {
+      const prev =
+        final.index > s.base
+          ? "前一个值 " + s.items[final.index - s.base - 1] + " 不满足条件，"
+          : "它就是数组的第一项，";
+      add(work, "st-sub", prev + "所以这是第一个满足条件的位置。");
+    } else add(work, "st-sub", binaryDetail(s, f, final));
+  } else {
+    add(
+      work,
+      "st-formula",
+      "mid = ⌊(" + f.lo + " + " + f.hi + ") / 2⌋ = " + f.mid + "　·　a[" + f.mid + "] = " + f.value,
+      "strong",
+    );
+    add(work, "st-sub", binaryDetail(s, f, final).split("。").slice(1).join("。"));
+  }
+  const history = add(panel, "st-sheet st-search");
+  cells(add(history, "st-headings"), ["轮次", "查找区间", "mid", "比较", "更新", "下一区间"]);
+  for (let cursor = 1; cursor <= total; cursor++) {
+    const row = model.frame({ cursor }),
+      future = cursor > f.cursor;
+    const button = action(
+      history,
+      "st-line" + (future ? " st-later" : ""),
+      row.done ? "定位结束状态" : "回看第 " + cursor + " 次比较",
+      undefined,
+      "history" + cursor,
+      () => go(cursor),
+    );
+    pressed(button, f.cursor === cursor);
+    const update =
+      row.move === "hit" ? "相等即停" : row.move === "lo" ? "lo ← " + row.nextLo : "hi ← " + row.nextHi;
+    const symbol = opSymbol(row.value, s.target);
+    const values = future
+      ? [row.done ? "结束" : cursor, "—", "—", "—", "—", "—"]
+      : row.done
+        ? [
+            "结束",
+            intervalText(s, row),
+            "—",
+            "—",
+            final.position === null ? "未命中" : "返回 " + final.position,
+            "—",
+          ]
+        : [
+            cursor,
+            intervalText(s, row),
+            row.mid,
+            row.value + " " + symbol + " " + s.target,
+            update,
+            row.move === "hit" ? "—" : intervalText(s, { lo: row.nextLo, hi: row.nextHi }),
+          ];
+    cells(button, values, 4);
+  }
+  if (!n) return "原数组没有元素，比较次数为 0。";
+  if (f.done && final.position === limit) return "末后位置可以作为插入位置，但这里没有可读取的数组元素。";
+  if (bound && !s.items.includes(s.target)) return "边界查找不要求目标值恰好出现在数组中。";
+  return s.op === "lower"
+    ? "相等只能证明当前位置符合条件。继续向左检查，才能确定它是不是第一个。"
+    : s.op === "upper"
+      ? "只有严格大于目标的值才符合条件。遇到相等的值，左边界也要右移。"
+      : "相等即停只保证命中，不保证命中第一次出现的位置。";
+}
+function opSymbol(a, b) {
+  return a === b ? "=" : a > b ? ">" : "<";
+}
+
+const colors = [
+  "#0e786b",
+  "#345e9f",
+  "#a4551a",
+  "#784f97",
+  "#9c4267",
+  "#31748b",
+  "#6f6a1e",
+  "#8c493a",
+  "#4e6687",
+  "#376348",
+];
+const idle = "#73838a";
+const pct = (v) => 100 * v + "%";
+function jobColor(el, color) {
+  el.style.setProperty("--job", color);
+  return el;
+}
+function timing(panel, model, f, go, pick, active) {
+  const { source: s, final, slices } = model;
+  const { unit } = s;
+  const colorsByJob = new Map(s.jobs.map(([name], i) => [name, colors[i]]));
+  const color = (name) => colorsByJob.get(name) ?? idle;
+  const total = final.time;
+  const board = add(panel, "st-board");
+  const key = add(board, "st-key");
+  add(key, "", "运行时间线" + (unit ? "　/　" + unit : ""), "b");
+  add(key, "st-sub", "实色运行　斜纹等待" + (f.time < total ? "　浅色后续" : ""));
+  const scroll = add(board, "st-scroll");
+  const scale = add(scroll, "st-scale");
+  const narrow = scroll.clientWidth < 450;
+  const minWidth = Math.min(3800, (narrow ? 48 : 76) + slices.length * (narrow ? 38 : 55));
+  scale.style.minWidth = minWidth + "px";
+  const track = (title, cls = "", name = null) => {
+    const row = add(scale, "st-track " + cls);
+    if (name === null) add(row, "st-name", title);
+    else {
+      const btn = action(row, "st-name", "查看 " + name + " 的等待明细", name, "track" + name, () =>
+        pick(name),
+      );
+      jobColor(btn, color(name));
+      pressed(btn, name === active);
+    }
+    return add(row, "st-strip");
+  };
+  const axis = track("时刻", "st-axis");
+  const width = Math.max(1, axis.clientWidth);
+  const px = (t) => (t * width) / total;
+  const stamp = (t, anchor = false) => {
+    const label = add(axis, "st-tick" + (anchor ? " st-anchor" : ""), String(t), "span");
+    label.style.left = pct(t / total);
+    if (t === 0) label.style.transform = "none";
+    if (t === total) label.style.transform = "translateX(-100%)";
+  };
+  const boundaries = [0, ...slices.map((e) => e.end)];
+  // Prioritize endpoints and the current boundary over optional ticks.
+  const used = [];
+  for (const t of new Set([0, total, f.time, ...boundaries])) {
+    const size = String(t).length * 7.5 + 6;
+    const a = px(t) - (t === 0 ? 0 : t === total ? size : size / 2),
+      b = a + size;
+    if (t !== 0 && t !== total && (a < 0 || b > width || used.some(([l, r]) => l < b + 3 && r > a - 3)))
+      continue;
+    used.push([a, b]);
+    stamp(t, f.time === t);
+  }
+  const cpu = track("CPU", "st-cpu");
+  const place = (node, start, end) => {
+    node.style.left = pct(start / total);
+    node.style.width = pct((end - start) / total);
+  };
+  let short = false;
+  for (const [i, e] of slices.entries()) {
+    const name = e.job ?? "空闲",
+      future = i + 2 > f.cursor;
+    const room = px(e.end) - px(e.start);
+    const fits = room >= Math.max(20, Array.from(name).length * 13 + 10);
+    if (!fits || room < 27) short = true;
+    const title = sliceText(e) + unit;
+    const btn = action(
+      cpu,
+      "st-slice" + (future ? " st-future" : ""),
+      "回放 " + title,
+      fits ? name : "",
+      "slice" + i,
+      () => go(i + 2),
+    );
+    btn.title = title;
+    jobColor(btn, color(e.job));
+    place(btn, e.start, e.end);
+    pressed(btn, i + 2 === f.cursor);
+  }
+  for (const row of final.rows) {
+    const trackRow = track(row.name, "", row.name);
+    // Paint only the actual ready intervals. In particular, a translucent
+    // future execution block must not also show the stripes for waiting.
+    let since = row.arrival;
+    for (const e of slices)
+      if (e.job === row.name) {
+        if (e.start > since) {
+          const until = Math.min(e.start, f.time);
+          if (until > since) place(add(trackRow, "st-wait"), since, until);
+          if (e.start > f.time) place(add(trackRow, "st-wait st-future"), Math.max(f.time, since), e.start);
+        }
+        const block = add(trackRow, "st-running" + (e.end > f.time ? " st-future" : ""));
+        block.title = sliceText(e) + unit;
+        jobColor(block, color(e.job));
+        place(block, e.start, e.end);
+        since = e.end;
+      }
+  }
+  const cursor = add(scale, "st-now");
+  cursor.style.left = axis.offsetLeft + Math.min(px(f.time), width - 1.5) + "px";
+  cursor.dataset.active = "";
+  if (short) {
+    const details = add(board, "st-more", undefined, "details");
+    add(details, "", "查看各段准确起止时刻", "summary");
+    const ledger = add(details, "st-ledger");
+    slices.forEach((e, i) => {
+      const btn = action(ledger, "", "定位 " + sliceText(e), sliceText(e), "duration" + i, () => go(i + 2));
+      pressed(btn, i + 2 === f.cursor);
+    });
+  }
+  const queue = add(board, "st-queue");
+  add(queue, "", "就绪队列", "span");
+  if (!f.queue.length)
+    add(queue, "st-sub", f.read.completed === s.jobs.length ? "全部完成" : "暂无任务", "span");
+  f.queue.forEach((name, i) => {
+    if (i) add(queue, "st-sub", "→", "span");
+    jobColor(add(queue, "", name, "b"), color(name));
+  });
+  if (f.queue.length) add(queue, "st-sub", "队首先运行", "span");
+}
+function scheduleBoard(panel, model, f, go, pick, active) {
+  const { source: s, final } = model;
+  const unit = s.unit ? " " + s.unit : "";
+  head(
+    panel,
+    "时间片轮转 · 每次 " + s.quantum + unit,
+    "单核　·　不计切换耗时　·　点选色块回放",
+    "t = " + f.time + unit + "　·　已完成 " + f.read.completed + " / " + s.jobs.length,
+  );
+  timing(panel, model, f, go, pick, active);
+  const table = add(panel, "st-sheet st-schedule");
+  cells(add(table, "st-headings"), ["任务", "到达", "所需", "已运行", "剩余", "完成", "等待"]);
+  f.rows.forEach((row, i) => {
+    const btn = action(table, "st-line", "查看任务 " + row.name + " 的计算", undefined, "row" + i, () =>
+      pick(row.name),
+    );
+    jobColor(btn, colors[i]);
+    pressed(btn, active === row.name);
+    cells(btn, [row.name, row.arrival, row.burst, row.executed, row.remaining, row.finish, row.wait], 6);
+  });
+  const row = f.rows.find((r) => r.name === active);
+  const box = add(panel, "st-work");
+  if (row.wait === null) {
+    add(box, "", row.name + " 还没有到达", "strong");
+    add(box, "st-sub", "在 " + row.arrival + unit + " 到达之前，等待时间尚未开始计算。");
+  } else {
+    const complete = row.finish !== null;
+    const edge = complete ? "完成" : "当前";
+    add(
+      box,
+      "",
+      row.name +
+        (complete ? " 等待" : " 已等待") +
+        "　" +
+        (row.finish ?? f.time) +
+        " − " +
+        row.arrival +
+        " − " +
+        row.executed +
+        " = " +
+        row.wait +
+        unit,
+      "strong",
+    );
+    add(
+      box,
+      "st-sub",
+      edge +
+        "时刻 − 到达时刻 − 已运行时长" +
+        (complete ? "　·　周转 " + row.turnaround + unit + "　·　首次响应 " + row.response + unit : ""),
+    );
+  }
+  if (f.time === final.time) {
+    const avg = Number(final.meanWait.toPrecision(4));
+    const total = final.rows.reduce((sum, row) => sum + Math.round(row.wait * 1000), 0) / 1000;
+    return (
+      "平均等待时间　" +
+      total +
+      " ÷ " +
+      final.rows.length +
+      (avg === final.meanWait ? " = " : " ≈ ") +
+      avg +
+      unit +
+      "。点选任务行核对各自的等待时间。"
+    );
+  }
+  return scheduleDetail(s, f);
+}
+
+export function stepsScene(lab, model) {
+  const { scene, stage, state, set, button, animate, status, control } = lab;
+  const { source: s, total } = model;
+  const binary = s.kind === "binary";
+  stage.dataset.panel = "algorithm";
+  stage.parentElement.querySelector(".metrics").hidden = true;
+  stage.append(element("style", stepStyles));
+  const panel = add(stage, "st-panel");
+  const stop =
+    total > 1 ? animate("逐步播放", "cursor", total, 1.02, { min: 1, once: true, discrete: true }) : () => {};
+  const go = (cursor) => {
+    stop();
+    set({ cursor: Math.min(total, Math.max(1, cursor)) });
+  };
+  const first = total > 1 ? button("回到开始", () => go(1)) : null;
+  const prev = total > 1 ? button("上一步", () => go(state.cursor - 1)) : null;
+  const next = total > 1 ? button("下一步", () => go(state.cursor + 1)) : null;
+  const last = total > 1 ? button("看结果", () => go(total)) : null;
+  if (total > 9) control("cursor", "回放位置", 1, total, 1);
+  const initial = s.jobs?.[0]?.[0];
+  let active = initial;
+  const pick = (name) => {
+    stop();
+    active = name;
+    set({});
+  };
+  return {
+    cues: Object.fromEntries(scene.input.landmarks.map((cursor, i) => ["stop" + i, () => ({ cursor })])),
+    stop,
+    chapter() {
+      const i = scene.input.landmarks.indexOf(state.cursor);
+      return i < 0 ? undefined : i;
+    },
+    reset() {
+      stop();
+      active = initial;
+      set(scene.defaults);
+    },
+    render() {
+      const frame = model.frame(state);
+      const focused = panel.contains(document.activeElement) ? document.activeElement?.dataset.focus : null;
+      const wasOpen = panel.querySelector(".st-more")?.open;
+      panel.replaceChildren();
+      status.textContent = binary
+        ? searchBoard(panel, model, frame, go)
+        : scheduleBoard(panel, model, frame, go, pick, active);
+      const scroll = panel.querySelector(".st-scroll"),
+        pin = panel.querySelector("[data-active]");
+      if (scroll && pin && scroll.scrollWidth > scroll.clientWidth) {
+        const p = pin.getBoundingClientRect(),
+          r = scroll.getBoundingClientRect();
+        scroll.scrollLeft = p.left + p.width / 2 - r.left - r.width / 2;
+      }
+      const details = panel.querySelector(".st-more");
+      if (wasOpen && details) details.open = true;
+      if (focused)
+        Array.from(panel.querySelectorAll("[data-focus]"))
+          .find((n) => n.dataset.focus === focused)
+          ?.focus({ preventScroll: true });
+      if (total > 1) {
+        first.disabled = prev.disabled = state.cursor === 1;
+        next.disabled = last.disabled = state.cursor === total;
+      }
+      return frame.read;
+    },
+  };
+}

@@ -1,4 +1,5 @@
 import { checkSwitches } from "./switch-audit.mjs";
+import { checkMixtureFrame, mixtureLedger } from "./mixture-audit.mjs";
 import { verifyDraws } from "./draws-audit.mjs";
 import { auditMemory } from "./memory-audit.mjs";
 import { auditQuantity } from "./quantity-audit.mjs";
@@ -6,6 +7,7 @@ import { discreteModel } from "../labs/discrete-model.mjs";
 import { same, fail, result } from "./experiment-rules.mjs";
 
 const rules = {
+  mixture: ["逐轮余量和容量上限", "按抽出前浓度扣减溶质", "补液与溶质守恒", "相同总量一次抽补对照"],
   switches: ["采样边界与方向", "保持区状态", "接通与断开次数"],
   draws: ["互斥分支求和", "组合计数独立核对", "全概率与条件概率"],
   deque: ["读写下标", "逻辑顺序与物理槽位", "空满与拒绝操作"],
@@ -74,12 +76,15 @@ function checkMerge(model, source, { cursor }, m) {
   }
   same("带权路径长度", cost, total);
 }
-function check(model, source, p, m) {
+function check(model, source, p, m, ledger) {
   const { key, min, max } = model.controls[0];
   if (!Number.isSafeInteger(p[key]) || p[key] < min || p[key] > max) fail("bounds", "位置超出范围。");
   if (!m || Object.keys(m).some((k) => !Object.hasOwn(model.quantities, k)))
     fail("metric", "出现未定义的读数。");
   switch (source.kind) {
+    case "mixture":
+      checkMixtureFrame(model, source, p, m, ledger);
+      break;
     case "switches":
       checkSwitches(source, p, m);
       break;
@@ -144,7 +149,7 @@ function samplePoints(model) {
   for (let i = 1; i < n; i++) samples.add(min + Math.round((i * (max - min)) / n));
   return Array.from(samples, (x) => ({ [key]: x }));
 }
-export function auditDiscrete(input, defaults) {
+export function auditDiscrete(input, defaults, quantities) {
   const report = {
     version: "discrete-1",
     scope: "离散过程",
@@ -155,14 +160,27 @@ export function auditDiscrete(input, defaults) {
   };
   try {
     const model = discreteModel(input.source);
+    if (input.source.kind === "mixture") {
+      if (Object.keys(defaults).length !== 1 || !Object.hasOwn(defaults, "cursor"))
+        fail("mixture", "初始状态只能给出已完成轮次。");
+      // Archived records can omit display metadata. Explicit labels and
+      // units, when present, must still agree with the recomputed basis.
+      if (quantities !== undefined && (!quantities || typeof quantities !== "object" ||
+          Array.isArray(quantities) || Object.entries(quantities).some(([key, field]) =>
+            !Object.hasOwn(model.quantities, key) || !field || typeof field !== "object" || Array.isArray(field) ||
+            Object.entries(field).some(([k, v]) =>
+              !["label", "unit"].includes(k) || (v !== "" && v !== model.quantities[key][k])))))
+        fail("mixture-basis", "溶液读数的量纲或标签与原始条件不一致。");
+    }
     const { key, value } = model.controls[0];
     if (JSON.stringify(input.controls) !== JSON.stringify(model.controls))
       fail("controls", "控件与题设不一致。");
     if (JSON.stringify(input.landmarks) !== JSON.stringify(model.steps.map((s) => s.set)))
       fail("steps", "发现无效的教学步骤。");
     same("初始位置", defaults[key], value);
-    const samples = samplePoints(model);
-    for (const p of samples) check(model, input.source, p, model.frame(p).read);
+    const ledger = input.source.kind === "mixture" ? mixtureLedger(input.source) : undefined;
+    const samples = ledger ? ledger.map((_, cursor) => ({ cursor })) : samplePoints(model);
+    for (const p of samples) check(model, input.source, p, model.frame(p).read, ledger);
     return { ...report, ok: true, checked: true, rules: rules[input.source.kind], samples: samples.length };
   } catch (error) {
     return { ...report, issues: [{ code: error.rule ?? "discrete", message: error.message }] };

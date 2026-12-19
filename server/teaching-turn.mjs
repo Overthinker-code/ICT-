@@ -826,7 +826,8 @@ export async function writeAnswer(context, entry, { signal, emit, checkpoint }, 
               return {summary:"本题图只支持指定的结构化参数，其他情况请直接依图文内容讲解。",status:"needs_clarification",error:true};
             progress({message:"联动控件与物体，逐组校验运动范围、约束和数值"});
             const result=await timedPreparation(emit,"stage_check",()=>revising
-              ? reviseStage(previousStage,call.arguments,q) : composeStage(call.arguments,undefined,q));
+              ? reviseStage(previousStage,call.arguments,q)
+              : composeStage(call.arguments,undefined,sheetPlan?.kind==="draws" ? q+"\n"+transcript.excerpt : q));
             signal.throwIfAborted();
             if(result.html)result.artifactId=storeArtifact(entry.reply,result,revising?{parentId:previousStage.id}:{});
             return result;

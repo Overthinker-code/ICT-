@@ -91,9 +91,9 @@ export function deriveObservation(lab,values){
   if(Object.values(s).some(n=>!Number.isFinite(n)))return null;
   const result=solvers[lab.kind](s,lab.input);
   if(!result)return null;
-  // A tiny but non-zero discriminant distinguishes two intersections
-  // from a double root. Preserve the exact classification on replay.
-  const precision=(key,n)=>lab.input?.intersections && key==="delta"
+  // Neither a tiny discriminant nor a trace amount of solute is zero.
+  // Preserve those values on replay, including the amount withdrawn.
+  const precision=(key,n)=>lab.input?.source?.kind==="mixture" || (lab.input?.intersections && key==="delta")
     ? n : Math.abs(n)<1e-12?0:Number(n.toPrecision(12));
   return Object.fromEntries(Object.keys(lab.quantities).filter(key=>Number.isFinite(result[key])).map(key=>[key,precision(key,result[key])]));
 }

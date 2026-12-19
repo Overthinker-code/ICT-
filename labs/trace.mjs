@@ -1,5 +1,8 @@
 import { dpScene } from "./trace-dp-view.mjs";
 import { routeScene } from "./trace-route-view.mjs";
+import { isStepTrace } from "./trace-steps-model.mjs";
+import { stepsScene } from "./trace-steps-view.mjs";
+import { sparseScene } from "./trace-sparse-view.mjs";
 import { traceModel, labels, showNumber as fmt } from "./trace-model.mjs";
 
 import { element, block, note, cells } from "./trace-dom.mjs";
@@ -253,6 +256,8 @@ export function traceScene(lab) {
   const model = traceModel(scene.input.source);
   const { total, lenses, source } = model;
   if (source.kind === "dijkstra") return routeScene(lab, model);
+  if (isStepTrace(source.kind)) return stepsScene(lab, model);
+  if (source.kind === "sparse") return sparseScene(lab, model);
   if (source.kind === "paths" || source.kind === "lcs") return dpScene(lab, model);
   stage.dataset.panel = "trace";
   const top = block(stage, "tr-top");

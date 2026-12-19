@@ -23,6 +23,29 @@ const gate = {
   additionalProperties: false,
 };
 const names = {
+  mixture: {
+    hint: "均匀混合后每轮先取出 out，再加 add 并混匀。volume 为初始液量，capacity 只在有容量上限时填写。percent 写 0–100 的百分数，20% 写 20，事件内的 percent 指补液，纯溶剂省略。用同一单位，g、kg 用质量分数，mL、L 只用于体积可加的体积分数。相同操作用 repeat 表示次数，累计不超过 1000 次。只传原始步骤，比较一次与多次时传分步方案。追问新增操作传 discrete.append。",
+    keys: ["volume", "percent", "unit", "events"],
+    schema: {
+      volume: { type: "number", exclusiveMinimum: 0, description: "初始液量" },
+      capacity: { type: "number", exclusiveMinimum: 0, description: "同一单位的上限" },
+      percent: { type: "number", minimum: 0, maximum: 100 },
+      unit: { type: "string", enum: ["g", "kg", "克", "千克", "mL", "L", "毫升", "升"] },
+      initial: { type: "integer", minimum: 0, maximum: 1000, description: "初始显示的已完成次数，默认 0" },
+      events: {
+        type: "array", minItems: 1, maxItems: 64,
+        items: {
+          type: "object", required: ["out", "add"], additionalProperties: false,
+          properties: {
+            out: { type: "number", minimum: 0 },
+            add: { type: "number", minimum: 0 },
+            percent: { type: "number", minimum: 0, maximum: 100 },
+            repeat: { type: "integer", minimum: 1, maximum: 1000 },
+          },
+        },
+      },
+    },
+  },
   switches: {
     hint: "只给同一串采样值和每路开关的原始规则。start 是采样前状态，1 接通，0 断开。on 与 off 分别描述触发接通和断开的条件，ge 为 ≥、gt 为 >、le 为 ≤、lt 为 <。只有其余情况一律断开时才省略 off。保持前态时必须给出 off。不要传输出序列。",
     keys: ["samples", "rules"],

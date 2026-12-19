@@ -1,3 +1,6 @@
+import { layerEvidence } from "./stage-layers.mjs";
+import { layerStatus } from "../labs/stage-layers-model.mjs";
+import { accumulationCaption } from "../labs/stage-accumulation-model.mjs";
 import { levelStatus, sliceGraph } from "../labs/stage-levels.mjs";
 import { compactArrangements } from "../labs/stage-projections-model.mjs";
 import { projectionEvidence, projectionOpening } from "./stage-projections.mjs";
@@ -13,6 +16,8 @@ function vector(pt) {
   return [rounded(pt.x), rounded(pt.y)];
 }
 function conclusions(input) {
+  if (input.layers) return input.layers.law;
+  if (input.accumulation) return input.accumulation.law;
   if (input.imaging) return input.imaging.law;
   if (input.quotient) return input.quotient.law;
   if (input.levels) return input.levels.law;
@@ -120,6 +125,11 @@ export function stageEvidence(lab) {
   const move = input.points.filter((p) => p.drag).map(({ id, drag, dragY }) => ({ id, drag, dragY }));
   const evidence = { law: conclusions(input), initial: snapshot(defaults), observations, dragHandles: move };
   if(input.slider) evidence.slider=input.slider;
+  if(input.layers) evidence.layers=layerEvidence(input,defaults);
+  if(input.accumulation){
+    const {source,maximum,minimum,events}=input.accumulation;
+    evidence.accumulation={source,maximum,minimum,events};
+  }
   if(input.imaging){
     const {object,screen,sharp,unit,focal}=input.imaging;
     evidence.imaging={object,screen,sharp,unit,focal};
@@ -166,6 +176,8 @@ const clean = (x) =>
 const fmt = (x) => (Math.abs(x) < 1e-11 ? 0 : Number(x.toPrecision(6)));
 const pair = (xy) => "(" + xy.map(fmt).join(", ") + ")";
 export function stageOpening(input, evidence) {
+  if(input.layers) return layerStatus(input.layers,stageCompiler(input).defaults);
+  if(input.accumulation) return accumulationCaption(input.accumulation,input.controls[0].value);
   if(input.imaging) return input.imaging.law+"平移蓝色透镜，观察从同一个物点发出的光能否在屏上重合。";
   if(input.quotient) return input.quotient.law+"拖动蓝色探针，直接对照原分母与函数值。";
   if (input.levels) return levelStatus(input.levels,stageCompiler(input).frame())+"沿纵向拖动横线，在空心点和折点处分别观察交点数的变化。";

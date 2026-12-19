@@ -226,3 +226,15 @@ test("有量纲的劲度可换算，误写的运动方向与质量不会被当�
   wrong.objects[5].label = "向下";
   assert.throws(() => stageLab(wrong), /质量、张力和加速度/);
 });
+
+test("初筛间隙中的分段突变必须在当前点复核，不把等长约束误作指定尺寸", () => {
+  const lab = stageLab(suspended(), null, "保持绳长不变，比较移动的距离。");
+  assert.equal(lab.input.rigging.kind, "pulley");
+  const s = stageLab(press()).input;
+  s.rigging.source.points.find(p => p.id === "t1").y += "+select(p==.321,.1,0)";
+  assert.throws(() => checkStageFrame(s, { p: .321 }, at(s, .321).measurements), /分段条件/);
+  const both = suspended();
+  both.points.find(p => p.id === "west").y = "-10+drop";
+  assert.equal(prepareRigging(both, []), undefined);
+  assert.equal(both.rigging, undefined);
+});

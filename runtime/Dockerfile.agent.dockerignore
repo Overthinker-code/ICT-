@@ -39,6 +39,14 @@
 !server/experiment-verification.mjs
 !server/extra-verification.mjs
 !server/scene-audit.mjs
+!server/trace-sparse.mjs
+!server/trace-sparse-audit.mjs
+!server/stage-layers.mjs
+!server/stage-clock.mjs
+!server/trace-steps.mjs
+!server/mixture-audit.mjs
+!server/trace-steps-audit.mjs
+!server/stage-accumulation.mjs
 !server/trace-route.mjs
 !server/trace-route-audit.mjs
 !server/stage-rigging.mjs
@@ -93,6 +101,11 @@
 !labs/models.mjs
 !labs/scene-audit.mjs
 !labs/stage-model.mjs
+!labs/trace-sparse-model.mjs
+!labs/stage-layers-model.mjs
+!labs/mixture-model.mjs
+!labs/trace-steps-model.mjs
+!labs/stage-accumulation-model.mjs
 !labs/trace-route-model.mjs
 !labs/stage-imaging-model.mjs
 !labs/stage-trends-model.mjs

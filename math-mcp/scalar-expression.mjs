@@ -1,4 +1,4 @@
-export function scalarCompiler(variables, limit = 1e6, onDomain, functions = {}) {
+export function scalarCompiler(variables, limit = 1e6, onDomain, functions = {}, observeCall) {
   const text = (value, length) => typeof value === "string" && value.trim() && value.length <= length;
   const bounded = value => Number.isFinite(value) && Math.abs(value) <= limit;
   const math = { sqrt: Math.sqrt, cbrt: Math.cbrt, abs: Math.abs, sin: Math.sin, cos: Math.cos,
@@ -37,6 +37,7 @@ export function scalarCompiler(variables, limit = 1e6, onDomain, functions = {})
       if (Object.hasOwn(functions, token)) {
         const fn = functions[token];
         take("(");
+        const begin = i;
         let first = expression(1);
         // A conditional accepts either a signed threshold or a single
         // comparison. Comparisons cannot escape into coordinate arithmetic.
@@ -54,9 +55,15 @@ export function scalarCompiler(variables, limit = 1e6, onDomain, functions = {})
           };
         }
         const args = [first];
-        while (tokens[i] === ",") { i++; args.push(expression(1)); }
+        const bare = observeCall && !parameter ? [i === begin + 1 ? tokens[begin] : null] : null;
+        while (tokens[i] === ",") {
+          const start = ++i;
+          args.push(expression(1));
+          bare?.push(i === start + 1 ? tokens[start] : null);
+        }
         take(")");
         if (fn.length !== args.length) throw Error(token + " 需要 " + fn.length + " 个参数。");
+        if (bare) observeCall(token, bare);
         return (p,t) => {
           const values = args.map(run => run(p,t));
           return values.every(Number.isFinite) ? fn(...values) : NaN;

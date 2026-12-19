@@ -1,4 +1,5 @@
 import { switchPlan } from "./switch-sequence.mjs";
+import { mixturePlan } from "./mixture-model.mjs";
 import { drawsPlan } from "./draws-model.mjs";
 import { memoryTypes, memoryPlan } from "./memory-trace.mjs";
 import { partsPlan, marksPlan } from "./parts-model.mjs";
@@ -298,6 +299,7 @@ function dial(source) {
 export function discreteModel(source) {
   if (memoryTypes.includes(source?.kind)) return memoryPlan(source, plan);
   const builders = {
+    mixture: (s) => mixturePlan(s, plan),
     index,
     merge,
     portion,

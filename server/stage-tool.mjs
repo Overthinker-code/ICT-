@@ -1,3 +1,6 @@
+import { focusDraws } from "./draws-audit.mjs";
+import { compileLayers, layersGuide } from "./stage-layers.mjs";
+import { compileAccumulation, accumulationGuide } from "./stage-accumulation.mjs";
 import { compileImaging, imagingGuide } from "./stage-imaging.mjs";
 import { compileQuotient, quotientGuide } from "./stage-quotient.mjs";
 import { prepareRigging } from "./stage-rigging.mjs";
@@ -22,6 +25,7 @@ import { compileChain } from "./stage-chain.mjs";
 import { compileRayPath, hingedMirrors } from "./stage-optics.mjs";
 import { compileLinkage, linkageGuide, prepareLinkage } from "./stage-linkage.mjs";
 import { compileBalance } from "./stage-balance.mjs";
+import { clockModel } from "./stage-clock.mjs";
 import { scanStage } from "./stage-audit.mjs";
 import { buildConceptArtifact } from "./concept-artifact.mjs";
 
@@ -46,6 +50,8 @@ export const stageTool = {
       linkage: { type: "object", description: linkageGuide },
       discrete: { type: "object", description: discreteGuide },
       affine: { type: "object", description: affineGuide },
+      layers: {type:"object",description:layersGuide},
+      accumulation: {type:"object",description:accumulationGuide},
       imaging: {type:"object",description:imagingGuide},
       quotient: {type:"object",description:quotientGuide},
       levels: {type:"object",description:levelsGuide},
@@ -72,7 +78,7 @@ export const stageTool = {
           "有容量上限的连续流入、流出、蓄积与排空，优先仅填 title 及 balance:{capacity,initial,label,unit,timeUnit,rates:[{at:0,in:数,out:数},{at:下一段开始时刻,in:数,out:数}],until?:观察终点}；默认自动计算满或空的时刻。此时省略所有其他属性。",
       },
       controls: rows(
-        "1–8 个 {key,label,unit,min,max,value,step?,discrete?}。min<max，value 必须是问题初值，离散量 discrete:true 需步长。",
+        "1–8 个 {key,label,unit,min,max,value,step?,discrete?}。min<max，value 必须是问题初值，离散量 discrete:true 需步长。时间轴须覆盖所有要比较的事件，行程到达后用 min(时间,到达时刻) 截止，给出同单位到达时刻读数。",
       ),
       driver: { type: "string", description: "播放时实际驱动物体变化的控件 key" },
       values: rows("可选，依次命名中间量 {key,expr}。"),
@@ -123,6 +129,8 @@ function spatialUnit(raw) {
 // Short protocols expand into the same bounded scene as a free construction.
 // Only metadata returned by our compiler may assert a verified physical law.
 const specializations = {
+  layers: compileLayers,
+  accumulation: compileAccumulation,
   imaging: compileImaging,
   quotient: compileQuotient,
   levels: compileLevels,
@@ -142,6 +150,8 @@ const specializations = {
   balance: (args, unit, previous) => compileBalance(args, previous?.input?.balance?.current),
 };
 const protocolFields = [
+  "layers",
+  "accumulation",
   "imaging",
   "quotient",
   "levels",
@@ -176,6 +186,8 @@ function describeProtocol(input) {
       stops,
       interaction: "镜面与反射点随控件变化，角度从实际光段测得。入射角以法线为基准。",
     };
+  if(input.layers) return {layers:input.layers.source,stops};
+  if(input.accumulation) return {accumulation:input.accumulation.source,stops};
   if(input.imaging) return {imaging:input.imaging.source,unit,stops};
   if(input.quotient) return {quotient:input.quotient.source,stops};
   if(input.levels) return {levels:input.levels.source,stops};
@@ -282,10 +294,12 @@ export function stageLab(args, previous, question = "") {
   if (input.optics && raw.optics?.angles) input.optics.angles = [...new Set(raw.optics.angles)];
   const linkage = prepareLinkage(input, question);
   if (linkage) input.linkage = linkage;
-  const model = stageCompiler(input);
+  const { model, stops: clockStops } = protocol || input.optics || input.assembly
+    ? { model: stageCompiler(input) }
+    : clockModel(input, question, args.stops);
   const { driver, defaults } = model;
   const names = new Set(controls.map((c) => c.key));
-  input.stops = series(args, "stops", "title set note")
+  input.stops = clockStops ?? series(args, "stops", "title set note")
     .slice(0, 5)
     .map((stop, i) => {
       const pairs = Object.entries(stop.set ?? {});
@@ -339,7 +353,7 @@ export function composeStage(args, previous, question = "") {
         Object.keys(args).some((k) => !["title", "discrete", "unit"].includes(k))
       )
         throw Error("离散结构只传题名和 discrete。");
-      return composeDiscrete(text(args.title, 52, "观察结构"), args.discrete, question);
+      return composeDiscrete(text(args.title, 52, "观察结构"), previous ? args.discrete : focusDraws(args.discrete,question), question);
     }
     if (args?.affine) {
       if (
@@ -388,6 +402,8 @@ export function composeStage(args, previous, question = "") {
   artifact.displaySummary =
     input.projections ? (input.projections.source.top ? "三视图联动" : "正视与右视联动")+" · 最少 "+input.projections.minimum+" 块 · 最多 "+input.projections.maximum+" 块" :
     input.trends ? input.trends.source.series.length+" 组 · "+input.trends.x.length+" 项观测 · "+(input.trends.source.patience ? (input.trends.stop ? "第 "+input.trends.stop+" 项首次停止" : "未触发早停") : "逐项同步对照") :
+    input.layers ? "线性 RGB · 已核对各层可见权重和合成通道" :
+    input.accumulation ? "移动积分 · 已核对每段面积和两端变化率" :
     input.imaging ? "薄透镜成像 · 已复核光心与边缘射线在屏上的交点" :
     input.quotient ? "分母零点 · "+(input.quotient.cancelled?"可去间断点":"竖直渐近线")+" · 已核对轴截点" :
     input.levels ? input.levels.edges.length+" 条线段 · "+input.levels.heights.length+" 个分界高度 · 已逐段核对交点" :

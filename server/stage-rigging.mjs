@@ -92,6 +92,7 @@ function suspensionLaw({ c, wheel, origin, r, branches, distance, accel, tension
   if (!fixed(origin, w.nodes[0]) || !near(w.r, r) ||
       !near(f.measurements[accel.key], a) || !near(f.measurements[tension.key], T) ||
       !near(s * factor, a * t * t / 2) || (speed && !near(f.measurements[speed.key], a * t))) return false;
+  if (!near(branches.reduce((sum, b) => sum + (f.points[b.id].y - b.p.y), 0), 0)) return false;
   return branches.every(b => {
     const pos = f.points[b.id], tip = f.points[b.tip], body = f.objects[b.body];
     return axial(pos, b.p) && axial(pos, tip) && near(body.w, b.w) && near(body.h, b.h) &&
@@ -357,14 +358,16 @@ function checkSuspension(plan, initial, shot, current) {
 function checkCompression(plan, initial, shot, current) {
   const { plate, parts, arrow, reaction, c, a, b } = plan;
   const board = current.get(plate), vector = current.get(arrow), d = shot.vars[c.key];
-  need(board && vector?.type === "arrow" && near(vector.nodes[0].y, a.y - d) &&
+  need(board && ["rod", "line", "track"].includes(board.type) && vector?.type === "arrow" &&
+    near(vector.nodes[0].y, a.y - d) &&
     board.nodes.every(p => near(p.y, a.y - d)) &&
     near(Math.min(...board.nodes.map(p => p.x)), a.x) && near(Math.max(...board.nodes.map(p => p.x)), b.x),
     "压板必须保持水平，竖直位移与下压量应相同。");
   let force = 0, moment = 0;
   for (const { index, base, top, k, gap, B } of parts) {
     const spring = current.get(index), foot = shot.points[base], cap = shot.points[top];
-    need(spring?.type === "spring" && spring.refs.includes(base) && spring.refs.includes(top) &&
+    need(spring?.type === "spring" && near(stiffness(spring.label, c.unit), k) &&
+      spring.refs.includes(base) && spring.refs.includes(top) &&
       fixed(foot, initial.points[base]) && axial(foot, cap) && axial(foot, B) && cap.y > foot.y,
       "弹簧两端没有正确连接，或已越过固定端。请检查可用行程。");
     const clearance = board.nodes[0].y - cap.y, delta = initial.points[top].y - cap.y;

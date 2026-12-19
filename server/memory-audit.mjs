@@ -112,7 +112,7 @@ function auditHeap(s, f, m, frames) {
   }
   expect(equal(sorted(f.items), pool), "弹出的根或剩余元素与有序多重集不符。");
   same("节点数", m.size, pool.length);
-  let count = 0;
+  let count = 0, added = 0;
   for (let i = 1; i <= f.cursor; i++) {
     const a = frames[i - 1],
       b = frames[i];
@@ -128,8 +128,13 @@ function auditHeap(s, f, m, frames) {
       "交换节点不相邻。",
     );
     count++;
+    if (b.event > s.resume) added++;
   }
   same("交换数", m.swaps, count);
+  if (s.resume !== undefined && f.event >= s.resume &&
+      (f.event > s.resume || frames[f.cursor + 1]?.event > s.resume))
+    same("本次追加交换数", m.addedSwaps, added);
+  else expect(!Object.hasOwn(m, "addedSwaps"), "本轮追加开始前不能给出新增交换读数。");
   const valid = f.items.every((x, i, a) => a.slice(i * 2 + 1, i * 2 + 3).every((v) => sign * (v - x) >= 0));
   if (!frames[f.cursor + 1] || frames[f.cursor + 1].event > f.event) expect(valid, "操作结束时未满足堆序。");
   same("节点优先顺序", m.valid, Number(valid));

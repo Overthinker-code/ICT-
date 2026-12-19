@@ -18,7 +18,7 @@ export function narrationGuide(verified, guide = coreGuide) {
   if (!verified?.verification?.checked) return "";
   if (verified.type === "discreteScene") {
     const advice = {
-      switches:"states 的第一位是采样前状态。activated、released 的序号从 1 开始；把处于高电平的样本和从低变高的跃迁分开计数，指出中间区间如何保留记忆。",
+      switches:"采样编号从1起，states[0]是采样前状态，states[i]对应第i次。首次输出不同的编号取firstDifferentSample.sample。activated和released直接给出跃迁编号。按跃迁次数计数，区分保持和再次接通。",
       draws:"讲清分支分母。AA 和 BB 是两次同类，AB 和 BA 区分顺序，mixed 是各一个，someA 和 someB 是至少一个。按输入 names 顺序绑定 A、B。inBin 为组内概率，total 为所有组的全概率，posterior 是给定事件后的来源概率。题目固定了规则就只用这一组；要求比较时先分别算清再下结论。",
       deque:"按下标列出实际槽位和从头读取的顺序。尾指针是下一次写入的位置，判满依据计数和预留槽。失败操作不更新指针。",
       forest:"先区分直接父节点和根。改写只发生在列出的路径内，明确有哪些指针未变。",
@@ -27,6 +27,7 @@ export function narrationGuide(verified, guide = coreGuide) {
       marks:"按轴上从左到右说明相对位置及相邻差。重合的不同写法数值相等，下面的展开区间不能当成原轴上的实际长度。",
       index: "先按边界约定说明选哪个孩子，从左到右用第几支指代孩子，再下到叶页核对。题设明确分隔键是子树最小或最大键，必能在叶层找到该键。givenHit 为 true 时必命中，为 null 时只有分支确定，命中情况随示例页而变。",
       merge: "按每次合并的两个最小权值解释路径加长的代价。同权可能有多种合法编码，核对总成本和带权路径长度。",
+      mixture: "每步先按抽出前的比例算被取走的溶质，再加上补液所带溶质。区分溶质总量、剩余总量与百分比，用末步结果核对。按题目比较一次和分步操作时，从同一初始状态分别算。",
       portion: "先列各组分子和分母，再同时说明数量与占比变化。区分百分点与相对变化，讨论样本代表性。",
       dial: "区分步数、转过的总角度和最终相对方位。只知道整步结果时不要假设步内匀速。"
     };
@@ -34,6 +35,10 @@ export function narrationGuide(verified, guide = coreGuide) {
   }
   if (verified.type === "dynamicScene" && verified.evidence?.rail)
     return guide+"按实际轨道区间与可达区间的交集说明解数。轨道的端点只有在两杆拉直或折叠时才会使两支合一。两支关于基点与目标的连线对称，两个铰点的中点是这条连线上的垂足 midpointOnAxis，一般不与目标重合。杆相对这条连线的夹角和相对坐标轴的方位角需区分。";
+  if (verified.type === "dynamicScene" && verified.evidence?.layers)
+    return guide+"用线性 RGB 自下向上覆盖，每层都和已有结果混合。用 layers.experiments 给定的中间通道与最终值解释换序，区分图层不透明度、最终覆盖权重和底色的贡献。";
+  if (verified.type === "dynamicScene" && verified.evidence?.accumulation)
+    return guide+"固定宽度积分。逐段列出两端的高度差，给出 A′ 的符号与面积最大最小位置，用切出的梯形复核。intervals 的每一对表示左端点 u 的最优区间，两个值相同为单点。区分几何面积与带符号积分。";
   if (verified.type === "dynamicScene" && verified.evidence?.imaging)
     return guide+"在光屏清晰位置，代入物距 u 和镜屏距 w，求 f = uw / (u+w)。一般位置 w 并不是像距 v。按 imaging.sharp 列出全部清晰位置与有向放大率 β=−v/u。物在焦面上时不报有限的像距或放大率。";
   if (verified.type === "dynamicScene" && verified.evidence?.quotient)
@@ -70,6 +75,7 @@ export function narrationGuide(verified, guide = coreGuide) {
     guide +
     "观察位置 cursor 从 1 开始，它和时刻、输入编号、行列序号可能不同。以 evidence 的顺序和读数为准。" +
     ({
+      sparse:"只比较指针所指的下标。小的一端前进，相同则两端一起前进。对照每一步的匹配、乘积或交集结果，不把稀疏项序号当成坐标。",
       binary:"明确下标从几开始、搜索区间开闭和比较规则，按本轮 observations 的边界更新解释每次排除的候选。区分插入位置与命中元素。",
       roundrobin:"按实际出队、运行、入队顺序解释。提前完成的任务交还 CPU，下一任务重新获得完整时间片。区分等待、响应、周转时间。",
       dijkstra:"解释本轮的暂定距离和前驱。终点首次得到数值不代表定案；从未确定点中选最小者时才确定。严格变小才更换前驱，等长备选与程序选中的路线分别说明。以本轮 final 的选路和 history 为准。",

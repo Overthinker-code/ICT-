@@ -26,6 +26,8 @@ export const editStageTool = {
       balance: schema.balance,
       discrete: schema.discrete,
       affine: schema.affine,
+      layers:schema.layers,
+      accumulation:schema.accumulation,
       imaging:schema.imaging,
       quotient:schema.quotient,
       levels: schema.levels,
@@ -84,7 +86,7 @@ export function editGuide(prior) {
     if (prior.kind === "discreteScene") return { discrete: input.source };
     if (prior.kind === "affineScene") return { affine: input.source };
     if (prior.kind === "traceScene") return { trace: activeTraceSource(prior) };
-    for (const key of ["transmission", "trends", "slider", "span", "imaging", "quotient", "levels", "intersections", "projections", "field", "flight", "profile", "motion"])
+    for (const key of ["layers", "transmission", "trends", "slider", "span", "accumulation", "imaging", "quotient", "levels", "intersections", "projections", "field", "flight", "profile", "motion"])
       if (input[key]) return { [key]: input[key].source, unit };
     if (input.optics?.angles) return { optics: { angles: input.optics.angles } };
     if(input.rigging?.source){
@@ -176,7 +178,7 @@ export function reviseStage(prior, change, question) {
     if (input.optics?.angles && change.optics?.angles) {
       return composeStage({ title, optics: { angles: change.optics.angles } }, prior, question);
     }
-    for(const k of ["levels","intersections","projections","quotient","imaging"]){
+    for(const k of ["levels","intersections","projections","quotient","imaging","accumulation","layers"]){
       if(!input[k]){
         if(change[k])return invalid("当前场景不支持这种修改，请另建新的实验。");
         continue;
@@ -184,6 +186,21 @@ export function reviseStage(prior, change, question) {
       const patch=change[k];
       if(!patch || typeof patch!=="object" || Array.isArray(patch) || !Object.keys(patch).length ||
          Object.keys(change).some(key=>!["version","title",k].includes(key)))return invalid("只提供需要修改的 "+k+" 条件。");
+      if(k==="layers"){
+        const old=input.layers.source;
+        const current=old.layers.map((row,i)=>({...row,alpha:state?.["alpha"+i]??row.alpha}));
+        const next={...old,layers:current,order:input.layers.orders[state?.order]??old.order,...patch};
+        if(!patch.order && patch.layers && patch.layers.length!==current.length)delete next.order;
+        return composeStage({title,layers:next},prior,question);
+      }
+      if(k==="accumulation"){
+        const next={...input.accumulation.source,...patch};
+        if(!Object.hasOwn(patch,"start")&&Array.isArray(next.vertices)){
+          const [low,high]=Array.isArray(next.range)?next.range:[next.vertices[0]?.[0],next.vertices.at(-1)?.[0]-next.width];
+          next.start=Math.max(low,Math.min(high,state?.start??low));
+        }
+        return composeStage({title,accumulation:next},prior,question);
+      }
       if(k==="imaging"){
         const {object,screen,focal}=input.imaging;
         const next={object,screen,...(!patch.positions&&{focal}),...patch};

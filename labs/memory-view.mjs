@@ -1,4 +1,5 @@
 import { action, el, text, stroke, pill, svg, ink, sea, light, muted, blue, gold, line } from "./figure.mjs";
+import { memoryDetail } from "./memory-trace.mjs";
 
 function ribbon(view, f, values, hot, y) {
   const step = Math.min(116, 630 / values.length);
@@ -235,8 +236,8 @@ function tree(view, f, m) {
 }
 export function drawMemory(host, m, f, go) {
   const y = f.slots ? 333 : 395;
-  const view = svg(host, y + 45, "第 " + f.cursor + " 步，" + f.detail);
-  if (f.slots) ring(view, f);
+  const view = svg(host, y + 45, "第 " + f.cursor + " 步，" + memoryDetail(m, f));
+  if (f.slots) ring(view, m.resumeAt === f.cursor ? { ...f, affected: null, rejected: false } : f);
   else tree(view, f, m);
   const n = m.frames.length,
     first = Math.max(0, Math.min(f.cursor - 6, n - 13)),
@@ -247,19 +248,21 @@ export function drawMemory(host, m, f, go) {
     const x = 350 + (i - first - (count - 1) / 2) * w,
       g = el(view, "g");
     const on = i === f.cursor,
-      bad = m.frames[i].rejected;
+      before = i < m.resumeAt,
+      bad = m.frames[i].rejected && i !== m.resumeAt;
+    if (i === m.resumeAt && i > first) stroke(view, x - w / 2, y, x - w / 2, y + 35, sea, 1.5);
     pill(
       g,
       x - w / 2 + 3,
       y,
       w - 6,
       35,
-      on ? (bad ? gold : sea) : bad ? "#fceddc" : i < f.cursor ? light : "#f2f6f5",
+      on ? (bad ? gold : sea) : before ? "#edf0f2" : bad ? "#fceddc" : i < f.cursor ? light : "#f2f6f5",
       "none",
       8,
     );
-    text(g, x, y + 17, i, on ? "#fff" : bad ? gold : i < f.cursor ? ink : muted, 16, 630);
-    action(g, i, go, "第 " + i + " 步，" + m.frames[i].action);
+    text(g, x, y + 17, i, on ? "#fff" : before ? muted : bad ? gold : i < f.cursor ? ink : muted, 16, 630);
+    action(g, i, go, "第 " + i + " 步，" + (i === m.resumeAt ? "上轮末态" : m.frames[i].action));
     g.setAttribute("aria-pressed", String(on));
   }
 }
