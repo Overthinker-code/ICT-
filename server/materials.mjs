@@ -6,7 +6,7 @@ import { mkdtemp, writeFile, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import sharp from "sharp";
-import { addQuestionRoutes, lastQuestions, questionEvidence, questionsForMessage } from "./question-selections.mjs";
+import { addQuestionRoutes, lastQuestions, questionEvidence, parseQuestion } from "./question-selections.mjs";
 import { db, row, rows, run, prefs, atomic } from "./store.mjs";
 
 const exec = promisify(execFile);
@@ -654,14 +654,34 @@ export function bindFiles(message, ids, kind) {
       kind,
     );
 }
-export function storedFiles(message) {
-  const picked=new Map(questionsForMessage(message).map(q=>[q.material,q]));
-  return rows(
-    "SELECT " +
-      metadata +
-      " FROM materials JOIN message_materials mm ON mm.material=materials.id WHERE mm.message=? AND mm.kind='attachment' ORDER BY mm.rowid",
-    message,
-  ).map(m=>picked.has(m.id)?{...m,selection:picked.get(m.id)}:m);
+// One selection per attachment per message. The same file may have a
+// different exercise selected in another turn of the same conversation.
+export function attachmentsByMessage(chat) {
+  const selections = new Map();
+  for (const rec of rows(
+    `SELECT mq.message,q.id,q.material,q.payload
+       FROM messages m JOIN message_questions mq ON mq.message=m.id
+       JOIN material_questions q ON q.id=mq.question WHERE m.chat=?`,
+    chat,
+  )) {
+    if (!selections.has(rec.message)) selections.set(rec.message, new Map());
+    selections.get(rec.message).set(rec.material, parseQuestion(rec));
+  }
+  const attachments = new Map();
+  for (const { message, ...file } of rows(
+    `SELECT mm.message,materials.id,materials.name,materials.mime,materials.size,
+            (SELECT count(*) FROM material_pages WHERE material=materials.id) AS pages
+       FROM messages m JOIN message_materials mm ON mm.message=m.id
+       JOIN materials ON materials.id=mm.material
+       WHERE m.chat=? AND mm.kind='attachment' ORDER BY mm.rowid`,
+    chat,
+  )) {
+    const selection = selections.get(message)?.get(file.id);
+    if (selection) file.selection = selection;
+    if (!attachments.has(message)) attachments.set(message, []);
+    attachments.get(message).push(file);
+  }
+  return attachments;
 }
 
 function passagesFor(id, keys) {

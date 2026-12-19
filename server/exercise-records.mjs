@@ -29,9 +29,9 @@ export function stepLog(id) {
     id,
   );
 }
-export function workFor(id, plan, reveal) {
-  const state = progress(plan, stepLog(id), reveal);
-  const hints = rows("SELECT * FROM exercise_hints WHERE exercise=?", id);
+export function workFor(id, plan, reveal, records) {
+  const state = progress(plan, records?.entries ?? stepLog(id), reveal);
+  const hints = records?.hints ?? rows("SELECT * FROM exercise_hints WHERE exercise=?", id);
   for (const [i, p] of state.parts.entries()) {
     const h = hints.find((x) => x.part === p.id);
     if (h) {

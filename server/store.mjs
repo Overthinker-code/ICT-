@@ -120,6 +120,7 @@ export const defaults = {
 };
 db.exec(`
   CREATE INDEX IF NOT EXISTS artifacts_by_message ON artifacts(message);
+  CREATE INDEX IF NOT EXISTS exercises_by_chat ON exercises(chat,created);
   CREATE TABLE IF NOT EXISTS experiment_readings(
     artifact TEXT NOT NULL REFERENCES artifacts(id) ON DELETE CASCADE,
     id TEXT NOT NULL, captured INTEGER NOT NULL, snapshot TEXT NOT NULL, PRIMARY KEY(artifact,id));

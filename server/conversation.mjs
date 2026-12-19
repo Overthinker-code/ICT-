@@ -2,9 +2,9 @@ import { randomUUID } from "node:crypto";
 import { workFor } from "./exercise-records.mjs";
 import { practiceHint } from "./grading.mjs";
 import { bad, ownedChat, ownedProject, requireIdle, str } from "./http-input.mjs";
-import { storedFiles } from "./materials.mjs";
+import { attachmentsByMessage } from "./materials.mjs";
 import { publicRun } from "./runs.mjs";
-import { available, dashboard, row, rows, run } from "./store.mjs";
+import { available, dashboard, rows, run } from "./store.mjs";
 
 export function conversation(chat) {
   const messages = rows(
@@ -20,57 +20,59 @@ export function conversation(chat) {
       FROM exercises e LEFT JOIN exercise_attempts a ON a.exercise=e.id WHERE e.chat=? ORDER BY e.created,e.rowid`,
     chat,
   );
-  const works = new Map(
-    rows("SELECT * FROM chat_runs WHERE chat=?", chat).map((r) => [
-      r.reply,
-      publicRun(r),
-    ]),
-  );
-  const experiments = new Map(
-    rows(
-      `
-    SELECT question, json_extract(options,'$.experiment') AS experiment FROM chat_runs
-    WHERE chat=? AND json_type(options,'$.experiment.title')='text'
-  `,
-      chat,
-    ).map(({ question, experiment }) => [question, JSON.parse(experiment)]),
-  );
+  // Keep the full question, image and recovery checkpoint out of this
+  // projection. An interrupted turn only needs a flag to offer continuation.
+  const works = new Map(), experiments = new Map();
+  for (const { experiment, ...record } of rows(
+    `SELECT id,chat,reply,question,effort,created,status,reason,timeline,usage,
+            (checkpoint IS NOT NULL AND length(checkpoint)>0) AS checkpoint,
+            CASE WHEN json_type(options,'$.experiment.title')='text'
+              THEN json_extract(options,'$.experiment') END AS experiment
+       FROM chat_runs WHERE chat=? ORDER BY reply`,
+    chat,
+  )) {
+    works.set(record.reply, publicRun(record));
+    if (experiment) experiments.set(record.question, JSON.parse(experiment));
+  }
+  const files = attachmentsByMessage(chat);
+  const figures = Map.groupBy(artifacts, a => a.message);
+  const exercises = Map.groupBy(practice, e => e.message);
+  const hints = practice.length ? Map.groupBy(rows(
+    `SELECT h.* FROM exercises e JOIN exercise_hints h ON h.exercise=e.id WHERE e.chat=?`,
+    chat,
+  ), h => h.exercise) : new Map();
+  const entries = practice.some(e => e.plan) ? Map.groupBy(rows(
+    `SELECT s.* FROM exercises e JOIN step_entries s ON s.exercise=e.id
+      WHERE e.chat=? ORDER BY s.exercise, s.revision`,
+    chat,
+  ), s => s.exercise) : new Map();
+
+  function showExercise({ plan: raw, ...e }) {
+    const plan = JSON.parse(raw ?? "null");
+    const records = { hints: hints.get(e.id) ?? [], entries: entries.get(e.id) ?? [] };
+    const h = e.used_hint ? records.hints.find(hint => hint.part === "") : null;
+    const hintLevel = h?.level ?? e.used_hint;
+    return {
+      ...e,
+      hintFocus: h?.focus ?? "",
+      hintLevel,
+      ...(plan?.parts.length && { work: workFor(e.id, plan, e.submitted !== null, records) }),
+      hint: e.used_hint ? practiceHint(e.prompt, hintLevel, plan?.method, h?.focus) : null,
+    };
+  }
   return messages.map((m) => ({
     ...(works.has(m.id) && { run: works.get(m.id) }),
     ...(experiments.has(m.id) && { experiment: experiments.get(m.id) }),
     ...m,
-    files: storedFiles(m.id),
+    files: files.get(m.id) ?? [],
     citations: JSON.parse(m.citations || "[]"),
     recall: m.recall ? JSON.parse(m.recall) : [],
     trace: m.trace ? JSON.parse(m.trace) : [],
-    artifacts: artifacts.filter((a) => a.message === m.id).map(({ lesson, ...a }) => ({ ...a, ...(lesson && { lesson: JSON.parse(lesson) }) })),
-    exercises: practice
-      .filter((e) => e.message === m.id)
-      .map(({ plan: raw, ...e }) => {
-        const plan = JSON.parse(raw ?? "null");
-        const h = e.used_hint
-          ? row(
-              "SELECT focus,level FROM exercise_hints WHERE exercise=? AND part=''",
-              e.id,
-            )
-          : null;
-        return {
-          ...e,
-          hintFocus: h?.focus ?? "",
-          hintLevel: h?.level ?? e.used_hint,
-          ...(plan?.parts.length && {
-            work: workFor(e.id, plan, e.submitted !== null),
-          }),
-          hint: e.used_hint
-            ? practiceHint(
-                e.prompt,
-                h?.level ?? e.used_hint,
-                plan?.method,
-                h?.focus,
-              )
-            : null,
-        };
-      }),
+    artifacts: (figures.get(m.id) ?? []).map(({ lesson, ...a }) => ({
+      ...a,
+      ...(lesson && { lesson: JSON.parse(lesson) }),
+    })),
+    exercises: (exercises.get(m.id) ?? []).map(showExercise),
   }));
 }
 
