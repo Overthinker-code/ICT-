@@ -57,6 +57,18 @@ export function onGrid(knob, value) {
   const n = step ? knob.min + Math.round((value - knob.min) / step) * step : value;
   return Math.min(knob.max, Math.max(knob.min, Number(n.toPrecision(12))));
 }
+// Cancellation is relative to the two terms of the same quantity. Never
+// apply an absolute speed cutoff to release from rest or a very short step.
+export function pulleyMotion(law, time) {
+  const v0 = law.heavyDownInitialSpeed, change = law.heavyDownAcceleration * time;
+  const limit = delta => 8 * Number.EPSILON * Math.max(Math.abs(v0), Math.abs(delta));
+  const speedError = limit(change), meanError = limit(change / 2);
+  return {
+    speed: Math.abs(v0 + change) <= speedError ? 0 : v0 + change,
+    origin: time === 0 || Math.abs(v0 + change / 2) <= meanError,
+    speedError, distanceError: time * meanError,
+  };
+}
 export function stageCompiler(input, observeCall) {
   const controls = requireList(input.controls, 1, 8, "可操作参数 controls");
   const names = Object.create(null),
@@ -319,6 +331,14 @@ export function stageCompiler(input, observeCall) {
     for (const run of operations) run(vars, points);
     const objects = shapes.map((build) => build(vars, points)).filter((o) => o.show == null || o.show > 0);
     const measurements = Object.fromEntries(readings.map(({ key }) => [key, vars[key]]));
+    // Older hoists used a direct sum. Correct only a verified zero event
+    // whose stored expression also falls inside its own rounding bound.
+    const law = input.rigging?.law;
+    if (input.rigging?.spec?.hoist && law?.system === "fixedPulley" && law.unit === "m") {
+      const m = pulleyMotion(law, vars[law.time]);
+      if (!m.speed && Math.abs(measurements.rightSpeed) <= m.speedError) measurements.rightSpeed = 0;
+      if (m.origin && Math.abs(measurements.rightPosition) <= m.distanceError) measurements.rightPosition = 0;
+    }
     for (const check of checks) {
       const l = check.left(vars),
         r = check.right(vars),

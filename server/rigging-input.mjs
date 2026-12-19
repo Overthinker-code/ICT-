@@ -2,7 +2,7 @@
 // just the source quantities. No computed position or contact force comes
 // from the language model. The ordinary stage compiler still constructs,
 // measures and verifies each state independently.
-import { need, metres, near, num } from "./rigging-shared.mjs";
+import { need, metres, near, num, compact } from "./rigging-shared.mjs";
 
 const scalar = { type: "number" };
 const list = { type: "array", minItems: 2, maxItems: 4, items: scalar };
@@ -50,7 +50,11 @@ function hoist(source, previous) {
   const radius = num(Math.max(0.08, Math.abs(initial * t + 0.5 * rate * t * t) * 0.27, travel * 0.05));
   const hub = num(Math.max(5 * radius, travel + 2.2 * radius));
   const sign = right > left ? 1 : -1;
-  const m = (a) => String(num(a));
+  const m = String;
+  // Compare cancellation against the two velocity terms in m/s. A fixed
+  // absolute cutoff would erase genuine slow motion and small displacements.
+  const cancel = (value, other) => "select(" + (8 * Number.EPSILON) +
+    "*max(abs(" + m(initial) + "),abs(" + other + "))>=abs(" + value + "),0," + value + ")";
   return {
     driver: "time",
     unit: "m",
@@ -67,8 +71,10 @@ function hoist(source, previous) {
     ],
     values: [
       { key: "acc", expr: m(g) + "*(" + right + "-" + left + ")/(" + left + "+" + right + ")" },
-      { key: "dy", expr: "(" + m(initial) + ")*time+acc*time^2/2" },
-      { key: "vel", expr: "(" + m(initial) + ")+acc*time" },
+      { key: "avgRaw", expr: "(" + m(initial) + ")+acc*time/2" },
+      { key: "endRaw", expr: "(" + m(initial) + ")+acc*time" },
+      { key: "dy", expr: "select(time>0,time*" + cancel("avgRaw", "acc*time/2") + ",0)" },
+      { key: "vel", expr: cancel("endRaw", "acc*time") },
       { key: "tension", expr: left + "*(" + m(g) + "+acc)" },
     ],
     points: [
@@ -108,7 +114,43 @@ function hoist(source, previous) {
   };
 }
 
-function springBed(source, unit, previous) {
+// Only translate a support when the prior graph, explicit mounting edit
+// and independently supplied clearance change all agree. A change of
+// clearance by itself may instead mean a different unloaded spring.
+function supports(source, unit, previous, question) {
+  const old = previous?.input?.rigging?.spec?.springBed;
+  const { rates, gaps, stroke } = source;
+  const n = rates.length, heights = Array(n).fill(0);
+  if (!old || !near(old.stroke, stroke) || old.rates.length !== n || previous.input.unit !== unit) return heights;
+  const sourcePoints = previous.input.rigging.source?.points;
+  for (let i = 0; i < n; i++) {
+    const foot = sourcePoints?.find(p => p.id === "base" + i);
+    need(Number.isFinite(foot?.y) && foot.y >= 0 && foot.y < stroke, "上次的弹簧底座位置不完整。");
+    heights[i] = foot.y;
+  }
+  const edits = compact(question).split(/[，,。？?！!；;]/).filter(t =>
+    /垫高|抬高|升高|上移|降低|下降|下移/.test(t) && /基座|底座|支座|底端|下端|垫块/.test(t));
+  if (edits.length !== 1 || !rates.every((k, i) => near(k, old.rates[i]))) return heights;
+  const part = edits[0];
+  if (/(?:不|勿|无需|没有|并未)(?:再|要)?(?:垫高|抬高|升高|上移|降低|下降|下移)/.test(part)) return heights;
+  const shifts = [...part.matchAll(/(?<![\d.+\-−])(\d+(?:\.\d+)?)\s*(毫米|厘米|米|mm|cm|m)(?![a-z\/])/gi)];
+  const pos = /第([一二三四1234])/.exec(part)?.[1];
+  const index = pos ? ("一二三四".indexOf(pos) >= 0 ? "一二三四".indexOf(pos) : Number(pos) - 1)
+    : /右/.test(part) && !/左/.test(part) ? n - 1
+    : /左/.test(part) && !/右/.test(part) ? 0
+    : /中间|中簧|中部/.test(part) && n % 2 ? (n - 1) / 2 : -1;
+  if (index < 0 || index >= n || shifts.length !== 1 || /原长|自由长度|弹簧长度|间隙(?:为|改)|空隙(?:为|改)/.test(part)) return heights;
+  const delta = (/(?:降低|下降|下移)/.test(part) ? -1 : 1) *
+    Number(shifts[0][1]) * metres.get(shifts[0][2].toLowerCase()) / metres.get(unit);
+  need(gaps.every((g, i) => near(g, old.gaps[i] - (i === index ? delta : 0))),
+    "仅移动一根弹簧的底座时，按同一长度单位从该弹簧原间隙中减去抬升量，其他间隙保持不变。");
+  heights[index] = num(heights[index] + delta);
+  need(heights[index] >= 0 && heights[index] < stroke,
+    "垫块不能低于起始底面，也不能占用压板行程。");
+  return heights;
+}
+
+function springBed(source, unit, previous, question) {
   const { rates, gaps, stroke } = source;
   need(
     metres.has(unit) &&
@@ -123,6 +165,7 @@ function springBed(source, unit, previous) {
     "请给每根弹簧一一对应的非负间隙和正劲度、统一长度单位及最大下压量。只画行程内可接触的弹簧。",
   );
   const n = rates.length;
+  const feet = supports(source, unit, previous, question);
   const y = num(stroke * 2.1),
     half = num(stroke * 0.92 * n);
   const action = "" + y + "-d";
@@ -162,7 +205,7 @@ function springBed(source, unit, previous) {
       { id: "R", x: half, y: action },
       { id: "up", x: -half, y: action + "+1" },
       ...springs.flatMap(({ x, index: i, top, base, s }) => [
-        { id: base, x, y: 0 },
+        { id: base, x, y: feet[i] },
         { id: top, x, y: num(y - gaps[i]) + "-" + s },
       ]),
     ],
@@ -184,7 +227,7 @@ function springBed(source, unit, previous) {
   };
 }
 
-export function compileRig(raw, previous) {
+export function compileRig(raw, previous, question = "") {
   const protocol = Object.keys(rigSchemas).find((q) => raw[q] != null);
   if (!protocol) return;
   const s = raw[protocol],
@@ -198,6 +241,6 @@ export function compileRig(raw, previous) {
   );
   if (protocol === "hoist")
     need(raw.unit == null || raw.unit === "m", "定滑轮使用国际单位制，统一用米、千克、秒。");
-  const graph = protocol === "hoist" ? hoist(s, previous) : springBed(s, raw.unit, previous);
+  const graph = protocol === "hoist" ? hoist(s, previous) : springBed(s, raw.unit, previous, question);
   return { graph, spec: { [protocol]: structuredClone(s) } };
 }

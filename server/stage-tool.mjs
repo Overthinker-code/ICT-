@@ -230,7 +230,7 @@ export function stageLab(args, previous, question = "") {
   if (!args || typeof args !== "object" || JSON.stringify(args).length > 26000)
     throw Error("请精简场景数据。");
   const title = text(args.title, 52, "动态实验");
-  const prescribedRig=compileRig(args,previous);
+  const prescribedRig=compileRig(args,previous,question);
   const raw = prescribedRig?.graph ?? args;
   args = resolveProtocol(raw, previous, question);
   if (raw.slider) checkAnchor(question,raw.slider,spatialUnit(raw.unit));
@@ -308,7 +308,7 @@ export function stageLab(args, previous, question = "") {
     if (r.expr === r.key && controls.some((c) => c.key === r.key)) r.key = "read" + r.key;
   }
   if (!protocol && !args.optics) {
-    const stops = prepareRigging(input, series(args, "stops", "title set note"), previous, question);
+    const stops = prepareRigging(input, series(args, "stops", "title set note"), previous, question, !!prescribedRig?.spec?.springBed);
     if(prescribedRig){
       if(!input.rigging)throw Error("装置状态与输入规律不一致，未生成未经核验的图解。");
       input.rigging.spec=prescribedRig.spec;

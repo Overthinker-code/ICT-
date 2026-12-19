@@ -7,7 +7,7 @@ import { levelStatus } from "./stage-levels.mjs";
 import { projectionsScene } from "./stage-projections.mjs";
 import { intersectionsStatus } from "./stage-intersections.mjs";
 import { fieldStatus, snapFieldProbe } from "./stage-field.mjs";
-import { stageCompiler, stageReadings, onGrid } from "./stage-model.mjs";
+import { stageCompiler, stageReadings, onGrid, pulleyMotion } from "./stage-model.mjs";
 import { camera, invertPath } from "./stage-layout.mjs";
 import { profileChart } from "./stage-profile.mjs";
 import { paintStage } from "./stage-painter.mjs";
@@ -17,13 +17,13 @@ import { railMotion, railLocus } from "./stage-chain.mjs";
 const format = (x) => (Math.abs(x) < 1e-11 ? 0 : Number(x.toPrecision(5)));
 function riggingStatus(law, {vars,measurements}) {
   if (law.system==="fixedPulley") {
-    const v=law.heavyDownInitialSpeed+law.heavyDownAcceleration*vars[law.time];
+    const {speed:v,origin}=pulleyMotion(law,vars[law.time]);
     const y=law.heavyDownSign*measurements[law.dropKey];
     const side=law.heavy==="left"?"左侧":"右侧";
-    const motion=Math.abs(v)<1e-10 ? (vars[law.time]===0?"从静止释放":"瞬时停住，即将反向") :
+    const motion=v===0 ? (vars[law.time]===0?"从静止释放":"瞬时停住，即将反向") :
       v>0?"正在下降":"正在上升";
-    const shift=Math.abs(y)<1e-10 ? "在起点" :
-      "比起点"+(y>0?"低 ":"高 ")+format(Math.abs(y))+" "+law.unit;
+    const shift=origin ? "在起点" :
+      "比起点"+(y>0?"低 ":"高 ")+Number(Math.abs(y).toPrecision(5))+" "+law.unit;
     return side+"较重，"+motion+"，"+shift+"。"+
       (law.arrow==="acceleration"?"箭头表示加速度。两块速度反向时，重块的加速度仍然向下。":"一侧放出的绳长等于另一侧收回的绳长。");
   }

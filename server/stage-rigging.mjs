@@ -189,7 +189,7 @@ function identify(input) {
   if (plan) return { ...plan, model };
 }
 
-function support(input, plan, question) {
+function support(input, plan, question, mounted) {
   const { a, b, peak, plate, parts, arrow, reaction, c, shared } = plan;
   const add = builder(input), rod = input.objects[plate];
   if (shared) {
@@ -232,7 +232,14 @@ function support(input, plan, question) {
   for (const p of input.points) delete p.drag;
   const handle = shared?.hub ?? add({ between: [rod.from, rod.to], drag: c.key });
   if (shared) point(input, handle).drag = c.key;
-  if (parts.every(p => near(p.B.y, parts[0].B.y))) {
+  if (mounted) {
+    need(!lower && !shared, "检查垫块、底座和压板之间的可用行程。");
+    input.objects.push({ type: "track", from: add({ x: a.x, y: 0 }), to: add({ x: b.x, y: 0 }), tone: "ink" });
+    for (const { B } of parts) if (B.y > 0) {
+      input.objects.push({ type: "block", at: add({ x: B.x, y: B.y / 2 }),
+        w: num(c.max * 0.88), h: B.y, label: "垫高 " + format(B.y) + " " + c.unit, tone: "ink" });
+    }
+  } else if (parts.every(p => near(p.B.y, parts[0].B.y))) {
     const y = parts[0].B.y - lower;
     const floor = { type: "track", from: add({ x: a.x, y }), to: add({ x: b.x, y }), tone: "ink" };
     if (shared && !shared.independent) Object.assign(input.objects[shared.floor], floor);
@@ -360,7 +367,7 @@ function keyFrames(plan, stops, previous, question) {
 
 // Neutral data for the plot, the exercise coach and the text model. The
 // editable draft remains separate and is checked again after any edit.
-function relationships(plan) {
+function relationships(plan, mounted) {
   const {c}=plan;
   if(plan.kind==="pulley") {
     const [l,r]=plan.branches;
@@ -373,15 +380,16 @@ function relationships(plan) {
       heavyDownSign:plan.polarity,arrow:plan.v0?"acceleration":"motion"};
   }
   return {system:"springSupport",displacement:c.key,unit:c.unit,totalKey:plan.reaction.key,
-    supports:plan.parts.map(p=>({x:p.B.x,k:p.k,gap:p.gap})).sort((a,b)=>a.x-b.x)};
+    supports:plan.parts.map(p=>({x:p.B.x,k:p.k,gap:p.gap,...(mounted&&{baseRise:p.B.y})})).sort((a,b)=>a.x-b.x)};
 }
 
-export function prepareRigging(input, stops, previous, question = "") {
+export function prepareRigging(input, stops, previous, question = "", springBed = false) {
   if (!input.objects.some(o => o.type === "spring" || cord(o))) return;
   const source = structuredClone(input), plan = identify(source);
   if (!plan) return;
-  const generated = (plan.kind === "pulley" ? hang : support)(input, plan, question);
-  input.rigging = { kind: plan.kind, source, ...generated, law:relationships(plan) };
+  const mounted = springBed && plan.kind === "compression" && plan.parts.some(p => p.B.y > 0);
+  const generated = (plan.kind === "pulley" ? hang : support)(input, plan, question, mounted);
+  input.rigging = { kind: plan.kind, source, ...generated, law:relationships(plan, mounted) };
   return keyFrames(plan, stops, previous, question);
 }
 
@@ -478,7 +486,8 @@ export function riggingVerifier(input) {
   if (meta) need(plan && plan.kind === meta.kind && plan.c.key === input.driver && input.controls.length === 1,
     "装置的原始连接关系或控制量不完整，请重新生成。");
   if (!plan) return checkUnresolvedLinks(input);
-  if(meta?.law)need(isDeepStrictEqual(meta.law,relationships(plan)), "装置读数的说明与重新计算的装配不一致。");
+  const mounted = meta?.spec?.springBed && plan.kind === "compression" && plan.parts.some(p => p.B.y > 0);
+  if(meta?.law)need(isDeepStrictEqual(meta.law,relationships(plan,mounted)), "装置读数的说明与重新计算的装配不一致。");
   const pulley = plan.kind === "pulley";
   if (!pulley) verifyPressureStops(plan, input.stops);
   if (meta && pulley) need(meta.wheel === plan.wheel, "请核对绕绳轮的索引。");
@@ -493,6 +502,20 @@ export function riggingVerifier(input) {
         need(near(shot.measurements[key], value), "装配修正不能改变原有读数，请核对 " + key + "。");
       const current = new Map(shot.objects.map(o => [o.index, o]));
       (pulley ? checkSuspension : checkCompression)(plan, initial, shot, current);
+      if (mounted) {
+        const floor = only(ofType(shot.objects, "track")), shims = ofType(shot.objects, "block");
+        need(floor?.nodes.every(p => near(p.y, 0)) && near(floor.nodes[0].x, plan.a.x) &&
+          near(floor.nodes[1].x, plan.b.x) && shims.length === plan.parts.filter(p => p.B.y > 0).length,
+          "垫块下端和未抬高的弹簧须由原有底面支撑。");
+        for (const { B, base } of plan.parts) {
+          need(fixed(shot.points[base], B), "弹簧底端必须保持在对应的支座上。");
+          if (!(B.y > 0)) continue;
+          const shim = only(shims.filter(o => axial(o.nodes[0], B)));
+          need(shim && !shim.angle && near(shim.h, B.y) && near(shim.nodes[0].y, B.y / 2) &&
+            near(shim.w, plan.c.max * 0.88) && compact(shim.label) === "垫高" + format(B.y) + plan.c.unit,
+            "垫块必须从原底面延伸到弹簧底端，标注须和高度一致。");
+        }
+      }
     },
   };
 }
