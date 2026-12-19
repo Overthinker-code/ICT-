@@ -34,6 +34,7 @@ test("只为可表达的螺线题聚焦。二维磁圆和带电场的复合运�
 
 test("SI 换算包含上下标、工程前缀与分速度。错量纲、缺项和基数错位拒绝", () => {
   assert.deepEqual(helixQuantities(question),source);
+  assert.deepEqual(helixQuantities(question.normalize("NFKC")),source);
   assert.deepEqual(helixQuantities("粒子带负电，电荷量 6 nC，速度 5 m/s。"),{charge:-6*1e-9});
   assert.deepEqual(helixQuantities("磁场 1 T，另一处 2 T，速率 6 m/s。"),{});
   const lab=stageLab({helix:{}},null,question);
@@ -48,9 +49,24 @@ test("SI 换算包含上下标、工程前缀与分速度。错量纲、缺项�
   assert.throws(()=>compileHelix({...geo,mass:1}),/混用/);
   assert.throws(()=>compileHelix({...geo,period:0}),/正周期/);
   assert.throws(()=>compileHelix({...geo,hand:"?"}),/顺时针/);
+  assert.throws(()=>compileHelix({...geo,hand:["cw"]}),/顺时针/);
   assert.throws(()=>compileHelix({}),/缺少/);
   for(const patch of [{mass:-1},{field:0},{charge:0},{perpendicular:0},{perpendicular:-3},{parallel:Infinity},{parallel:4e8}])
     assert.throws(()=>compileHelix({...source,...patch}));
+});
+
+test("沿磁场与沿 +z 不混用，观察方向不改变场方向。明确电子或正电子时电量取相应符号",()=>{
+  const q="电子质量 9.11×10⁻³¹ kg，电量大小 1.6×10⁻¹⁹ C，沿磁场方向 3e4 m/s，垂直分量 4e4 m/s，磁场沿 −z，大小 0.2 T。";
+  const src={mass:9.11e-31,charge:-1.6e-19,field:-.2,parallel:-3e4,perpendicular:4e4};
+  assert.deepEqual(helixQuantities(q),src);
+  const lab=stageLab({helix:{}},null,q);
+  assert.equal(lab.input.helix.sign,-1);
+  assert.ok(lab.input.helix.rise<0);
+  assert.throws(()=>compileHelix({...src,parallel:3e4},"m",q),/轴向分速度/);
+  assert.deepEqual(helixQuantities(q.replace("电子","正电子").replace("沿磁场","逆着磁场")),
+    {...src,charge:1.6e-19,parallel:3e4});
+  assert.deepEqual(helixQuantities("B = −0.8 T，v垂=1 m/s，v_z=2 m/s"),{field:-.8,parallel:2,perpendicular:1});
+  assert.deepEqual(helixQuantities("磁场 1 T，从 −z 看，平行和垂直分量分别为 3 和 4 m/s"),{field:1});
 });
 
 test("实际讲解、章节与回放沿用同一条轨迹。改电量后保留原观察相位", () => {

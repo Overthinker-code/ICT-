@@ -22,6 +22,9 @@ const unitPattern = Object.values(units).flatMap(o=>Object.keys(o)).sort((a,b)=>
 const matches = new RegExp("("+number.source+")\\s*("+unitPattern+")(?![a-zA-Z/])","gu");
 function normalize(text) {
   return text.replace(/10([⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻]+)/g, "10^$1").normalize("NFKC")
+    // A normalized transcript can have already flattened 10⁻⁶ to 10−6.
+    // Only join a signed, adjacent exponent after a multiplication glyph.
+    .replace(/([×⋅·]\s*10)([−+-]\d{1,3})(?![\d.])/g,"$1^$2")
     .replace(/[−–]/g, "-").replace(/\\(?:times|cdot)|×|⋅|·/g, "*")
     .replace(/\\(?:mu|micro)\s*|u(?=[gCT]\b)/g,"μ")
     .replace(/\\(?:mathrm|text)\{([^{}]+)\}/g,"$1").replace(/\\[,;!]|[~$]/g," ")
@@ -45,29 +48,65 @@ function parseSI(key, value) {
   fail("helix",symbols[key]+"必须提供有限的 SI 数值或标明对应单位。");
 }
 
+function axisSign(text) {
+  const neg=/(?:-\s*z|负\s*z|z(?:\s*轴)?\s*负)/i.test(text);
+  const pos=/(?:\+\s*z|正\s*z|z(?:\s*轴)?\s*正)/i.test(text);
+  return pos===neg ? 0 : neg ? -1 : 1;
+}
+
+// A field direction in its own clause applies to a stated magnitude.
+// Do not read the velocity or the viewer's direction as the field axis.
+function fieldDirection(text) {
+  const signs=new Set();
+  for(const part of text.split(/[，,。；;、]/)) {
+    const start=part.search(/磁场|磁感应强度|\bB\b/);
+    if (start<0 || /视|看|速度|分量|平行|垂直|沿磁场|m\/s/.test(part))continue;
+    const sign=axisSign(part.slice(start));
+    if (sign)signs.add(sign);
+  }
+  return signs.size===1 ? [...signs][0] : 0;
+}
+
 // Parse only explicit, unique quantities. A standalone speed with no direction
 // cannot be used as either of the components. Never infer a missing sign from
 // the sign of the other component or the observed sense of rotation.
 export function helixQuantities(question) {
   const q=normalize(String(question||"").slice(0,5000)), found=new Map();
-  const negative=/带负电|负电荷|负离子|negatively charged/i.test(q);
-  const positive=/带正电|正电荷|正离子|positively charged/i.test(q);
+  const negative=/带负电|负电荷|负离子|(?<!正)电子(?:的)?(?:质量|以|沿|在|进入|从|速度|电荷量|带)|negatively charged|\belectron\b/i.test(q);
+  const positive=/带正电|正电荷|正离子|正电子|质子|positively charged|\b(?:proton|positron)\b/i.test(q);
+  const direction=fieldDirection(q);
+  const quantities=[];
   for(const hit of q.matchAll(matches)) {
-    const [all,n,u]=hit;
+    const u=hit[2];
     if (/[\d./^*]/.test(q[hit.index-1]||"")) continue;
     const kind=Object.keys(units).find(k=>Object.hasOwn(units[k],u));
+    quantities.push({kind,hit});
+  }
+  // Resolve signed fields before speeds, even when the speed is stated first.
+  quantities.sort((a,b)=>Number(a.kind==="speed")-Number(b.kind==="speed"));
+  for(const {kind,hit} of quantities) {
+    const [all,n,u]=hit;
     const before=q.slice(Math.max(0,hit.index-38),hit.index).split(/[，,。；;、]/).pop();
     let key=kind, value=Number(n)*units[kind][u];
     if (kind==="speed") {
       const after=q.slice(hit.index+all.length,hit.index+all.length+22).split(/[，,。；;、]/)[0];
-      const dir=/(?:垂直|横向|正交|⊥|perpendicular|transverse)|(?:平行|沿磁场|轴向|纵向|∥|parallel|axial)/gi;
-      const label=[...before.matchAll(dir)].at(-1)?.[0] ?? after.match(dir)?.[0];
+      const dir=/(?:垂直|横向|正交|⊥|v_?垂|perpendicular|transverse)|(?:平行|[沿逆]着?磁?场|轴向|纵向|∥|v_?[平z]|parallel|axial)/gi;
+      const candidates=before.match(dir)??[];
+      if (candidates.length>1 && /分别|依次/.test(before))continue;
+      const label=candidates.at(-1) ?? after.match(dir)?.[0];
       if (!label) continue;
-      key=/垂直|横向|正交|⊥|perpendicular|transverse/i.test(label)?"perpendicular":"parallel";
-      if (key==="parallel" && /反平行|反向|负向|[-−]z|anti[ -]?parallel/i.test(before)) value=-Math.abs(value);
+      key=/垂直|横向|正交|⊥|v_?垂|perpendicular|transverse/i.test(label)?"perpendicular":"parallel";
+      if (key==="parallel" && !/^[+-]/.test(n)) {
+        const clause=candidates.length?before:after;
+        const along=/[沿逆]着?磁?场|与磁场同向|反平行|anti[ -]?parallel/i.test(clause);
+        const reverse=/逆着?磁?场|反平行|反向|负向|anti[ -]?parallel/i.test(clause);
+        const axis=axisSign(clause);
+        const orientation=along ? Math.sign(found.get("field")||direction||1) : 1;
+        value*=axis || orientation*(reverse?-1:1);
+      }
     }
     if (kind==="charge" && negative && !positive && !/^[+-]/.test(n)) value=-value;
-    if (kind==="field" && /沿\s*(?:负\s*z|-\s*z|z\s*负)|指向\s*-z/i.test(before)) value=-Math.abs(value);
+    if (kind==="field" && direction && !/^[+-]/.test(n)) value*=direction;
     if (!Number.isFinite(value)) continue;
     if (!found.has(key)) found.set(key,value);
     else if (!close(found.get(key),value)) found.set(key,null);
@@ -98,7 +137,7 @@ function canonical(source, question) {
   requireValue(given.charge===undefined && given.field===undefined,"请使用磁场原始条件，不能用几何参数替代物理计算。");
   const {radius,pitch,period,hand}=source;
   requireValue(Number.isFinite(radius)&&radius>0&&Number.isFinite(pitch)&&Number.isFinite(period)&&period>0,"几何螺线须给定正半径、正周期与有向轴移。");
-  const sense=({cw:-1,ccw:1,"顺时针":-1,"逆时针":1,"right":1,"left":-1})[hand];
+  const sense=typeof hand==="string" ? ({cw:-1,ccw:1,"顺时针":-1,"逆时针":1,"right":1,"left":-1})[hand] : 0;
   requireValue(Math.abs(sense)===1,"请指定从 +z 看是 cw 顺时针还是 ccw 逆时针。");
   const orientation=(hand==="right"||hand==="left") && pitch<0 ? -sense : sense;
   return {radius,pitch,period,hand:orientation===1?"ccw":"cw"};
