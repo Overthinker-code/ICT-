@@ -3,7 +3,94 @@ import { test } from "node:test";
 import { stageCompiler } from "../labs/stage-model.mjs";
 import { composeStage, stageLab } from "./stage-tool.mjs";
 import { checkStageFrame } from "./stage-audit.mjs";
-import { compileLinkage, prepareLinkage, verifyLinkageFrame } from "./stage-linkage.mjs";
+import { compileLinkage, prepareLinkage, sliderCrankEvidence, verifyLinkageFrame } from "./stage-linkage.mjs";
+import { conceptSource, readConceptScene, refreshConceptView } from "./concept-artifact.mjs";
+
+function offsetCrank(axis, branch) {
+  const other=axis==="x"?"y":"x";
+  const phi="degrees*pi/180";
+  const at="2+5*cos("+phi+")"+(branch===1?"+":"-")+"sqrt(169-25*sin("+phi+")^2)";
+  const expected=2+13*branch;
+  return {
+    unit:"cm",title:"平移后的连杆",driver:"degrees",
+    controls:[{key:"degrees",label:"曲柄角度",unit:"°",min:0,max:180,step:1,value:0}],
+    points:[
+      {id:"O",[axis]:2,[other]:0},
+      {id:"K",[axis]:"2+5*cos("+phi+")",[other]:"5*sin("+phi+")"},
+      {id:"Tip",[axis]:at,[other]:0},
+    ],
+    objects:[{type:"rod",from:"O",to:"K"},{type:"rod",from:"Tip",to:"K"}],
+    readings:[{key:"position",expr:at,label:"滑块位置",unit:"cm"}],
+    stops:[
+      {title:"起点",set:{degrees:0},note:"Tip 在 "+axis+"="+((expected+5)*10)+" mm。"},
+      {title:"竖直位置",set:{degrees:90},note:"曲柄转过直角，Tip 在 "+axis+"=√169=13 cm。"},
+      {title:"回程",set:{degrees:180},note:axis+"_Tip = 75 cm。观察另一端点。"},
+    ],
+  };
+}
+
+test("连杆预设按有向坐标与杆长重算。覆盖平移、两根号分支、竖轨与历史回放",()=>{
+  for(const axis of ["x","y"])for(const branch of [-1,1]){
+    const raw=offsetCrank(axis,branch);
+    const app=composeStage(raw);
+    assert.ok(app.html,app.summary);
+    const saved=readConceptScene(app.html), presets=saved.input.stops;
+    assert.equal(presets[0].note,raw.stops[0].note,"等值单位换算保留");
+    const result=2+branch*12;
+    assert.ok(presets[1].note.includes("2 "+(branch===1?"+":"−")+" √(169 − 25) = "+result+" cm"));
+    assert.equal(presets[1].note,app.lessonTargets[1].detail.guidance);
+    assert.ok(presets[2].note.includes("= "+(-3+13*branch)+" cm。观察另一端点。"));
+    assert.equal(raw.stops[1].note,"曲柄转过直角，Tip 在 "+axis+"=√169=13 cm。");
+    saved.input.stops=structuredClone(raw.stops);
+    const old='<script type="application/json" id="lab-data">'+JSON.stringify(saved)+'</script>';
+    const restored=refreshConceptView(old);
+    assert.equal(conceptSource(restored),conceptSource(app.html));
+    assert.equal(refreshConceptView(restored),restored);
+    saved.input.points[2][axis]="7";
+    assert.match(refreshConceptView('<script type="application/json" id="lab-data">'+JSON.stringify(saved)+'</script>'),/停用旧读数/);
+  }
+});
+
+test("同心滑轨求真实半行程，允许轴向互换、平移和反向分支；半圈和偏心滑轨跳过",()=>{
+  const probe=input=>sliderCrankEvidence(input,stageCompiler(input));
+  for (const axis of ["x","y"])for (const branch of [1,-1]){
+    const raw=offsetCrank(axis,branch);
+    assert.equal(probe(stageLab(raw).input),undefined);
+    raw.controls[0].max=360;
+    const input=stageLab(raw).input;
+    const proof=probe(input);
+    assert.equal(proof.axis,axis);
+    assert.equal(proof.midPosition,2+branch*13);
+    assert.equal(proof.stroke,10);
+    assert.ok(Math.abs(proof.cosine-branch*5/26)<1e-9);
+    const first=Math.acos(branch*5/26)*180/Math.PI;
+    assert.ok(Math.abs(proof.halfTurns[0].value-first)<1e-7);
+    assert.ok(Math.abs(proof.halfTurns[1].value-(360-first))<1e-7);
+    assert.equal(proof.samples[1].coordinate,2+branch*12);
+    assert.ok(proof.halfTurns.every(hit=>hit.coordinate===proof.midPosition));
+    assert.equal(proof.samples.at(-1).coordinate,proof.samples[0].coordinate);
+    const shifted=structuredClone(input);
+    shifted.points[2][axis==="x"?"y":"x"]=1;
+    assert.equal(probe(shifted),undefined);
+    const silent=structuredClone(input);
+    silent.rotaryHandles[0].rate*=-1;
+    assert.equal(probe(silent),undefined);
+  }
+  assert.equal(sliderCrankEvidence({driver:"angle"},null),undefined);
+  assert.equal(probe(stageLab(loop()).input),undefined);
+});
+
+test("预设只绑定同名端点的坐标，不把角度、速度或无关标量当长度重写",()=>{
+  const source=offsetCrank("x",1);
+  source.stops[0].note="K 的角度为 0°，Tip 横向速度 5 cm/s，x=7，Point.x=8 cm。若 Tip.x=9 cm，能否保持杆长？";
+  source.stops[1].note="Tip 的横坐标为 14 cm，K 的纵坐标为 50 mm。";
+  source.stops[2].title="Tip.x=50 cm";
+  source.stops[2].note="另一幅图的 T.x = 7 cm。";
+  const s=stageLab(source).input.stops;
+  assert.deepEqual(s.slice(0,2),source.stops.slice(0,2));
+  assert.equal(s[2].note,source.stops[2].note);
+  assert.equal(s[2].title,"Tip.x = 10 cm");
+});
 
 function loop({ reverse = false, branch = 1, swap = false } = {}) {
   const [a, b, c, d] = swap ? [3, 7, 8, 6] : [3, 8, 7, 6];

@@ -151,7 +151,11 @@ export function suspension(input, frames, c) {
   const polarity = distance.side ? distance.axis * (distance.side === heavy.side ? -1 : 1) : 1;
   // The signed speed of the heavy body is positive downwards. A negative
   // value means it rises first. Acceleration always points down for it.
-  const v0 = distance.side ? polarity * start.measurements[speed.key] : 0;
+  const signed = distance.side ? polarity * start.measurements[speed.key] : 0;
+  // A body at rest has no direction. Reversing the reference branch can
+  // produce -0, which JSON stores as 0. Keep every nonzero sign and the
+  // strict law check intact when verifying a reloaded experiment.
+  const v0 = signed === 0 ? 0 : signed;
   if (!arrows.length) {
     // Without a stated arrow, infer a direction only after *both* tension
     // balances and the complete free-release displacement law are verified.

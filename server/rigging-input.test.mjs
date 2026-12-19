@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { stageCompiler } from "../labs/stage-model.mjs";
 import { stageLab, composeStage } from "./stage-tool.mjs";
 import { reviseStage } from "./stage-revision.mjs";
-import { readConceptScene } from "./concept-artifact.mjs";
+import { readConceptScene, refreshConceptView, conceptSource } from "./concept-artifact.mjs";
 import { sceneAffinity } from "./scene-affinity.mjs";
 
 const close = (a, b) => assert.ok(Math.abs(a - b) < 1e-7, a + " ≠ " + b);
@@ -67,6 +67,39 @@ test("从一开始受力、延后接触和同时接触，验证每根弹簧和�
     }
   }
 });
+test("交换重物后零初速可序列化回放，非零方向和被篡改的装配仍严格复核", () => {
+  for (const v of [-.125,0,.125]) {
+    const source = { ...hoist, leftKg:4, rightKg:6, rightDownSpeed:v };
+    const prior = { ...stageLab({title,hoist:source}), state:{time:.2}, version:"source" };
+    const changed = reviseStage(prior,{version:"source", hoist:{leftKg:6,rightKg:4}});
+    assert.ok(changed.html,changed.summary);
+    const storage = conceptSource(changed.html);
+    const reloaded = refreshConceptView(storage);
+    assert.ok(reloaded.includes("<!doctype html>"));
+    const restored = readConceptScene(reloaded);
+    assert.ok(restored,"装配应当保留，而不是停用控件");
+    assert.equal(conceptSource(reloaded),storage);
+    assert.equal(refreshConceptView(reloaded),reloaded);
+    assert.equal(restored.input.rigging.law.heavyDownInitialSpeed,v===0?0:-v);
+    assert.equal(restored.input.rigging.law.heavyDownSign,-1);
+    assert.equal(restored.defaults.time,.2);
+    const model=stageCompiler(restored.input);
+    const a=(4-6)*hoist.gravity/(4+6);
+    for(const t of [0,.1,.5,1]){
+      const shot=model.frame({time:t});
+      close(shot.measurements.rightSpeed,v+a*t);
+      close(shot.measurements.rightPosition,v*t+a*t*t/2);
+      close(shot.measurements.pull,4*(hoist.gravity-a));
+    }
+    for(const [key,value] of [["heavyDownSign",1],["heavyDownInitialSpeed",.003],["tensionN",99]]){
+      const copy=structuredClone(restored);
+      copy.input.rigging.law[key]=value;
+      const tampered='<script type="application/json" id="lab-data">'+JSON.stringify(copy)+'</script>';
+      assert.match(refreshConceptView(tampered),/停用旧读数/);
+    }
+  }
+});
+
 test("改质量或弹簧间隙时保留未修改的原始量和当前手柄位置", () => {
   for (const [raw, patch, state] of [
     [{ hoist }, { hoist: { rightKg: 8 } }, { time: 0.365 }],

@@ -10,6 +10,73 @@ const show = n => Number(n.toPrecision(10));
 const close = (a, b, scale = 0) => finite(a) && finite(b) &&
   Math.abs(a - b) <= 2e-8 * Math.max(Math.abs(a), Math.abs(b), scale) + 2e-11;
 const distance = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
+// An in-line slider crank has two fixed lengths, one centre and a rail
+// through that centre. A generic four-bar, a moving pivot, an offset guide
+// or a partial crank turn must not inherit the in-line stroke formula.
+export function sliderCrankEvidence(input, model) {
+  const edges=input?.linkage?.edges, handles=input?.rotaryHandles;
+  if (edges?.length!==2 || handles?.length!==1 || input.controls?.length!==1 || !model) return;
+  const {id:joint,center:pivot,rate}=handles[0], c=model.driver, tau=2*Math.PI;
+  const period=({"°":360,"度":360,deg:360,rad:tau,"弧度":tau,"圈":1,"转":1})[c.unit];
+  if (!period || c.discrete || !close(c.max-c.min,period) || !close(Math.abs(rate)*period,tau)) return;
+  const others=edges.map(e=>e.from===joint?e.to:e.to===joint?e.from:null);
+  if (!others.includes(pivot) || others.includes(null)) return;
+  const slider=others.find(id=>id!==pivot);
+  if (!slider) return;
+  const raw=id=>input.points.find(p=>p.id===id);
+  const fixed=v=>finite(v) || (typeof v==="string" && /^[-+]?(?:\d+\.?\d*|\.\d+)$/.test(v));
+  if (!fixed(raw(pivot)?.x) || !fixed(raw(pivot)?.y))return;
+  const rail=raw(slider);
+  const cross=["x","y"].filter(key=>fixed(rail?.[key]) || rail?.[key]===pivot+"_"+key);
+  if (cross.length!==1) return;
+  const axis=cross[0]==="x"?"y":"x", side=cross[0];
+  const pointsAt=value=>model.frame({[c.key]:value}).points;
+  const first=pointsAt(c.min), o=first[pivot], a=first[joint], b=first[slider];
+  const radius=distance(o,a), rod=distance(a,b), sign=Math.sign(b[axis]-a[axis]);
+  if (!(radius>1e-8 && rod>radius && sign) || !close(o[side],b[side]))return;
+  const phase=Math.atan2(a.y-o.y,a.x-o.x)-(axis==="y"?Math.PI/2:0);
+  const midpoint=o[axis]+sign*rod, stroke=2*radius;
+  const origin=b[axis];
+  const unit=input.unit||"";
+  const pose=value=>{
+    const f=pointsAt(value), x=f[slider][axis], phi=phase+rate*(value-c.min);
+    const dx=radius*Math.cos(phi), dy=radius*Math.sin(phi)*(axis==="y"?-1:1);
+    if (!close(distance(f[pivot],o),0,radius) ||
+        !close(f[joint][axis]-o[axis],dx,radius) || !close(f[joint][side]-o[side],dy,radius) ||
+        !close(f[slider][side],o[side],radius) ||
+        !close(x-o[axis],dx+sign*Math.sqrt(rod**2-dy**2),rod))return;
+    return {value:show(value),unit:c.unit,coordinate:show(x),offsetFromStart:show(x-origin)};
+  };
+  const samples=[0,.25,.5,.75,1].map(t=>pose(c.min+t*period));
+  if (!samples.every(Boolean) || ![.113,.357,.603,.816].every(t=>pose(c.min+t*period))) return;
+  // With d measured along the guide from the pivot,
+  // d² - 2dr cos(phi) + r² = L². At mid-stroke d = ±L.
+  const cosine=sign*radius/(2*rod), angle=Math.acos(cosine);
+  const halfTurns=[];
+  for(const psi of [angle,-angle]){
+    const delta=((psi-phase)*Math.sign(rate)%tau+tau)%tau;
+    const value=c.min+(close(delta,tau)?0:delta/Math.abs(rate));
+    const hit=pose(value);
+    if (!hit || !close(hit.coordinate,midpoint,rod))return;
+    halfTurns.push(hit);
+  }
+  halfTurns.sort((a,b)=>a.value-b.value);
+  const range=[show(midpoint-radius),show(midpoint+radius)];
+  let law="沿 "+axis+" 轴从 "+pivot+" 量有向距离 d，φ 为从该轴正向到曲柄的角。"+
+    "d = r cosφ "+(sign>0?"+":"−")+" √(L² − r² sin²φ)。坐标范围 ["+range.join(", ")+"] "+unit+
+    "，行程 "+show(stroke)+unit+"。在中点 d = "+show(sign*rod)+unit+
+    "，由 d² − 2dr cosφ + r² = L² 得 cosφ = "+show(cosine)+
+    "。这一圈两次到达中点，控制值约为 "+halfTurns.map(h=>Number(h.value.toPrecision(7))+c.unit).join("、")+"。";
+  if (close(Math.abs(origin-midpoint),radius)) {
+    const quarter=samples[1], travel=Math.abs(quarter.offsetFromStart), fraction=travel/stroke;
+    const denom=Array.from({length:24},(_,i)=>i+1).find(d=>close(d*fraction,Math.round(d*fraction)));
+    law+="从 "+samples[0].value+c.unit+" 转到 "+quarter.value+c.unit+" 时，"+slider+" 坐标为 "+
+      quarter.coordinate+unit+"，已走 "+show(travel)+unit+"，约占全行程的 "+
+      (denom?Math.round(fraction*denom)+"/"+denom:show(fraction))+"。";
+  }
+  return {axis,pivot,joint,slider,driver:c.key,radius:show(radius),rod:show(rod),unit,stroke:show(stroke),
+    midPosition:show(midpoint),range,cosine:show(cosine),halfTurns,samples,law};
+}
 const pair = (a, b) => a < b ? a + ":" + b : b + ":" + a;
 const caption = e => e.from + (e.from.length === 1 && e.to.length === 1 ? "" : "–") + e.to;
 const variable = /伸缩|变长|可变长度|长度可变|弹性|液压缸|活塞杆|滑槽|telescop|variable length/i;
@@ -32,6 +99,74 @@ function convert(x, from, to) {
   const a = scales.get(text(from).toLowerCase()), b = scales.get(text(to).toLowerCase());
   need(a && b, "杆长单位 " + from + " 与作图单位 " + to + " 无法统一。");
   return x * (a / b);
+}
+
+// Preset prose is not a second kinematic model. Only bind explicit coordinate
+// assignments to named rod endpoints. Never evaluate an authored expression.
+const coordinateValue =
+  "((?:[0-9.√+−\\-×*/^²=＝(){}]|\\\\?sqrt|\\s)+?)" +
+  "(?:\\s*(" + units + "))?(?=\\s*(?:$|[，,。；;！!、（【]|处|时|位置))";
+
+function endpointValue(input, points, id, axis, detailed) {
+  const p = points[id], v = p[axis];
+  const edges = input.linkage.edges.filter(e=>e.from===id || e.to===id);
+  const suffix = input.unit ? " " + input.unit : "";
+  const result = show(v) + suffix;
+  if (!detailed || edges.length !== 1) return result;
+  const e = edges[0], other = points[e.from===id ? e.to : e.from];
+  const cross = axis==="x" ? "y" : "x";
+  // At a simple endpoint the rod equation determines the projection.
+  // Show the actual branch and offset; avoid a rounded identity when the
+  // squares cannot be rendered exactly enough in a short button note.
+  const base = other[axis], square = distance(p,other)**2, offset = (p[cross]-other[cross])**2;
+  const [a,b,c,d] = [base,square,offset,v].map(show);
+  if (![a,b,c,d].every(n=>Math.abs(n)<1e7) || !(b>c && c>0)) return result;
+  const start = Math.abs(base)<Math.sqrt(square)*1e-12 ? 0 : a;
+  const positive = v>base;
+  if (!close(start+(positive?1:-1)*Math.sqrt(b-c),d)) return result;
+  const prefix = start===0 ? (positive?"":"−") : start+(positive?" + ":" − ");
+  return prefix+"√("+b+" − "+c+") = "+result;
+}
+
+// Called once after the numerical scan on both creation and archive load.
+// Keep matching authored labels, unrelated numbers and the original controls.
+export function reconcileLinkageStops(input, model) {
+  if (!input.linkage || !input.stops?.length) return;
+  const ids=[...new Set(input.linkage.edges.flatMap(e=>[e.from,e.to]))]
+    .filter(id=>/^[A-Za-z][A-Za-z0-9_]*$/.test(id)).sort((a,b)=>b.length-a.length);
+  if (!ids.length) return;
+  const name="("+ids.join("|")+")";
+  const assignment=new RegExp("(?<![A-Za-z0-9_])(?:"+name+
+    "(?:点)?\\s*(?:的|在|位于|\\.)?\\s*([xXyY横纵])(?:\\s*坐标)?|([xXyY])_?\\{?"+name+
+    "\\}?)\\s*(?:=|＝|为|是|等于)\\s*"+coordinateValue,"g");
+  let changed=false;
+  const stops=input.stops.map(stop=>{
+    let points;
+    const fixed=model.controls.every(c=>Object.hasOwn(stop.set,c.key) || c.min===c.max);
+    function rewrite(raw, detailed) {
+      if (typeof raw!=="string")return raw;
+      return raw.replace(assignment,(matched,id1,axis1,axis2,id2,formula,unit,index)=>{
+        const context=raw.slice(0,index).split(/[，。；?!？！]/).at(-1);
+        if (/若|如果|假设|假如|设想|是否|错误示例/.test(context))return matched;
+        const id=id1||id2, axis=/[xX横]/.test(axis1||axis2)?"x":"y";
+        const expr=formula.trim().replaceAll("−","-");
+        if (!/\d/.test(expr) || !/[\d)}²]$/.test(expr))return matched;
+        if (unit && (!input.unit || !scales.has(input.unit)))return matched;
+        // A partial preset leaves design parameters in the learner's hands.
+        // Do not substitute a number for one arbitrary choice of those values.
+        if (!fixed) return "按当前参数核对 "+id+" 的 "+axis+" 坐标";
+        points ??= model.frame({...model.defaults,...stop.set}).points;
+        const value=Number(expr);
+        if (finite(value) && close(convert(value,unit,input.unit),points[id][axis]))return matched;
+        return id+"."+axis+" = "+endpointValue(input,points,id,axis,detailed);
+      });
+    }
+    const note=rewrite(stop.note,true), title=rewrite(stop.title,false);
+    if (note===stop.note && title===stop.title)return stop;
+    changed=true;
+    return {...stop,title,note};
+  });
+  if(changed)input.stops=stops;
 }
 
 function namedPair(edge) {

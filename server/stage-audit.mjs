@@ -16,7 +16,7 @@ import { verifyRollingFrame } from "./stage-rolling.mjs";
 import { verifyChainFrame } from "./stage-chain.mjs";
 import { railMotion } from "../labs/stage-chain.mjs";
 import { verifyRayPath } from "./stage-optics.mjs";
-import { verifyLinkageFrame } from "./stage-linkage.mjs";
+import { reconcileLinkageStops, verifyLinkageFrame } from "./stage-linkage.mjs";
 import { verifyTransmissionFrame } from "./stage-transmission.mjs";
 import { verifyFlightFrame } from "./stage-flight.mjs";
 import { verifyProfileFrame } from "./stage-profile.mjs";
@@ -373,6 +373,7 @@ export function scanStage(input, defaults) {
     ...model.bindings.rules,
     ...model.checks.map((c) => c.label),
   ];
+  if (input.linkage) reconcileLinkageStops(input,model);
   return {
     bounds: scene.bounds,
     primary: structure?.bounds ?? primary.bounds,
