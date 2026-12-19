@@ -21,6 +21,11 @@ export function narrationGuide(verified) {
       guide +
       "每个状态的独立变量在 set，结果在 read。对照正在显示的位置、选定时刻和目标。注意分量、方向、极限状态和理想化条件。"
     );
+  if (verified.type === "affineScene")
+    return (
+      guide +
+      "先用原题的变量写出直线。系数对 [a,b] 表示 a+b×参数。注意横纵轴含义、单位、分母为零时平行或重合、端点是否包含。观察区间若为演示范围不能据此截断原题的解集。若求取值范围，从方程或不等式推导，再核对边界。"
+    );
   if (verified.type !== "traceScene") return "";
   return (
     guide +

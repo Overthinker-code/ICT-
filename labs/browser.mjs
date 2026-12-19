@@ -73,9 +73,10 @@ import { attention, binarySearch, clamp, diceSupport, factorialTrace, fibonacciT
 import { busBraking, lunar, supplyDemand, waves } from "./visuals.mjs";
 import { coast, pendulumFrame, pendulums } from "./dynamics.mjs";
 
+import { affineScene } from "./affine.mjs";
 import { traceScene } from "./trace.mjs";
 import { dynamicScene } from "./stage.mjs";
-const makers = { traceScene, dynamicScene, progression, routeMotion, trianglePair, fourierSquare, unet, stoma, capillary, balance, freeSurface, curveArea, rollingRace, opticalBench, liquid, pivot, slice, accumulation, sound, expansion, windowLab, linkage, sampling, doppler, drive, flux, cartPendulum, referenceFrames, fluids, projection, workshop, neutralization, tides, condensation, river, pricing, bounces, machines, hydrogen, lamps, strings, journey, diffusion, dissection, sorting, eclipses, transformer, network, mirror:mountMirror, gas, lens, largeAngle, lookup, diceLesson, lunar:lunarPhases, permutation, statistics, perspective, division, cellMap, leaf, ecology, rainbow, acidity, curve, interference, seasons, sky: atmosphere };
+const makers = { affineScene, traceScene, dynamicScene, progression, routeMotion, trianglePair, fourierSquare, unet, stoma, capillary, balance, freeSurface, curveArea, rollingRace, opticalBench, liquid, pivot, slice, accumulation, sound, expansion, windowLab, linkage, sampling, doppler, drive, flux, cartPendulum, referenceFrames, fluids, projection, workshop, neutralization, tides, condensation, river, pricing, bounces, machines, hydrogen, lamps, strings, journey, diffusion, dissection, sorting, eclipses, transformer, network, mirror:mountMirror, gas, lens, largeAngle, lookup, diceLesson, lunar:lunarPhases, permutation, statistics, perspective, division, cellMap, leaf, ecology, rainbow, acidity, curve, interference, seasons, sky: atmosphere };
 const palette = ["#157b70","#365d9c","#a36434","#9c4669"];
 function element(tag, text, className) {
   const node = document.createElement(tag);
@@ -1174,7 +1175,9 @@ function render(send=true){
     const exact=readings[key];
     const result=scene.input?.motion && Math.abs(exact)<1e-12 ? 0 : exact;
     if(scene.kind==="freeSurface"&&(key==="period"||key==="elapsed"))text.parentElement.hidden=!state.slosh;
-    const output=Number.isFinite(result)?(unit==="元"?result.toFixed(2):Number(result.toPrecision(5)))+ (unit?" "+unit:""):"—";
+    let output=Number.isFinite(result)?(unit==="元"?result.toFixed(2):Number(result.toPrecision(5)))+ (unit?" "+unit:""):"—";
+    if(scene.input?.span&&key==="reachable"&&Number.isFinite(result))
+      output=!result?"未接合":!readings.base?"无穷多解":!readings.height?"共线":"两种装配";
     if(text.textContent!==output)text.textContent=output;
   }
   if(send){
@@ -1219,7 +1222,7 @@ function control(key,label,min,max,step,unit="",paired=null,type="range",owner=s
   });
   input.addEventListener(type==="number"?"change":"input",()=>{
     if(!Number.isFinite(input.valueAsNumber)){input.value=state[key];return;}
-    widget.stop?.();set({[key]:input.valueAsNumber,...(typeof paired==="function"?paired():null)});
+    widget.stop?.();set({[key]:input.valueAsNumber,...(typeof paired==="function"?paired(input.valueAsNumber):null)});
   });
   if(precise){
     const edit=element("button",undefined,"precision"), entry=element("input",undefined,"numeric-editor");
@@ -1236,7 +1239,7 @@ function control(key,label,min,max,step,unit="",paired=null,type="range",owner=s
         entry.reportValidity(); return;
       }
       entry.hidden=true;edit.hidden=false;
-      if(commit) set({[key]:n,...(typeof paired==="function"?paired():null)});
+      if(commit) set({[key]:n,...(typeof paired==="function"?paired(n):null)});
     };
     edit.onclick=()=>{
       widget.stop?.();entry.setCustomValidity("");

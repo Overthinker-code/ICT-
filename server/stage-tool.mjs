@@ -1,6 +1,8 @@
+import { composeAffine, affineGuide } from "./affine-tool.mjs";
 import { composeTrace, traceGuide } from "./trace-tool.mjs";
 import { stageEvidence, stageOpening } from "./stage-evidence.mjs";
-import { stageCompiler } from "../labs/stage-model.mjs";
+import { compileSpan, spanGuide } from "./stage-span.mjs";
+import { stageCompiler, stageReadings } from "../labs/stage-model.mjs";
 import { compileRolling, rollingGuide } from "./stage-rolling.mjs";
 import { compileTransmission, transmissionGuide } from "./stage-transmission.mjs";
 import { compileFlight, flightGuide } from "./stage-flight.mjs";
@@ -32,6 +34,8 @@ export const stageTool = {
           "平面反射镜光路必用。两面镜子只比较夹角时，只需传 title 和 optics:{angles:[初始度数,其它度数,...]}。否则另给 controls + points；optics:{surfaces:[{edge:[镜面端点名,端点名],hit:反射点名},...],span?:首尾光段长度}。按路径排列。单镜另填source:光源点名。两面镜只给面及两个反射点（可取各自中点），程序按光路可逆性计算入射和出射方向。自动画镜面、光线与角度读数。省略 objects 和 readings 亦可。",
       },
       linkage: { type: "object", description: linkageGuide },
+      affine: { type: "object", description: affineGuide },
+      span: { type: "object", description: spanGuide },
       transmission: { type: "object", description: transmissionGuide },
       flight: { type: "object", description: flightGuide },
       trace: { type: "object", description: traceGuide },
@@ -100,6 +104,7 @@ function spatialUnit(raw) {
 // Short protocols expand into the same bounded scene as a free construction.
 // Only metadata returned by our compiler may assert a verified physical law.
 const specializations = {
+  span: compileSpan,
   transmission: (args, unit) =>
     compileTransmission(args?.kind === "belt" ? { ...args, compare: true } : args, unit),
   flight: compileFlight,
@@ -110,6 +115,7 @@ const specializations = {
   balance: (args, unit, previous) => compileBalance(args, previous?.input?.balance?.current),
 };
 const protocolFields = [
+  "span",
   "transmission",
   "flight",
   "profile",
@@ -273,6 +279,14 @@ export function stageLab(args, previous, question = "") {
 export function composeStage(args, previous, question = "") {
   let lab;
   try {
+    if (args?.affine) {
+      if (
+        JSON.stringify(args).length > 4500 ||
+        Object.keys(args).some((k) => !["title", "affine", "unit"].includes(k))
+      )
+        throw Error("一次关系族只传题名和 affine。");
+      return composeAffine(text(args.title, 52, "一次关系"), args.affine, question);
+    }
     if (args?.trace) {
       if (
         JSON.stringify(args).length > 12000 ||
@@ -297,8 +311,11 @@ export function composeStage(args, previous, question = "") {
   lab.opening = stageOpening(lab.input, evidence);
   const artifact = buildConceptArtifact(lab);
   const { input, initial, verification } = lab;
+  const visible = stageReadings(input, initial);
   const values = Object.fromEntries(
-    input.readings.map(({ key, label, unit }) => [key, { value: initial[key], label, unit }]),
+    input.readings
+      .filter((r) => Object.hasOwn(visible, r.key))
+      .map(({ key, label, unit }) => [key, { value: initial[key], label, unit }]),
   );
   artifact.lessonTargets = lab.steps.map(([key, label, guidance], i) => ({
     id: "v" + (i + 1),

@@ -329,3 +329,13 @@ export function stageCompiler(input) {
   }
   return { input, frame, defaults, controls, driver, geometric, readings, checks, operands };
 }
+
+// Keep fixed-width numeric frames for drawing. An impossible construction
+// has no height, area or foot: do not forward placeholder zeroes to the tutor.
+export function stageReadings(input, readings){
+  if(input.span && (!readings.base || !readings.reachable)){
+    const {height, area, foot, ...meaningful}=readings;
+    return meaningful;
+  }
+  return readings;
+}

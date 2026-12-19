@@ -1,3 +1,4 @@
+import { isProgramKind } from "./scene-kinds.mjs";
 import { randomUUID } from "node:crypto";
 import { prediction } from "../labs/prediction.mjs";
 import { circleRevision } from "../local-math.mjs";
@@ -248,7 +249,7 @@ export async function writeAnswer(context, entry, { signal, emit, checkpoint }, 
     currentLesson?.abort();
     const artifact = result.artifactId;
     const solidGuide=result.server==="math" && ["solid_section","solid_projection","right_pyramid_sphere","pyramid_dihedral","solid_dihedral","pyramid_parallel","rectangular_pyramid"].includes(result.scene?.type);
-    const exactGuide = (["dynamicScene","traceScene"].includes(result.scene?.type) || solidGuide || focusedCalculus && result.scene?.type === "calculus" || result.server==="physics" && Object.hasOwn(instruments,result.scene?.type)) ? canvasGuideFromTargets(result.lessonTargets, artifact)
+    const exactGuide = (isProgramKind(result.scene?.type) || solidGuide || focusedCalculus && result.scene?.type === "calculus" || result.server==="physics" && Object.hasOwn(instruments,result.scene?.type)) ? canvasGuideFromTargets(result.lessonTargets, artifact)
       : !result.explanation ? [] : result.server === "math" ? (
         (result.lessonTargets.some(target=>target.action.key==="footDistance") || result.explanation.includes("#canvas-" + artifact + "-v")) ? canvasGuideFromTargets(result.lessonTargets, artifact) : frustumGuide(result.lessonTargets))
       : result.scene?.type === "spring_ramp_return" ? springRampGuide(result.lessonTargets)

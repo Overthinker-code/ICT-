@@ -150,7 +150,16 @@ export function paintStage(ctx, view, shot, { input, paths, cache, measure, sele
     const n = { x: -v / len, y: u / len },
       along = (f, m = 0) => shift(a, u * f + n.x * m, v * f + n.y * m);
     if (o.type === "dimension") {
+      if (input.span) {
+        const value = round(shot.measurements.gap, 5) + (input.unit ? " " + input.unit : "");
+        dimension(a.x < b.x ? a : b, a.x < b.x ? b : a, c, "缺口 " + value, o.index, 32);
+        return;
+      }
       dimension(a, b, c, o.label || round(len / scale) + (input.unit ? " " + input.unit : ""), o.index, 20);
+      return;
+    }
+    if (input.span && o.type === "line" && !shot.measurements.reachable) {
+      segment(a, b, "#7b9097", 1, [3, 6]);
       return;
     }
     if (o.type === "mirror") {
@@ -188,8 +197,12 @@ export function paintStage(ctx, view, shot, { input, paths, cache, measure, sele
       segment(a, b, c + "80", 1, [4, 4]);
       avoidLine(along(0, -tooth), along(1, -tooth), Math.max(6, base));
     } else if (o.type === "rod") {
-      segment(a, b, c, 11);
-      segment(a, b, tint, 7);
+      // At the inner limit both rods lie on the very same line. Vary their
+      // widths so both outlines remain visible without offsetting the pins.
+      const nested = input.span && shot.vars.reach === input.span.lower;
+      const width = nested ? (o.refs[0] === "A" ? 16 : 7) : 11;
+      segment(a, b, c, width);
+      segment(a, b, tint, width - 4);
       segment(along(0.03, 1.3), along(0.97, 1.3), "#ffffffb8", 1.6);
       holes.push([a, c], [b, c]);
     } else if (o.type === "rope") segment(a, b, c, 2.7);
@@ -612,6 +625,31 @@ export function paintStage(ctx, view, shot, { input, paths, cache, measure, sele
     ctx.fillText(s, w - 23, h - 21);
     objects.push({ x: w - bw - 13, y: h - 37, w: bw + 4, h: 30, weight: 30 });
   }
+  if (input.span) {
+    if (input.controls.length > 1) objects.push({ x: 0, y: 0, w: 130, h: 45, weight: 70 });
+    // A common reach gauge makes the two failure modes visible even for
+    // a requested range which lies entirely outside the feasible interval.
+    const { lower, upper, range } = input.span;
+    const m = shot.measurements;
+    const min = Math.min(range[0], lower), max = Math.max(range[1], upper);
+    const length = Math.min(w * .42, 188), y = h - 15;
+    const onScale = x => ({ x: w - 22 - length * (max - x) / (max - min), y });
+    const b = { x: w - length - 33, y: h - 48, w: length + 22, h: 42 };
+    box(b, 6, "#ffffffef", "#d6e5e3");
+    objects.push({ ...b, weight: 20 });
+    segment(onScale(min), onScale(max), "#e0b7bc", 3.5);
+    segment(onScale(lower), onScale(upper), "#469785", 4);
+    for (const d of [lower, upper]) segment(shift(onScale(d), 0, -4), shift(onScale(d), 0, 4), ink, 1);
+    dot(onScale(m.base), 4.6, m.reachable ? "#087565" : "#ae3a51", "white", 1.5);
+    ctx.save();
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.font = "600 12px" + font;
+    ctx.fillStyle = "#245b55";
+    const s = "可接合  " + round(lower, 5) + " – " + round(upper, 5) + (input.unit ? " " + input.unit : "");
+    ctx.fillText(s, b.x + b.w / 2, b.y + 14, length + 8);
+    ctx.restore();
+  }
   if (input.transmission) drawTransmission(input.transmission);
   const visible = input.transmission ? [] : shot.objects.slice();
   for (const o of visible.sort((a, b) => (ranks[a.type] ?? 0) - (ranks[b.type] ?? 0))) {
@@ -753,6 +791,39 @@ export function paintStage(ctx, view, shot, { input, paths, cache, measure, sele
         6,
         3,
       );
+    }
+  }
+  if (input.span && shot.vars.open) {
+    const [a, b, j, h] = ["A", "B", "J", "H"].map(id => screen(shot.points[id]));
+    const dx = h.x > (a.x + b.x) / 2 ? -1 : 1, dy = Math.sign(j.y - h.y);
+    if (Math.abs(j.y - h.y) > 20) {
+      line([shift(h, dx * 9, 0), shift(h, dx * 9, dy * 9), shift(h, 0, dy * 9)], "#aa5f1d", 1.5);
+      objects.push(rect(h, 24, 24));
+    }
+    const left = h.x - a.x, right = b.x - h.x;
+    const height = Math.abs(j.y - h.y);
+    // At the maximum area the two supports subtend a right angle at C.
+    if (Math.abs(left * right - height ** 2) < 1e-10 * height ** 2 && height > 40) {
+      const x = 14 / Math.hypot(left, height), y = 14 / Math.hypot(right, height);
+      line([shift(j, -left * x, -dy * height * x),
+        shift(j, right * y - left * x, -dy * height * (x + y)),
+        shift(j, right * y, -dy * height * y)], "#237567", 1.4);
+    }
+    if (height > 115 && Math.min(left, right) > 76) {
+      ctx.save();
+      ctx.font = "600 12px" + font;
+      const text = "高 " + round(shot.measurements.height, 4) + (input.unit ? " " + input.unit : "");
+      const p = midpoint(h, j), width = ctx.measureText(text).width + 12;
+      if (width + 12 < Math.min(left, right)) {
+        const mark = rect(p, width, 22);
+        box(mark, 5, "#fffaf0", "#d8a2647a");
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.fillStyle = "#924b10";
+        ctx.fillText(text, p.x, p.y + 1);
+        objects.push(mark);
+      }
+      ctx.restore();
     }
   }
   for (const [p, c] of holes) {

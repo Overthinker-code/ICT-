@@ -1,0 +1,200 @@
+import { affineModel, afNumber as fmt } from "./affine-model.mjs";
+import { affineBounds, drawAffine, colors } from "./affine-view.mjs";
+
+function div(parent, cls) {
+  const el = document.createElement("div");
+  el.className = cls;
+  parent.append(el);
+  return el;
+}
+const romans = ["", "Ⅰ", "Ⅱ", "Ⅲ", "Ⅳ"];
+const equation = ({ m, b }) =>
+  m
+    ? (m === 1 ? "" : m === -1 ? "−" : fmt(m)) +
+      "x" +
+      (b ? " " + (b < 0 ? "−" : "+") + " " + fmt(Math.abs(b)) : "")
+    : fmt(b);
+function status(model, f, inside) {
+  const { x, y, root } = f.read;
+  if (f.mode === "parallel") return "两条直线的斜率相同，截距不同，没有交点。";
+  if (f.mode === "coincident") return "两条直线重合，整条线上的点都是公共点。";
+  if (model.map) {
+    const { min, max } = model.control;
+    const [lo, hi] = [min, max].map((u) => model.frame({ u }).read.y).sort((a, b) => a - b);
+    const range = "定义域 [" + fmt(min) + ", " + fmt(max) + "]，值域 [" + fmt(lo) + ", " + fmt(hi) + "]。";
+    if (!model.inverse) return range;
+    return (
+      range +
+      (lo === hi
+        ? "交换坐标后得到竖直线段，无法定义反函数。"
+        : "交换横纵坐标，蓝点为 (" + fmt(y) + ", " + fmt(x) + ")。")
+    );
+  }
+  const hits = f.quadrants.map((n) => romans[n]).join("、");
+  const place = model.pair
+    ? (inside ? "交点" : "当前画面外的交点") + (hits ? "位于第 " + hits + " 象限。" : "落在坐标轴上。")
+    : hits
+      ? "直线经过第 " + hits + " 象限。"
+      : "整条直线与横轴重合。";
+  const target = model.quadrant;
+  if (target)
+    return (
+      place +
+      (f.quadrants.includes(target) ? "符合" : "不符合") +
+      "第 " +
+      romans[target] +
+      " 象限的要求，坐标轴上的点不计。"
+    );
+  if (!model.pair)
+    return (
+      place +
+      (root !== undefined
+        ? "在 x = " + fmt(root) + " 处穿过横轴。"
+        : f.read.b
+          ? "水平线与横轴平行。"
+          : "没有唯一的横截距。")
+    );
+  return place + "此处两个纵坐标相等。";
+}
+
+export function affineScene(lab) {
+  const { scene, stage, status: readout, state, set, button, control, canvasView, animate } = lab;
+  const { source, landmarks } = scene.input;
+  const model = affineModel(source),
+    bounds = affineBounds(model);
+  const { min, max, value, label, unit = "", step } = model.control;
+  stage.dataset.panel = "affine";
+  const legends = div(stage, "af-keys");
+  const names = model.lines.map(({ name }, i) => {
+    const l = div(legends, "af-label");
+    l.style.setProperty("--line-hue", colors[i]);
+    div(l, "af-name").textContent = name;
+    return div(l, "af-eq");
+  });
+  if (model.inverse) {
+    const l = div(legends, "af-label");
+    l.style.setProperty("--line-hue", colors[1]);
+    div(l, "af-name").textContent = "交换坐标";
+    div(l, "af-eq").textContent = "(x, y) → (y, x)";
+  }
+  const paper = div(stage, "af-paper");
+  const help = div(stage, "af-legend");
+  let ghost = true,
+    view,
+    grip;
+  const draw = canvasView(paper, (ctx, w, h, f) => {
+    view = drawAffine(ctx, w, h, f, model, bounds, ghost);
+  });
+  const canvas = paper.querySelector("canvas");
+  canvas.tabIndex = 0;
+  canvas.setAttribute("role", "slider");
+  canvas.setAttribute("aria-label", label + "，方向键改变，Home 和 End 到端点");
+  canvas.setAttribute("aria-valuemin", min);
+  canvas.setAttribute("aria-valuemax", max);
+  const stop = animate("播放", "u", max, (max - min) / 9, { min, once: true });
+  const seek = (u, snap = false) => {
+    stop();
+    const rounded = snap ? Math.round((u - min) / step) * step + min : u;
+    const v = Math.max(min, Math.min(max, rounded));
+    const near = snap && landmarks.find((n) => Math.abs(n - v) < step * 0.82);
+    set({ u: typeof near === "number" ? near : v === min || v === max || !snap ? v : +v.toPrecision(12) });
+  };
+  const pos = (e) => {
+    const box = canvas.getBoundingClientRect();
+    return { x: e.clientX - box.left, y: e.clientY - box.top };
+  };
+  canvas.onpointerdown = (e) => {
+    if (!view?.handle || e.button !== 0 || grip || !e.isPrimary) return;
+    const { x, y } = pos(e),
+      handle = view.handle;
+    if (!model.map && Math.hypot(x - handle.x, y - handle.y) > 26) return;
+    stop();
+    grip = { ...view, pointer: e.pointerId, delta: y - handle.y };
+    canvas.setPointerCapture(e.pointerId);
+    canvas.dataset.busy = "";
+    if (model.map) seek(view.xx[0] + (x - view.left) / view.sx, true);
+  };
+  canvas.onpointermove = (e) => {
+    const { x, y } = pos(e);
+    if (!grip) {
+      canvas.style.cursor = model.map
+        ? "ew-resize"
+        : view?.handle && Math.hypot(x - view.handle.x, y - view.handle.y) < 26
+          ? "ns-resize"
+          : "default";
+    } else if (grip.pointer === e.pointerId) {
+      const { xx, yy, handle, sx, sy, delta, left, top } = grip;
+      seek(
+        model.map
+          ? xx[0] + (x - left) / sx
+          : (yy[1] - (y - delta - top) / sy - handle.offset) / handle.sensitivity,
+        true,
+      );
+    }
+  };
+  canvas.onlostpointercapture = () => {
+    grip = null;
+    delete canvas.dataset.busy;
+  };
+  canvas.onkeydown = (e) => {
+    const delta = step * (e.shiftKey ? 10 : 1);
+    const v = {
+      Home: min,
+      End: max,
+      ArrowUp: state.u + delta,
+      ArrowRight: state.u + delta,
+      ArrowLeft: state.u - delta,
+      ArrowDown: state.u - delta,
+    }[e.key];
+    if (Number.isFinite(v)) {
+      e.preventDefault();
+      seek(v);
+    }
+  };
+  const stops = div(stage, "af-stops");
+  const chips = landmarks.map((u) => button(fmt(u) + unit, () => seek(u), false, stops));
+  if (!model.map) {
+    const compare = button(
+      "对照初始位置",
+      () => {
+        ghost = !ghost;
+        compare.setAttribute("aria-pressed", String(ghost));
+        draw(model.frame(state));
+      },
+      false,
+      help,
+    );
+    compare.setAttribute("aria-pressed", "true");
+  }
+  div(help, "af-hint").textContent = model.map
+    ? "沿横轴移动圆点，查看对应值"
+    : "上下拖动空心圆，改变" + label;
+  control("u", label, min, max, step, unit);
+  const cues = Object.fromEntries(landmarks.map((u, i) => ["stop" + i, () => ({ u })]));
+  return {
+    cues,
+    stop,
+    reset() {
+      stop();
+      set(scene.defaults);
+    },
+    chapter() {
+      const i = landmarks.indexOf(state.u);
+      if (i >= 0) return i;
+    },
+    render() {
+      const f = model.frame(state);
+      draw(f);
+      canvas.setAttribute("aria-valuenow", state.u);
+      canvas.setAttribute("aria-valuetext", fmt(state.u) + unit);
+      f.series.forEach((l, i) => {
+        names[i].textContent = "y = " + equation(l);
+      });
+      chips.forEach((b, i) =>
+        b.setAttribute("aria-pressed", String(Math.abs(state.u - landmarks[i]) < step * 1e-4)),
+      );
+      readout.textContent = status(model, f, view?.inside);
+      return f.read;
+    },
+  };
+}

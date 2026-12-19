@@ -1,4 +1,5 @@
-import { stageCompiler, onGrid } from "../labs/stage-model.mjs";
+import { verifySpanFrame } from "./stage-span.mjs";
+import { stageCompiler, onGrid, stageReadings } from "../labs/stage-model.mjs";
 import { axisSamples, jointSamples, auditOperands } from "./plot-domain.mjs";
 import { verifyRollingFrame } from "./stage-rolling.mjs";
 import { verifyChainFrame } from "./stage-chain.mjs";
@@ -62,6 +63,7 @@ function inspectFrame(model, p) {
     );
   }
   inspectGeometry(model, shot);
+  verifySpanFrame(model.input.span, shot);
   verifyTransmissionFrame(model.input.transmission, shot);
   verifyFlightFrame(model.input.flight, shot);
   verifyProfileFrame(model.input.profile, shot);
@@ -87,7 +89,10 @@ function inspectFrame(model, p) {
 export function checkStageFrame(input, p, m) {
   const model = stageCompiler(input);
   const shot = inspectFrame(model, p);
-  for (const r of model.readings) same(r.label, m[r.key], shot.measurements[r.key]);
+  const visible = stageReadings(input, shot.measurements);
+  for (const { key, label } of model.readings) {
+    if (Object.hasOwn(visible, key) || m[key] !== undefined) same(label, m[key], shot.measurements[key]);
+  }
   return result(
     "动态场景 · 当前状态",
     "控件范围",
@@ -140,6 +145,21 @@ function samples(model, presets) {
     states.set(Object.values(state).join(","), state);
   }
   put(defaults);
+  if (model.input.span) {
+    // At the greatest altitude the shorter member is perpendicular to
+    // the base. A coarse sweep can miss it when the feasible interval is tiny.
+    const {
+      lower,
+      upper,
+      range: [min, max],
+    } = model.input.span;
+    const span = Math.sqrt(lower * upper);
+    if (span >= min && span <= max) {
+      if (controls.some((c) => c.key === "side"))
+        for (const side of [-1, 1]) put({ ...defaults, span, side });
+      else put({ ...defaults, span });
+    }
+  }
   for (const pre of presets) put({ ...defaults, ...pre.set });
   for (const c of controls) {
     for (const value of axisSamples(c, controls.length)) put({ ...defaults, [c.key]: value });
@@ -257,6 +277,7 @@ export function scanStage(input, defaults) {
   const rules = [
     "控件边界与组合",
     "运动与读数联动",
+    ...(input.span ? ["三角不等式、接点、垂足与面积复核"] : []),
     ...(input.transmission ? ["传动方向、节线长度与线角位移复核"] : []),
     ...(input.flight ? ["能量、飞行时间和水平位移回代"] : []),
     ...(input.profile ? ["折点回代与分段校验"] : []),

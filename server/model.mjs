@@ -1,3 +1,4 @@
+import { isProgramKind } from "./scene-kinds.mjs";
 import { planningGuide, narrationGuide } from "./scene-narration.mjs";
 import { focusedDefinitions } from "./scene-affinity.mjs";
 import { checkPlotInstructions, plotGuidance } from "./plot-interaction.mjs";
@@ -432,7 +433,7 @@ export function maasTurn(
         body.tool_choice = "required";
     }
     if ((synthesize && !canvasAnswer) || verifiedExplanation) body.max_tokens = 4096;
-    const plotted = canvasAnswer && observations.some(o=>o.has_view&&["constructed_plot","dynamicScene","traceScene"].includes(o.verified?.type)&&o.verified.verification?.checked);
+    const plotted = canvasAnswer && observations.some(o=>o.has_view&&(o.verified?.type==="constructed_plot"||isProgramKind(o.verified?.type))&&o.verified.verification?.checked);
     const boundedThinking = !!calculusAnswer && effort === "max" && body.thinking.type === "enabled";
     if (boundedThinking) body.max_tokens = 4096;
     if (reading) {

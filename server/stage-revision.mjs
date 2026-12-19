@@ -1,4 +1,6 @@
+import { isProgramKind } from "./scene-kinds.mjs";
 import { reviseTransmission } from "./stage-transmission.mjs";
+import { updateAffine } from "./affine-tool.mjs";
 import { updateTrace } from "./trace-tool.mjs";
 import { composeStage, stageTool } from "./stage-tool.mjs";
 import { readConceptScene } from "./concept-artifact.mjs";
@@ -17,6 +19,8 @@ export const editStageTool = {
       version: { type: "string" },
       title: schema.title,
       balance: schema.balance,
+      affine: schema.affine,
+      span: schema.span,
       chain: schema.chain,
       motion: schema.motion,
       transmission: schema.transmission,
@@ -51,7 +55,7 @@ export function stageCandidate(row, owner, chat, query, experiment) {
     owner,
     ...(experiment ? [experiment.id] : []),
   );
-  if (!found || !["dynamicScene", "traceScene"].includes(found.tool)) return;
+  if (!found || !isProgramKind(found.tool)) return;
   const scene = readConceptScene(found.html);
   if (scene?.kind !== found.tool) return;
   const { version } = JSON.parse(found.scene);
@@ -63,8 +67,9 @@ export function editGuide(prior) {
   const { version, title, input, state } = prior;
   const { balance, driver, controls, points, objects, values, unit, checks, readings } = input;
   function source() {
+    if (prior.kind === "affineScene") return { affine: input.source };
     if (prior.kind === "traceScene") return { trace: input.source };
-    for (const key of ["transmission", "flight", "profile", "motion"])
+    for (const key of ["transmission", "span", "flight", "profile", "motion"])
       if (input[key]) return { [key]: input[key].source, unit };
     if (input.optics?.angles) return { optics: { angles: input.optics.angles } };
     if (input.rollingSource) return { ...input.rollingSource, unit };
@@ -142,11 +147,26 @@ export function reviseStage(prior, change, question) {
   const { input, state } = prior;
   const title = change.title ?? prior.title;
   try {
+    if (prior.kind === "affineScene")
+      return composeStage({ title, affine: updateAffine(prior, change) }, prior, question);
+    if (change.affine) return invalid("一次关系族需要另建场景。");
     if (prior.kind === "traceScene")
       return composeStage({ title, trace: updateTrace(prior, change) }, prior, question);
     if (change.trace) return invalid("离散过程需要另建场景。");
     if (input.optics?.angles && change.optics?.angles) {
       return composeStage({ title, optics: { angles: change.optics.angles } }, prior, question);
+    }
+    if (input.span) {
+      if (!change.span || Array.isArray(change.span) || typeof change.span !== "object")
+        return invalid("请保留支架，更新 span 中的跨距或杆长。");
+      const span = { ...input.span.source, ...change.span };
+      if (change.span.side === undefined && state?.side !== undefined) span.side = state.side;
+      if (change.span.initial === undefined) {
+        const x = state?.span ?? input.span.initial;
+        if (!span.range || (x >= span.range[0] && x <= span.range[1])) span.initial = x;
+        else delete span.initial;
+      }
+      return composeStage({ title, unit: input.unit, span }, prior, question);
     }
     if (input.transmission) {
       const transmission = reviseTransmission(input.transmission, change.transmission, state);
@@ -215,6 +235,8 @@ export function reviseStage(prior, change, question) {
       );
     }
     if (
+      change.span ||
+      change.transmission ||
       change.flight ||
       change.profile ||
       change.motion ||

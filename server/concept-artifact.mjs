@@ -1,3 +1,4 @@
+import { isProgramKind } from "./scene-kinds.mjs";
 import { buildSync } from "esbuild";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
@@ -33,7 +34,7 @@ export function refreshConceptView(html) {
 
 // Store display names separately from the measurements shown on the canvas.
 function observedParameters({kind,input,defaults}) {
-  if (kind==="dynamicScene"||kind==="traceScene")return Object.fromEntries(input.controls.map(c=>[c.key,metric(c.label,c.unit)]));
+  if (isProgramKind(kind))return Object.fromEntries(input.controls.map(c=>[c.key,metric(c.label,c.unit)]));
   const labels={
     elapsed:["经过时间",input?.stepUnit],increment:["每次增加",input?.suffix],continuous:["对照均匀增加"],
     length:[kind==="pivot"?"摆长":"长",kind==="slice"?input.unit:"m"],side:kind==="unet"?["输入边长","px"]:["棱长",input?.unit],
@@ -51,7 +52,7 @@ function observedParameters({kind,input,defaults}) {
     appliedForce:["输入力","N"],supports:["承重绳段数"],
     loadForce:["负载","N"],armIn:["动力臂","cm"],armOut:["阻力臂","cm"],lift:["目标高度","cm"],
     areaIn:["小活塞面积","cm²"],areaOut:["大活塞面积","cm²"],stroke:["压入行程","cm"],strokes:["按压次数","次"],
-    nFrom:["初态主量子数"],nTo:["末态主量子数"],diffusivity:["扩散倍率","×"],trace:["追踪粒子编号"],
+    waveSpeed:["给定波速","m/s"],nFrom:["初态主量子数"],nTo:["末态主量子数"],diffusivity:["扩散倍率","×"],trace:["追踪粒子编号"],
     scale:["查询向量倍率"],column:["键位置"],panel:["图解视图"],module:["当前模块"],mode:["注意力类型"],mask:["因果掩码"],row:["查询位置"],token:["生成进度"],
     focal:["焦距","cm"],objectDistance:["物距","cm"],
     personMass:["质量","kg"],liftAccel:["加速度大小","m/s²"],wheelRadius:["轮半径","m"],markRadius:["标记半径比"],angularRate:["转盘角速度","rad/s"],
@@ -115,13 +116,13 @@ export function buildConceptArtifact(lab) {
       {code:"SCENE_VERIFICATION_FAILED",verification});
   }
   assets??={
-    css:["canvas","architecture","workshop","stage","trace"].map(name=>readFileSync(new URL("../labs/"+name+".css",import.meta.url),"utf8")).join("\n"),
+    css:["canvas","architecture","workshop","stage","trace","affine"].map(name=>readFileSync(new URL("../labs/"+name+".css",import.meta.url),"utf8")).join("\n"),
     js:buildSync({entryPoints:[fileURLToPath(new URL("../labs/browser.mjs",import.meta.url))],
       format:"iife",bundle:true,write:false,target:"es2022",minify:true}).outputFiles[0].text,
   };
   const {kind,title,defaults,quantities,input}=lab;
   const data=JSON.stringify({kind,title,defaults,quantities,input}).replaceAll("<","\\u003c");
-  const main= ["binary","recursion","signal","sorting","journey","workshop","dynamicScene","traceScene"].includes(kind) ? "<main data-interactive-timeline>" : "<main>";
+  const main= ["binary","recursion","signal","sorting","journey","workshop"].includes(kind)||isProgramKind(kind) ? "<main data-interactive-timeline>" : "<main>";
   return {
     server:"visual",tool:kind,title,topic:title,defaults,quantities:{...observedParameters(lab),...quantities},preferenceKeys:[],
     parameterKeys:Object.keys(defaults),measurementKeys:Object.keys(quantities),summary:lab.opening,

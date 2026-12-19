@@ -3,6 +3,34 @@
 // Uncertain or competing fits retain the normal menu. A retry always reopens it.
 const contracts = [
   [
+    "affine",
+    /(?:一次函数|直线|线性关系|linear functions?|straight line)/i,
+    /象限|斜率|截距|交点|平行|重合|旋转|quadrant|intersect|intercept|slope/i,
+    /y\s*=|f\s*\(x\)\s*=|\d/i,
+    /调|参数|变化|改变|拖|滑块|移动|从.{1,14}到|范围|vary|adjust|slider|move|parameter/i,
+  ],
+  [
+    "affine",
+    /反函数|inverse function/i,
+    /[fx]\s*(?:\(x\))?\s*=\s*[+\-]?(?:\d+\.?\d*)?\s*\*?\s*x/i,
+    /区间|定义域|domain|[\[［]/i,
+  ],
+  [
+    "affine",
+    /需求量?|买方|需求曲线|demand/i,
+    /供给|卖方|供给曲线|supply/i,
+    /税|移动|增加|变化|平移|拖动|调节|补贴|shift|tax/i,
+    /\d.{0,8}[a-zA-Z]|[a-zA-Z].{0,8}\d/,
+  ],
+
+  [
+    "span",
+    /等腰|三角形|支架|两根.{0,6}杆|杆长|[杆棒]长|isosceles|triangle|struts/i,
+    /跨距|支点.{0,4}距|底边|间距|两端.{0,5}距|base length|span\b/i,
+    /腰长|腰为|等长|杆.{0,6}\d|边长|两边|两腰|支杆|length|sides/i,
+    /\d/,
+  ],
+  [
     "trace:normalize",
     /(?:因果|遮挡|掩码|掩蔽|自回归|causal|mask)/i,
     /(?:位置|权重|得分|分数|行|logit|score)/i,
@@ -116,6 +144,9 @@ const structured =
 const partialChange =
   /改[为成到]|换[为成]|改一下|重画|调[高低到成]|翻倍|减半|反向|逆序|继续画|再(?:把|加|试)|如果把|其余.{0,5}不[变动]|反过来|叠加|重复上一|保持.{0,16}其[他余]/;
 const incompatible = {
+  affine:
+    /二次|平方|圆|椭圆|抛物线|反比例|分段|切线|对数|三角函数|指数|二阶|双曲线|\^|²|sin\(|cos\(|1\s*\/\s*x|x\s*\*?\s*x|quadratic/i,
+  span: /四杆|四连杆|对角线|动力学|受力|外接圆|内切圆|周长固定|铰链力|滑轮|三棱锥/,
   "trace:series": /概率|百分比|复利|累计求和|加权/,
   transmission: /(?<!不|无|没有|忽略|不发生|不考虑|不允许)打滑|过载|同步齿|张力|卷扬|绳长/,
   motion:
@@ -128,7 +159,10 @@ const incompatible = {
 };
 export function sceneAffinity(query, { editing = false } = {}) {
   if (!query || query.length > 2200 || stop.test(query)) return null;
-  const q = query.normalize("NFKC");
+  const q = query
+    .replace(/([a-zA-Z)])([²³⁴⁵⁶⁷⁸⁹])/g, "$1^$2")
+    .normalize("NFKC")
+    .replace(/−/g, "-");
   if (editing && partialChange.test(q)) return { method: "revise_scene" };
   const hits = new Set(
     contracts.flatMap(([method, ...tests]) =>
@@ -157,22 +191,26 @@ export function stagePrompt(focus) {
     field +
     (focus.kind ? "，其中 kind 选 " + focus.kind : "") +
     "。将题意转换为原始数据，按输入顺序保留每个条件。不要填入待求的结果。" +
-    (field === "flight"
-      ? "源高度 source 是距地水面或释放点的高度。移动出口时只给 source，已有出口高度才给 outlet，省略 sourceRange。sourceRange 仅在用户改变水面或释放高度时使用。"
-      : field === "transmission"
-        ? "传动比演示未给轴距时省略 distance，由工具标明示意。不可据此计算实际带长。角速度不是角位移，按相同时间的转角比讲解。丝杠没给旋向时只回答距离。"
-        : field === "optics"
-          ? "只给 angles 比较夹角，按出现次序填写。"
-          : field === "motion"
-            ? "位置的乘法必须写 *，幂次写 ^。时间窗包含问题中的时刻，times 按题意选取。"
-            : field === "trace"
-              ? (focus.kind === "arrange"
-                  ? "限定相邻交换的最少次数只传 items 和 target，不推演 operations。其它问题按原题操作次序传 operations。"
-                  : "") +
-                "观察位置 at 从 1 开始。用户指定编号、窗口或时刻时让首屏定位到那里。cycle 指定时刻 t 对应 at=t-start+1，不能直接用时刻作位置。"
-              : field === "profile"
-                ? "把每次变化的起点与终点连成完整折线。"
-                : "")
+    (field === "affine"
+      ? "用同一个线性参数，m 与 b 只填数值或 [常数项,参数系数]。变斜率或截距用 parameter；固定映射用 domain。交点与象限由工具求。供需平移要使用同一组横纵坐标和单位。"
+      : field === "span"
+        ? "只提供两条固定边的实际长度和底边范围。给了观察位置就用 initial 定位。超出可达范围的部分也要保留。"
+        : field === "flight"
+          ? "源高度 source 是距地水面或释放点的高度。移动出口时只给 source，已有出口高度才给 outlet，省略 sourceRange。sourceRange 仅在用户改变水面或释放高度时使用。"
+          : field === "transmission"
+            ? "传动比演示未给轴距时省略 distance，由工具标明示意。不可据此计算实际带长。角速度不是角位移，按相同时间的转角比讲解。丝杠没给旋向时只回答距离。"
+            : field === "optics"
+              ? "只给 angles 比较夹角，按出现次序填写。"
+              : field === "motion"
+                ? "位置的乘法必须写 *，幂次写 ^。时间窗包含问题中的时刻，times 按题意选取。"
+                : field === "trace"
+                  ? (focus.kind === "arrange"
+                      ? "限定相邻交换的最少次数只传 items 和 target，不推演 operations。其它问题按原题操作次序传 operations。"
+                      : "") +
+                    "观察位置 at 从 1 开始。用户指定编号、窗口或时刻时让首屏定位到那里。cycle 指定时刻 t 对应 at=t-start+1，不能直接用时刻作位置。"
+                  : field === "profile"
+                    ? "把每次变化的起点与终点连成完整折线。"
+                    : "")
   );
 }
 

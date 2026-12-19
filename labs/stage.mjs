@@ -1,4 +1,4 @@
-import { stageCompiler, onGrid } from "./stage-model.mjs";
+import { stageCompiler, stageReadings, onGrid } from "./stage-model.mjs";
 import { camera, invertPath } from "./stage-layout.mjs";
 import { profileChart } from "./stage-profile.mjs";
 import { paintStage } from "./stage-painter.mjs";
@@ -27,6 +27,22 @@ function transmissionStatus(input, { vars: { angle }, measurements: m }) {
   return rate + "从" + (s.view === "right" ? "右" : "左") + "端看，" + (s.hand === "right" ? "右旋" : "左旋") +
     "丝杠" + rotation(angle) + "，螺母" + (!m.shift ? "处于起点" :
       "相对起点向" + (m.shift < 0 ? "左" : "右") + " " + format(Math.abs(m.shift)) + " " + input.unit) + "。";
+}
+function spanStatus(input, { measurements: m, vars }) {
+  const unit = input.unit ? " " + input.unit : "";
+  if (!m.reachable) return (m.base < m.lower
+    ? "跨距小于两杆长度之差，需拉开支点。"
+    : "跨距大于两杆长度之和，需移近支点。") + "杆端最小缺口为 " + format(m.gap) + unit + "。";
+  if (!m.base) return "两支点重合，等长杆可在圆周上任一点接合，缺口为零。底边方向不唯一，图中只示一种接法。";
+  if (!m.height) return "两杆" + (m.base < (m.upper + m.lower) / 2 ? "折叠" : "拉直") +
+    "共线，接点与垂足重合，高和面积为零。";
+  if (vars.tall) return "较短的一杆与底边垂直，垂足和支点重合。高达到最大值 " + format(m.height) + unit + "。";
+  const outside = m.foot < 0 ? "H 在 A 的左侧延长线上。" :
+    m.foot > m.base ? "H 在 B 的右侧延长线上。" : "";
+  const peak = Math.hypot(...input.span.source.lengths);
+  const right = Math.abs(m.base - peak) <= 32 * Number.EPSILON * peak;
+  return "接点 C 在底边" + (vars.side > 0 ? "上方" : "下方") +
+    "，虚线为镜像。" + outside + (right ? "两杆垂直，面积达到最大值。" : "面积等于 AB × CH ÷ 2。");
 }
 function armRegion(input, shot) {
   const {
@@ -147,10 +163,14 @@ export function dynamicScene(lab) {
   }
   const back = button("上一步", () => stepBy(-1));
   const next = button("单步", () => stepBy(1));
+  let mirror;
   for (const c of input.controls) {
     if (input.transmission?.source.compare && c.key === "weave") {
       const group = make("div","stage-branches",stage);
       lab.choice(c.key,[["开口带",0],["交叉带",1]],group);
+    } else if (input.span && c.key === "side") {
+      mirror = make("div", "stage-branches", stage);
+      lab.choice(c.key, [["上侧", 1], ["下侧", -1]], mirror);
     } else if (input.chain && c.key === "branch") {
       const group = make("div", "stage-branches", stage);
       lab.choice(
@@ -278,7 +298,8 @@ export function dynamicScene(lab) {
   }
   function match() {
     return input.stops.findIndex((stop) =>
-      Object.entries(stop.set).every(([k, v]) => Math.abs(v - state[k]) <= 1e-6 * Math.max(1, Math.abs(v))),
+      Object.entries(stop.set).every(([k, v]) => Math.abs(v - state[k]) <=
+        (input.span ? 32 * Number.EPSILON * Math.abs(v) : 1e-6 * Math.max(1, Math.abs(v)))),
     );
   }
   for (const p of movable) {
@@ -350,7 +371,9 @@ export function dynamicScene(lab) {
   };
   stage.onpointerdown = (e) => {
     if (e.button !== 0 || !view || !shot || e.target.closest("button") || drag) return;
-    const P = pointAt(e, ruler ? input.points : movable);
+    const livePoints = ruler && input.span ?
+      input.points.filter(p => shot.objects.some(o => o.refs.includes(p.id))) : input.points;
+    const P = pointAt(e, ruler ? livePoints : movable);
     if (ruler) {
       stop();
       if (measure.length >= 2) measure = [];
@@ -424,6 +447,7 @@ export function dynamicScene(lab) {
       plot?.(shot);
       const index = match();
       buttons.forEach((b, i) => b.setAttribute("aria-pressed", String(i === index)));
+      if (mirror) for (const b of mirror.querySelectorAll("button")) b.disabled = !shot.vars.open && !shot.vars.ring;
       back.disabled = (state[driver.key] - from) * sign <= 0;
       next.disabled = (state[driver.key] - until) * sign >= 0;
       measureButton.setAttribute("aria-pressed", String(ruler));
@@ -443,7 +467,7 @@ export function dynamicScene(lab) {
             format(Math.hypot(P[0].x - P[1].x, P[0].y - P[1].y)) +
             (input.unit ? " " + input.unit : "") +
             "。再点一次可重新测量。"
-        : input.stops[index]?.note || (transfer && transmissionStatus(input, shot)) ||
+        : (input.span && spanStatus(input, shot)) || input.stops[index]?.note || (transfer && transmissionStatus(input, shot)) ||
           (input.flight && shot.vars.h === 0
             ? "出口贴地，没有空中飞行段。"
             : input.flight && shot.measurements.head === 0
@@ -468,7 +492,7 @@ export function dynamicScene(lab) {
                       "，对照下方读数。"
                     : "播放或单步改变" + driver.label + "，对照下方读数。");
       if (lab.status.textContent !== status) lab.status.textContent = status;
-      return shot.measurements;
+      return stageReadings(input, shot.measurements);
     },
   };
 }

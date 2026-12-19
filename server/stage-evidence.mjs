@@ -1,4 +1,4 @@
-import { stageCompiler } from "../labs/stage-model.mjs";
+import { stageCompiler, stageReadings } from "../labs/stage-model.mjs";
 
 // The tutor and the student must be looking at the same state. A direction
 // to the goal is not a joint angle. A rate at a stop is not the accumulated
@@ -8,6 +8,8 @@ function vector(pt) {
   return [rounded(pt.x), rounded(pt.y)];
 }
 function conclusions(input) {
+  if (input.span)
+    return "两支点距离 d，杆长 a,b。|a−b|≤d≤a+b 时可接合，只有严格不等时形成非退化三角形。d=0 且 a=b 时接点有无穷多种。支点不同且可接合时才读垂足、高和面积。底边有向坐标从左端起算。";
   if (input.transmission) {
     const { source } = input.transmission;
     return source.kind === "belt"
@@ -46,7 +48,13 @@ export function stageEvidence(lab) {
   const model = stageCompiler(input);
   function snapshot(p) {
     const { measurements, points, vars } = model.frame(p);
-    const read = Object.fromEntries(Object.entries(measurements).map(([k, v]) => [k, rounded(v)]));
+    const read = Object.fromEntries(
+      Object.entries(stageReadings(input, measurements)).map(([k, v]) => [k, rounded(v)]),
+    );
+    if (input.span) {
+      const contact = read.reachable && read.base ? { joint: vector(points.J), foot: vector(points.H) } : {};
+      return { read, ...contact };
+    }
     if (input.flight)
       return {
         read,
@@ -88,6 +96,27 @@ export function stageOpening(input, evidence) {
     { read } = initial;
   const c = input.controls.find((k) => k.key === input.driver);
   const unit = clean(input.unit);
+  if (input.span) {
+    const { lower, upper } = input.span;
+    const interval = "两支点相距 " + fmt(lower) + " 到 " + fmt(upper) + unit + " 时，两杆能接上。";
+    if (!read.reachable)
+      return interval + "当前相距 " + fmt(read.base) + unit + "，两端至少还差 " + fmt(read.gap) + unit + "。";
+    if (!read.base) return interval + "此时两支点重合，等长的两杆可以朝任意方向重合，不能围成三角形。";
+    if (!read.height) return interval + "当前两杆在同一条直线上，面积为零。";
+    return (
+      interval +
+      "底边长 " +
+      fmt(read.base) +
+      unit +
+      " 时，高为 " +
+      fmt(read.height) +
+      unit +
+      "，面积为 " +
+      fmt(read.area) +
+      (unit ? unit + "²" : "") +
+      "。"
+    );
+  }
   if (input.chain) {
     const [a, b] = input.chain.lengths;
     const working =

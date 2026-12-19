@@ -1,3 +1,4 @@
+import { programKinds } from "./scene-kinds.mjs";
 import { extraKinds } from "./extra-verification.mjs";
 import { explainState, explainTrial } from "../labs/coach.mjs";
 import { deriveObservation } from "./scene-observation.mjs";
@@ -41,8 +42,7 @@ const kinds = new Set([
   "slice",
   "neutralization",
   "workshop",
-  "dynamicScene",
-  "traceScene",
+  ...programKinds,
   "sorting",
   "linkage",
   "division",

@@ -39,11 +39,13 @@ import { eclipseReading } from "../labs/eclipses.mjs";
 import { sequenceReading } from "../labs/progression.mjs";
 import { routeReading } from "../labs/route-motion.mjs";
 import { cartReadings } from "../labs/cart-pendulum.mjs";
+import { affineModel } from "../labs/affine-model.mjs";
 import { traceModel } from "../labs/trace-model.mjs";
-import { stageCompiler } from "../labs/stage-model.mjs";
+import { stageCompiler, stageReadings } from "../labs/stage-model.mjs";
 const solvers={
+  affineScene:(s,input)=>affineModel(input.source).frame(s).read,
   traceScene:(s,input)=>traceModel(input.source).frame(s).read,
-  dynamicScene:(s,input)=>stageCompiler(input).frame(s).measurements,
+  dynamicScene:(s,input)=>stageReadings(input,stageCompiler(input).frame(s).measurements),
   progression:sequenceReading,
   routeMotion:routeReading,
   trianglePair:triangleReadings,fourierSquare:fourierReadings,
