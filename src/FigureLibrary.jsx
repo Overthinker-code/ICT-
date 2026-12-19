@@ -348,36 +348,39 @@ function UndoNotice({ undo, restore, dismiss, busy }) {
   );
 }
 
-function Empty({ query, bucket, clear, discover, recent, compact, trash, viewTrash }) {
+function Empty({ query, bucket, clear, discover, recent, compact, counts, viewTrash }) {
   const deleted = bucket === "trash",
     saved = bucket === "saved";
+  const canRestore = !deleted && counts?.trash > 0 && (!saved || counts.recent === 0);
   const Icon = query ? SearchX : deleted ? Trash2 : saved ? Bookmark : GalleryVerticalEnd;
   const title = query
     ? "没有找到匹配的图解"
     : deleted
       ? "回收站是空的"
       : saved
-        ? "还没有收藏图解"
-        : "还没有生成图解";
+        ? "收藏列表暂时为空"
+        : "暂无图解";
   const note = query
     ? "可以搜索名称、原问题、对话或课题。"
     : deleted
       ? "移到这里的图解可以恢复，原对话始终保留。"
-      : saved
-        ? "点一下图解旁的书签，方便下次复习。"
-        : "对话中生成的图解会保存在这里。";
+      : canRestore
+        ? "可从回收站恢复图解，原对话和测量记录仍保留。"
+        : saved
+          ? "点一下图解旁的书签，方便下次复习。"
+          : "对话中生成的图解会保存在这里。";
   return (
     <div className="fig-empty">
       {!compact && <Icon size={30} strokeWidth={1.5} />}
       <strong>{title}</strong>
       {!compact && <p>{note}</p>}
-      <button type="button" onClick={query ? clear : saved || deleted ? recent : trash ? viewTrash : discover}>
+      <button type="button" onClick={query ? clear : canRestore ? viewTrash : saved || deleted ? recent : discover}>
         {query
           ? "清空搜索"
-          : saved || deleted
-            ? "查看最近生成"
-            : trash
-              ? "查看回收站"
+          : canRestore
+            ? "查看回收站"
+            : saved || deleted
+              ? "查看最近生成"
               : compact
                 ? "打开图解库"
                 : "去选一个问题"}
@@ -863,9 +866,8 @@ export default function FigureLibrary({
         </p>
       ) : !items.length ? (
         <Empty
-          {...{ query, bucket, clear, compact, discover }}
+          {...{ query, bucket, clear, compact, discover, counts }}
           recent={() => setBucket("recent")}
-          trash={counts?.trash}
           viewTrash={() => setBucket("trash")}
         />
       ) : (
