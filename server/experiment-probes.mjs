@@ -20,10 +20,13 @@ import { attentionExample } from "../labs/architecture.mjs";
 import { ions } from "../labs/neutralization.mjs";
 import { sortingTrace } from "../labs/sorting.mjs";
 import { models } from "../physics-mcp/models.mjs";
+import { traceModel } from "../labs/trace-model.mjs";
+import { auditTrace } from "./trace-audit.mjs";
 import { verifyExperiment, hasPhysicsCheck } from "./experiment-verification.mjs";
 
 export function liveConcept(kind, input, p) {
   switch (kind) {
+    case "traceScene": return {measurements:traceModel(input.source).frame(p).read};
     case "dynamicScene": return {measurements:stageCompiler(input).frame(p).measurements};
     case "trianglePair":
       return { measurements: triangleReadings(p) };
@@ -160,6 +163,7 @@ function probes(kind, p, input) {
 }
 
 export function verifyConcept({ kind, defaults, input }) {
+  if(kind==="traceScene")return auditTrace(input,defaults);
   if(kind==="dynamicScene")return auditStage(input,defaults);
   let samples;
   try {

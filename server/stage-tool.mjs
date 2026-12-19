@@ -1,3 +1,4 @@
+import { composeTrace, traceGuide } from "./trace-tool.mjs";
 import { stageEvidence, stageOpening } from "./stage-evidence.mjs";
 import { stageCompiler } from "../labs/stage-model.mjs";
 import { compileRolling, rollingGuide } from "./stage-rolling.mjs";
@@ -31,6 +32,7 @@ export const stageTool = {
       },
       linkage: { type: "object", description: linkageGuide },
       flight: { type: "object", description: flightGuide },
+      trace: { type: "object", description: traceGuide },
       profile: { type: "object", description: profileGuide },
       motion: { type: "object", description: motionGuide },
       chain: {
@@ -258,6 +260,14 @@ export function stageLab(args, previous, question = "") {
 export function composeStage(args, previous, question = "") {
   let lab;
   try {
+    if (args?.trace) {
+      if (
+        JSON.stringify(args).length > 12000 ||
+        Object.keys(args).some((k) => !["trace", "title", "unit"].includes(k))
+      )
+        throw Error("离散过程只传题名和 trace，不混用几何物件。");
+      return composeTrace(text(args.title, 52, "逐步观察"), args.trace, question);
+    }
     lab = stageLab(args, previous, question);
   } catch (e) {
     const issue =

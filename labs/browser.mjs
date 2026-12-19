@@ -73,8 +73,9 @@ import { attention, binarySearch, clamp, diceSupport, factorialTrace, fibonacciT
 import { busBraking, lunar, supplyDemand, waves } from "./visuals.mjs";
 import { coast, pendulumFrame, pendulums } from "./dynamics.mjs";
 
+import { traceScene } from "./trace.mjs";
 import { dynamicScene } from "./stage.mjs";
-const makers = { dynamicScene, progression, routeMotion, trianglePair, fourierSquare, unet, stoma, capillary, balance, freeSurface, curveArea, rollingRace, opticalBench, liquid, pivot, slice, accumulation, sound, expansion, windowLab, linkage, sampling, doppler, drive, flux, cartPendulum, referenceFrames, fluids, projection, workshop, neutralization, tides, condensation, river, pricing, bounces, machines, hydrogen, lamps, strings, journey, diffusion, dissection, sorting, eclipses, transformer, network, mirror:mountMirror, gas, lens, largeAngle, lookup, diceLesson, lunar:lunarPhases, permutation, statistics, perspective, division, cellMap, leaf, ecology, rainbow, acidity, curve, interference, seasons, sky: atmosphere };
+const makers = { traceScene, dynamicScene, progression, routeMotion, trianglePair, fourierSquare, unet, stoma, capillary, balance, freeSurface, curveArea, rollingRace, opticalBench, liquid, pivot, slice, accumulation, sound, expansion, windowLab, linkage, sampling, doppler, drive, flux, cartPendulum, referenceFrames, fluids, projection, workshop, neutralization, tides, condensation, river, pricing, bounces, machines, hydrogen, lamps, strings, journey, diffusion, dissection, sorting, eclipses, transformer, network, mirror:mountMirror, gas, lens, largeAngle, lookup, diceLesson, lunar:lunarPhases, permutation, statistics, perspective, division, cellMap, leaf, ecology, rainbow, acidity, curve, interference, seasons, sky: atmosphere };
 const palette = ["#157b70","#365d9c","#a36434","#9c4669"];
 function element(tag, text, className) {
   const node = document.createElement(tag);
@@ -1192,7 +1193,8 @@ function set(changes,send=true){
   for(const [key,value] of Object.entries(changes)){
     if(!Object.hasOwn(state,key)||!Number.isFinite(value))continue;
     const bounds=ranges[key];
-    state[key]=bounds?clamp(value,...bounds):value;
+    const next=scene.kind==="traceScene"?Math.round(value):value;
+    state[key]=bounds?clamp(next,...bounds):next;
   }
   inputRefresh.forEach(update=>update());
   render(send);

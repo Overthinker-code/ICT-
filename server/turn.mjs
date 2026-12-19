@@ -328,7 +328,7 @@ export async function runTurn({
       onObservation?.(observations);
       emit?.({ ...entry, type: "tool-end" });
       if (entry.view && result.artifactId && !result.error) onCanvas?.(result);
-      if (result.server==="visual" && result.scene?.type==="dynamicScene" && result.verification?.ok && result.verified && result.artifactId && entry.view && !result.error)composed=result;
+      if (result.server==="visual" && ["dynamicScene","traceScene"].includes(result.scene?.type) && result.verification?.ok && result.verified && result.artifactId && entry.view && !result.error)composed=result;
       const verifiedMath = result.server === "math" && !!result.verified && !!result.artifactId && entry.view && !result.error;
       solvedMathCanvas ||= verifiedMath;
       if(verifiedMath && result.scene?.type==="constructed_plot" && result.verification?.checked) constructed=result;

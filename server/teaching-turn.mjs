@@ -247,7 +247,7 @@ export async function writeAnswer(context, entry, { signal, emit, checkpoint }, 
     currentLesson?.abort();
     const artifact = result.artifactId;
     const solidGuide=result.server==="math" && ["solid_section","solid_projection","right_pyramid_sphere","pyramid_dihedral","solid_dihedral","pyramid_parallel","rectangular_pyramid"].includes(result.scene?.type);
-    const exactGuide = (result.scene?.type==="dynamicScene" || solidGuide || focusedCalculus && result.scene?.type === "calculus" || result.server==="physics" && Object.hasOwn(instruments,result.scene?.type)) ? canvasGuideFromTargets(result.lessonTargets, artifact)
+    const exactGuide = (["dynamicScene","traceScene"].includes(result.scene?.type) || solidGuide || focusedCalculus && result.scene?.type === "calculus" || result.server==="physics" && Object.hasOwn(instruments,result.scene?.type)) ? canvasGuideFromTargets(result.lessonTargets, artifact)
       : !result.explanation ? [] : result.server === "math" ? (
         (result.lessonTargets.some(target=>target.action.key==="footDistance") || result.explanation.includes("#canvas-" + artifact + "-v")) ? canvasGuideFromTargets(result.lessonTargets, artifact) : frustumGuide(result.lessonTargets))
       : result.scene?.type === "spring_ramp_return" ? springRampGuide(result.lessonTargets)
@@ -627,7 +627,7 @@ export async function writeAnswer(context, entry, { signal, emit, checkpoint }, 
           context.labDisplay !== "text" && independentExplanation(q) && !translationRequest(q) &&
           clients.menu.some(tool => tool.server === "math" && tool.name === "math_build") ? modelVisualBrief(q) : "",
           previousStage ? editGuide(previousStage) : "",
-          allowStage ? "若题意清楚且实体操作有助理解，请在这一轮直接构建实验。先用匹配的专用求解器。如果题中物体、运动或几何约束不能被专用类型准确表达，优先调用 compose_scene 组合动态实物；连杆、轨道、液位、光路都应呈现实体，机构转动按角度计算，闭合四杆只给 title、unit、linkage。其它杆系用 rod、pin、meet。镜面反射用 optics 反算光路，仅有两面夹角时用 optics.angles 按题目顺序列角度，自动补全反射点。若用 rod，两端间距不可变；平移的推杆两个端点要一起移动，变化的间隔用 dimension。二维两段杆定位、有无解与切换分支，优先仅传 title、unit 和 chain。水头恒定的侧孔射流或由高度差决定初速的水平飞出使用 flight，water_jet 仅用于已知射程反求速度和流量。若是分段线性力与功、速度累计位移、凸轮升程只传 title、unit 和 profile（折点列表），不必自行构造。给定二维坐标函数或能由题设求出轨迹函数时，只给 title、unit、motion，含关键时刻。切法向分解和合力由程序求取。其余物体位置、速度、加速度、力、角度随时刻或条件变化，优先用 compose_scene 的 points、trail、arrow 和 readings 共同驱动，不要用纯曲线。有限容量随时间收支优先只交 title 和 balance，按流量切换时刻分段。标清初值和变化范围。纯函数、统计图用 math_build。不要为简答或缺少关键条件的题硬作图。" : "",
+          allowStage ? "若题意清楚且实体操作有助理解，请在这一轮直接构建实验。先用题设与输入相符的类型，不能将读数当作已知量。序列、窗口、编号、缓存和循环状态用 compose_scene 的 trace 只传原数据与操作，让程序逐步复算。如果题中物体、运动或几何约束不能被专用类型准确表达，优先调用 compose_scene 组合动态实物；连杆、轨道、液位、光路都应呈现实体，机构转动按角度计算，闭合四杆只给 title、unit、linkage。其它杆系用 rod、pin、meet。镜面反射用 optics 反算光路，仅有两面夹角时用 optics.angles 按题目顺序列角度，自动补全反射点。若用 rod，两端间距不可变；平移的推杆两个端点要一起移动，变化的间隔用 dimension。二维两段杆定位、有无解与切换分支，优先仅传 title、unit 和 chain。水头恒定的侧孔射流或由高度差决定初速的水平飞出使用 flight，water_jet 仅用于已知射程反求速度和流量。若是分段线性力与功、速度累计位移、凸轮升程只传 title、unit 和 profile（折点列表），不必自行构造。给定二维坐标函数或能由题设求出轨迹函数时，只给 title、unit、motion，含关键时刻。切法向分解和合力由程序求取。其余物体位置、速度、加速度、力、角度随时刻或条件变化，优先用 compose_scene 的 points、trail、arrow 和 readings 共同驱动，不要用纯曲线。有限容量随时间收支优先只交 title 和 balance，按流量切换时刻分段。标清初值和变化范围。纯函数、统计图用 math_build。不要为简答或缺少关键条件的题硬作图。" : "",
           calculusPlan,
           context.instrument ? "本题适用的实验候选为 "+(context.instrument==="duality"?"double_slit，设置 duality=1，用同一光学台验证双缝和光电效应":context.instrument)+"。按完整问题核对适用条件；多种独立装置或不适用时按题设决定。": "",
           planningDiagram && !allowStage && !benchPlan ? "本次未构建出适合题意的短图。直接给出完整讲解。不要承诺画布或询问学习者是否需要已要求的图。" : "",

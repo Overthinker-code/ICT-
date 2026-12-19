@@ -39,6 +39,7 @@
 !server/experiment-verification.mjs
 !server/extra-verification.mjs
 !server/scene-audit.mjs
+!server/trace-audit.mjs
 !server/stage-flight.mjs
 !server/stage-profile.mjs
 !server/stage-motion.mjs
@@ -61,6 +62,7 @@
 !labs/models.mjs
 !labs/scene-audit.mjs
 !labs/stage-model.mjs
+!labs/trace-model.mjs
 !chord-studio.mjs
 !conic-hit.mjs
 !runtime/subject-mcp.mjs

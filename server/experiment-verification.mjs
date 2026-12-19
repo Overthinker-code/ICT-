@@ -1,5 +1,6 @@
 // Keep independent reference checks separate from the rendering solvers.
 // Rules identify what was checked; a skipped model is never a verified result.
+import { checkTraceFrame } from "./trace-audit.mjs";
 import { checkStageFrame } from "./stage-audit.mjs";
 import { auditPlot } from "./constructed-audit.mjs";
 import { extraKinds, extraCheck } from "./extra-verification.mjs";
@@ -804,6 +805,7 @@ function verifyModel(kind, p, m, input, section, signedRegions) {
       return division(p, m, input);
     case "transformer":
       return transformer(p, m, input);
+    case "traceScene":return checkTraceFrame(input,p,m);
     case "dynamicScene":
       return checkStageFrame(input,p,m);
     case "workshop": {

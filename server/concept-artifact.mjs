@@ -33,7 +33,7 @@ export function refreshConceptView(html) {
 
 // Store display names separately from the measurements shown on the canvas.
 function observedParameters({kind,input,defaults}) {
-  if (kind==="dynamicScene")return Object.fromEntries(input.controls.map(c=>[c.key,metric(c.label,c.unit)]));
+  if (kind==="dynamicScene"||kind==="traceScene")return Object.fromEntries(input.controls.map(c=>[c.key,metric(c.label,c.unit)]));
   const labels={
     elapsed:["经过时间",input?.stepUnit],increment:["每次增加",input?.suffix],continuous:["对照均匀增加"],
     length:[kind==="pivot"?"摆长":"长",kind==="slice"?input.unit:"m"],side:kind==="unet"?["输入边长","px"]:["棱长",input?.unit],
@@ -115,13 +115,13 @@ export function buildConceptArtifact(lab) {
       {code:"SCENE_VERIFICATION_FAILED",verification});
   }
   assets??={
-    css:["canvas","architecture","workshop","stage"].map(name=>readFileSync(new URL("../labs/"+name+".css",import.meta.url),"utf8")).join("\n"),
+    css:["canvas","architecture","workshop","stage","trace"].map(name=>readFileSync(new URL("../labs/"+name+".css",import.meta.url),"utf8")).join("\n"),
     js:buildSync({entryPoints:[fileURLToPath(new URL("../labs/browser.mjs",import.meta.url))],
       format:"iife",bundle:true,write:false,target:"es2022",minify:true}).outputFiles[0].text,
   };
   const {kind,title,defaults,quantities,input}=lab;
   const data=JSON.stringify({kind,title,defaults,quantities,input}).replaceAll("<","\\u003c");
-  const main= ["binary","recursion","signal","sorting","journey","workshop","dynamicScene"].includes(kind) ? "<main data-interactive-timeline>" : "<main>";
+  const main= ["binary","recursion","signal","sorting","journey","workshop","dynamicScene","traceScene"].includes(kind) ? "<main data-interactive-timeline>" : "<main>";
   return {
     server:"visual",tool:kind,title,topic:title,defaults,quantities:{...observedParameters(lab),...quantities},preferenceKeys:[],
     parameterKeys:Object.keys(defaults),measurementKeys:Object.keys(quantities),summary:lab.opening,

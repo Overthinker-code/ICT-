@@ -1,3 +1,4 @@
+import { updateTrace } from "./trace-tool.mjs";
 import { composeStage, stageTool } from "./stage-tool.mjs";
 import { readConceptScene } from "./concept-artifact.mjs";
 
@@ -18,6 +19,7 @@ export const editStageTool = {
       chain: schema.chain,
       motion: schema.motion,
       flight: schema.flight,
+      trace: schema.trace,
       profile: schema.profile,
       linkage: schema.linkage,
       rolling: schema.rolling,
@@ -47,9 +49,9 @@ export function stageCandidate(row, owner, chat, query, experiment) {
     owner,
     ...(experiment ? [experiment.id] : []),
   );
-  if (!found || found.tool !== "dynamicScene") return;
+  if (!found || !["dynamicScene", "traceScene"].includes(found.tool)) return;
   const scene = readConceptScene(found.html);
-  if (scene?.kind !== "dynamicScene") return;
+  if (scene?.kind !== found.tool) return;
   const { version } = JSON.parse(found.scene);
   if (!version || (experiment?.version && experiment.version !== version)) return;
   return { ...scene, id: found.id, version, state: experiment?.values ?? scene.defaults };
@@ -59,6 +61,7 @@ export function editGuide(prior) {
   const { version, title, input, state } = prior;
   const { balance, driver, controls, points, objects, values, unit, checks, readings } = input;
   function source() {
+    if (prior.kind === "traceScene") return { trace: input.source };
     for (const key of ["flight", "profile", "motion"])
       if (input[key]) return { [key]: input[key].source, unit };
     if (input.optics?.angles) return { optics: { angles: input.optics.angles } };
@@ -137,6 +140,9 @@ export function reviseStage(prior, change, question) {
   const { input, state } = prior;
   const title = change.title ?? prior.title;
   try {
+    if (prior.kind === "traceScene")
+      return composeStage({ title, trace: updateTrace(prior, change) }, prior, question);
+    if (change.trace) return invalid("离散过程需要另建场景。");
     if (input.optics?.angles && change.optics?.angles) {
       return composeStage({ title, optics: { angles: change.optics.angles } }, prior, question);
     }
