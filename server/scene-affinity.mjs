@@ -4,6 +4,19 @@ import { discretePrompt, discreteSchema } from "./discrete-schema.mjs";
 // equations and steps are extracted by the model and checked by the solver.
 // Uncertain or competing fits retain the normal menu. A retry always reopens it.
 const contracts = [
+  [
+    "field:charges",
+    /点电荷|point charges?/i,
+    /电场|场强|electric field/i,
+    /坐标|数轴|共线|连线|原点|轴上|中点|方向|叠加|axis|direction|midpoint|position/i,
+    /\d|[±+-]\s*q/i,
+  ],
+  [
+    "field:wires",
+    /直导线|直电流|直通电导线|straight (?:current[- ]carrying )?wire/i,
+    /纸面|纸内|纸外|纸里|纸向|垂直屏幕|出纸|入纸|⊙|⊗|\b(?:screen|page)\b/i,
+    /磁感应强度|磁场|magnetic field/i,
+  ],
   ["discrete:index", /B\s*(?:\+|plus)\s*(?:树|tree)/i, /查找|查询|搜索|检索|路由|路径|search|lookup/i, /\d/],
   [
     "discrete:merge",
@@ -187,6 +200,8 @@ const structured =
 const partialChange =
   /改[为成到]|换[为成]|改一下|重画|调[高低到成]|翻倍|减半|反向|逆序|继续画|再(?:把|加|试)|如果把|其余.{0,5}不[变动]|反过来|叠加|重复上一|保持.{0,16}其[他余]/;
 const incompatible = {
+  field:
+    /电势|功率|作功|运动轨迹|加速度|电场力|洛伦兹|库仑力|安培力|电磁感应|带电粒子|导体棒|电场做功|有限长|螺线管|随时间|电流变化|交流电|电偶极矩|介质|电荷密度|线圈|potential|acceleration|force|trajectory|time.dependent|\bfinite\b/i,
   "discrete:index":
     /插入|删除|分裂|重平衡|区间查询|范围查询|范围搜索|四阶|四层|insert|delete|range (?:scan|search)/i,
   "discrete:merge": /三叉|多叉|自适应|三元|动态编码|adaptive|ternary/i,
@@ -253,6 +268,12 @@ export function stagePrompt(focus) {
     return "用 compose_scene 的 affine.pipeline 逐层表示题设函数，按从内到外的实际运算次序，同一函数每用一次占一项。只传 title、affine.pipeline，自动求不动点。";
   if (focus.kind === "triangle")
     return "用 compose_scene 的 affine 直线族及 triangle:true。保留原斜率、截距与参数初值。可自由改变的截距未给范围时，演示区间包含零与初值的相反数。";
+  if (field === "field")
+    return (
+      "使用 compose_scene 的 field，kind=" +
+      focus.kind +
+      "。按题设逐一填入场源坐标与带符号强度，不要用探测点代替场源。长度只用一套单位。没有具体强度时用相对值并注明。"
+    );
   if (field === "discrete") return discretePrompt(focus.kind);
   if (field === "chain")
     return "用 compose_scene 的 chain 表示两个转动关节，lengths 按从基点到目标的次序。若目标受直线导轨约束必须给 rail 的两个端点，不可换成二维自由拖动；names 依次是固定点、中间铰点、目标点。";
@@ -303,6 +324,31 @@ export function focusedDefinitions(focus, definitions, functions) {
   const properties = Object.fromEntries(
     ["title", "unit", protocol].filter((k) => schema.properties[k]).map((k) => [k, schema.properties[k]]),
   );
+  if (protocol === "field") {
+    const wires = focus.kind === "wires";
+    const strength = wires ? "current" : "q";
+    properties.field = {
+      ...properties.field,
+      required: ["kind", "sources"],
+      properties: {
+        kind: { type: "string", enum: [focus.kind] },
+        sources: {
+          type: "array",
+          minItems: 1,
+          maxItems: 5,
+          items: {
+            type: "object",
+            required: ["x", strength],
+            properties: { x: { type: "number" }, y: { type: "number" }, [strength]: { type: "number" } },
+          },
+        },
+        probe: { type: "array", minItems: 2, maxItems: 2, items: { type: "number" } },
+        ...(wires
+          ? { currentUnit: { type: "string", enum: ["I", "A"] } }
+          : { chargeUnit: { type: "string", enum: ["q", "C", "mC", "μC", "nC", "pC"] } }),
+      },
+    };
+  }
   if (protocol === "discrete") properties.discrete = discreteSchema(focus.kind);
   if (focus.kind === "pipeline") {
     properties.affine = {

@@ -1,3 +1,4 @@
+import { stageCaptions } from "./stage-captions.mjs";
 import { scalarCompiler } from "../math-mcp/scalar-expression.mjs";
 
 // An acyclic, data-only scene graph. The same bounded expressions drive
@@ -232,7 +233,9 @@ export function stageCompiler(input) {
     } else add(r.key, compile(r.expr));
   }
   test(new Set(readings.map((r) => r.key)).size === readings.length, "读数名不能重复。");
-  const shapes = requireList(input.objects, 1, 64, "绘图物件 objects").map((item, index) => {
+  const items = requireList(input.objects, 1, 64, "绘图物件 objects");
+  const bindCaption = stageCaptions(input);
+  const shapes = items.map((item, index) => {
     const { type } = item;
     test(stageTypes.includes(type), "未知物件 " + String(type).slice(0, 30) + "。");
     const refs = (
@@ -246,6 +249,8 @@ export function stageCompiler(input) {
     if (["circle", "gear", "wheel", "rack"].includes(type)) test(item.r != null, "轮与圆环需给出正半径 r。");
     if (["tank", "block", "lens"].includes(type))
       test(item.w != null && item.h != null, "容器、方块和透镜需给出宽 w 和高 h。");
+    if(item.fill!=null)test(type==="tank" || type==="block","液位只用于 tank，透明度只用于 block。");
+    if(item.texture!=null)test(type==="block" && item.texture==="landscape","示意图纹理需使用 block 的 landscape。");
     if (type === "rack") test(item.teeth != null, "齿条应给出配对齿轮的齿数。");
     for (const name of ["w", "h", "r", "angle", "fill", "show", "teeth"])
       if (item[name] != null) {
@@ -256,12 +261,14 @@ export function stageCompiler(input) {
           name === "show" && typeof value === "string" && /[=<>!]/.test(value) && !value.includes("select");
         fields[name] = compile(predicate ? "select(" + value + ",1,0)" : value);
       }
+    const caption = bindCaption(item);
     return (s, points) => {
       const obj = {
         index,
         type,
         tone: item.tone,
-        label: item.label,
+        ...(item.texture && {texture:item.texture}),
+        label: caption(s, points),
         refs,
         nodes: refs.map((id) => points[id]),
       };
@@ -270,7 +277,7 @@ export function stageCompiler(input) {
         test(within(n, 1e9), "第 " + (index + 1) + " 个物件的 " + f + " 无效。");
         if (["w", "h", "r"].includes(f)) test(n > 0, "第 " + (index + 1) + " 个物件的尺寸必须为正。");
         if (f === "fill")
-          test(n >= -1e-8 && n <= 1 + 1e-8, "液面比例必须在 0 与 1 之间，请计算溢出或放空的时刻。");
+          test(n >= -1e-8 && n <= 1 + 1e-8, type==="block" ? "不透明度必须在 0 到 1 之间。" : "液面比例必须在 0 与 1 之间，请计算溢出或放空的时刻。");
         if (f === "teeth") test(Number.isInteger(n) && n >= 4 && n <= 96, "齿数需为 4 到 96 的整数。");
         obj[f] = n;
       }
@@ -313,6 +320,13 @@ export function stageCompiler(input) {
 // Keep fixed-width numeric frames for drawing. An impossible construction
 // has no height, area or foot: do not forward placeholder zeroes to the tutor.
 export function stageReadings(input, readings){
+  if (input.field && !readings.defined) return {defined: 0};
+  if(input.chain?.rail && (readings.residual>0 || readings.span===0)){
+    // The nearby pose is only an illustration. It is not a solution at
+    // the requested slider position, nor a unique pose at coincident pivots.
+    const {elbowX,elbowY,baseAngle,jointAngle,...defined}=readings;
+    return defined;
+  }
   if(input.span && (!readings.base || !readings.reachable)){
     const {height, area, foot, ...meaningful}=readings;
     return meaningful;

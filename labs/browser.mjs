@@ -1,4 +1,5 @@
 import { sendWidgetAction } from "./actions.mjs";
+import { rangeGrid } from "./range-grid.mjs";
 import { challengeFor } from "./challenges.mjs";
 import { predictionPanel } from "./prediction.mjs";
 import { explainState, explainTrial } from "./coach.mjs";
@@ -37,6 +38,7 @@ export function mountLab(maker) {
       const result=scene.input?.motion && Math.abs(exact)<1e-12 ? 0 : exact;
       if(scene.kind==="freeSurface"&&(key==="period"||key==="elapsed"))text.parentElement.hidden=!state.slosh;
       let output=Number.isFinite(result)?(unit==="元"?result.toFixed(2):Number(result.toPrecision(5)))+ (unit?" "+unit:""):"—";
+      if(scene.input?.field&&key==="defined"&&Number.isFinite(result))output=result?"可读":"暂停";
       if(scene.input?.span&&key==="reachable"&&Number.isFinite(result))
         output=!result?"未接合":!readings.base?"无穷多解":!readings.height?"共线":"两种装配";
       if(text.textContent!==output)text.textContent=output;
@@ -71,7 +73,8 @@ export function mountLab(maker) {
     ranges[key]=[min,max];
     const precise=type==="range" && (owner===settings||owner.closest(".source-controls"));
     const block=element(precise?"div":"label",undefined,"control"), title=element("span",caption), value=element("output");
-    const input=element("input");input.type=type;input.min=min;input.max=max;input.step=step;
+    const grid=type==="range" && rangeGrid(min,max,step);
+    const input=element("input");input.type=type;input.min=min;input.max=max;input.step=grid?"any":step;
     input.setAttribute("aria-label",label);
     let previous;
     inputRefresh.push(()=>{
@@ -81,9 +84,21 @@ export function mountLab(maker) {
       value.textContent=Number(state[key].toPrecision(5))+unit;
       if(type==="range")input.style.setProperty("--progress",100*(state[key]-min)/(max-min)+"%");
     });
+    const change=n=>{
+      widget.stop?.();set({[key]:n,...(typeof paired==="function"?paired(n):null)});
+    };
     input.addEventListener(type==="number"?"change":"input",()=>{
       if(!Number.isFinite(input.valueAsNumber)){input.value=state[key];return;}
-      widget.stop?.();set({[key]:input.valueAsNumber,...(typeof paired==="function"?paired(input.valueAsNumber):null)});
+      const next=grid ? grid.snap(input.valueAsNumber) : input.valueAsNumber;
+      if(grid) input.value=next;
+      change(next);
+    });
+    if(grid)input.addEventListener("keydown",event=>{
+      if(event.altKey||event.ctrlKey||event.metaKey)return;
+      const next=grid.key(state[key],event.key);
+      if(next===undefined)return;
+      event.preventDefault();
+      change(next);
     });
     if(precise){
       const edit=element("button",undefined,"precision"), entry=element("input",undefined,"numeric-editor");

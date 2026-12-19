@@ -1,7 +1,9 @@
+import { fieldStatus, snapFieldProbe } from "./stage-field.mjs";
 import { stageCompiler, stageReadings, onGrid } from "./stage-model.mjs";
 import { camera, invertPath } from "./stage-layout.mjs";
 import { profileChart } from "./stage-profile.mjs";
 import { paintStage } from "./stage-painter.mjs";
+import { railMotion, railLocus } from "./stage-chain.mjs";
 
 const format = (x) => (Math.abs(x) < 1e-11 ? 0 : Number(x.toPrecision(5)));
 function stepValue(c, x, dir, from, until) {
@@ -43,6 +45,30 @@ function spanStatus(input, { measurements: m, vars }) {
   const right = Math.abs(m.base - peak) <= 32 * Number.EPSILON * peak;
   return "接点 C 在底边" + (vars.side > 0 ? "上方" : "下方") +
     "，虚线为镜像。" + outside + (right ? "两杆垂直，面积达到最大值。" : "面积等于 AB × CH ÷ 2。");
+}
+function railStatus(input, { vars, measurements: m, points }) {
+  const [, joint, slider] = input.chain.names ?? ["基点", "铰点", "滑块"];
+  const xy = p => "(" + format(p.x) + ", " + format(p.y) + ")";
+  const target = slider + " " + xy(points.T) + "。";
+  if (!vars.reachable)
+    return target + (m.span < vars.inner ? "两端过近" : "两端过远") +
+      "，无法接合。杆端距滑块至少还差 " + format(m.residual) + (input.unit ? " " + input.unit : "") + "。";
+  if (vars.singular)
+    return target + "两端重合且两杆等长，有无穷多解。" + joint + " 可在圆周上任取一点，图中只示一种。";
+  if (!vars.bipose)
+    return target + (vars.reach === vars.inner ? "折叠" : "拉直") + "后两杆共线，" +
+      joint + " 只有一个位置 " + xy(points.J) + "。";
+  const mirror = input.chain.names ? joint + "′" : "另一支";
+  return "沿轨拖动 " + target + "实线 " + joint + " " + xy(points.J) + "，点虚线 " + mirror + " " + xy(points.K) + " 可切换。";
+}
+function railRegion(input, overview) {
+  const { bounds, chain: { origin: [x, y], lengths: [a, b] } } = input;
+  if (!overview) return bounds;
+  const r = a + b;
+  return {
+    left: Math.min(bounds.left, x - r), right: Math.max(bounds.right, x + r),
+    bottom: Math.min(bounds.bottom, y - r), top: Math.max(bounds.top, y + r),
+  };
 }
 function armRegion(input, shot) {
   const {
@@ -126,7 +152,9 @@ export function dynamicScene(lab) {
     pathKey,
     paths;
   const span = driver.max - driver.min;
-  const travel = input.rolling ?? input.transmission,
+  const rail = input.chain?.rail && railMotion(input.chain);
+  const locus = rail && railLocus(input.chain, rail);
+  const travel = input.rolling ?? input.transmission ?? rail,
     directed =
       Number.isFinite(travel?.target) && Number.isFinite(travel.start) && travel.target !== travel.start;
   const clip = directed ? { from: travel.start, until: travel.target } : {};
@@ -137,7 +165,7 @@ export function dynamicScene(lab) {
   // thread starts. Keep repeated detail from appearing to run backwards.
   const detail = transfer?.source.kind === "belt"
     ? transfer.source.radii[0] / transfer.source.radii[1] : (transfer?.source.starts ?? 1) / 4;
-  const seconds = transfer ? Math.max(5, Math.abs(transfer.target) / transfer.period * Math.max(1, detail) * .8) : 5;
+  const seconds = transfer ? Math.max(5, Math.abs(transfer.target) / transfer.period * Math.max(1, detail) * .8) : rail ? 8 : 5;
   const speed =
     directed && !driver.discrete
       ? Math.abs(travel.target - travel.start) / seconds
@@ -173,15 +201,9 @@ export function dynamicScene(lab) {
       lab.choice(c.key, [["上侧", 1], ["下侧", -1]], mirror);
     } else if (input.chain && c.key === "branch") {
       const group = make("div", "stage-branches", stage);
-      lab.choice(
-        c.key,
-        [
-          ["装配 A", 1],
-          ["装配 B", 0],
-        ],
-        group,
-      );
-    } else control(c.key, c.label, c.min, c.max, c.step ?? (c.max - c.min) / 240, c.unit);
+      if (rail) mirror = group;
+      lab.choice(c.key, rail ? [["分支 1", 1], ["分支 2", 0]] : [["装配 A", 1], ["装配 B", 0]], group);
+    } else control(c.key, c.label, c.min, c.max, rail ? "any" : c.step ?? (c.max - c.min) / 240, c.unit);
   }
   const tools = make("div", "stage-tools", stage);
   const measureButton = button(
@@ -236,7 +258,7 @@ export function dynamicScene(lab) {
       model.controls.every((c) => c === driver || state[c.key] === c.value);
     // Do not move the scale under a finger. The initial envelope covers
     // the entire driving stroke at the original settings.
-    const region = overview
+    const region = input.field ? input.bounds : rail ? railRegion(input, overview) : overview
       ? input.bounds
       : input.chain
         ? armRegion(input, shot)
@@ -245,12 +267,15 @@ export function dynamicScene(lab) {
           : input.bounds;
     const frame = drag?.frame ?? region;
     if (drag) drag.frame = frame;
-    view = camera(frame, width, height, focus, zoom);
+    // A slider, unlike a point marker, extends up to 20 px beyond either
+    // end of a vertical or oblique rail. Keep it clear of the controls.
+    view = camera(frame, width, height, focus, zoom, rail ? Math.min(height * .23, 66) : undefined);
     const labels = paintStage(ctx, view, shot, {
       input,
       cache,
       paths,
       selected,
+      locus: overview && locus,
       dragging: drag?.id,
       measure: measure.map((p) => shot.points[p.id] ?? p),
     });
@@ -269,6 +294,8 @@ export function dynamicScene(lab) {
       el.hidden = pos.x < 0 || pos.x > width || pos.y < 0 || pos.y > height;
       el.setAttribute("aria-valuenow", transfer && p.id === "N" ? shot.measurements.shift : state[p.drag]);
       if (transfer) el.setAttribute("aria-valuetext", transmissionStatus(input, shot));
+      if (rail) el.setAttribute("aria-valuetext", railStatus(input, shot));
+      if (input.field) el.setAttribute("aria-valuetext", fieldStatus(input.field, shot));
     }
   });
   const canvas = stage.querySelector("canvas");
@@ -299,7 +326,7 @@ export function dynamicScene(lab) {
   function match() {
     return input.stops.findIndex((stop) =>
       Object.entries(stop.set).every(([k, v]) => Math.abs(v - state[k]) <=
-        (input.span ? 32 * Number.EPSILON * Math.abs(v) : 1e-6 * Math.max(1, Math.abs(v)))),
+        (rail ? rail.tolerance : input.span ? 32 * Number.EPSILON * Math.abs(v) : 1e-6 * Math.max(1, Math.abs(v)))),
     );
   }
   for (const p of movable) {
@@ -318,20 +345,24 @@ export function dynamicScene(lab) {
               : (input.objects.find((o) => o.at === p.id && o.label)?.label ?? p.id);
     el.tabIndex = 0;
     el.setAttribute("role", "slider");
+    if (rail?.axis === 1) el.setAttribute("aria-orientation", "vertical");
     const nut = !!transfer && p.id === "N";
     const end = nut ? model.frame({ angle: transfer.target }).measurements.shift : 0;
     const reversed = nut && end / transfer.target < 0;
     el.setAttribute("aria-valuemin", nut ? Math.min(0, end) : c.min);
     el.setAttribute("aria-valuemax", nut ? Math.max(0, end) : c.max);
-    el.setAttribute("aria-label", "拖动" + name + "调节" + c.label);
-    el.title = "拖动" + name + " · " + c.label;
+    el.setAttribute("aria-label", rail ? "沿导轨拖动" + name : "拖动" + name + "调节" + c.label);
+    el.title = rail ? "拖动滑块或点选导轨" : "拖动" + name + " · " + c.label;
     el.onkeydown = (e) => {
       const axis = dy && ["ArrowUp", "ArrowDown"].includes(e.key) ? dy : c;
       if (!["ArrowRight", "ArrowLeft", "ArrowUp", "ArrowDown", "Home", "End"].includes(e.key)) return;
       e.preventDefault();
       e.stopPropagation();
       stop();
-      const increasing = ["ArrowRight", "ArrowUp", "End"].includes(e.key) !== reversed;
+      // For a sloping guide, arrow keys follow the motion on screen.
+      const backward = rail?.axis === null && e.key.startsWith("Arrow") &&
+        (["ArrowUp", "ArrowDown"].includes(e.key) ? rail.v < 0 : rail.u < 0);
+      const increasing = ["ArrowRight", "ArrowUp", "End"].includes(e.key) !== (reversed || backward);
       if (e.key === "Home" || e.key === "End") set({ [axis.key]: increasing ? axis.max : axis.min });
       else {
         const step = axis.step ?? (axis.max - axis.min) / 100;
@@ -361,7 +392,17 @@ export function dynamicScene(lab) {
   const move = (e) => {
     if (!drag || !view || drag.pointer !== e.pointerId) return;
     const at = view.world(pos(e));
+    if (rail) {
+      if (e.clientX === drag.down.x && e.clientY === drag.down.y && !drag.moved) return;
+      drag.moved = true;
+      at.x += drag.offset.x;
+      at.y += drag.offset.y;
+    }
     if (drag.dragY) {
+      if (input.field) {
+        set(snapFieldProbe(input.field, at, view.scale));
+        return;
+      }
       set({ [drag.drag]: at.x, [drag.dragY]: at.y });
       return;
     }
@@ -371,15 +412,31 @@ export function dynamicScene(lab) {
   };
   stage.onpointerdown = (e) => {
     if (e.button !== 0 || !view || !shot || e.target.closest("button") || drag) return;
-    const livePoints = ruler && input.span ?
+    const livePoints = ruler && (input.span || input.field || rail) ?
       input.points.filter(p => shot.objects.some(o => o.refs.includes(p.id))) : input.points;
-    const P = pointAt(e, ruler ? livePoints : movable);
+    let P = pointAt(e, ruler ? livePoints : movable);
     if (ruler) {
       stop();
       if (measure.length >= 2) measure = [];
       measure.push(P ? { id: P.id } : view.world(pos(e)));
       set({});
       return;
+    }
+    if (!P && rail) {
+      const at = view.world(pos(e));
+      const { K } = shot.points;
+      if (shot.vars.bipose && Math.hypot(K.x - at.x, K.y - at.y) * view.scale < 14) {
+        stop();
+        e.preventDefault();
+        set({ branch: 1 - state.branch });
+        return;
+      }
+      const [x, y] = rail.at(rail.project([at.x, at.y]));
+      if (Math.hypot(at.x - x, at.y - y) * view.scale < 11) {
+        stop();
+        P = movable[0];
+        set({ [driver.key]: invertPath(model, state, P, at, view.scale) });
+      }
     }
     if (!P) {
       if (zoom > 1) {
@@ -391,6 +448,11 @@ export function dynamicScene(lab) {
     stop();
     e.preventDefault();
     drag = { ...P, pointer: e.pointerId };
+    if (rail) {
+      const at = view.world(pos(e));
+      drag.down = { x: e.clientX, y: e.clientY };
+      drag.offset = { x: shot.points.T.x - at.x, y: shot.points.T.y - at.y };
+    }
     selected = P.id;
     stage.setPointerCapture(e.pointerId);
     stage.classList.add("dragging");
@@ -447,7 +509,8 @@ export function dynamicScene(lab) {
       plot?.(shot);
       const index = match();
       buttons.forEach((b, i) => b.setAttribute("aria-pressed", String(i === index)));
-      if (mirror) for (const b of mirror.querySelectorAll("button")) b.disabled = !shot.vars.open && !shot.vars.ring;
+      if (mirror) for (const b of mirror.querySelectorAll("button"))
+        b.disabled = rail ? !shot.vars.bipose : !shot.vars.open && !shot.vars.ring;
       back.disabled = (state[driver.key] - from) * sign <= 0;
       next.disabled = (state[driver.key] - until) * sign >= 0;
       measureButton.setAttribute("aria-pressed", String(ruler));
@@ -467,7 +530,7 @@ export function dynamicScene(lab) {
             format(Math.hypot(P[0].x - P[1].x, P[0].y - P[1].y)) +
             (input.unit ? " " + input.unit : "") +
             "。再点一次可重新测量。"
-        : (input.span && spanStatus(input, shot)) || input.stops[index]?.note || (transfer && transmissionStatus(input, shot)) ||
+        : (input.field && fieldStatus(input.field, shot)) || (rail && railStatus(input, shot)) || (input.span && spanStatus(input, shot)) || input.stops[index]?.note || (transfer && transmissionStatus(input, shot)) ||
           (input.flight && shot.vars.h === 0
             ? "出口贴地，没有空中飞行段。"
             : input.flight && shot.measurements.head === 0

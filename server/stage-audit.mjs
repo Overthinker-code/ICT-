@@ -1,8 +1,10 @@
+import { verifyFieldFrame } from "./stage-field.mjs";
 import { verifySpanFrame } from "./stage-span.mjs";
 import { stageCompiler, onGrid, stageReadings } from "../labs/stage-model.mjs";
 import { axisSamples, jointSamples, auditOperands } from "./plot-domain.mjs";
 import { verifyRollingFrame } from "./stage-rolling.mjs";
 import { verifyChainFrame } from "./stage-chain.mjs";
+import { railMotion } from "../labs/stage-chain.mjs";
 import { verifyRayPath } from "./stage-optics.mjs";
 import { verifyLinkageFrame } from "./stage-linkage.mjs";
 import { verifyTransmissionFrame } from "./stage-transmission.mjs";
@@ -63,6 +65,7 @@ function inspectFrame(model, p) {
     );
   }
   inspectGeometry(model, shot);
+  verifyFieldFrame(model.input.field, shot, model.input);
   verifySpanFrame(model.input.span, shot);
   verifyTransmissionFrame(model.input.transmission, shot);
   verifyFlightFrame(model.input.flight, shot);
@@ -70,7 +73,7 @@ function inspectFrame(model, p) {
   verifyMotionFrame(model.input.motion, shot);
   verifyBalance(model.input.balance, shot);
   verifyRollingFrame(model.input, shot);
-  verifyChainFrame(model.input.chain, shot);
+  verifyChainFrame(model.input.chain, shot, model.input);
   verifyRayPath(model.input, shot);
   verifyLinkageFrame(model.input, shot);
   if (
@@ -90,6 +93,10 @@ export function checkStageFrame(input, p, m) {
   const model = stageCompiler(input);
   const shot = inspectFrame(model, p);
   const visible = stageReadings(input, shot.measurements);
+  if (input.field && !visible.defined && Object.keys(m).some(k => k !== "defined"))
+    fail("singularity", "场源处方向和大小均未定义，不能记录为零。");
+  if (input.chain?.rail && Object.keys(m).some(k => !Object.hasOwn(visible, k)))
+    fail("assembly", "导轨在此处没有唯一装配，不能把示意位置当作实测读数。");
   for (const { key, label } of model.readings) {
     if (Object.hasOwn(visible, key) || m[key] !== undefined) same(label, m[key], shot.measurements[key]);
   }
@@ -134,6 +141,12 @@ function framing() {
   };
 }
 
+function railSamples(model) {
+  const rail=railMotion(model.input.chain);
+  const positions=[...rail.stations,rail.clamp(rail.foot)];
+  for(const [i,t] of rail.stations.slice(1).entries())positions.push((t+rail.stations[i])/2);
+  return positions.map(t=>({...model.defaults,[rail.key]:rail.control(t)}));
+}
 function samples(model, presets) {
   const { controls, defaults, driver } = model;
   const entries = controls.map((c) => [c.key, c]);
@@ -145,6 +158,14 @@ function samples(model, presets) {
     states.set(Object.values(state).join(","), state);
   }
   put(defaults);
+  if(model.input.chain?.rail) {
+    // A line can cross the reachable annulus twice. Its admissible pieces
+    // can be much narrower than one frame of the uniform sweep.
+    for(const p of railSamples(model)){
+      put(p);
+      if("branch" in defaults)put({...p,branch:1-defaults.branch});
+    }
+  }
   if (model.input.span) {
     // At the greatest altitude the shorter member is perpendicular to
     // the base. A coarse sweep can miss it when the feasible interval is tiny.
@@ -257,7 +278,8 @@ export function scanStage(input, defaults) {
       probes.push({ ...model.defaults, [model.driver.key]: setting(model.driver) });
       probes.push(Object.fromEntries(model.controls.map((k) => [k.key, setting(k)])));
     }
-    if (input.chain) {
+    if (input.chain?.rail) probes.push(...railSamples(model));
+    else if (input.chain) {
       const {
         origin: [x, y],
         lengths,
@@ -277,6 +299,7 @@ export function scanStage(input, defaults) {
   const rules = [
     "控件边界与组合",
     "运动与读数联动",
+    ...(input.field ? ["逐源方向、场强叠加与奇点"] : []),
     ...(input.span ? ["三角不等式、接点、垂足与面积复核"] : []),
     ...(input.transmission ? ["传动方向、节线长度与线角位移复核"] : []),
     ...(input.flight ? ["能量、飞行时间和水平位移回代"] : []),
@@ -285,6 +308,7 @@ export function scanStage(input, defaults) {
     ...(input.linkage ? ["刚性杆长回代"] : []),
     ...(input.optics ? ["镜面交点与光路可逆性"] : []),
     ...(input.chain ? ["可达性与装配分支"] : []),
+    ...(input.chain?.rail ? ["导轨端点、滑块共线与镜像关节复核"] : []),
     ...(input.rolling ? ["节线接触与无滑动传动"] : []),
     ...(input.balance ? ["分段收支与容量回代"] : []),
     ...(domainChecks ? ["表达式定义域"] : []),

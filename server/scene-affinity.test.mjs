@@ -7,6 +7,8 @@ import { maasTurn } from "./model.mjs";
 import { narrationGuide, planningGuide } from "./scene-narration.mjs";
 
 const roles = [
+  ["field", "光滑数轴上两个静止点电荷 +3q 和 -q，x 分别 0 和 8。哪里场强为零？", "charges"],
+  ["field", "无限长直导线电流垂直纸面向里，各个位置磁场方向怎么判断？", "wires"],
   ["transmission", "两只带轮半径 3 和 6，皮带不打滑，主动轮转一周，求从动轮转角。"],
   ["motion", "On the interval [1,5] plot the velocity for x(t)=sin(t) and y(t)=exp(t)"],
   ["transmission", "皮带传动中，主动和从动轮的直径是 9 和 15 厘米。传动方向怎样看？"],
@@ -122,4 +124,14 @@ test("格式损坏时整组作废，已有观察时不重复调用", async () =>
     assert.equal(result.calls.length, 0);
     await assert.rejects(next([{ callId: "previous", error: true }], { planCanvas: true }), /工具/);
   }
+});
+
+test("静态场的取样不能替代动力学、电势或有限长度的磁场", () => {
+  for (const q of [
+    "数轴原点点电荷+3q在各处的电场方向和电势",
+    "两个点电荷的电场沿连线怎样影响第3个带电粒子的加速度",
+    "有限长直导线电流垂直纸面向外，磁场如何计算",
+    "Calculate force on a parallel wire. Show the magnetic field of a straight wire out of the page.",
+  ])
+    assert.notEqual(sceneAffinity(q)?.protocol, "field", q);
 });

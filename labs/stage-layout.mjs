@@ -1,9 +1,11 @@
+import { railDrag } from "./stage-chain.mjs";
+
 // Camera coordinates are in CSS pixels. Keep the horizontal and vertical
 // scales identical, including after a resize, to preserve angles and lengths.
 const clamp = (x, lo, hi) => Math.min(hi, Math.max(lo, x));
-export function camera(box, width, height, focus, zoom = 1) {
+export function camera(box, width, height, focus, zoom = 1, verticalInset) {
   const padX = Math.min(width * 0.14, 70),
-    padY = Math.min(height * 0.19, 54);
+    padY = verticalInset ?? Math.min(height * 0.19, 54);
   const sx = box.right - box.left,
     sy = box.top - box.bottom;
   const fit = Math.min((width - 2 * padX) / (sx || 1e-12), (height - 2 * padY) / (sy || 1e-12));
@@ -84,6 +86,8 @@ export function arrange(captions, obstacles, view, cache = new Map()) {
 // around the closest branch. Near a self-intersection keep the prior branch.
 export function invertPath(model, state, point, target, scale) {
   const c = model.controls.find((k) => k.key === point.drag);
+  if (model.input?.chain?.rail && point.id === "T")
+    return railDrag(model.input.chain, target, scale);
   if (model.input?.span && point.id === "B") {
     const { lower, upper } = model.input.span;
     const x = clamp(target.x, c.min, c.max);

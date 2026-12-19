@@ -1,9 +1,11 @@
+import { reviseField } from "./stage-field.mjs";
+import { editObjects } from "./stage-edits.mjs";
 import { stageCompiler } from "../labs/stage-model.mjs";
 import { isProgramKind } from "./scene-kinds.mjs";
 import { reviseTransmission } from "./stage-transmission.mjs";
 import { updateDiscrete } from "./discrete-tool.mjs";
 import { updateAffine } from "./affine-tool.mjs";
-import { updateTrace } from "./trace-tool.mjs";
+import { activeTraceSource, updateTrace } from "./trace-tool.mjs";
 import { composeStage, stageTool } from "./stage-tool.mjs";
 import { readConceptScene } from "./concept-artifact.mjs";
 
@@ -23,6 +25,7 @@ export const editStageTool = {
       balance: schema.balance,
       discrete: schema.discrete,
       affine: schema.affine,
+      field: schema.field,
       span: schema.span,
       chain: schema.chain,
       motion: schema.motion,
@@ -38,7 +41,7 @@ export const editStageTool = {
       points: schema.points,
       readings: schema.readings,
       driver: schema.driver,
-      objects: { ...schema.objects, description: "每个对象按原图 index（从0开始）改动，新增的省略 index。" },
+      objects: { ...schema.objects, description: "用原图 index（从0开始）更新对象。移除只传 index 与 remove:true。新增用 append:true。同一箭头或点不要叠加。名称用 label，可变量用 readout 指向读数或控件的 key。" },
       stops: schema.stops,
       checks: schema.checks,
     },
@@ -72,15 +75,15 @@ export function editGuide(prior) {
   function source() {
     if (prior.kind === "discreteScene") return { discrete: input.source };
     if (prior.kind === "affineScene") return { affine: input.source };
-    if (prior.kind === "traceScene") return { trace: input.source };
-    for (const key of ["transmission", "span", "flight", "profile", "motion"])
+    if (prior.kind === "traceScene") return { trace: activeTraceSource(prior) };
+    for (const key of ["transmission", "span", "field", "flight", "profile", "motion"])
       if (input[key]) return { [key]: input[key].source, unit };
     if (input.optics?.angles) return { optics: { angles: input.optics.angles } };
     if (input.rollingSource) return { ...input.rollingSource, unit };
     if (input.assembly) return { linkage: assemblyDefinition(input.assembly), unit };
     if (input.chain) return { chain: input.chain, unit };
     if (balance) return { balance: balance.current };
-    return { driver, controls, points, objects, values, unit, checks, readings };
+    return { driver, controls, points, objects: objects?.map((o,index)=>({...o,index})), values, unit, checks, readings };
   }
   const data = source();
   return (
@@ -100,12 +103,10 @@ function mergeRows(old, patches, field) {
   const seen = new Set();
   for (const patch of patches) {
     const id = patch[field];
-    if (field !== "index" && (typeof id !== "string" || !id)) throw Error("请提供要修改的 " + field + "。");
+    if (typeof id !== "string" || !id) throw Error("请提供要修改的 " + field + "。");
     if (id != null && seen.has(id)) throw Error("同一项只允许修改一次。");
     seen.add(id);
-    const i = field === "index" ? (id ?? -1) : old.findIndex((v) => v[field] === id);
-    if (field === "index" && id != null && (!Number.isSafeInteger(i) || i < 0 || i >= old.length))
-      throw Error("物件编号无效。");
+    const i = old.findIndex((v) => v[field] === id);
     if (i === -1) {
       result.push({ ...patch });
       continue;
@@ -163,6 +164,12 @@ export function reviseStage(prior, change, question) {
     if (input.optics?.angles && change.optics?.angles) {
       return composeStage({ title, optics: { angles: change.optics.angles } }, prior, question);
     }
+    if (input.field) {
+      if (!change.field || Object.keys(change).some(k => !["version","title","field"].includes(k)))
+        return invalid("请只给出场源或探针的改动，保持原坐标单位。");
+      return composeStage({ title, unit: input.unit, field: reviseField(input.field, change.field, state) }, prior, question);
+    }
+    if (change.field) return invalid("请另建场强叠加实验。");
     if (input.span) {
       if (!change.span || Array.isArray(change.span) || typeof change.span !== "object")
         return invalid("请保留支架，更新 span 中的跨距或杆长。");
@@ -300,11 +307,12 @@ export function reviseStage(prior, change, question) {
     };
     const controls = base.controls.map((c) => ({ ...c, value: state?.[c.key] ?? c.value }));
     updated.controls = mergeRows(controls, change.controls, "key");
-    for (const name of ["values", "points", "readings", "objects"])
+    updated.objects = editObjects(base.objects ?? [], change.objects);
+    for (const name of ["values", "points", "readings"])
       updated[name] = mergeRows(
         base[name] ?? [],
         change[name],
-        name === "points" ? "id" : name === "objects" ? "index" : "key",
+        name === "points" ? "id" : "key",
       );
     return composeStage(updated, prior, question);
   } catch (e) {

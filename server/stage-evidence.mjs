@@ -1,4 +1,5 @@
 import { stageCompiler, stageReadings } from "../labs/stage-model.mjs";
+import { railMotion } from "../labs/stage-chain.mjs";
 
 // The tutor and the student must be looking at the same state. A direction
 // to the goal is not a joint angle. A rate at a stop is not the accumulated
@@ -8,6 +9,9 @@ function vector(pt) {
   return [rounded(pt.x), rounded(pt.y)];
 }
 function conclusions(input) {
+  if (input.field) return input.field.law;
+  if (input.chain?.rail)
+    return "滑块只能在导轨两端之间移动。支点距离介于两杆长度差的绝对值和长度和之间时可闭合，严格在两界之间有两种镜像装配。两端重合且杆长相等时有无穷多解。不可达时，tip 只表示离滑块最近的杆端示例。可达区间按控制量计，斜轨从起点沿轨量距离。";
   if (input.span)
     return "两支点距离 d，杆长 a,b。|a−b|≤d≤a+b 时可接合，只有严格不等时形成非退化三角形。d=0 且 a=b 时接点有无穷多种。支点不同且可接合时才读垂足、高和面积。底边有向坐标从左端起算。";
   if (input.transmission) {
@@ -69,6 +73,15 @@ export function stageEvidence(lab) {
         position: vector(points.P),
         decomposition: vars.direction ? [rounded(vars.aT), rounded(vars.aN)] : null,
       };
+    if (input.chain?.rail) {
+      const assembly = !vars.reachable ? "unreachable" :
+        vars.singular ? "infinite" : vars.bipose ? "double" : "collinear";
+      return {
+        read, assembly, goal: vector(points.T), tip: vector(points.P),
+        ...(vars.reachable && !vars.singular && { elbow: vector(points.J) }),
+        ...(vars.bipose && { mirror: vector(points.K) }),
+      };
+    }
     if (input.chain) {
       // At some singularities there are infinitely many nearest poses.
       // Only reference the pose actually drawn.
@@ -82,7 +95,22 @@ export function stageEvidence(lab) {
     ...snapshot({ ...defaults, ...s.set }),
   }));
   const move = input.points.filter((p) => p.drag).map(({ id, drag, dragY }) => ({ id, drag, dragY }));
-  return { law: conclusions(input), initial: snapshot(defaults), observations, dragHandles: move };
+  const evidence = { law: conclusions(input), initial: snapshot(defaults), observations, dragHandles: move };
+  if (input.field) {
+    const { roots, axisY, complete } = input.field;
+    evidence.field = { roots, axisY, complete };
+  }
+  if (input.chain?.rail) {
+    const rail = railMotion(input.chain);
+    const coordinate = (t) => rounded(rail.control(t));
+    evidence.rail = {
+      endpoints: input.chain.rail,
+      control: rail.key,
+      reachable: rail.ranges.map(pair => pair.map(coordinate).sort((a,b) => a-b)),
+      critical: rail.critical.map(coordinate),
+    };
+  }
+  return evidence;
 }
 
 const clean = (x) =>
@@ -92,6 +120,7 @@ const clean = (x) =>
 const fmt = (x) => (Math.abs(x) < 1e-11 ? 0 : Number(x.toPrecision(6)));
 const pair = (xy) => "(" + xy.map(fmt).join(", ") + ")";
 export function stageOpening(input, evidence) {
+  if (input.field) return input.field.opening;
   const { initial } = evidence,
     { read } = initial;
   const c = input.controls.find((k) => k.key === input.driver);
@@ -116,6 +145,24 @@ export function stageOpening(input, evidence) {
       (unit ? unit + "²" : "") +
       "。"
     );
+  }
+  if (input.chain?.rail) {
+    const [base, joint, slider] = input.chain.names ?? ["基点", "铰点", "滑块"];
+    const { control, reachable } = evidence.rail;
+    const key = control === "gx" ? "横坐标" : control === "gy" ? "纵坐标" : "距轨道起点";
+    const intervals = reachable.map(([a,b]) => (a === b ? fmt(a) : fmt(a) + " 到 " + fmt(b)) + unit);
+    const domain = intervals.length
+      ? slider + "沿导轨移动，" + key + "为 " + intervals.join(" 或 ") + " 时两杆能接上。"
+      : "这段导轨上没有能让两杆接上的位置。";
+    const target = slider + "现在位于 " + pair(initial.goal);
+    if (initial.assembly === "unreachable")
+      return domain + target + "，杆端到它至少还差 " + fmt(read.residual) + unit + "。";
+    if (initial.assembly === "infinite")
+      return domain + target + "，与" + base + "重合。两杆等长，" + joint + "在圆周上有无穷多个位置。";
+    if (initial.assembly === "collinear")
+      return domain + target + "，两杆共线，" + joint + "只有一个位置 " + pair(initial.elbow) + "。";
+    return domain + target + "，" + joint + "的两个位置为 " + pair(initial.elbow) +
+      " 和 " + pair(initial.mirror) + "。切换分支可对照两者。";
   }
   if (input.chain) {
     const [a, b] = input.chain.lengths;

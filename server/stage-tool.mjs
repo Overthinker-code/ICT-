@@ -2,6 +2,7 @@ import { composeDiscrete, discreteGuide } from "./discrete-tool.mjs";
 import { composeAffine, affineGuide } from "./affine-tool.mjs";
 import { composeTrace, traceGuide } from "./trace-tool.mjs";
 import { stageEvidence, stageOpening } from "./stage-evidence.mjs";
+import { compileField, fieldGuide } from "./stage-field.mjs";
 import { compileSpan, spanGuide } from "./stage-span.mjs";
 import { stageCompiler, stageReadings } from "../labs/stage-model.mjs";
 import { compileRolling, rollingGuide } from "./stage-rolling.mjs";
@@ -37,6 +38,7 @@ export const stageTool = {
       linkage: { type: "object", description: linkageGuide },
       discrete: { type: "object", description: discreteGuide },
       affine: { type: "object", description: affineGuide },
+      field: { type: "object", description: fieldGuide },
       span: { type: "object", description: spanGuide },
       transmission: { type: "object", description: transmissionGuide },
       flight: { type: "object", description: flightGuide },
@@ -46,7 +48,7 @@ export const stageTool = {
       chain: {
         type: "object",
         description:
-          "平面两段定长链、目标点逆解、切换装配与不可达演示，只传 title、unit 和 chain:{lengths:[长1,长2],origin:[基点x,基点y],targets:[[目标x,目标y],...]}。程序生成装配分支与最近可达点。闭合四杆用 linkage，其余多杆用 points 与 meet。",
+          "两杆定长逆解只传 title、unit 和 chain:{lengths:[杆长1,杆长2],origin:[基点x,基点y],names:[固定点名,铰点名,目标点名]}，names 可省。自由拖动给 targets:[[x,y],…]。滑块沿直线必须给 rail:[[起点x,起点y],[终点x,终点y]]，限段内一维运动，targets 可省或给轨上目标。自动显示镜像装配、共线与不可达。闭合四杆用 linkage。",
       },
       rolling: { type: "object", description: rollingGuide },
       balance: {
@@ -63,7 +65,7 @@ export const stageTool = {
         "锚点 {id,x,y,drag?}。x,y 取数或表达式。也可将 x,y 换成 {center:点名,radius,angle} 或 {between:[点名,点名],ratio} 或两圆交点 {meet:[点名,点名],radii:[杆长,杆长],side:1或-1}。drag 填改变这个点位置的控件 key。",
       ),
       objects: rows(
-        "每项 {type,label?,tone?} 加以下定位与尺寸字段。tone 可选 jade blue amber rose ink mist。point pin ball source 用 at:点名；circle wheel gear 用 at,r,angle?,teeth?；block tank lens 用 at 为中心,w,h,angle?,fill?（0–1液位）；line guide rod rope spring arrow ray track dimension band 用 from,to 两个点名；rack 为齿条，需 from,to,r,teeth，后两项取自配对齿轮；area 用 points 点名数组；trail 用 at 示运动轨迹。show? 表达式>0才显示。",
+        "每项 {type,label?,tone?,readout?}。标注动态量时 label 只给名称，readout 给控件或读数的 key，点坐标给 @xy。不要把初值写死在标签中。加以下定位与尺寸字段。tone 可选 jade blue amber rose ink mist。point pin ball source 用 at:点名；circle wheel gear 用 at,r,angle?,teeth?；block tank lens 用 at 为中心,w,h,angle?。只有 tank 与 block 可填 fill 表达式，0–1 分别表示液面占高与不透明度。图片淡入淡出用 block,texture:'landscape',fill 逐帧联动；line guide rod rope spring arrow ray track dimension band 用 from,to 两个点名；rack 为齿条，需 from,to,r,teeth，后两项取自配对齿轮；area 用 points 点名数组；trail 用 at 示运动轨迹。show? 表达式>0才显示。",
       ),
       readings: rows(
         "1–9 个 {key,label,unit,expr} 或 {key,label,unit,distance:[点名,点名]}，由同一组状态得出。",
@@ -106,6 +108,7 @@ function spatialUnit(raw) {
 // Short protocols expand into the same bounded scene as a free construction.
 // Only metadata returned by our compiler may assert a verified physical law.
 const specializations = {
+  field: compileField,
   span: compileSpan,
   transmission: (args, unit) =>
     compileTransmission(args?.kind === "belt" ? { ...args, compare: true } : args, unit),
@@ -117,6 +120,7 @@ const specializations = {
   balance: (args, unit, previous) => compileBalance(args, previous?.input?.balance?.current),
 };
 const protocolFields = [
+  "field",
   "span",
   "transmission",
   "flight",
@@ -143,11 +147,14 @@ function describeProtocol(input) {
       stops,
       interaction: "镜面与反射点随控件变化，角度从实际光段测得。入射角以法线为基准。",
     };
+  if (input.field) return { field: input.field.source, unit, stops };
   if (input.chain)
     return {
       chain: input.chain,
       stops,
-      interaction: "拖动目标，虚线显示另一种装配；内外圈之间可达，基点处等长链的转向不唯一。",
+      interaction: input.chain.rail
+        ? "沿导轨拖滑块，虚线是另一支。共线时两支重合，等长折回时有无穷多解。越界只示最近杆端和缺口。"
+        : "拖动目标，虚线显示另一种装配。内外圈之间可达，基点处等长链的转向不唯一。",
     };
   const type = protocolFields.find((k) => input[k]);
   return type ? { [type]: input[type], stops } : { points, objects, values, readings, stops, unit };
@@ -178,7 +185,7 @@ export function stageLab(args, previous, question = "") {
     controls,
     values: series(args, "values", "key expr"),
     points: series(args, "points", "id x y between ratio center radius angle meet radii side drag dragY"),
-    objects: series(args, "objects", "type from to at points w h r angle teeth fill show label tone").map(
+    objects: series(args, "objects", "type from to at points w h r angle teeth fill show label tone readout texture").map(
       (o) => ({ ...o, label: text(o.label, 22), tone: toneNames.includes(o.tone) ? o.tone : undefined }),
     ),
     readings: series(args, "readings", "key label unit expr distance").map((r) => ({
@@ -214,7 +221,7 @@ export function stageLab(args, previous, question = "") {
       controls: series(raw, "controls", "key label unit min max step value discrete"),
       values: series(raw, "values", "key expr"),
       points: series(raw, "points", "id x y between ratio center radius angle meet radii side drag dragY"),
-      objects: series(raw, "objects", "type from to at points w h r angle teeth fill show label tone"),
+      objects: series(raw, "objects", "type from to at points w h r angle teeth fill show label tone readout texture"),
       readings: series(raw, "readings", "key label unit expr distance"),
       checks: series(raw, "checks", "label left right op"),
     };
@@ -352,6 +359,7 @@ export function composeStage(args, previous, question = "") {
     evidence,
     solvedByConstraint:
       !!(input.optics || protocolFields.some((k) => input[k])) &&
+      (!input.field || input.field.complete) &&
       !/详细推导|严谨证明|证明题|逐式|prove|derive in detail/i.test(question),
     controls: input.controls,
     values,

@@ -52,6 +52,8 @@
 !server/stage-flight.mjs
 !server/stage-transmission.mjs
 !server/stage-span.mjs
+!server/stage-field.mjs
+!server/stage-field-roots.mjs
 !server/stage-profile.mjs
 !server/stage-motion.mjs
 !server/stage-linkage.mjs
@@ -73,6 +75,8 @@
 !labs/models.mjs
 !labs/scene-audit.mjs
 !labs/stage-model.mjs
+!labs/stage-captions.mjs
+!labs/stage-chain.mjs
 !labs/discrete-model.mjs
 !labs/trace-model.mjs
 !labs/trace-dp.mjs
