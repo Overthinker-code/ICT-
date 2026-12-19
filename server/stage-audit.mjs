@@ -1,5 +1,6 @@
 import { verifyLayers } from "./stage-layers.mjs";
 import { verifyAccumulation } from "./stage-accumulation.mjs";
+import { verifyHelix } from "./stage-helix.mjs";
 import { verifyImaging } from "./stage-imaging.mjs";
 import { verifyQuotient } from "./stage-quotient.mjs";
 import { verifyLevelFrame } from "./stage-levels.mjs";
@@ -81,6 +82,7 @@ function inspectFrame(model, p) {
   inspectGeometry(model, shot);
   if(model.input.layers) verifyLayers(model.input.layers,shot);
   if(model.input.accumulation) verifyAccumulation(model.input.accumulation,shot);
+  if(model.input.helix) verifyHelix(model.input.helix,shot,model.input);
   if(model.input.imaging) verifyImaging(model.input.imaging,shot);
   if(model.input.quotient) verifyQuotient(model.input.quotient,shot);
   if(model.input.levels) verifyLevelFrame(model.input.levels,shot);
@@ -117,6 +119,12 @@ export function checkStageFrame(input, p, m) {
   const model = auditModel(input);
   const shot = inspectFrame(model, p);
   const visible = stageReadings(input, shot.measurements);
+  if(input.helix){
+    if(Object.keys(m).length!==Object.keys(visible).length)fail("helix","须提交完整的轨迹读数。");
+    // Atomic-scale positions and periods must not be rounded to zero by the
+    // general absolute tolerance used for macroscopic diagrams.
+    verifyHelix(input.helix,{...shot,measurements:m},input);
+  }
   if(input.trends && (Object.keys(m).length!==Object.keys(visible).length||
     Object.keys(visible).some(k=>m[k]!==visible[k])))fail("trends","提交的观测序号、原始读数或对应的差值与时序不一致。");
   if(input.slider && Object.keys(m).some(k=>!Object.hasOwn(visible,k)))fail("slider","越界状态不能报告高度或标记坐标。");
@@ -340,6 +348,7 @@ export function scanStage(input, defaults) {
     "运动与读数联动",
     ...(input.layers ? ["图层顺序、透过权重和合成通道"] : []),
     ...(input.accumulation ? ["原折线裁剪面积、过零点、两端变化率"] : []),
+    ...(input.helix ? [input.helix.field?"磁力方向、等速回旋、轴向位移与周期":"半径、旋向、周期和轴向位移"] : []),
     ...(input.imaging ? ["光心射线、平行入射光与物像共轭"] : []),
     ...(input.quotient ? ["原分母定义域、截距及交叉相乘"] : []),
     ...(input.levels ? ["横线交点、孤立值与开闭端点"] : []),

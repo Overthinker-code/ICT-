@@ -131,6 +131,10 @@ const contracts = [
     /移动|平移|窗|矩形|时间框|条带|竖条|区间|覆盖|拖动|滑动|moving|sliding/i,
     /面积|累计|积分|积累|位移|路程|integral|area|distance|displacement/i,/\d/,
   ],
+  ["helix",/磁场|磁感应强度|magnetic field/i,
+    /螺旋|螺距|平行.{0,38}垂直|垂直.{0,38}平行|helical|helix/i,
+    /带电|电[荷量]|粒子|质子|电子|charged|particle/i,/\d/],
+  ["helix",/螺旋线|空间螺线|helix/i,/螺距|pitch/i,/半径|radius/i,/周期|period/i,/\d/],
   [
     "imaging",
     /凸透镜|会聚透镜|正透镜|converging lens|convex lens/i,
@@ -354,6 +358,7 @@ const incompatible = {
   span: /四杆|四连杆|对角线|动力学|受力|外接圆|内切圆|周长固定|铰链力|滑轮|三棱锥/,
   "discrete:mixture": /反应|蒸发|扩散|摩尔|密度|饱和|沉淀|收缩|速率|连续流|每(?:秒|分钟|小时)|流量|diffus|reaction|evaporat|mol\b/i,
   accumulation:/二次|三次|抛物|正弦|平方|根号|椭圆|跳跃|断点|不连续|空心|(?:x|t)\s*\^|sin|cos|exp\s*\(|discontinuous/i,
+  helix:/非匀强|非均匀|变化磁场|交变磁场|(?<!无|忽略)电场|电磁感应|相对论|重力场|non.uniform|electric field|relativistic/i,
   imaging:/凹透镜|厚透镜|组合透镜|两个?透镜|透镜组|色散|像差|非近轴|凹面镜|移动(?:物体|光屏)|concave|thick lens|two lenses/i,
   layers:/伽马校正|光谱|滤光片|正片叠底|滤色模式|非线性空间|sRGB.{0,6}(直接|编码)|multiply mode|screen mode/i,
   "trace:topo": /加权|带权|最短路|路径数|路径条数|工期分别|学分上限|(?:每学期|每轮|每天|同时)(?:最多|至多|只能|限|不超过)(?:选修|修|选|学|做|完成|执行|开)?\s*(?:[2-9]\d*|1\d+|[两二三四五六七八九十])|weighted|different durations|capacity limit/i,
@@ -442,6 +447,8 @@ export function stagePrompt(focus) {
     return "用 compose_scene 的 affine 直线族及 triangle:true。保留原斜率、截距与参数初值。可自由改变的截距未给范围时，演示区间包含零与初值的相反数。";
   if (field === "accumulation")
     return "用 compose_scene 的 accumulation。将给出的函数化成点列，列出所有折点及定义域端点。mode=absolute 求几何面积或路程，signed 为带符号的积分或净位移。同时询问两者时以所求极值为主，系统会联算两种。width 是窗口宽度，range 是允许的左边界区间。";
+  if (field === "helix")
+    return "用 compose_scene 的 helix 传题面原始数据。磁场题只给 mass、charge、field、parallel、perpendicular，留原单位或换 SI 数值，保留电荷与轴向符号。仅纯几何题给 radius、pitch、period、hand。";
   if (field === "imaging")
     return "用 compose_scene 的 imaging 录入物与屏的固定坐标，长度单位给外层 unit。给的是清晰位置就传 positions 数组，由它们反求焦距。不要把尝试位置当作清晰位置。";
   if (field === "projections")
@@ -542,6 +549,12 @@ export function focusedDefinitions(focus, definitions, functions) {
     const num={type:"number"},pair={type:"array",items:num,minItems:2,maxItems:2};
     properties.accumulation={...properties.accumulation,required:["vertices","width","mode"],additionalProperties:false,
       properties:{vertices:{type:"array",items:pair,minItems:2,maxItems:24},width:num,mode:{type:"string",enum:["signed","absolute"]},range:pair,start:num}};
+  }
+  if(protocol==="helix"){
+    const quantity={anyOf:[{type:"number"},{type:"string"}]},size={type:"number"};
+    properties.helix={...properties.helix,additionalProperties:false,properties:{
+      mass:quantity,charge:quantity,field:quantity,parallel:quantity,perpendicular:quantity,
+      radius:size,pitch:size,period:size,hand:{type:"string",enum:["cw","ccw"]}}};
   }
   if(protocol==="imaging"){
     const length={type:"number"};

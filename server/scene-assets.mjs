@@ -95,6 +95,7 @@ const renderers = {
 // stage lets the bundler drop the unrelated camera and painting code. The
 // public generic renderer stays available for old offline consumers.
 const stageWidgets = {
+  helix: ["stage-helix", "helixScene"],
   layers: ["stage-layers", "layersScene"],
   projections: ["stage-projections", "projectionsScene"],
   trends: ["stage-trends", "trendsScene"],

@@ -54,6 +54,7 @@
 !server/trace-route.mjs
 !server/trace-route-audit.mjs
 !server/stage-rigging.mjs
+!server/stage-helix.mjs
 !server/stage-imaging.mjs
 !server/stage-bindings.mjs
 !server/quantity-audit.mjs

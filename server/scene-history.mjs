@@ -1,4 +1,5 @@
 import { openBoxNet, crossedBars, enclosurePlot, rotatingVessel, vesselPlot } from "./plot-physics.mjs";
+import { sceneAffinity } from "./scene-affinity.mjs";
 import { row } from "./store.mjs";
 import { isSubjectTool } from "./subject-tools.mjs";
 import { physicalQuestion } from "../physics-mcp/source-evidence.mjs";
@@ -177,6 +178,8 @@ export function subjectRequest(call, { owner, chat, experiment, mode, confirmed,
   physicalQuestion({ ...call, arguments: args }, query, matched?.source);
   if (call.server === "physics" && call.name === "physics_build" && mode === "canvas") {
     const question = [query, args.source?.originalText, args.source?.figure].filter(Boolean).join(" ").normalize("NFKC");
+    if (args.type === "magnetic" && sceneAffinity(question)?.protocol === "helix")
+      return {repairCanvas:true,error:"平面圆轨道没有轴向位移。请改用 compose_scene 的 helix，保留质量、电量、磁场与平行和垂直两个速度分量的单位。"};
     const expectedType = physicsStatementKind(query) ?? physicsStatementKind(question);
     if (expectedType) {
       const verified = physicsStatementPlan(query,expectedType) ?? physicsStatementPlan(question,expectedType);

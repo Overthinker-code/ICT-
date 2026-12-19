@@ -1,6 +1,7 @@
 import { layersScene } from "./stage-layers.mjs";
 import { accumulationScene } from "./stage-accumulation.mjs";
 import { imagingScene } from "./stage-imaging.mjs";
+import { helixScene } from "./stage-helix.mjs";
 import { quotientScene } from "./stage-quotient.mjs";
 import { levelStatus } from "./stage-levels.mjs";
 import { projectionsScene } from "./stage-projections.mjs";
@@ -151,6 +152,7 @@ function pathsFor(model, input, state) {
 }
 
 export function dynamicScene(lab) {
+  if (lab.scene.input.helix)return helixScene(lab);
   if (lab.scene.input.accumulation)return accumulationScene(lab);
   if (lab.scene.input.layers)return layersScene(lab);
   if (lab.scene.input.imaging)return imagingScene(lab);

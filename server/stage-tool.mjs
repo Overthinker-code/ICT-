@@ -3,6 +3,7 @@ import { bindHandles } from "./stage-handles.mjs";
 import { alignWindow, alignProjections } from "./stage-origin.mjs";
 import { compileLayers, layersGuide } from "./stage-layers.mjs";
 import { compileAccumulation, accumulationGuide } from "./stage-accumulation.mjs";
+import { compileHelix, helixGuide } from "./stage-helix.mjs";
 import { compileImaging, imagingGuide } from "./stage-imaging.mjs";
 import { compileQuotient, quotientGuide } from "./stage-quotient.mjs";
 import { prepareRigging } from "./stage-rigging.mjs";
@@ -54,6 +55,7 @@ export const stageTool = {
       affine: { type: "object", description: affineGuide },
       layers: {type:"object",description:layersGuide},
       accumulation: {type:"object",description:accumulationGuide},
+      helix: {type:"object",description:helixGuide},
       imaging: {type:"object",description:imagingGuide},
       quotient: {type:"object",description:quotientGuide},
       levels: {type:"object",description:levelsGuide},
@@ -133,6 +135,7 @@ function spatialUnit(raw) {
 const specializations = {
   layers: compileLayers,
   accumulation: compileAccumulation,
+  helix: compileHelix,
   imaging: compileImaging,
   quotient: compileQuotient,
   levels: compileLevels,
@@ -154,6 +157,7 @@ const specializations = {
 const protocolFields = [
   "layers",
   "accumulation",
+  "helix",
   "imaging",
   "quotient",
   "levels",
@@ -176,6 +180,12 @@ function resolveProtocol(raw, previous, question) {
   const types = [...Object.keys(specializations), "rolling", "optics"].filter((k) => raw[k] != null);
   if (types.length > 1) throw Error("请只选一种装配约束。");
   const [type] = types;
+  if(type==="helix"){
+    const lab=compileHelix(raw.helix,spatialUnit(raw.unit),question);
+    const turns=previous?.input?.helix && previous.state?.turn;
+    if(Number.isFinite(turns) && turns>=0 && turns<=2)lab.controls[0].value=turns;
+    return lab;
+  }
   if(type==="projections")return compileProjections(alignProjections(raw.projections,question),spatialUnit(raw.unit));
   if(type==="accumulation")return compileAccumulation(alignWindow(raw.accumulation,question));
   if (type && Object.hasOwn(specializations, type))
@@ -192,6 +202,7 @@ function describeProtocol(input) {
     };
   if(input.layers) return {layers:input.layers.source,stops};
   if(input.accumulation) return {accumulation:input.accumulation.source,stops};
+  if(input.helix) return {helix:input.helix.source,unit,stops};
   if(input.imaging) return {imaging:input.imaging.source,unit,stops};
   if(input.quotient) return {quotient:input.quotient.source,stops};
   if(input.levels) return {levels:input.levels.source,stops};
@@ -409,6 +420,7 @@ export function composeStage(args, previous, question = "") {
     input.trends ? input.trends.source.series.length+" 组 · "+input.trends.x.length+" 项观测 · "+(input.trends.source.patience ? (input.trends.stop ? "第 "+input.trends.stop+" 项首次停止" : "未触发早停") : "逐项同步对照") :
     input.layers ? "线性 RGB · 已核对各层可见权重和合成通道" :
     input.accumulation ? "移动积分 · 已核对每段面积和两端变化率" :
+    input.helix ? (input.helix.field?"磁场中的回旋":"空间螺线")+" · 已核对半径、螺距与旋向" :
     input.imaging ? "薄透镜成像 · 已复核光心与边缘射线在屏上的交点" :
     input.quotient ? "分母零点 · "+(input.quotient.cancelled?"可去间断点":"竖直渐近线")+" · 已核对轴截点" :
     input.levels ? input.levels.edges.length+" 条线段 · "+input.levels.heights.length+" 个分界高度 · 已逐段核对交点" :

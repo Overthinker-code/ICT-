@@ -19,6 +19,7 @@ function vector(pt) {
 function conclusions(input) {
   if (input.layers) return input.layers.law;
   if (input.accumulation) return input.accumulation.law;
+  if (input.helix) return input.helix.law;
   if (input.imaging) return input.imaging.law;
   if (input.quotient) return input.quotient.law;
   if (input.levels) return input.levels.law;
@@ -137,6 +138,7 @@ export function stageEvidence(lab) {
     const decomposition=verifiedWindow(input.accumulation,maximum.intervals[0][0]);
     evidence.accumulation={source,maximum,minimum,events,derivative,peak,decomposition};
   }
+  if(input.helix) evidence.helix=input.helix;
   if(input.imaging){
     const {object,screen,sharp,unit,focal}=input.imaging;
     evidence.imaging={object,screen,sharp,unit,focal};
@@ -198,6 +200,7 @@ export function stageOpening(input, evidence) {
       "窗口向右移动时，右侧多进来一条，左侧少掉一条。";
     return name+"最大为 "+f(p.maximum.value)+"，在 "+at.join(" 或 ")+all+" 时取得。"+why;
   }
+  if(input.helix) return input.helix.law+" 拖动主图旋转视角，停在一圈处对比横向投影与轴向位移。";
   if(input.imaging) return input.imaging.law+"平移蓝色透镜，观察从同一个物点发出的光能否在屏上重合。";
   if(input.quotient) return input.quotient.law+"拖动蓝色探针，直接对照原分母与函数值。";
   if (input.levels) return levelStatus(input.levels,stageCompiler(input).frame())+"沿纵向拖动横线，在空心点和折点处分别观察交点数的变化。";

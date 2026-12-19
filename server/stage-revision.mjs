@@ -28,6 +28,7 @@ export const editStageTool = {
       affine: schema.affine,
       layers:schema.layers,
       accumulation:schema.accumulation,
+      helix:schema.helix,
       imaging:schema.imaging,
       quotient:schema.quotient,
       levels: schema.levels,
@@ -86,7 +87,7 @@ export function editGuide(prior) {
     if (prior.kind === "discreteScene") return { discrete: input.source };
     if (prior.kind === "affineScene") return { affine: input.source };
     if (prior.kind === "traceScene") return { trace: activeTraceSource(prior) };
-    for (const key of ["layers", "transmission", "trends", "slider", "span", "accumulation", "imaging", "quotient", "levels", "intersections", "projections", "field", "flight", "profile", "motion"])
+    for (const key of ["layers", "transmission", "trends", "slider", "span", "accumulation", "helix", "imaging", "quotient", "levels", "intersections", "projections", "field", "flight", "profile", "motion"])
       if (input[key]) return { [key]: input[key].source, unit };
     if (input.optics?.angles) return { optics: { angles: input.optics.angles } };
     if(input.rigging?.source){
@@ -178,7 +179,7 @@ export function reviseStage(prior, change, question) {
     if (input.optics?.angles && change.optics?.angles) {
       return composeStage({ title, optics: { angles: change.optics.angles } }, prior, question);
     }
-    for(const k of ["levels","intersections","projections","quotient","imaging","accumulation","layers"]){
+    for(const k of ["levels","intersections","projections","quotient","helix","imaging","accumulation","layers"]){
       if(!input[k]){
         if(change[k])return invalid("当前场景不支持这种修改，请另建新的实验。");
         continue;
@@ -201,6 +202,7 @@ export function reviseStage(prior, change, question) {
         }
         return composeStage({title,accumulation:next},prior,question);
       }
+      if(k==="helix")return composeStage({title,helix:{...input.helix.source,...patch},unit:input.unit},prior,question);
       if(k==="imaging"){
         const {object,screen,focal}=input.imaging;
         const next={object,screen,...(!patch.positions&&{focal}),...patch};
