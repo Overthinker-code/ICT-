@@ -285,3 +285,66 @@ export function stepPresentation(model,cursor) {
   const controls=ui.slider ? [{...model.controls[0],label:ui.slider}] : [];
   return {evidence,opening:opening(model,evidence,cursor),controls,values:visibleValues(model,cursor)};
 }
+
+// A long schedule exposes only a few navigable stops. Matching the nth
+// paragraph to the nth stop skips real slices and can jump to a later run
+// of the same job. Attach links only to independently timed dispatches.
+export function scheduleNarration(view) {
+  const { evidence, stage, type } = view?.verified ?? {};
+  if (view?.server !== "visual" || type !== "traceScene" ||
+      evidence?.source?.kind !== "roundrobin" || !view.canvasCues?.length) return;
+  const frames = evidence.observations;
+  if (!Array.isArray(frames) || stage?.landmarks?.length !== view.canvasCues.length) return;
+  const plain = text => text.normalize("NFKC").replace(/\\(?:left|right)|[\s$*]/g, "");
+  const cues = new Map(), labels = new Set(), links = new Set();
+  for (const [i, { marker, label }] of view.canvasCues.entries()) {
+    links.add(marker.trim());
+    labels.add(plain(label));
+    const cursor = stage.landmarks[i], at = frames[cursor - 1], prev = frames[cursor - 2];
+    if (!prev || at?.cursor !== cursor || prev.cursor !== cursor - 1 || at.time <= prev.time) continue;
+    // Compact evidence for long runs stores the job without the slice object.
+    const job = at.slice?.job ?? at.job;
+    if (job) cues.set(prev.time + "/" + at.time, { marker, job: plain(job) });
+  }
+  const names = evidence.source.jobs.map(([name]) => plain(name)).sort((a, b) => b.length - a.length);
+  // Normalization can merge distinct identifiers. Never guess between them.
+  if (new Set(names).size !== names.length || names.some(name => !/^[\p{L}\p{N}_.-]{1,48}$/u.test(name))) return;
+  const alternatives = names.map(name => name.replaceAll(".", "\\.")).join("|");
+  const jobs = new RegExp("(?<![\\w.])(?:" + alternatives + ")(?![\\w.])", "gu");
+  const units = { 秒: "s", 毫秒: "ms", 分钟: "min", 微秒: "μs", us: "μs" };
+  const unit = plain(evidence.source.unit);
+  return {
+    note: " 每个要讲的运行片段另起一行，写明任务名及运行区间 [起点,终点)，等待区间另述。画布按实际运行区间自动联动，勿自行添加看图链接或另列时间标签。",
+    bind(text) {
+      if (!text) return text;
+      let fenced = false;
+      const used = new Set();
+      return text.split("\n").flatMap(line => {
+        if (/^\s*(?:~{3}|`{3})/.test(line)) { fenced = !fenced; return [line]; }
+        if (fenced || /^\s*\|/.test(line)) return [line];
+        const prefix = /^\s*(?:(?:\d+[.)]|[-+*]|#{1,6})\s+)?/.exec(line)[0];
+        let body = line.slice(prefix.length);
+        const link = /^\*{0,2}(\[看图\]\(#canvas(?:-[a-z0-9-]{1,75})?\))/.exec(body)?.[1];
+        if (link && (links.has(link) || link === "[看图](#canvas)")) {
+          body = body.replace(link, "").trimStart();
+          if (!plain(body) || labels.has(plain(body))) return [];
+        }
+        const prose = plain(body);
+        const range = /[[(](\d+(?:\.\d+)?),(\d+(?:\.\d+)?)[)\]]|(?<![\d.])(\d+(?:\.\d+)?)[–—~至-](\d+(?:\.\d+)?)(?![\d.])/.exec(prose);
+        const cue = range && cues.get(Number(range[1] ?? range[3]) + "/" + Number(range[2] ?? range[4]));
+        if (!cue || used.has(cue.marker)) return [prefix + body];
+        const before = prose.slice(0, range.index);
+        const after = prose.slice(range.index + range[0].length);
+        const stated = /^(毫秒|微秒|秒|分钟|ms|μs|us|min|s)(?![a-z])/i.exec(after)?.[1];
+        if (stated && unit && (units[stated] ?? stated) !== (units[unit] ?? unit)) return [prefix + body];
+        const context = before + " " + after.slice(stated?.length ?? 0).split(/[。;,]/)[0];
+        const mentioned = new Set(context.match(jobs));
+        if (!/运行|执行|出队|占用|调度|跑完|用满/.test(context) ||
+            /等待|假设|如果|假如|并未|没有|不是/.test(context) ||
+            mentioned.size !== 1 || !mentioned.has(cue.job)) return [prefix + body];
+        used.add(cue.marker);
+        return [prefix + cue.marker + body];
+      }).join("\n").trim();
+    },
+  };
+}

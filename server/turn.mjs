@@ -1,6 +1,7 @@
 import { isProgramKind } from "./scene-kinds.mjs";
 import { calculusOpening, calculusSampling } from "./calculus-answer.mjs";
 import { canvasCue } from "../shared/canvas-lesson.mjs";
+import { scheduleNarration } from "./trace-step-evidence.mjs";
 import { canvasRecovery, checkCanvasClaims, withoutCanvas } from "./visual-answer.mjs";
 
 // Settle model requests by ID before advancing to the next step.
@@ -99,9 +100,15 @@ export async function runTurn({
       ...(repairNext && { repair:true }), ...(canvasAnswer && { canvasAnswer:true }) });
     const modelStarted = performance.now();
     let response;
-    const cueOptions = !reading && observations.findLast(item => item.has_view)?.canvasCues;
-    const cueNote = cueOptions?.length ? " 按语义选择少量正确的画布标记，原样放在对应段落开头或标题文字前面，并留一个空格。摘要不要加标记。可用标记：" +
+    const view = !reading && observations.findLast(item => item.has_view);
+    const cueOptions = view?.canvasCues;
+    const schedule = scheduleNarration(view);
+    const cueNote = schedule ? schedule.note : cueOptions?.length ? " 按语义选择少量正确的画布标记，原样放在对应段落开头或标题文字前面，并留一个空格。摘要不要加标记。可用标记：" +
       cueOptions.map(({ marker, label }) => marker + label).join("、") : "";
+    const finishView = result => {
+      const text = schedule ? schedule.bind(result.text) : result.text;
+      return { ...result, ...(opening ? { text: opening + "\n\n" + text, closingText: text } : { text }), trace, results, usage };
+    };
     const note = canvasAnswer ? canvasPrompt+(constructed?" 初始读数由公式复算，仍要独立核对公式是否满足题设。不要把示意当实测。先直接给所求量与理由，再给可复验的观察方法。若有 sweep，逐列核对初值和边界值，遵守 linkage.law 约束。若有 areaExtrema 或 metricExtrema，以 control 对应 x，使用已核验的 formula 与 candidates，配方或求导后代回极值点检查，不能改写最值。只推荐范围内能调到的值。只引用已给出的控件与读数，不猜测柱形、颜色、图例或额外操作。":"") : final ? terminalPrompt : recoveryNext ? canvasRecovery : repairNext
       ? "据反馈只修改不成立的参数和连接，保留题设。若不能表达，用正文解题或询问缺失的题设。正文不叙述报错、接口字段和尝试过程。" : "";
     try {
@@ -170,16 +177,14 @@ export async function runTurn({
             metering(concise);
             if (!concise.calls.length && concise.text?.trim() &&
                 (!["length","reasoning-deadline"].includes(concise.finish) || !response.text?.trim()))
-              return { ...concise,...(opening&&{text:opening+"\n\n"+concise.text,closingText:concise.text}), trace, results, usage };
+              return finishView(concise);
           } catch {
             signal.throwIfAborted();
           } finally {
             reportModel(step+1,started,concise,true);
           }
         }
-        if (opening)
-          return { ...response, text: opening + "\n\n" + response.text, closingText: response.text, trace, results, usage };
-        return { ...response, trace, results, usage };
+        return finishView(response);
       }
       const badPlan = response.finish === "invalid-tool";
       const retryPlan = requestCanvas && !recovery && !final && step < toolSteps;
