@@ -248,6 +248,8 @@ export function pyramid(type, p, inputs = {}) {
   };
 }
 export function boxSection({ width, depth, height, nx, ny, nz, offset }) {
+  if (![width,depth,height].every(x => Number.isFinite(x) && x > 0) || !Number.isFinite(offset))
+    throw Error("请核对长方体的三条棱长及截平面的常数项。");
   const labels = ["A", "B", "C", "D", "A′", "B′", "C′", "D′"];
   const xyz = [
     [0, 0, 0],
@@ -270,24 +272,38 @@ export function boxSection({ width, depth, height, nx, ny, nz, offset }) {
     ["D", "A", "A′", "D′"],
   ];
   const edges = uniqueEdges(faces);
-  const n = [nx, ny, nz];
-  if (vec.norm(n) <= 1e-12)
+  const n = [nx, ny, nz], magnitude = Math.max(...n.map(Math.abs));
+  if (!(magnitude > 0 && Number.isFinite(magnitude)))
     throw Error("截平面的法向量不能为零，请核对平面系数。");
-  const normal = vec.unit(n),
-    targets = [];
-  const tolerance = 1e-9 * Math.max(width, depth, height);
-  const add = (v) => {
-    if (!targets.some((u) => vec.norm(vec.sub(u, v)) < tolerance))
-      targets.push(v);
-  };
+  // Preserve the original polar basis for saved sections. A rescale can
+  // flip the ±π tie and rotate every archived vertex name by one position.
+  const direction = v => vec.norm(v) > Number.EPSILON ** 2
+    ? vec.unit(v)
+    : vec.unit(v.map(x => x / Math.max(...v.map(Math.abs))));
+  const normal = direction(n), targets = [];
+  // Each corner has a single sign. Bound round-off in n·x−d in the
+  // equation's units: a long edge parallel to the plane contributes nothing.
+  // Crossings in the interiors of different edges are distinct by construction.
+  const signed = new Map(Object.entries(points).map(([name, point]) => {
+    const value = vec.dot(point, n) - offset;
+    const budget = point.reduce((sum, x, i) => sum + Math.abs(n[i] * x), Math.abs(offset));
+    return [name, Math.abs(value) <= 8 * Number.EPSILON * budget ? 0 : value];
+  }));
+  const corners = new Set();
+  function addCorner(name) {
+    if (!corners.has(name)) targets.push(points[name]);
+    corners.add(name);
+  }
   for (const [a, b] of edges) {
-    const u = points[a],
-      v = points[b],
-      p = vec.dot(u, n) - offset,
-      q = vec.dot(v, n) - offset;
-    if (Math.abs(p) < tolerance * vec.norm(n)) add(u);
-    if (Math.abs(q) < tolerance * vec.norm(n)) add(v);
-    if (p * q < 0) add(vec.add(u, vec.mul(vec.sub(v, u), p / (p - q))));
+    const p = signed.get(a), q = signed.get(b);
+    if (!p) addCorner(a);
+    if (!q) addCorner(b);
+    if (p && q && (p < 0) !== (q < 0)) {
+      // Interpolate from the nearer endpoint to retain tiny sections.
+      const near = Math.abs(p) < Math.abs(q);
+      const u = points[near ? a : b], v = points[near ? b : a];
+      targets.push(vec.add(u, vec.mul(vec.sub(v, u), near ? p / (p - q) : q / (q - p))));
+    }
   }
   let area = 0;
   if (targets.length >= 3) {
@@ -295,7 +311,7 @@ export function boxSection({ width, depth, height, nx, ny, nz, offset }) {
       targets.reduce((s, x) => vec.add(s, x), [0, 0, 0]),
       1 / targets.length,
     );
-    const u = vec.unit(vec.sub(targets[0], center)),
+    const u = direction(vec.sub(targets[0], center)),
       v = vec.cross(normal, u);
     const arg = (point) =>
       Math.atan2(
@@ -321,7 +337,8 @@ export function boxSection({ width, depth, height, nx, ny, nz, offset }) {
     measurements: { vertices: targets.length, sectionArea: area },
     conclusion:
       targets.length > 2
-        ? "截面有 " + targets.length + " 个顶点，面积 ≈ " + short(area)
+        ? "截面有 " + targets.length + " 个顶点，面积 ≈ " +
+          (area > 0 && area < .001 ? Number(area.toPrecision(6)) : short(area))
         : ["截平面与长方体相离", "截平面经过一个顶点", "交集为线段"][
             targets.length
           ],

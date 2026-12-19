@@ -8,6 +8,46 @@ const parallel = scene.type === "pyramid_parallel",
   heightModel = scene.type === "rectangular_pyramid",
   projectionModel = scene.type === "solid_projection";
 const sphereModel = scene.type === "right_pyramid_sphere";
+const sliceUI = cut && sectionTools(vec, boxSection);
+const cutDescription = "拖切面平移，拖交点沿棱移动，拖蓝点转法向，拖空白或方向键旋转。按住 Shift 后用左右键平移截面，Home 恢复视角。";
+const boxSize = () => [p.width, p.depth, p.height];
+const planeVector = () => [p.nx, p.ny, p.nz];
+const normalizedPlane = () => {
+  const vector=planeVector(), size=Math.max(...vector.map(Math.abs));
+  return vec.unit(vector.map(x=>x/size));
+};
+const planeRule = document.createElement("span");
+if(cut){
+  planeRule.id="plane-equation";
+  byId("kind").after(planeRule);
+}
+function equation() {
+  const fmt=x=>String(Number(x.toPrecision(5)));
+  const n=planeVector();
+  const terms=[];
+  for(const [i,x] of n.entries()){
+    if(!x)continue;
+    const sign=x<0?"−":terms.length?"+":"";
+    const coefficient=Math.abs(x)===1?"":fmt(Math.abs(x));
+    terms.push(sign+coefficient+["x","y","z"][i]);
+  }
+  const rounded=[...n,p.offset].some(x=>Number(fmt(x))!==x);
+  return terms.join(" ")+(rounded?" ≈ ":" = ")+fmt(p.offset);
+}
+const readNumber = x => cut && x && Math.abs(x) < .001 ? String(Number(x.toPrecision(6))) : short(x);
+// A fixed yaw can make a central hexagon look like a single segment. Keep
+// three faces and a substantial part of the section visible on first open.
+function initialCamera() {
+  if (!cut || !vec.norm(planeVector())) return [.48, .47];
+  const n = normalizedPlane();
+  let best;
+  for (const yaw of [.48, .75, 1.08, -.48, -.82, 2.12, 2.42]) for (const pitch of [.53, .68, .4]) {
+    const ray = [Math.sin(yaw)*Math.cos(pitch),-Math.cos(yaw)*Math.cos(pitch),Math.sin(pitch)];
+    const error = Math.abs(Math.abs(vec.dot(n, ray)) - .61) + .043 * Math.abs(yaw - .48) + .1 * Math.abs(pitch - .53);
+    if (!best || error < best.error) best = { yaw, pitch, error };
+  }
+  return [best.yaw, best.pitch];
+}
 const movableApex = sphereModel || (scene.type === "pyramid_dihedral" &&
   (p.AD === undefined || (scene.inputs?.sinSquared === undefined && p.sinTarget === undefined)));
 const stages = sphereModel
@@ -20,9 +60,9 @@ const stages = sphereModel
       ? ["核对侧棱", "画出垂足", "计算高"]
       : projectionModel ? ["选择底面", "画出垂线", "计算体积"] : ["看原几何体", "选择共棱", "量二面角"];
 let active = sphereModel || parallel ? 1 : 2;
-let yaw = 0.48,
-  pitch = 0.47,
-  scale = 1,
+let [yaw, pitch] = initialCamera();
+let sliceView = null, hover = null, netSize = null;
+let scale = 1,
   sol,
   frame = 0,
   drag = null,
@@ -62,9 +102,13 @@ function solve() {
 function updateModel(report = false) {
   try {
     sol = solve();
-    net = solidNet(sol.points, sol.faces);
+    const key = cut ? boxSize().join(",") : null;
+    if (!cut || netSize !== key || !net) net = solidNet(sol.points, sol.faces);
+    netSize = key;
+    if (cut) { fitOffsetControl();planeRule.textContent=equation(); }
     netBounds = undefined;
     byId("issue").textContent = "";
+    if (cut) byId("scan").disabled = false;
     const available = Object.entries(sol.measurements);
     const keys = sphereModel
       ? ["sphereHeight", "sphereRadius", "lineCosine", "lineAngle"]
@@ -85,6 +129,7 @@ function updateModel(report = false) {
         name = document.createElement("small"),
         value = document.createElement("b");
       name.textContent = def.quantities[key][0];
+      if(cut && key==="sectionArea")name.textContent+="（平方单位）";
       const unit = def.quantities[key][1];
       value.textContent =
         (key === "parallel"
@@ -93,7 +138,7 @@ function updateModel(report = false) {
             : "否"
           : key === "AD" && sol.exact
             ? sol.exact.AD
-            : short(sol.measurements[key])) + (unit === "°" ? "°" : "");
+            : readNumber(sol.measurements[key])) + (unit === "°" ? "°" : "");
       value.dataset.measure = key;
       value.dataset.value = String(sol.measurements[key]);
       span.append(name, value);
@@ -113,6 +158,7 @@ function updateModel(report = false) {
     sol = null;
     net = null;
     byId("issue").textContent = e.message;
+    if (cut) { byId("scan").disabled = true;planeRule.textContent=""; }
     byId("scope").textContent = "";
     byId("readings").replaceChildren();
     if (report)
@@ -284,6 +330,7 @@ function paint() {
   ctx.fillStyle = lightMode?"#ffffff":light;
   ctx.fillRect(0, 0, width, height);
   apexHandle = null;
+  sliceView = null;
   if (!sol) return;
   if (showingNet && net) return paintNet();
   const points = sol.points;
@@ -317,14 +364,14 @@ function paint() {
     ymax = Math.max(...xy.map((v) => v[1]));
   const units =
     Math.min(
-      (right * 0.79) / Math.max(xmax - xmin, 0.01),
-      (height * 0.73) / Math.max(ymax - ymin, 0.01),
+      (right * 0.79) / Math.max(xmax - xmin, cut ? Number.MIN_VALUE : 0.01),
+      (height * 0.73) / Math.max(ymax - ymin, cut ? Number.MIN_VALUE : 0.01),
     ) * scale;
   const fitPoint = (xyz) => {
     const [x, y] = projection(xyz);
     return [
       right * 0.49 + (x - (xmin + xmax) / 2) * units,
-      height * 0.5 + (y - (ymin + ymax) / 2) * units,
+      height * (cut ? .465 : .5) + (y - (ymin + ymax) / 2) * units,
     ];
   };
   const screen = heightView?.project ?? fitPoint;
@@ -489,7 +536,7 @@ function paint() {
   // can be only a few pixels from a vertex even though they are separate in 3D.
   const labelBoxes=[];
   const xyPoints=xs.map(screen);
-  const sections=cut && active>0 ? sol.section.map(screen) : [];
+  const sections=cut ? sol.section.map(screen) : [];
   const projections=xyPoints.concat(sections);
   const edgePixels=sol.edges.map(([a,b])=>[screen(points[a]),screen(points[b])]);
   function annotate(pt,text,color,font) {
@@ -502,7 +549,7 @@ function paint() {
     for(const gap of [5,14,25,40,62]) for(const [dx,dy] of [[sx,sy],[sx,-sy],[-sx,sy],[-sx,-sy],[0,sy],[sx,0],[0,-sy],[-sx,0]]){
       const cx=x+dx*(gap+w/2),cy=y+dy*(gap+h/2-2);
       const l=cx-w/2,t=cy-h/2;
-      if(l<2||l+w>=right-1||t<1||t+h>=height-1)continue;
+      if(l<2||l+w>=right-1||t<1||t+h>=height-(cut?31:1))continue;
       const near=([u,v],a,b)=>Math.abs(u-cx)<(w+a)/2 && Math.abs(v-cy)<(h+b)/2;
       const overlap=labelBoxes.some(box=>near(box,box[2]+3,box[3]+2));
       const onPoint=projections.some(p=>near(p,6,6));
@@ -521,23 +568,28 @@ function paint() {
     labelBoxes.push([best.cx,best.cy,w,h]);
     label(pt,text,color,[best.l+2-x,best.t+13-y],font);
   }
-  if(cut && active===0 && sol.section.length>=3) {
-    const plane=sol.section.map(screen);
-    path([...plane,plane[0]],amber+"ad",1.4,[4,4],lightMode?"#edaf4a29":"#edaf4a36");
-  }
-  if (cut && active >= 1 && sol.section.length) {
-    const poly = sections;
-    path(
-      poly.length >= 3 ? [...poly, poly[0]] : poly,
-      amber,
-      2.6,
-      [],
-      poly.length >= 3 ? (lightMode?"#ffae4f72":"#e9b66a56") : undefined,
-    );
-    for (const [i, v] of poly.entries()) {
-      dot(v, 3, amber);
-      const tag=active===1 && boot.sectionNames ? (i+1)+" "+sectionName(i) : sectionName(i);
-      if(!xyPoints.some(([x,y])=>Math.hypot(x-v[0],y-v[1])<1)) label(v,tag,amber,[0,0],"600 13px system-ui");
+  if (cut) {
+    const local = drag?.pick;
+    sliceView=sliceUI.view({size:boxSize(),box:sol,section:sol.section,n:planeVector(),offset:p.offset,
+      screen,eye:camera,frame:{l:9,r:right-9,t:7,b:height-39},gesture:local,vertices:active>0});
+    const obstacles=sliceUI.draw(ctx,sliceView,{section:amber,fill:lightMode?"#f8aa3e":"#dc9547",
+      ink:paper,paper:lightMode?"#ffffff":"#162b2c",blue:lightMode?"#225ca2":"#85c6ff",muted:dim,
+      active:active>0,gesture:local,hover,showHidden:shown});
+    labelBoxes.push(...obstacles.map(({x,y,w,h})=>[x,y,2*w,2*h]));
+    if(sliceView.orbit)edgePixels.push([sliceView.orbit.root,sliceView.orbit.tip]);
+    if(sections.length>1)for(const [i,xy] of sections.entries())edgePixels.push([xy,sections[(i+1)%sections.length]]);
+    const {bounds,rail,railX}=sliceView;
+    if(rail.span>148){
+      for(const f of [0,.5,1]){
+        const x=railX(bounds.at(f)),tag=f*100+"%";
+        ctx.textAlign="center";ctx.font="10px system-ui";ctx.fillStyle=dim;
+        ctx.fillText(tag,x,rail.y+16);ctx.textAlign="left";
+      }
+    }
+    if (active>0) for(const [i,v] of sections.entries()) {
+      const name=sectionName(i);
+      const tag=active===1 && name!==String(i+1) ? (i+1)+" "+name : name;
+      if(!xyPoints.some(([x,y])=>Math.hypot(x-v[0],y-v[1])<1))label(v,tag,amber,[0,0],"600 13px system-ui");
     }
   }
   if (heightModel) {
@@ -572,8 +624,10 @@ function paint() {
   const centerScreen = screen(center);
   for (const [name, v] of Object.entries(points)) {
     const xy = screen(v);
-    dot(xy, 2.4, paper);
-    label(xy,name,paper,[0,0],"italic 16px Georgia,serif");
+    const index = cut && active > 0 ? sol.section.indexOf(v) : -1;
+    const alias = index < 0 ? "" : sectionName(index);
+    if (index < 0) dot(xy, 2.4, paper);
+    label(xy,alias && name!==alias ? name+" · "+alias : name,paper,[0,0],"italic 16px Georgia,serif");
   }
   if (movableApex && controls.has("PA")) {
     const dy = heightView?.pixelsPerUnit ?? units * up[2];
@@ -668,14 +722,16 @@ function playNet() {
   ], () => Number(byId("net-speed").value));
 }
 function setView(next) {
+  stopScan();
   heightView = null;
   showingNet = next;
+  if(cut)planeRule.hidden=next;
   stopNet();
   byId("solid-view").setAttribute("aria-pressed", String(!next));
   byId("net-view").setAttribute("aria-pressed", String(next));
   byId("space-controls").hidden = next;
   byId("net-controls").hidden = !next;
-  canvas.setAttribute("aria-label", next ? "多面体沿公共棱展开" : "可旋转空间图形，拖动或使用方向键旋转，Home 恢复视角");
+  canvas.setAttribute("aria-label", next ? "多面体沿公共棱展开" : cut ? cutDescription : "可旋转空间图形，拖动或使用方向键旋转，Home 恢复视角");
   canvas.dataset.gesture = next ? "fold" : "rotate";
   if(next)byId("explain").textContent="在图上左右拖动可收合或展开。各面绕橙色公共棱转动，棱长保持不变。";
   else showExplanation();
@@ -768,45 +824,60 @@ function drawInset(left) {
       "18px Georgia",
     );
   } else if (cut) {
-    caption("沿平面法线观察", cy - r - 17, "#bed5c5");
-    const pts = sol.section,
-      n = [p.nx, p.ny, p.nz],
-      un = vec.unit(n);
-    const a = vec.unit(
-        vec.cross(un, Math.abs(un[2]) > 0.8 ? [0, 1, 0] : [0, 0, 1]),
-      ),
-      b = vec.cross(un, a);
-    if (pts.length) {
-      const center = vec.mul(
-        pts.reduce((sum, x) => vec.add(sum, x), [0, 0, 0]),
-        1 / pts.length,
-      );
-      const extent = Math.max(
-        0.001,
-        ...pts.map((x) => vec.norm(vec.sub(x, center))),
-      );
-      const flat = pts.map((x) => {
-        const d = vec.sub(x, center);
-        return [
-          cx + (r * vec.dot(d, a)) / extent,
-          cy - (r * vec.dot(d, b)) / extent,
-        ];
-      });
-      path(
-        flat.length > 1 ? [...flat, flat[0]] : flat,
-        amber,
-        2.2,
-        [],
-        flat.length > 2 ? "#e4ac5c55" : undefined,
-      );
-      flat.forEach((pt,i) => {
-        dot(pt,2.8,amber);
-        const tag=sectionName(i);
-        const x=pt[0]<cx?-6-tag.length*7:6;
-        label(pt,tag,amber,[x,pt[1]<cy?-4:12],"600 12px system-ui");
-      });
+    const pts = sol.section, un = normalizedPlane();
+    const a = Math.hypot(un[0],un[1])>1e-13 ? vec.unit([-un[1],un[0],0]) : [1,0,0], b = vec.cross(un,a);
+    const center = vec.mul(pts.reduce(vec.add,[0,0,0]),1/(pts.length||1));
+    const flat = pts.map(x => {
+      const d = vec.sub(x,center);return [vec.dot(d,a),-vec.dot(d,b)];
+    });
+    const span = j => Math.max(0,...flat.map(q=>Math.abs(q[j])))*2;
+    const fit = Math.min((w-Math.min(50,w*.36))/span(0),(height-108)/span(1));
+    const k = Number.isFinite(fit) ? fit : 1;
+    const points = flat.map(([x,y])=>[cx+k*x,cy+k*y]);
+    const perimeter = pts.reduce((sum,p,i)=>sum+vec.norm(vec.sub(p,pts[(i+1)%pts.length])),0);
+    ctx.save();
+    ctx.beginPath();ctx.rect(left+1,0,w-2,height);ctx.clip();
+    caption(w<130?"截面正视图":"沿法向看截面",24,dim,"600 12px system-ui");
+    if(!points.length)caption("未相交",cy,dim);
+    if(points.length>1){
+      const order=10**Math.floor(Math.log10(Math.min(46,w*.25)/k));
+      const step=[1,2,5,10].map(n=>n*order).find(x=>x*k>=Math.min(25,w*.17))??10*order;
+      const grid=step*k;
+      if(grid>4&&Number.isFinite(grid)){
+        const ink=lightMode?"#dbe7ec":"#8caaa646";
+        for(let x=cx-Math.floor((w/2-9)/grid)*grid;x<width-8;x+=grid)path([[x,42],[x,height-47]],ink,.65);
+        for(let y=cy-Math.floor((cy-42)/grid)*grid;y<height-47;y+=grid)path([[left+9,y],[width-9,y]],ink,.65);
+        const x=left+9,y=height-36;
+        path([[x,y-3],[x,y],[x+grid,y],[x+grid,y-3]],dim,1);
+        ctx.fillStyle=dim;ctx.font="11px system-ui";
+        ctx.fillText(readNumber(step),x+grid+4,y+3,w-grid-17);
+      }
     }
-    caption(pts.length + " 个顶点", cy + r + 24, amber);
+    path(points.length>2?[...points,points[0]]:points,amber,2.35,[],points.length>2?"#e4ac5c67":undefined);
+    const occupied=[];
+    for (const [i,pt] of points.entries()) {
+      dot(pt,4,lightMode?"#ffffff":"#183537");dot(pt,3,amber);
+      const tag=sectionName(i);
+      const font="600 12px system-ui";ctx.font=font;
+      const size=ctx.measureText(tag).width/2;
+      let best;
+      const theta=Math.atan2(pt[1]-cy,pt[0]-cx);
+      for(const gap of [15,26,38,51])for(const shift of [0,.66,-.66,1.35,-1.35,2.1,-2.1,Math.PI]){
+        const x=pt[0]+(gap+size*.5)*Math.cos(theta+shift),y=pt[1]+gap*Math.sin(theta+shift);
+        if(x-size<left+3||x+size>width-3||y<40||y>height-44)continue;
+        const overlap=occupied.some(q=>Math.abs(q.x-x)<q.size+size+4&&Math.abs(q.y-y)<16);
+        const covers=points.some(q=>Math.abs(q[0]-x)<size+6&&Math.abs(q[1]-y)<10);
+        const cost=gap+Math.abs(shift)*4+400*covers+2000*overlap;
+        if(!best||cost<best.cost)best={x,y,size,cost,gap};
+      }
+      if(!best)continue;
+      occupied.push(best);
+      if(best.gap>16)path([pt,[best.x,best.y]],amber+"99",.8);
+      label([best.x-size,best.y+4],tag,amber,[0,0],font);
+    }
+    ctx.restore();
+    const note=["无截面","仅有一个交点","交集为线段"][pts.length];
+    caption(note || (w>178?pts.length+" 个顶点  ·  ":"")+"周长 "+readNumber(perimeter),height-16,amber,"600 12px system-ui");
   } else {
     caption("底面正投影", cy - r - 19, "#bed5c5");
     const pts = Object.entries(sol.points).filter(([k]) => k !== "P");
@@ -851,6 +922,7 @@ function showExplanation() {
   else node.textContent=sol?.steps[active]||"";
 }
 function setStage(i,manual=false) {
+  stopScan();
   if (showingNet) setView(false);
   heightView = null;
   active = i;
@@ -875,6 +947,14 @@ for (const [i, s] of stages.entries()) {
 }
 byId("kind").textContent = def.title;
 const controls = new Map();
+let offsetSlider;
+function fitOffsetControl() {
+  const bounds = sliceUI.supports(boxSize(),planeVector());
+  const field = def.fields.offset;
+  offsetSlider.min=Math.max(field.min,Math.min(p.offset,bounds.at(-.15)));
+  offsetSlider.max=Math.min(field.max,Math.max(p.offset,bounds.at(1.15)));
+  offsetSlider.value=p.offset;
+}
 for (const [key, field] of Object.entries(def.fields)) {
   if (!(key in p)) continue;
   const label = document.createElement("label");
@@ -884,6 +964,7 @@ for (const [key, field] of Object.entries(def.fields)) {
   const slider = document.createElement("input"),
     input = document.createElement("input");
   slider.type = "range";
+  if(key==="offset" && cut)offsetSlider=slider;
   input.type = "number";
   slider.setAttribute("aria-label", field.label);
   input.setAttribute("aria-label", field.label + " 数值");
@@ -906,7 +987,7 @@ for (const [key, field] of Object.entries(def.fields)) {
     min: field.min,
     max: field.max,
     step: "any",
-    value: short(p[key]),
+    value: readNumber(p[key]),
   });
   function set(v) {
     if (!Number.isFinite(v) || v < field.min || v > field.max) return false;
@@ -914,16 +995,18 @@ for (const [key, field] of Object.entries(def.fields)) {
     slider.min = Math.min(Number(slider.min), v);
     slider.max = Math.max(Number(slider.max), v);
     slider.value = v;
-    input.value = short(v);
+    input.value = readNumber(v);
     return true;
   }
   slider.oninput = () => {
+    stopScan();
     heightView = null;
     if (set(slider.valueAsNumber)) updateModel(true);
   };
   input.onchange = () => {
+    stopScan();
     heightView = null;
-    if (!set(input.valueAsNumber)) input.value = short(p[key]);
+    if (!set(input.valueAsNumber)) input.value = readNumber(p[key]);
     updateModel(true);
   };
   label.append(title, slider, input);
@@ -934,17 +1017,64 @@ const reset = document.createElement("button");
 reset.textContent = "恢复题设";
 reset.className = "reset";
 reset.onclick = () => {
-  heightView = null;
+  stopScan();heightView = null;hover=null;
   for (const [k, set] of controls) set(scene.parameters[k]);
+  if(cut)home();
   updateModel(true);
 };
 byId("parameters").append(reset);
+// n and d are homogeneous coordinates. If a drag reaches an input bound,
+// rescale all four together so the plane still goes through the picked point.
+let lastReport = -Infinity;
+function moveSection({ n, offset }, force = false) {
+  const keys=["nx","ny","nz","offset"],values=[...n,offset];
+  const factor=Math.max(1,...values.map((x,i)=>Math.abs(x)/def.fields[keys[i]].max));
+  if(!Number.isFinite(factor))return;
+  for(const [i,key] of keys.entries()){
+    const {min,max}=def.fields[key];
+    controls.get(key)(Math.min(max,Math.max(min,values[i]/factor)));
+  }
+  const now=performance.now(),report=force || now-lastReport>=95;
+  if(report)lastReport=now;
+  updateModel(report);
+}
+let scan;
+function stopScan() {
+  if(!scan)return;
+  scan.stop();scan=null;
+  byId("scan").textContent="扫过盒子";
+  byId("scan").setAttribute("aria-pressed","false");
+  updateModel(true);
+}
+if(cut){
+  byId("drag-tip").textContent="拖切面平移 · 拖交点沿棱移动 · 拖蓝点转法向";
+  canvas.setAttribute("aria-label",cutDescription);
+  const button=byId("scan");
+  button.hidden=false;
+  button.onclick=()=>{
+    if(scan)return stopScan();
+    if(!sol)return;
+    const n=planeVector(), bounds=sliceUI.supports(boxSize(),n);
+    let origin=bounds.fraction(p.offset);
+    const update=f=>moveSection({n,offset:bounds.at(f)});
+    const marks=Array.from(new Set(bounds.levels.map(bounds.fraction).concat(.5))).sort((a,b)=>a-b);
+    if(matchMedia("(prefers-reduced-motion: reduce)").matches){
+      const next=marks.find(x=>x>origin+1e-9)??0;
+      return moveSection({n,offset:bounds.at(next)},true);
+    }
+    if(origin<0||origin>=1){origin=0;update(0);}
+    scan=createScenePlayback(update,stopScan);
+    button.textContent="暂停";button.setAttribute("aria-pressed","true");
+    scan.start(origin,marks.slice(1).map((to,i)=>({from:marks[i],to,duration:(to-marks[i])*6600,
+      hold:to<1?430:0})),()=>1);
+  };
+  document.addEventListener("visibilitychange",()=>{if(document.hidden)stopScan();});
+}
 if (movableApex) byId("drag-tip").textContent = sphereModel ?
   "拖 P 改高，观察球心离开或回到底面" : "拖 P 改高 · 拖空白旋转 · 点共棱看截面";
 function home() {
   heightView = null;
-  yaw = 0.48;
-  pitch = 0.47;
+  [yaw,pitch] = initialCamera();
   scale = 1;
   schedule();
 }
@@ -961,9 +1091,16 @@ function overApex(e) {
   return Math.hypot(e.clientX - box.left - apexHandle.at[0],
     e.clientY - box.top - apexHandle.at[1]) <= 20;
 }
+function sectionPick(e, start = false) {
+  if (!sliceView || showingNet) return null;
+  const rect=canvas.getBoundingClientRect();
+  return sliceView[start ? "start" : "hit"](e.clientX-rect.left,e.clientY-rect.top);
+}
 canvas.onpointerdown = (e) => {
   if (e.button !== 0 || drag) return;
-  const kind = showingNet ? "fold" : overApex(e) ? "height" : "rotate";
+  stopScan();hover=null;
+  const pick=sectionPick(e,true);
+  const kind = showingNet ? "fold" : overApex(e) ? "height" : pick?.kind ?? "rotate";
   if (kind === "fold") stopNet();
   if (kind === "height") heightView = apexHandle;
   drag = {
@@ -973,18 +1110,29 @@ canvas.onpointerdown = (e) => {
     ox: e.clientX,
     oy: e.clientY,
     kind,
+    pick,
     ...(kind === "height" && { handle: apexHandle, value: p.PA, reported: -Infinity }),
     ...(kind === "fold" && { value: progress }),
   };
   canvas.dataset.gesture = kind;
   canvas.setPointerCapture(e.pointerId);
+  if (pick?.kind==="rail") moveSection(pick.move(0,0),true);
+  else if (pick) schedule();
+  if (pick && parent!==window) parent.postMessage({type:"learning:user-control"},"*");
 };
 canvas.onpointermove = (e) => {
   if (!drag) {
-    canvas.dataset.gesture = showingNet ? "fold" : overApex(e) ? "height" : "rotate";
+    const next=sectionPick(e);
+    if(hover?.kind!==next?.kind || hover?.mark?.index!==next?.mark?.index){hover=next;schedule();}
+    canvas.dataset.gesture = showingNet ? "fold" : overApex(e) ? "height" : next?.kind ?? "rotate";
     return;
   }
   if (drag.id !== e.pointerId) return;
+  if (drag.pick) {
+    const moved=drag.pick.move(e.clientX-drag.ox,e.clientY-drag.oy);
+    if(moved)moveSection(moved);
+    return;
+  }
   if (drag.kind === "fold") {
     showProgress(Math.max(0, Math.min(1, drag.value + (e.clientX - drag.ox) / (width * 0.7))));
     return;
@@ -1007,7 +1155,7 @@ canvas.onpointermove = (e) => {
 };
 canvas.onpointerup = (e) => {
   if (!drag || drag.id !== e.pointerId) return;
-  const { kind } = drag;
+  const { kind, pick } = drag;
   if (
     kind === "rotate" &&
     hitEdge &&
@@ -1028,10 +1176,12 @@ canvas.onpointerup = (e) => {
     if (Math.hypot(px - u[0] - t * dx, py - u[1] - t * dy) < 14) setStage(2,true);
   }
   drag = null;
-  if (kind === "height") { heightView=null; updateModel(true); }
+  if (kind === "height" || pick) { heightView=null; updateModel(true); }
 };
-canvas.onlostpointercapture = () => {
-  if (drag?.kind === "height") {
+canvas.onpointerleave = () => { if(hover && !drag){hover=null;schedule();} };
+canvas.onpointercancel = canvas.onlostpointercapture = (e) => {
+  if (drag?.id !== e.pointerId)return;
+  if (drag?.kind === "height" || drag?.pick) {
     heightView=null; drag = null;
     updateModel(true);
   }
@@ -1054,6 +1204,12 @@ canvas.onkeydown = (e) => {
     ArrowUp: [0, 0.08],
     ArrowDown: [0, -0.08],
   };
+  if(cut && sol && e.shiftKey && (e.key==="ArrowLeft" || e.key==="ArrowRight")){
+    e.preventDefault();stopScan();
+    const n=planeVector(), bounds=sliceUI.supports(boxSize(),n);
+    const t=Math.max(-.15,Math.min(1.15,bounds.fraction(p.offset)+(e.key==="ArrowLeft"?-.01:.01)));
+    return moveSection({n,offset:bounds.at(t)},true);
+  }
   if (e.key === "Home") {
     e.preventDefault();
     home();
@@ -1072,6 +1228,7 @@ addEventListener("message", (e) => {
     return;
   }
   if (e.data?.type !== "learning:init") return;
+  stopScan();
   applyPalette(e.data.theme);
   for (const [k, set] of controls)
     if (Number.isFinite(e.data.values?.[k])) set(e.data.values[k]);

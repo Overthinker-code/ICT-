@@ -1,7 +1,8 @@
 import { scalarCompiler } from "./scalar-expression.mjs";
+import { spatialAngleGuide, spatialCamera, spatialTrack, spatialVisibility } from "./spatial-view.mjs";
 
 export const spatialKind = "spatial_construction";
-export const spatialDescription = "spatial_construction 通用三维约束构造。parameters 是可调数值。inputs={title,controls:{参数:{label,min,max}},points:{点名:[x,y,z] 或 {along:[点名,点名],at:数值/参数名}},drag:{点名:参数名},edges:[[点名,点名]],faces:[[点名,...]],measures:[{key,label,kind,points:[点名,...]}]}。坐标可填有限数字或表达式，例如 sqrt(3)、h/2。h 必须在 parameters 和 controls 声明，使用显式乘号 *，不填 LaTeX。参数初值仍为数值。along 是沿两点线段的有向比例，中点 at=.5。需要动态交点时用 {line:[两点],plane:[三点]} 表示直线与平面交点。向量平移用 {from:起点,vector:[向量起点,向量终点],factor:数值或参数}。类似棱台的对应点用 {from:待变的下底点,similar:[下底对应边两点,上底对应边两点]}。命名垂足用 {from:点名,ontoPlane:[三点]}，保留随参数变化的投影。翻折点用 {rotate:原点名,axis:[轴的两点],degrees:角度或参数名}，按右手方向旋转。用原题约束建系，不要把同一原题自由量写成互不关联的坐标。measure kind：distance(2点), angle(共顶点的三点角，中点名作为角的顶点)，lineLineAngle(第一条直线2点+第二条直线2点，返回锐夹角或直角，证明两条不同起点的直线垂直时使用), lineDistance(点+直线2点), linePlaneAngle(直线2点+平面3点), pointPlaneDistance(点+平面3点), dihedral、dihedralCos、dihedralSin(共棱2点+两半平面各1点，分别返回角度、余弦、正弦), planeAngle 或 planeAngleSin(两个平面各3点，分别返回锐夹角或二面角正弦), volume(顶点+底面3点)，frustumVolume(下底面3点+上底面对应3点，锥台两底相似且平行)。faces 支持辅助半平面，edges 可补充所求线段。drag 将一个点绑定到它随之变化的参数，初始题设数值填 parameters。";
+export const spatialDescription = "spatial_construction 通用三维约束构造。parameters 是可调数值。inputs={title,unit,controls:{参数:{label,min,max}},points:{点名:[x,y,z] 或 {along:[点名,点名],at:数值/参数名}},drag:{点名:参数名},edges:[[点名,点名]],faces:[[点名,...]],measures:[{key,label,kind,points:[点名,...]}]}。坐标可填有限数字或表达式，例如 sqrt(3)、h/2。h 必须在 parameters 和 controls 声明，使用显式乘号 *，不填 LaTeX。参数初值仍为数值。along 是沿两点线段的有向比例，中点 at=.5。需要动态交点时用 {line:[两点],plane:[三点]} 表示直线与平面交点。向量平移用 {from:起点,vector:[向量起点,向量终点],factor:数值或参数}。类似棱台的对应点用 {from:待变的下底点,similar:[下底对应边两点,上底对应边两点]}。命名垂足用 {from:点名,ontoPlane:[三点]}，保留随参数变化的投影。翻折点用 {rotate:原点名,axis:[轴的两点],degrees:角度或参数名}，按右手方向旋转。用原题约束建系，不要把同一原题自由量写成互不关联的坐标。measure kind：distance(2点)，area、perimeter(3至10个共面点按边界顺序，给出面积或周长；可选 unit 为统一长度单位 mm、cm、dm、m、km)， angle(共顶点的三点角，中点名作为角的顶点)，lineLineAngle(第一条直线2点+第二条直线2点，返回锐夹角或直角，证明两条不同起点的直线垂直时使用), lineDistance(点+直线2点), linePlaneAngle(直线2点+平面3点), pointPlaneDistance(点+平面3点), dihedral、dihedralCos、dihedralSin(共棱2点+两半平面各1点，分别返回角度、余弦、正弦), planeAngle 或 planeAngleSin(两个平面各3点，分别返回锐夹角或二面角正弦), volume(顶点+底面3点)，frustumVolume(下底面3点+上底面对应3点，锥台两底相似且平行)。faces 支持辅助半平面，edges 可补充所求线段。drag 将一个点绑定到它随之变化的参数，初始题设数值填 parameters。";
 
 export function solveSpatial(spec, parameters) {
   const { title = "空间几何构造", controls = {}, points: definitions, drag = {}, edges = [], faces = [], measures = [] } = spec;
@@ -14,7 +15,9 @@ export function solveSpatial(spec, parameters) {
   const cross=([a,b,c],[x,y,z])=>[b*z-c*y,c*x-a*z,a*y-b*x];
   const size=a=>Math.hypot(...a);
   const unit=(a, object)=>{const n=size(a);if(n<1e-10)throw Error((object ? object + " 退化。" : "当前直线或平面退化。") + "请检查点重合、共线或参数初值。");return mul(a,1/n);};
+  const planeNormal=(a,b,c,what)=>unit(cross(unit(sub(b,a),what),unit(sub(c,a),what)),what);
   const degree=180/Math.PI, clamp=n=>Math.max(-1,Math.min(1,n));
+  const angle=(u,v,acute=false)=>Math.atan2(size(cross(u,v)),acute?Math.abs(dot(u,v)):dot(u,v))*degree;
   if (!validText(title,75) || !definitions || Array.isArray(definitions) ||
       ![edges,faces,measures].every(Array.isArray) || fields.length>8 || edges.length>36 || faces.length>24 || measures.length>12)
     throw Error("请检查空间构造中的点、线、面或读数数量。");
@@ -74,13 +77,13 @@ export function solveSpatial(spec, parameters) {
       p=add(a,mul(sub(b,a),at));
     } else if (form && Array.isArray(form.line) && form.line.length===2 && Array.isArray(form.plane) && form.plane.length===3) {
       const [a,b]=form.line.map(point), [c,d,e]=form.plane.map(point);
-      const direction=sub(b,a), normal=unit(cross(sub(d,c),sub(e,c)));
+      const direction=sub(b,a), normal=planeNormal(c,d,e);
       const slope=dot(direction,normal);
-      if(Math.abs(slope)<1e-9)throw Error("所指定直线当前平行于平面，无法确定唯一交点。");
+      if(Math.abs(slope)<=1e-12*size(direction))throw Error("所指定直线与平面平行或重合，无法确定唯一交点。");
       p=add(a,mul(direction,dot(sub(c,a),normal)/slope));
     } else if (form && typeof form.from==="string" && Array.isArray(form.ontoPlane) && form.ontoPlane.length===3) {
       const [a,b,c]=form.ontoPlane.map(point), origin=point(form.from);
-      const normal=unit(cross(sub(b,a),sub(c,a)));
+      const normal=planeNormal(a,b,c);
       p=sub(origin,mul(normal,dot(sub(origin,a),normal)));
     } else if (form && typeof form.rotate==="string" && Array.isArray(form.axis) && form.axis.length===2) {
       const [a,b]=form.axis.map(point), axis=unit(sub(b,a)), v=sub(point(form.rotate),a);
@@ -91,16 +94,48 @@ export function solveSpatial(spec, parameters) {
     working.delete(name);solved.set(name,p);return p;
   }
   for (const name of names) point(name);
+  // Infer only a single directly named control; explicit bindings, including
+  // an empty map, always take precedence over these obvious one-dimensional paths.
+  if(spec.drag===undefined)for(const [name,form] of Object.entries(definitions)){
+    const options=Array.isArray(form)?form:[form.at,form.degrees,form.factor];
+    const keys=[...new Set(options.filter(k=>typeof k==="string" && Object.hasOwn(controls,k)))];
+    if(keys.length===1)drag[name]=keys[0];
+  }
   for (const [name,key] of Object.entries(drag))
     if (!solved.has(name)||!Object.hasOwn(controls,key)) throw Error("拖动点及对应参数须先声明。");
   for (const edge of edges)
     if (!Array.isArray(edge)||edge.length!==2||edge[0]===edge[1]||!edge.every(name=>solved.has(name))) throw Error("线段须有两个有效端点。");
-  for (const face of faces) {
+  function polygon(face,measure=false) {
     if (!Array.isArray(face)||face.length<3||face.length>10||new Set(face).size!==face.length||!face.every(name=>solved.has(name))) throw Error("请按面边的顺序列出不同点。");
-    const [a,b,c,...rest]=face.map(point);
-    const n=unit(cross(sub(b,a),sub(c,a)), "面 "+face.join("–"));
-    if(rest.some(p=>Math.abs(dot(sub(p,a),n))>1e-7*Math.max(1,size(sub(p,a))))) throw Error("所列面有不共面的点。");
+    const origin=point(face[0]), vectors=face.map(name=>sub(point(name),origin));
+    const scale=Math.max(...vectors.map(size));
+    const local=vectors.map(v=>mul(v,1/(scale||1)));
+    const fan=local.slice(1,-1).map((p,i)=>cross(p,local[i+2]));
+    const axis=fan.reduce((best,v)=>size(v)>size(best)?v:best);
+    if(measure&&face.length===3&&size(axis)<1e-14)return {area:0,perimeter:vectors.reduce((s,p,i)=>s+size(sub(p,vectors[(i+1)%3])),0)};
+    const n=unit(axis,"面 "+face.join("–"));
+    if(local.some(p=>Math.abs(dot(p,n))>1e-8))throw Error("所列面有不共面的点。");
+    if(!measure)return;
+    // Reject a bow tie or overlapping sides before adding signed triangle areas.
+    const sides=local.map((p,i)=>[p,local[(i+1)%local.length]]);
+    const orientation=(a,b,p)=>dot(n,cross(sub(b,a),sub(p,a)));
+    const between=(p,a,b)=>dot(sub(p,a),sub(p,b))<=1e-14;
+    for(const [i,[a,b]] of sides.entries()){
+      const next=sides[(i+1)%sides.length][1];
+      if(size(sub(b,a))<=1e-12 || (Math.abs(orientation(a,b,next))<1e-14 && dot(sub(a,b),sub(next,b))>0))
+        throw Error("测量多边形时请合并重合点，避免重叠边。");
+      for(let j=i+2;j<sides.length;j++){
+        if(!i&&j===sides.length-1)continue;
+        const [c,d]=sides[j];
+        const u=orientation(a,b,c),v=orientation(a,b,d),r=orientation(c,d,a),s=orientation(c,d,b);
+        if((u*v<0&&r*s<0) || (Math.abs(u)<1e-14&&between(c,a,b)) || (Math.abs(v)<1e-14&&between(d,a,b)) ||
+           (Math.abs(r)<1e-14&&between(a,c,d)) || (Math.abs(s)<1e-14&&between(b,c,d)))
+          throw Error("请沿多边形边界依次列出顶点，避免自交。");
+      }
+    }
+    return {area:.5*size(fan.reduce(add,[0,0,0]))*scale**2,perimeter:scale*sides.reduce((s,[a,b])=>s+size(sub(b,a)),0)};
   }
+  for (const face of faces) polygon(face);
 
   // A triangle defines the plane, but an exterior projection still lies on that plane.
   function outsidePlanePatch(triangle,foot,normal) {
@@ -123,21 +158,23 @@ export function solveSpatial(spec, parameters) {
     return {outline,connector:[foot,closest]};
   }
   const dash=[], values=[], keys=new Set();
+  const lengthUnit=({mm:"mm",cm:"cm",dm:"dm",m:"m",km:"km",毫米:"mm",厘米:"cm",分米:"dm",米:"m",千米:"km"})[spec.unit];
   const arities={distance:2,angle:3,lineDistance:3,lineLineAngle:4,linePlaneAngle:5,pointPlaneDistance:4,dihedral:4,dihedralCos:4,dihedralSin:4,planeAngle:6,planeAngleSin:6,volume:4,frustumVolume:6};
   for (const value of measures) {
     if (!value||!id(value.key)||keys.has(value.key)||Object.hasOwn(controls,value.key)||!validText(value.label,50)||
-        !Object.hasOwn(arities,value.kind)||value.points?.length!==arities[value.kind]||
+        (!["area","perimeter"].includes(value.kind)&&(!Object.hasOwn(arities,value.kind)||value.points?.length!==arities[value.kind]))||
         !Array.isArray(value.points)||!value.points.every(name=>solved.has(name))) throw Error("请按读数类型填入规定数量的已构造点。");
     const {key,label,kind}=value;keys.add(key);
     const [a,b,c,d,e,f]=value.points.map(point);let n,unitLabel="";
     if (kind==="distance") n=size(sub(a,b));
-    if (kind==="angle") { n=Math.acos(clamp(dot(unit(sub(a,b)),unit(sub(c,b)))))*degree;unitLabel="°"; }
+    if (kind==="area"||kind==="perimeter") n=polygon(value.points,true)[kind];
+    if (kind==="angle") { n=angle(unit(sub(a,b)),unit(sub(c,b)));unitLabel="°"; }
     if (kind==="lineDistance") {
       const direction=unit(sub(c,b)),foot=add(b,mul(direction,dot(sub(a,b),direction)));
       n=size(sub(a,foot));dash.push({key,segment:[a,foot]});
     }
     if (kind==="pointPlaneDistance" || kind==="volume") {
-      const normal=cross(sub(c,b),sub(d,b)), direction=unit(normal);
+      const normal=cross(sub(c,b),sub(d,b)), direction=planeNormal(b,c,d);
       const signed=dot(sub(a,b),direction);
       n=kind==="volume"?Math.abs(signed)*size(normal)/6:Math.abs(signed);
       const foot=sub(a,mul(direction,signed));
@@ -147,25 +184,33 @@ export function solveSpatial(spec, parameters) {
     if (kind==="frustumVolume") {
       const first=cross(sub(b,a),sub(c,a)), second=cross(sub(e,d),sub(f,d));
       const lengthRatio=size(sub(e,d))/size(sub(b,a));
-      const matching=(origin, side)=>size(sub(side,mul(origin,lengthRatio)))<=1e-7*Math.max(1,size(side));
-      if (!matching(sub(b,a),sub(e,d)) || !matching(sub(c,a),sub(f,d))) throw Error("棱台上下底必须按对应顶点填写，并保持相似和平行。");
+      const matching=(origin, side)=>size(sub(side,mul(origin,lengthRatio)))<=1e-7*size(side);
+      if (!(lengthRatio>0) || !size(second) || !matching(sub(b,a),sub(e,d)) || !matching(sub(c,a),sub(f,d)))
+        throw Error("棱台上下底必须按对应顶点填写，并保持相似和平行。");
       const area1=size(first)/2, area2=size(second)/2;
-      const height=Math.abs(dot(sub(d,a),unit(first)));
+      const height=Math.abs(dot(sub(d,a),planeNormal(a,b,c)));
       n=height*(area1+Math.sqrt(area1*area2)+area2)/3;
     }
-    if (kind==="lineLineAngle") { n=Math.acos(Math.abs(clamp(dot(unit(sub(b,a)),unit(sub(d,c))))))*degree;unitLabel="°"; }
-    if (kind==="linePlaneAngle") { n=Math.asin(Math.abs(clamp(dot(unit(sub(b,a), "直线 "+value.points.slice(0,2).join("–")),unit(cross(sub(d,c),sub(e,c)), "平面 "+value.points.slice(2).join("–"))))))*degree;unitLabel="°"; }
+    if (kind==="lineLineAngle") { n=angle(unit(sub(b,a)),unit(sub(d,c)),true);unitLabel="°"; }
+    if (kind==="linePlaneAngle") {
+      const u=unit(sub(b,a), "直线 "+value.points.slice(0,2).join("–"));
+      const v=planeNormal(c,d,e, "平面 "+value.points.slice(2).join("–"));
+      n=Math.atan2(Math.abs(dot(u,v)),size(cross(u,v)))*degree;unitLabel="°";
+    }
     if (["dihedral","dihedralCos","dihedralSin"].includes(kind)) {
       const axis=unit(sub(b,a)), reject=p=>unit(sub(sub(p,a),mul(axis,dot(sub(p,a),axis))));
-      n=clamp(dot(reject(c),reject(d)));
-      if(kind==="dihedral"){n=Math.acos(n)*degree;unitLabel="°";}
-      if(kind==="dihedralSin")n=Math.sqrt(Math.max(0,1-n*n));
+      const u=reject(c),v=reject(d);
+      n=clamp(dot(u,v));
+      if(kind==="dihedral"){n=angle(u,v);unitLabel="°";}
+      if(kind==="dihedralSin")n=clamp(size(cross(u,v)));
     }
     if (kind==="planeAngle" || kind==="planeAngleSin") {
-      const cosine=Math.abs(clamp(dot(unit(cross(sub(b,a),sub(c,a))),unit(cross(sub(e,d),sub(f,d))))));
-      n=kind==="planeAngle"?Math.acos(cosine)*degree:Math.sqrt(1-cosine*cosine);
+      const u=planeNormal(a,b,c),v=planeNormal(d,e,f);
+      n=kind==="planeAngle"?angle(u,v,true):clamp(size(cross(u,v)));
       if(kind==="planeAngle")unitLabel="°";
     }
+    if(typeof lengthUnit==="string"&&["distance","pointPlaneDistance","lineDistance","perimeter","area","volume","frustumVolume"].includes(kind))
+      unitLabel=lengthUnit+(kind==="area"?"²":kind==="volume"||kind==="frustumVolume"?"³":"");
     values.push({key,label,kind,points:value.points,value:n,unit:unitLabel});
   }
   return {title,points:Object.fromEntries(solved),controls,edges,faces,drag,values,dash};
@@ -183,8 +228,11 @@ export function evaluateSpatial(parameters, inputs) {
 function mountSpatial(spec, original) {
   const by=id=>document.getElementById(id), canvas=by("spatial"), ctx=canvas.getContext("2d");
   const params={...original}, controls=new Map();
-  let model, yaw=.60, pitch=.48, zoom=1, drag=null, hit=[], project, focused=null, lessonFocus=[];
-  const fmt=n=>Number(n.toFixed(5));
+  const initial=solveSpatial(spec,params), home=spatialCamera(initial);
+  const areas=initial.values.filter(m=>m.kind==="area");
+  const initialFocus=areas.length===1 && !initial.dash.length ? areas[0].key : null;
+  let model, yaw=home.yaw, pitch=home.pitch, zoom=1, drag=null, hit=[], project, focused=initialFocus, lessonFocus=[];
+  const fmt=n=>n&&Math.abs(n)<.001?Number(n.toPrecision(6)):Number(n.toFixed(5));
   // Preserve the construction names used by the solver and typeset point indices in the diagram.
   const pointNames=text=>String(text).replace(/([A-Za-z])_?\{?(\d+)\}?/g,(_,base,index)=>
     base+[...index].map(i=>"₀₁₂₃₄₅₆₇₈₉"[i]).join(""));
@@ -208,6 +256,7 @@ function mountSpatial(spec, original) {
       by("measurements").replaceChildren(...model.values.map(({key,label,value,unit})=>{
         const box=document.createElement("button"), name=document.createElement("small"), number=document.createElement("b");
         name.textContent=pointNames(label);number.textContent=fmt(value)+unit;number.dataset.measure=key;
+        number.dataset.value=String(value);
         box.dataset.focus=key;box.setAttribute("aria-pressed",String(key===focused));box.onclick=()=>focus(key);
         box.append(name,number);return box;
       }));
@@ -219,9 +268,9 @@ function mountSpatial(spec, original) {
       if(report)reportState();
     }
   }
-  const frame=Object.values(solveSpatial(spec,params).points);
+  const frame=Object.values(initial.points);
   const center=[0,1,2].map(i=>(Math.max(...frame.map(p=>p[i]))+Math.min(...frame.map(p=>p[i])))/2);
-  const reach=Math.max(.25,...frame.map(p=>Math.hypot(...p.map((v,i)=>v-center[i]))))*1.22;
+  const reach=Math.max(1e-12,...frame.map(p=>Math.hypot(...p.map((v,i)=>v-center[i]))))*1.16;
   // Place labels in screen space. A small preference for the last side keeps
   // them steady during rotation until a point, segment or label blocks it.
   const previousSides = new Map();
@@ -323,7 +372,13 @@ function mountSpatial(spec, original) {
     const cw=Math.round(w*dpr),ch=Math.round(h*dpr);
     if(canvas.width!==cw||canvas.height!==ch){canvas.width=cw;canvas.height=ch;}
     ctx.setTransform(dpr,0,0,dpr,0,0);ctx.clearRect(0,0,w,h);hit=[];
-    if(!model)return;
+    if(!model){
+      ctx.save();ctx.textAlign="center";ctx.fillStyle="#8a431c";ctx.font="600 14px system-ui";
+      ctx.fillText("当前参数不能确定图形",w/2,h/2-8,w-32);
+      ctx.fillStyle="#52676d";ctx.font="12px system-ui";
+      ctx.fillText("调整下方参数或恢复题设",w/2,h/2+16,w-32);ctx.restore();
+      return;
+    }
     const cy=Math.cos(yaw),sy=Math.sin(yaw),cp=Math.cos(pitch),sp=Math.sin(pitch);
     const rotate=([a,b,c])=>{
       const x=a-center[0], y=b-center[1], z=c-center[2], near=sy*x+cy*y;
@@ -344,10 +399,10 @@ function mountSpatial(spec, original) {
     by("smaller").disabled=zoom<=.5;
     const moveX=Math.min(w-25-scale*right,Math.max(25-scale*left,w/2));
     const moveY=Math.min(h-28-scale*bottom,Math.max(28-scale*top,h/2));
-    project=point=>{
+    project=drag?.project ?? (point=>{
       const [x,y,depth]=rotate(point);
       return [moveX+scale*x,moveY+scale*y,depth];
-    };
+    });
     const points=Object.fromEntries(Object.entries(model.points).map(([key,v])=>[key,project(v)]));
     const segments=[];
     ctx.lineCap="round";ctx.lineJoin="round";
@@ -366,10 +421,24 @@ function mountSpatial(spec, original) {
     }
 
     for(const patch of patches)line(patch.outline.map(project),"#75a299","#a2cfc433",true,1.2);
-    const faces=model.faces.map((names,i)=>({p:names.map(n=>points[n]),i}));
+    const faces=model.faces.map(names=>({p:names.map(n=>points[n])}));
     faces.sort((a,b)=>a.p.reduce((s,p)=>s+p[2],0)/a.p.length-b.p.reduce((s,p)=>s+p[2],0)/b.p.length);
-    for(const {p,i} of faces)line(p,"#91aca787",i%2===0?"#7cc1ae30":"#7ba6d22a");
-    for(const names of model.edges)line(names.map(n=>points[n]),"#537b6e");
+    for(const {p} of faces){
+      const extent=Math.max(...p.map(q=>q[1]))-Math.min(...p.map(q=>q[1]));
+      const wash=ctx.createLinearGradient(w*.25,h*.16,w*.75,h*.84);
+      wash.addColorStop(0,extent<h*.4?"#9ed7d63b":"#b8d5ed3d");
+      wash.addColorStop(1,extent<h*.4?"#38a99d42":"#558eb53b");
+      ctx.fillStyle=wash;ctx.beginPath();
+      for(const [x,y] of p)ctx.lineTo(x,y);
+      ctx.closePath();ctx.fill();
+    }
+    const visibility=spatialVisibility(points,model.faces,model.edges);
+    for(const hidden of [true,false])for(const piece of visibility.pieces) {
+      if(piece.hidden!==hidden)continue;
+      const color=hidden?(piece.explicit?"#648893":"#7f9ca8"):(piece.explicit?"#195e59":"#3a5967");
+      line(piece.path,color,null,hidden,hidden?1.2:piece.explicit?2:1.55);
+    }
+    if(drag?.track)line(drag.track.path,"#c77916b0",null,true,1.9);
     for(const patch of patches)line(patch.connector.map(project),"#477f77",null,true,1.5);
     for(const action of lessonFocus) {
       if(action.kind==="face") line(model.faces[action.index].map(n=>points[n]),"#297c91","#61b8cd30",false,2.75);
@@ -377,18 +446,39 @@ function mountSpatial(spec, original) {
     for(const action of lessonFocus) {
       if(action.kind==="edge") line(model.edges[action.index].map(n=>points[n]),"#aa651f",null,false,3.6);
     }
+    const captions=new Map(), tags=[];
     for(const selection of model.values.filter(value=>selectedMeasures.has(value.key))){
       const p=selection.points.map(n=>points[n]);
       const layers={lineLineAngle:[p.slice(0,2),p.slice(2)],linePlaneAngle:[p.slice(0,2),p.slice(2)],pointPlaneDistance:[p.slice(1)],volume:[p.slice(1)],frustumVolume:[p.slice(0,3),p.slice(3)],
         dihedral:[[p[0],p[1],p[2]],[p[0],p[1],p[3]]],dihedralCos:[[p[0],p[1],p[2]],[p[0],p[1],p[3]]],dihedralSin:[[p[0],p[1],p[2]],[p[0],p[1],p[3]]],planeAngle:[p.slice(0,3),p.slice(3)],planeAngleSin:[p.slice(0,3),p.slice(3)]}[selection.kind]??[p];
-      for(const [i,layer] of layers.entries())line(layer,i?"#297c91":"#a36220",layer.length>2?(i?"#8adaf040":"#ffce6744"):null);
+      for(const [i,layer] of layers.entries())line(layer,i?"#297c91":"#a36220",
+        layer.length>2?(i?"#8adaf040":selection.kind==="area"?"#ffc36780":"#ffce6744"):null,false,selection.kind==="area"?2.35:1.65);
+      const angle=spatialAngleGuide(model.points,selection);
+      if(angle){
+        if(angle.extension)line(angle.extension.map(project),"#a45211",null,true,1.8);
+        const rounded=Number(angle.angle.toFixed(2));
+        const label=(Math.abs(rounded-angle.angle)>1e-9?"≈ ":"")+rounded+"°";
+        if(angle.caption)captions.set(selection.key,angle.caption);
+        if(angle.arc.length){
+          const arc=angle.arc.map(project),center=project(angle.origin);
+          line([center,...arc],"#ad571b","#ffb54461",false,1.6);
+          line(arc,"#a1430b",null,false,2.4);
+          for(let i=3;i<arc.length-1;i+=3)segments.push([center,arc[i]]);
+          tags.push({name:label,point:arc[15],radius:3,foot:true});
+        }
+      }else if(selection.kind==="distance"){
+        const midpoint=p[0].map((x,i)=>(x+p[1][i])/2);
+        tags.push({name:fmt(selection.value)+selection.unit,point:midpoint,radius:2,foot:true});
+      }else if(selection.kind==="area"||selection.kind==="perimeter"){
+        captions.set(selection.key,selection.points.join("–")+"　·　"+(selection.kind==="area"?"面积 ":"周长 ")+fmt(selection.value)+selection.unit);
+      }
     }
     const dots=Object.entries(points).map(([name,point])=>{
       const key=model.drag[name];
-      if (key) hit.push({name,key,x:point[0],y:point[1]});
-      return {name,point,radius:key?8:4,draggable:!!key};
+      const hidden=visibility.occluded(point);
+      if (key) hit.push({name,key,x:point[0],y:point[1],hidden});
+      return {name,point,radius:key?10:4,draggable:!!key,hidden};
     });
-    const captions=new Map();
     for(const {key,segment,patch} of visibleDash) {
       const selected=selectedMeasures.has(key);
       const [origin,foot]=segment.map(project);
@@ -454,23 +544,24 @@ function mountSpatial(spec, original) {
     if (description.textContent!==text) description.textContent=text;
 
     dots.sort((a,b)=>Number(!!b.foot)-Number(!!a.foot));
-    for (const {point:[x,y],draggable,foot} of [...dots].reverse()){
+    for (const {point:[x,y],draggable,foot,hidden} of [...dots].reverse()){
       if (draggable) {
-        ctx.beginPath();ctx.arc(x,y,10,0,2*Math.PI);ctx.fillStyle="#e4a52f55";ctx.fill();
+        ctx.beginPath();ctx.arc(x,y,11,0,2*Math.PI);ctx.fillStyle="#f2aa394d";ctx.fill();
       }
-      ctx.beginPath();ctx.arc(x,y,foot?5:draggable?5:3.6,0,2*Math.PI);
-      ctx.fillStyle=draggable?"#c87a00":foot?"#fff":"#17554f";ctx.fill();
-      ctx.strokeStyle=foot?"#aa440d":"white";ctx.lineWidth=foot?2.1:1.2;ctx.stroke();
+      ctx.beginPath();ctx.arc(x,y,draggable?6:foot?5:hidden?3.1:3.6,0,2*Math.PI);
+      ctx.fillStyle=draggable?"#bd6600":foot||hidden?"#fff":"#17554f";ctx.fill();
+      ctx.strokeStyle=foot?"#aa440d":hidden&&!draggable?"#71919b":"white";ctx.lineWidth=foot?2.1:1.5;ctx.stroke();
     }
-    drawLabels(dots.map(dot=>({...dot,name:pointNames(dot.name)})),segments,w,h);
+    drawLabels(dots.map(dot=>({...dot,name:pointNames(dot.name)})).concat(tags),segments,w,h);
   }
 
-  const set=(key,value,report=true)=>{
+  const assign=(key,value)=>{
     const {box,range,low,high}=controls.get(key);
     if(!Number.isFinite(value)){box.value=params[key];return;}
     const n=Math.max(low,Math.min(high,value));
-    box.value=n;range.value=n;params[key]=n;update(report);
+    box.value=Number(n.toPrecision(8));box.title=String(n);range.value=n;params[key]=n;
   };
+  const set=(key,value)=>{assign(key,value);update(true);};
   by("title").textContent=spec.title||"空间几何构造";
   if(parent!==window)by("title").hidden=true;
   for(const [key,{label,min,max}] of Object.entries(spec.controls??{})) {
@@ -479,34 +570,67 @@ function mountSpatial(spec, original) {
     range.type="range";box.type="number";
     for(const elem of [range,box]){elem.min=min;elem.max=max;elem.step="any";elem.value=params[key];}
     range.setAttribute("aria-label",label+" 滑杆");box.setAttribute("aria-label",label);
+    box.onfocus=()=>{box.value=params[key];};
+    box.onblur=()=>{box.value=Number(params[key].toPrecision(8));};
     range.oninput=()=>set(key,range.valueAsNumber);box.onchange=()=>set(key,box.valueAsNumber);
     controls.set(key,{range,box,low:min,high:max});by("params").append(row);
   }
-  canvas.onpointerdown=e=>{
-    if(!model)return;
+  function handleAt(e){
     const box=canvas.getBoundingClientRect(),x=e.clientX-box.left,y=e.clientY-box.top;
-    const h=hit.find(p=>Math.hypot(p.x-x,p.y-y)<17);
-    drag={handle:h,x:e.clientX,y:e.clientY};canvas.setPointerCapture(e.pointerId);
+    return hit.map(h=>({...h,d:Math.hypot(h.x-x,h.y-y)})).filter(h=>h.d<18)
+      .sort((a,b)=>a.d-b.d||Number(a.hidden)-Number(b.hidden))[0];
+  }
+  canvas.onpointerdown=e=>{
+    if(!model || e.button!==0 || drag)return;
+    const handle=handleAt(e);
+    drag={id:e.pointerId,handle,x:e.clientX,y:e.clientY,yaw,pitch};
+    if(handle) {
+      const {key,name}=handle, {low,high}=controls.get(key);
+      const fixed=project;
+      drag.project=fixed;
+      drag.track=spatialTrack(low,high,params[key],value=>
+        fixed(solveSpatial(spec,{...params,[key]:value}).points[name]));
+      if(!drag.track){
+        drag=null;by("error").textContent="此视角下没有可辨的移动路径。请旋转视图或调整参数。";
+        return;
+      }
+      by("error").textContent="";
+      if(parent!==window)parent.postMessage({type:"learning:user-control"},"*");
+    }
+    canvas.dataset.gesture=handle?"point":"rotate";
+    canvas.setPointerCapture(e.pointerId);render();
   };
   canvas.onpointermove=e=>{
-    if(!drag||!canvas.hasPointerCapture(e.pointerId))return;
-    const dx=e.clientX-drag.x,dy=e.clientY-drag.y;drag.x=e.clientX;drag.y=e.clientY;
-    if(!drag.handle){yaw+=dx*.009;pitch=Math.max(-1.4,Math.min(1.4,pitch-dy*.009));render();return;}
-    const {key,name}=drag.handle, p=params[key], r=controls.get(key);
-    const step=Math.max(.00001,(r.high-r.low)*.0001)*(p>=r.high?-1:1);
-    try {
-      const now=project(model.points[name]),next=project(solveSpatial(spec,{...params,[key]:Math.max(r.low,Math.min(r.high,p+step))}).points[name]);
-      const gx=(next[0]-now[0])/step,gy=(next[1]-now[1])/step;
-      if(gx*gx+gy*gy>.001)set(key,p+(dx*gx+dy*gy)/(gx*gx+gy*gy));
-    } catch {}
+    if(!drag){canvas.dataset.gesture=handleAt(e)?"point":"rotate";return;}
+    if(drag.id!==e.pointerId)return;
+    const dx=e.clientX-drag.x,dy=e.clientY-drag.y;
+    if(!drag.handle){
+      yaw=drag.yaw+dx*.009;pitch=Math.max(-1.4,Math.min(1.4,drag.pitch-dy*.009));
+      by("error").textContent="";render();return;
+    }
+    const {key}=drag.handle, next=drag.track.seek(dx,dy);
+    if(next!==params[key])set(key,next);
   };
-  canvas.onlostpointercapture=()=>{drag=null;update(true);};
+  canvas.onpointerup=canvas.onpointercancel=canvas.onlostpointercapture=e=>{
+    if(drag?.id!==e.pointerId)return;
+    drag=null;render();reportState();
+  };
+  canvas.onkeydown=e=>{
+    if(!model||drag)return;
+    const arrows={ArrowLeft:[-.08,0],ArrowRight:[.08,0],ArrowUp:[0,.08],ArrowDown:[0,-.08]};
+    if(e.key==="Home"){yaw=home.yaw;pitch=home.pitch;zoom=1;}
+    else if(Object.hasOwn(arrows,e.key)){
+      const [dx,dy]=arrows[e.key];yaw+=dx;pitch=Math.max(-1.4,Math.min(1.4,pitch+dy));
+    }else return;
+    e.preventDefault();by("error").textContent="";render();reportState();
+  };
   by("larger").onclick=()=>{zoom=Math.min(2.3,zoom*1.15);update(true);};
   by("smaller").onclick=()=>{zoom=Math.max(.5,zoom/1.15);update(true);};
   by("aux").onchange=()=>update(true);
   by("reset").onclick=()=>{
+    drag=null;
     for(const [key,value] of Object.entries(original)){params[key]=value;const control=controls.get(key);control.box.value=value;control.range.value=value;}
-    yaw=.60;pitch=.48;zoom=1;focused=null;lessonFocus=[];by("aux").checked=true;update(true);
+    yaw=home.yaw;pitch=home.pitch;zoom=1;focused=initialFocus;lessonFocus=[];by("aux").checked=true;update(true);
   };
   addEventListener("message",e=>{
     if(e.source!==parent)return;
@@ -535,7 +659,8 @@ function mountSpatial(spec, original) {
         action?.kind==="face" && Number.isInteger(action.index) && model.faces[action.index] ||
         action?.kind==="measure" && model.values.some(value=>value.key===action.key)): [];
     }
-    for(const key of controls.keys())if(Number.isFinite(e.data.values?.[key]))set(key,e.data.values[key],false);
+    drag=null;
+    for(const key of controls.keys())if(Number.isFinite(e.data.values?.[key]))assign(key,e.data.values[key]);
     update();
   });
   update();
@@ -543,13 +668,15 @@ function mountSpatial(spec, original) {
 }
 
 export function renderSpatial(parameters,inputs) {
-  const draggable=Object.keys(inputs.drag??{}).length>0;
+  const draggable=Object.keys(solveSpatial(inputs,parameters).drag).length>0;
   const config=JSON.stringify([inputs,parameters]).replaceAll("<","\\u003c");
   return `<!doctype html><html lang="zh-CN" data-paper-canvas><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <style>
 :root{font:14px/1.5 system-ui,sans-serif;color:#203a3b;background:white}
 *{box-sizing:border-box}
 body,figure{margin:0}
+canvas[data-gesture=point]{cursor:move}
+canvas:focus-visible{outline:2px solid #00786a;outline-offset:-3px}
 main{max-width:960px;margin:auto;padding:10px}
 h1{font-size:1.06rem;margin:0 0 8px}
 figure{overflow:hidden;border:1px solid #dce6e4;border-radius:14px;background:radial-gradient(#d5e2df99 .8px,transparent .9px) 0 0 / 20px 20px #fff}
@@ -576,12 +703,12 @@ b{font:650 1.14rem system-ui,sans-serif;font-variant-numeric:tabular-nums}
 label{display:flex;align-items:center;gap:5px;font-size:12px}
 #params label{min-width:0;overflow-wrap:anywhere}
 label input[type=range]{width:104px;min-width:36px;accent-color:#00786a}
-label input[type=number]{width:72px}
+label input[type=number]{width:105px;font-variant-numeric:tabular-nums}
 #error{color:#8f492f}
 #error:empty{display:none}
-@media(max-width:380px){figcaption span{flex-basis:100%}figcaption label{margin-right:auto}}
-</style><main><h1 id="title"></h1><figure><canvas id="spatial" aria-label="${draggable?"可旋转、可拖点的空间几何图":"可旋转的空间几何图"}"></canvas>
-<div id="focus-description" role="status" hidden></div><figcaption><span>拖动旋转${draggable?" · 金色点可拖动":""}</span><label><input id="aux" type="checkbox" checked>辅助线</label><button id="smaller" aria-label="缩小视图">−</button><button id="larger" aria-label="放大视图">＋</button><button id="reset">恢复题设</button></figcaption></figure>
+@media(max-width:420px){figcaption span{flex-basis:100%}figcaption label{margin-right:auto}}
+</style><main><h1 id="title"></h1><figure><canvas id="spatial" tabindex="0" aria-keyshortcuts="ArrowLeft ArrowRight ArrowUp ArrowDown Home" aria-label="${draggable?"可旋转、可拖点的空间几何图":"可旋转的空间几何图"}"></canvas>
+<div id="focus-description" role="status" hidden></div><figcaption><span>拖空白旋转${draggable?" · 金色点可拖动":""}</span><label><input id="aux" type="checkbox" checked>辅助线</label><button id="smaller" aria-label="缩小视图">−</button><button id="larger" aria-label="放大视图">＋</button><button id="reset">恢复题设</button></figcaption></figure>
 <section id="measurements"></section><div id="params"></div><p id="error" role="status"></p></main>
-<script>${scalarCompiler}\n${solveSpatial}\n(${mountSpatial})(...${config});</script></html>`;
+<script>${spatialAngleGuide}\n${spatialCamera}\n${spatialVisibility}\n${spatialTrack}\n${scalarCompiler}\n${solveSpatial}\n(${mountSpatial})(...${config});</script></html>`;
 }

@@ -147,6 +147,8 @@ function sectionCheck(p, m, kind, section) {
     normal = [p.nx, p.ny, p.nz],
     offset = p.offset;
   if (slice) {
+    if (![p.azimuth, p.tilt, p.position].every(finite) || p.tilt < 0 || p.tilt > 90)
+      fail("plane", "核对截平面的倾角、方位和位置。");
     dims = p.side === undefined ? [p.length, p.width, p.height] : [p.side, p.side, p.side];
     const a = (p.azimuth * Math.PI) / 180,
       b = (p.tilt * Math.PI) / 180;
@@ -154,31 +156,59 @@ function sectionCheck(p, m, kind, section) {
       Math.abs(v) < 1e-14 ? 0 : v,
     );
     const spans = normal.map((c, i) => c * dims[i]);
-    offset = spans.reduce((u, v) => u + Math.min(0, v) + (Math.abs(v) * p.position) / 100, 0);
+    const start = spans.reduce((s, v) => s + Math.min(0, v), 0);
+    const range = spans.reduce((s, v) => s + Math.max(0, v), 0) - start;
+    offset = start + range * (p.position / 100);
+    // A position obtained by clicking a corner's tick may lose a few bits
+    // in the round trip through percent. Recover just that support value.
+    for (let mask = 0; mask < 8; mask++) {
+      const d = spans.reduce((s, v, i) => s + ((mask & (1 << i)) ? v : 0), 0);
+      if (Math.abs(100 * (d - start) / range - p.position) <= 16 * Number.EPSILON * Math.abs(p.position)) {
+        offset = d;
+        break;
+      }
+    }
   }
-  if (!dims.every(positive) || !normal.every(finite) || !finite(offset) || Math.hypot(...normal) <= 1e-12)
+  if (!dims.every(positive) || !normal.every(finite) || !finite(offset) || !normal.some(v => v !== 0))
     fail("plane", "核对箱体尺寸与截平面系数。");
   const z = normal.map(Math.abs).indexOf(Math.max(...normal.map(Math.abs)));
   const x = (z + 1) % 3,
     y = (z + 2) % 3;
-  const height = ([u, v]) => (offset - normal[x] * u - normal[y] * v) / normal[z];
+  // Use signed plane residuals in the equation's own units. Form them
+  // before dividing by the dominant component so near-corner distances
+  // survive subtraction even for a tiny or non-unit normal.
+  const residual = ([u, v], w) => {
+    const point = [];
+    point[x] = u; point[y] = v; point[z] = w;
+    const terms = point.map((q, i) => q * normal[i]);
+    const value = offset - (terms[0] + terms[1] + terms[2]);
+    const budget = Math.abs(offset) + terms.reduce((s, n) => s + Math.abs(n), 0);
+    return Math.abs(value) <= 8 * Number.EPSILON * budget ? 0 : value;
+  };
   let poly = [
     [0, 0],
     [dims[x], 0],
     [dims[x], dims[y]],
     [0, dims[y]],
   ];
-  const epsilon = 1e-9 * Math.max(...dims);
-  for (const signed of [height, (t) => dims[z] - height(t)]) {
+  for (const boundary of [0, dims[z]]) {
+    const signed = point => {
+      // A point produced by the first clip already has exact dropped
+      // coordinate zero, even if its projected coordinates were rounded.
+      if (point.length === 3) return Math.abs(normal[z]) * dims[z];
+      return (boundary ? -1 : 1) * Math.sign(normal[z]) * residual(point, boundary);
+    };
     const next = [];
     poly.forEach((a, i) => {
       const b = poly[(i + 1) % poly.length],
         da = signed(a),
         db = signed(b);
-      if (da >= -epsilon) next.push(a);
-      if ((da > epsilon && db < -epsilon) || (db > epsilon && da < -epsilon)) {
-        const t = da / (da - db);
-        next.push(a.map((v, j) => v + t * (b[j] - v)));
+      if (da >= 0) next.push(da === 0 ? [a[0], a[1], boundary] : a);
+      if ((da > 0 && db < 0) || (db > 0 && da < 0)) {
+        const nearer = Math.abs(da) < Math.abs(db);
+        const t = nearer ? da / (da - db) : db / (db - da);
+        const from = nearer ? a : b, to = nearer ? b : a;
+        next.push([from[0] + t * (to[0] - from[0]), from[1] + t * (to[1] - from[1]), boundary]);
       }
     });
     poly = next;
@@ -187,20 +217,27 @@ function sectionCheck(p, m, kind, section) {
     const pt = [];
     pt[x] = uv[0];
     pt[y] = uv[1];
-    pt[z] = height(uv);
+    pt[z] = uv[2] ?? residual(uv, 0) / normal[z];
     return pt;
   });
   if (m.vertices !== poly.length) fail("vertices", "截面顶点数与投影边界不符。");
   if (section !== undefined) {
+    const uncertainty = (point, i) => {
+      const budget = point.reduce((s, q, j) => s + Math.abs(q * normal[j]), Math.abs(offset));
+      const interior = normal[i] && point[i] !== 0 && point[i] !== dims[i];
+      const propagated = interior ? 4 * Number.EPSILON * budget / Math.abs(normal[i]) : 0;
+      return 64 * Number.EPSILON * dims[i] + Math.min(1e-4 * dims[i], propagated);
+    };
     const match = (a, b) =>
-      Array.isArray(a) && a.length === 3 && a.every((v, i) => finite(v) && Math.abs(v - b[i]) < 4 * epsilon);
+      Array.isArray(a) && a.length === 3 && [0,1,2].every(i => finite(a[i]) &&
+        Math.abs(a[i] - b[i]) <= 2e-8 * Math.abs(b[i]) + uncertainty(b, i));
     if (
       !Array.isArray(section) ||
       section.length !== poly.length ||
       (poly.length &&
         !vertices.some((_, start) =>
           [1, -1].some((delta) =>
-            section.every((pt, i) =>
+            Array.from(section).every((pt, i) =>
               match(pt, vertices[(start + vertices.length + i * delta) % vertices.length]),
             ),
           ),
@@ -216,9 +253,17 @@ function sectionCheck(p, m, kind, section) {
     twiceArea += (u - poly[0][0]) * (t - poly[0][1]) - (v - poly[0][1]) * (s - poly[0][0]);
     perimeter += Math.hypot(...vertices[i].map((q, k) => q - vertices[j][k]));
   });
-  const area = (Math.abs(twiceArea / normal[z]) * Math.hypot(...normal)) / 2;
-  same("截面积", slice ? m.area : m.sectionArea, area);
-  if (slice && poly.length > 2) same("周长", m.perimeter, perimeter);
+  const area = Math.abs(twiceArea) * Math.hypot(normal[x] / normal[z], normal[y] / normal[z], 1) / 2;
+  // A fixed absolute tolerance would accept zero for tiny nonzero areas.
+  // Subtracting nearly equal world coordinates costs up to their ulp.
+  const error = 64 * Number.EPSILON * Math.max(0, ...vertices.flat().map(Math.abs));
+  function metric(name, value, expected, uncertainty) {
+    const tolerance = 2e-8 * expected + Math.min(uncertainty, .001 * expected);
+    if (!finite(value) || !finite(expected) || value < 0 || Math.abs(value - expected) > tolerance)
+      fail(name, "请核对" + name + "对应的题设、单位和读数。");
+  }
+  metric("截面积", slice ? m.area : m.sectionArea, area, error * perimeter);
+  if (slice && poly.length > 2) metric("周长", m.perimeter, perimeter, error);
   if (slice && poly.length < 3) absent("退化截面周长", m.perimeter);
   return result(
     "长方体与平面相交",

@@ -122,6 +122,16 @@ canvas:focus-visible {
 .plate canvas[data-gesture="fold"] {
   cursor: ew-resize;
 }
+.plate canvas[data-gesture="rail"] { cursor: ew-resize }
+.plate canvas[data-gesture="normal"] { cursor: crosshair }
+.plate canvas[data-gesture="vertex"],
+.plate canvas[data-gesture="plane"] { cursor: move }
+#space-controls:has(#scan:not([hidden])) { flex-wrap:wrap }
+#space-controls #drag-tip { text-align:center }
+#scan[aria-pressed="true"] { background:#e7f2fa;color:#225572 }
+@media(max-width:495px){
+  #space-controls:has(#scan:not([hidden])) #drag-tip { order:3;width:100% }
+}
 nav {
   display: flex;
   gap: 5px;
@@ -187,7 +197,7 @@ nav button[aria-pressed="true"] {
 .control {
   display: grid;
   align-items: center;
-  grid-template-columns: auto minmax(42px, 1fr) 64px;
+  grid-template-columns: auto minmax(38px, 1fr) 83px;
   gap: 6px;
   flex: 1 1 185px;
   font-size: 12px;
@@ -270,6 +280,11 @@ button {
 .views{align-items:center}
 .views select{color:inherit;background:transparent;border:1px solid #91a6a866;border-radius:7px;padding:4px;font-size:12px}
 .plate header{flex-wrap:wrap;gap:5px}
+#plane-equation{font:italic 600 15px Georgia,serif;color:#9fccea;overflow-wrap:anywhere}
+[data-theme=paper] #plane-equation{color:#265d87}
+@media(max-width:650px){
+  #plane-equation{order:3;text-align:center;width:100%}
+}
 #theme option{background:white;color:#173c42}
 [data-theme=paper] .plate{background:#fff;color:#183840;border-color:var(--edge);box-shadow:none}
 [data-theme=paper] .plate header{border-color:var(--edge)}
