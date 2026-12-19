@@ -1,4 +1,5 @@
 import { focusDraws } from "./draws-audit.mjs";
+import { bindHandles } from "./stage-handles.mjs";
 import { alignWindow, alignProjections } from "./stage-origin.mjs";
 import { compileLayers, layersGuide } from "./stage-layers.mjs";
 import { compileAccumulation, accumulationGuide } from "./stage-accumulation.mjs";
@@ -297,9 +298,10 @@ export function stageLab(args, previous, question = "") {
   if (input.optics && raw.optics?.angles) input.optics.angles = [...new Set(raw.optics.angles)];
   const linkage = prepareLinkage(input, question);
   if (linkage) input.linkage = linkage;
-  const { model, stops: clockStops } = protocol || input.optics || input.assembly
+  const { model: compiled, stops: clockStops } = protocol || input.optics || input.assembly
     ? { model: stageCompiler(input) }
     : clockModel(input, question, args.stops);
+  const model = protocol || input.optics || input.assembly ? compiled : bindHandles(input, compiled);
   const { driver, defaults } = model;
   const names = new Set(controls.map((c) => c.key));
   input.stops = clockStops ?? series(args, "stops", "title set note")

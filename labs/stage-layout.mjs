@@ -99,6 +99,22 @@ export function invertPath(model, state, point, target, scale) {
     const tolerance = Math.min(4 / scale, (c.max - c.min) / 60, (upper - lower) / 8);
     return edge >= c.min && edge <= c.max && Math.abs(x - edge) <= tolerance ? edge : x;
   }
+  const joint = model.input?.rotaryHandles?.find(h => h.id === point.id);
+  if (joint) {
+    const {points} = model.frame(state);
+    const pivot=points[joint.center], handle=points[point.id];
+    const x=handle.x-pivot.x, y=handle.y-pivot.y;
+    const u=target.x-pivot.x, v=target.y-pivot.y;
+    // Ignore a drop on the pivot. The angular direction is undefined there.
+    if (Math.hypot(u,v)*scale<3) return state[c.key];
+    const delta=Math.atan2(x*v-y*u,x*u+y*v);
+    let value=state[c.key]+delta/joint.rate;
+    const period=2*Math.PI/Math.abs(joint.rate);
+    // Unwrap within the interval so crossing its seam can continue a full turn.
+    if(value<c.min-1e-9&&value+period<=c.max+1e-9)value+=period;
+    if(value>c.max+1e-9&&value-period>=c.min-1e-9)value-=period;
+    return clamp(Number(value.toPrecision(12)),c.min,c.max);
+  }
   const drive = model.input?.transmission;
   if (drive && point.id === "I") {
     // Keep the accumulated revolutions. A global nearest-point search has

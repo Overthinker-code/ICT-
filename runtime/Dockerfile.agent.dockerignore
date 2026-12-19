@@ -39,6 +39,7 @@
 !server/experiment-verification.mjs
 !server/extra-verification.mjs
 !server/scene-audit.mjs
+!server/stage-handles.mjs
 !server/stage-origin.mjs
 !server/trace-sparse.mjs
 !server/trace-sparse-audit.mjs
