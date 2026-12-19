@@ -24,6 +24,7 @@
 !server/tools.mjs
 !server/turn.mjs
 !server/visual-answer.mjs
+!server/plot-interaction.mjs
 !shared/scene-playback.mjs
 !shared/canvas-lesson.mjs
 !shared/instrument-scenes.mjs
@@ -35,6 +36,13 @@
 !server/experiment-verification.mjs
 !server/extra-verification.mjs
 !server/scene-audit.mjs
+!server/workshop-assembly.mjs
+!server/workshop-clearance.mjs
+!server/workshop-cascade.mjs
+!server/workshop-parallel.mjs
+!server/workshop-relations.mjs
+!server/workshop-rope.mjs
+!server/workshop-travel.mjs
 !labs/workshop.mjs
 !labs/joints.mjs
 !labs/workshop-motion.mjs

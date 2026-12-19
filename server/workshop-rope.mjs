@@ -12,6 +12,7 @@ const literal =
 const outside =
   /复合滑轮|动滑轮|滑轮组|松弛|可伸长|可伸缩|弹性绳|伸长的绳|(?<!不|无)打滑|绕组|绕线轴|伸缩绳|滑轮本身移动/;
 const eps = 1e-5;
+const loads = new Set(["block", "box", "ball", "vessel", "person", "piston", "car"]);
 export function pairRope(actors, frames, links, question = "") {
   const ids = actors.flatMap((a, i) => (a.rope ? [i] : []));
   const wantsPair = /定滑轮|配重|对重|曳引轮|阿特伍德|Atwood/i.test(question);
@@ -57,7 +58,7 @@ export function pairRope(actors, frames, links, question = "") {
     if (
       b.pin ||
       b.bar ||
-      !["block", "box", "ball", "vessel", "person", "piston", "car"].includes(b.shape) ||
+      !loads.has(b.shape) ||
       p[4] !== 0 ||
       frames.some((f) => !same(f.poses[id], p, [0, 2, 3, 4]))
     )
@@ -119,21 +120,43 @@ function same(a, b, keys) {
   return keys.every((i) => Math.abs(a[i] - b[i]) <= eps);
 }
 
-export function verifyRope(frames, pair) {
+export function verifyRope(frames, pair, actors) {
   if (!pair) return;
   const { left, right, wheel } = pair,
     initial = frames[0].poses;
+  const ids=[left,right,wheel];
+  if(new Set(ids).size!==3||ids.some(id=>!Number.isInteger(id)||!initial[id])||
+      actors && (actors[wheel]?.shape!=="wheel"||![left,right].every(id=>loads.has(actors[id]?.shape)))||
+      Math.abs(initial[wheel][2]-initial[wheel][3])>eps||
+      (initial[left][2]+initial[right][2])/2>=initial[wheel][2])
+    return invalid("固定轮或两端载荷的几何条件无效。");
+  if(frames[0].joints?.some(j=>j.part===wheel||[left,right].includes(j.part)&&
+      (j.kind!=="slide"||j.rod!==undefined||Math.abs(Math.cos(initial[j.base][4]*Math.PI/180))>eps)))
+    return invalid("载荷和轮的运动不能再由其他装配决定。");
   for (const [i, { poses: p }] of frames.entries()) {
-    const [x, , w, , angle] = p[wheel];
+    const [x, y, w, , angle] = p[wheel];
     const dy = p[left][1] - initial[left][1];
+    // With fixed x the closest approach to the sheave occurs at the
+    // highest endpoint of a linear stroke, never between two states.
+    const intersects=id=>{
+      const [cx,cy,width,height]=p[id],radius=w/2;
+      if(actors?.[id]?.shape==="ball"&&width===height)
+        return Math.hypot(cx-x,cy-y)<radius+width/2-eps;
+      return Math.hypot(Math.max(0,Math.abs(cx-x)-width/2),Math.max(0,cy-y-height/2))<radius-eps;
+    };
     if (
+      !same(initial[wheel],p[wheel],[0,1,2,3]) ||
+      [left,right].some(id=>!same(initial[id],p[id],[0,2,3,4])||
+        Math.abs(p[id][4])>eps||p[id][1]-p[id][3]/2<=y+eps||intersects(id)) ||
       Math.abs(dy + p[right][1] - initial[right][1]) > eps ||
       Math.abs(dy + ((((angle - initial[wheel][4]) * Math.PI) / 180) * w) / 2) > eps ||
       Math.abs(p[left][0] - (x - w / 2)) > eps ||
       Math.abs(p[right][0] - (x + w / 2)) > eps
     )
-      return invalid("第 " + (i + 1) + " 步违反定长绳约束。");
+      return {...invalid("第 " + (i + 1) + " 步违反定长绳约束。"),ids,step:i+1,progress:i*100/(frames.length-1)};
   }
+  if(!frames.some(f=>Math.abs(f.poses[left][1]-initial[left][1])>eps))
+    return invalid("两个绳端没有位移。");
 }
 export function pairReading(actors, poses, origin, { left, right }) {
   const a = actors[left].label,

@@ -1,15 +1,23 @@
 // Declarations only. All user- and model-supplied text is rendered as text.
 import {anchor,interpolate,railCoordinates} from "./joints.mjs";
-import {carriageReading,stationText,rockerReading,transferPhase,transferReading,transferChapter} from "./workshop-motion.mjs";
+import {carriageReading,stationText,rockerReading,transferPhase,transferReading,transferChapter,relationReadings} from "./workshop-motion.mjs";
 import {clamp} from "./models.mjs";
 
 const TAU=2*Math.PI;
 const palette=["#007767","#2468af","#bd5d21","#8360b5","#167e9e","#a54d65","#4b7450","#916224","#4c607a"];
 const mix=(a,b,t)=>a+(b-a)*t;
-export function frameAt(frames,progress){
-  const at=clamp(Number.isFinite(progress)?progress:0,0,100)*(frames.length-1)/100;
+export function frameAt(frames,progress,assembly){
+  const position=clamp(Number.isFinite(progress)?progress:0,0,100);
+  const at=position*(frames.length-1)/100;
   const a=frames[Math.floor(at)],b=frames[Math.ceil(at)];
-  return {index:Math.round(at),poses:interpolate(a.poses,b.poses,at%1,frames[0].joints)};
+  const poses=interpolate(a.poses,b.poses,at%1,frames[0].joints,frames[0]);
+  if(assembly==="transfer"){
+    const phase=transferPhase(position);
+    poses[1][5]=phase==="intake"?100:0;
+    poses[4][5]=phase==="outlet"?100:0;
+    return {index:transferChapter(position),poses};
+  }
+  return {index:Math.round(at),poses};
 }
 
 // Project the same material point the learner pressed, not just the centre.
@@ -123,7 +131,7 @@ export function workshopHandle(frames,id,actor,progress=0,grab){
   const pose=frameAt(frames,progress).poses[id];
   if(!pose)return null;
   const [, ,w,h]=pose;
-  const changes=j=>frames.some(f=>Math.abs(f.poses[id][j]-frames[0].poses[id][j])>1e-6);
+  const changes=j=>motionTrack(frames).some(f=>Math.abs(f.poses[id][j]-frames[0].poses[id][j])>1e-6);
   const [u,v]=grab?relative(pose,...grab):[0,0];
   const trace=(kind,x=0,y=0)=>handlePath(frames,id,kind,x,y);
   const slide=frames[0].joints?.find(j=>j.part===id&&j.kind==="slide");
@@ -640,7 +648,7 @@ export function guideEnvelope(rail,slider,scale=3){
   const r=(slider[2]*Math.abs(Math.sin(delta))+slider[3]*Math.abs(Math.cos(delta)))/2+2/scale;
   return {r,t,height:2*r+3*t};
 }
-function guideRail(c,rail,slider,col,scale){
+function guideRail(c,rail,slider,col,scale,openSide=0){
   const [x,y,w,,angle]=rail;
   const [q]=railCoordinates(rail,slider);
   c.save();c.translate(x,y);c.rotate(angle*Math.PI/180);
@@ -648,11 +656,13 @@ function guideRail(c,rail,slider,col,scale){
   box(c,-limit,-r,w,2*r,.4,"#e8f0f4a0");
   path(c,[[-limit,0],[limit,0]],"#7f9a9f",1/scale,[5/scale,3/scale]);
   for(const sign of [-1,1]){
+    if(sign===openSide)continue;
     const y=sign*(r+t/2);
     box(c,-limit,y-t/2,w,t,t/3,steel(c,w,t,"#748e93"),"#7d969b",1/scale);
     for(const end of [-limit,limit])path(c,[[end,y-sign*t],[end,y+sign*t]],col,1.6/scale);
   }
-  path(c,[[-limit,r+t/2],[q,r+t/2]],col,1.9/scale);
+  const edge=(r+t/2)*(openSide===1?-1:1);
+  path(c,[[-limit,edge],[q,edge]],col,1.9/scale);
   c.restore();
   return height;
 }
@@ -660,6 +670,65 @@ function hinge(c,x,y,col,scale){
   const r=clamp(.9*scale,3.4,6.8)/scale;
   ellipse(c,x,y,r,r,"#fff",col,1.4/scale);
   ellipse(c,x,y,.48*r,.48*r,col);
+}
+
+// True common tangents. For a crossed belt the contact on the second
+// pulley is on the opposite normal, and its arc winds the other way.
+export function beltGeometry(a,b,crossed=false) {
+  const r=a[2]/2, s=b[2]/2, dx=b[0]-a[0],dy=b[1]-a[1], d=Math.hypot(dx,dy);
+  if(!(r>0&&s>0&&d>r+s))return null;
+  const sign=crossed?-1:1, angle=Math.atan2(dy,dx), alpha=Math.acos((r-sign*s)/d);
+  const line=side=>{
+    const u=Math.cos(angle+side*alpha),v=Math.sin(angle+side*alpha);
+    return [[a[0]+r*u,a[1]+r*v],[b[0]+sign*s*u,b[1]+sign*s*v]];
+  };
+  const offset=crossed?Math.PI:0;
+  return {first:line(1),second:line(-1),
+    arcA:[a[0],a[1],r,angle-alpha,angle+alpha,true],
+    arcB:[b[0],b[1],s,angle+alpha+offset,angle-alpha+offset,!crossed]};
+}
+function drawBelt(c,geometry,travel,scale){
+  const {first,second,arcA,arcB}=geometry;
+  c.save();
+  c.beginPath();c.moveTo(...first[0]);c.lineTo(...first[1]);c.arc(...arcB);
+  c.lineTo(...second[0]);c.arc(...arcA);c.closePath();
+  c.lineWidth=clamp(4.2/scale,.6,1.1);
+  c.strokeStyle="#405363";c.stroke();
+  c.lineWidth*=.38;c.strokeStyle="#dcebea";
+  c.setLineDash([1.1,1.65]);c.lineDashOffset=travel;c.stroke();
+  c.restore();
+}
+function spinArrow(c,pose,delta,color,scale){
+  const [x,y,w]=pose,r=w*.29;
+  const direction=Math.sign(delta);
+  if(!direction||r*scale<9)return;
+  const middle=-Math.PI/2, sweep=.88*direction;
+  c.save();c.translate(x,y);
+  c.beginPath();c.arc(0,0,r,middle-sweep,middle+sweep,direction<0);
+  c.strokeStyle=color;c.lineWidth=1.6/scale;c.stroke();
+  c.translate(r*Math.cos(middle+sweep),r*Math.sin(middle+sweep));
+  const size=clamp(r*.31,3.2/scale,5/scale);
+  c.rotate(middle+sweep+direction*Math.PI/2);
+  c.beginPath();c.moveTo(size*.55,0);c.lineTo(-size,-size*.82);c.lineTo(-size,size*.82);
+  c.closePath();c.fillStyle=color;c.fill();c.restore();
+}
+function pitchContact(c,x,y,scale){
+  const r=clamp(3/scale,.38,.95);
+  ellipse(c,x,y,r,r,"#bd541a","#fff",1.3/scale);
+}
+function rackTeeth(c,wheel,member,rail,color,scale){
+  const [q,d]=railCoordinates(rail,wheel),sign=Math.sign(d);
+  const [at]=railCoordinates(rail,member);
+  const a=rail[4]*Math.PI/180;
+  const length=Math.max(member[2],member[3]),h=Math.min(member[2],member[3]);
+  c.save();c.translate(rail[0],rail[1]);c.rotate(a);
+  const n=clamp(Math.floor(length*scale/6),4,36);
+  for(let i=0;i<n;i++){
+    const x=at+length*((i+.5)/n-.5);
+    path(c,[[x,sign*h*.47],[x,sign*h*.17]],color,1/scale);
+  }
+  pitchContact(c,q,sign*h/2,scale);
+  c.restore();
 }
 export function workshop({stage,scene,state,status,canvasView,button,animate,set,control}){
   const {actors,links,frames}=scene.input,last=frames.length-1;
@@ -670,8 +739,10 @@ export function workshop({stage,scene,state,status,canvasView,button,animate,set
   const track=row("track",stage),surface=row("surface",stage),legend=row("legend",stage);
   stage.classList.add("workshop");
   surface.setAttribute("aria-label","拖动标记调节物件，左右滑动空白处回看。也可用演示进度条。");
-  const handles=actors.map((a,i)=>workshopHandle(frames,i,a));
+  const pump=scene.input.assembly==="transfer";
+  const handles=actors.map((a,i)=>pump&&a.shape==="valve"?null:workshopHandle(frames,i,a));
   const joints=frames[0].joints??[];
+  const relations=frames[0].relations??[];
   const slides=joints.filter(j=>j.kind==="slide");
   const rails=new Set(slides.map(j=>j.base));
   const bars=joints.filter(j=>j.kind==="bar");
@@ -682,6 +753,24 @@ export function workshop({stage,scene,state,status,canvasView,button,animate,set
     const connected=j.driver!==undefined?family[j.driver]:-1;
     for(let i=0;i<family.length;i++)if(family[i]===other||family[i]===connected)family[i]=family[j.base];
   }
+  for(const r of relations){
+    const other=family[r.to];
+    for(let i=0;i<family.length;i++)if(family[i]===other)family[i]=family[r.from];
+  }
+  if(scene.input.rope){
+    const {wheel,left,right}=scene.input.rope;
+    const suspended=[family[left],family[right]];
+    for(let i=0;i<family.length;i++)if(suspended.includes(family[i]))family[i]=family[wheel];
+  }
+  const backing=new Set(relations.filter(r=>r.kind==="shaft").map(r=>
+    frames[0].poses[r.from][2]>frames[0].poses[r.to][2]?r.from:r.to));
+  const rotating=new Set(actors.flatMap((a,i)=>a.shape==="wheel"&&
+    (relations.some(r=>r.to===i)||frames.some(f=>f.poses[i][4]!==frames[0].poses[i][4]))?[i]:[]));
+  const racks=relations.filter(r=>r.kind==="rack").map(r=>{
+    const wheel=actors[r.from].shape==="wheel"?r.from:r.to;
+    const member=r.from===wheel?r.to:r.from;
+    return {wheel,member,rail:slides.find(j=>j.part===member).base};
+  });
   let metrics,grip;
   function factor(i,selected){
     return family[selected]===family[i]||links.some(({from,to})=>from-1===i&&to-1===selected||from-1===selected&&to-1===i);
@@ -711,14 +800,7 @@ export function workshop({stage,scene,state,status,canvasView,button,animate,set
   const rims=new Set(actors.flatMap(a=>Number.isInteger(a.rim)?[a.rim]:[]));
   const picked=s=>Number.isInteger(s.selected)&&s.selected>0&&s.selected<=actors.length;
   const draw=canvasView(surface,(c,w,h,s)=>{
-    const {poses,index:nearest}=frameAt(frames,s.progress);
-    const pump=scene.input.assembly==="transfer";
-    const index=pump?transferChapter(s.progress):nearest;
-    if(pump){
-      const phase=transferPhase(s.progress);
-      poses[1][5]=phase==="intake"?100:0;
-      poses[4][5]=phase==="outlet"?100:0;
-    }
+    const {poses,index}=frameAt(frames,s.progress,scene.input.assembly);
     const scale=Math.min(w/104,h/64),x0=(w-100*scale)/2,y0=(h-60*scale)/2;
     const selected=picked(s)?s.selected-1:frames[index].focus;
     const active=grip?.id===selected?grip.handle:handles[selected];
@@ -742,6 +824,14 @@ export function workshop({stage,scene,state,status,canvasView,button,animate,set
       const {wheel,left,right}=scene.input.rope,[x,y,w]=poses[wheel];
       avoidSegment([x-w/2,y],poses[left],1);
       avoidSegment([x+w/2,y],poses[right],1);
+    }
+    const belts=[];
+    for(const r of relations)if(r.kind==="belt"){
+      const a=poses[r.from], b=poses[r.to];
+      const geometry=beltGeometry(a,b,r.crossed);
+      if(!geometry)continue;
+      for(const segment of [geometry.first,geometry.second])avoidSegment(...segment,1.4);
+      belts.push({geometry,travel:(a[4]-frames[0].poses[r.from][4])*Math.PI*a[2]/360});
     }
     if(active){
       const guide=handles[selected]??active;
@@ -774,7 +864,9 @@ export function workshop({stage,scene,state,status,canvasView,button,animate,set
     };
     for(const index of rails){
       const travel=slides.find(j=>j.base===index&&j.part===selected)??slides.find(j=>j.base===index);
-      const height=guideRail(c,poses[index],poses[travel.part],colors[index],scale);
+      const rack=racks.find(r=>r.rail===index);
+      const open=rack?Math.sign(railCoordinates(poses[index],poses[rack.wheel])[1]):0;
+      const height=guideRail(c,poses[index],poses[travel.part],colors[index],scale,open);
       avoid[index]=poses[index].slice();
       avoid[index][3]=height;
     }
@@ -814,7 +906,28 @@ export function workshop({stage,scene,state,status,canvasView,button,animate,set
       c.lineTo(x+r,poses[rope.right][1]-poses[rope.right][3]/2);
       c.stroke();c.restore();
     }
-    order.filter(a=>!a.base&&!rails.has(a.i)&&!rods.has(a.i)).forEach(paint);
+    const faces=order.filter(a=>!a.base&&!rails.has(a.i)&&!rods.has(a.i));
+    faces.filter(a=>backing.has(a.i)).sort((a,b)=>poses[b.i][2]-poses[a.i][2]).forEach(paint);
+    for(const {geometry,travel} of belts)drawBelt(c,geometry,travel,scale);
+    faces.filter(a=>!backing.has(a.i)).forEach(paint);
+    if(rotating.size){
+      const before=frameAt(frames,s.progress-.02).poses,after=frameAt(frames,s.progress+.02).poses;
+      for(const id of rotating)if(!backing.has(id)&&factor(id,selected))
+        spinArrow(c,poses[id],after[id][4]-before[id][4],colors[id],scale);
+      for(const r of relations)if(r.kind==="mesh"){
+        const a=poses[r.from],b=poses[r.to],k=a[2]/(a[2]+b[2]);
+        pitchContact(c,mix(a[0],b[0],k),mix(a[1],b[1],k),scale);
+      }
+      for(const r of racks)rackTeeth(c,poses[r.wheel],poses[r.member],poses[r.rail],colors[r.member],scale);
+    }
+    if(relations.length)for(const {actor,i} of faces)if(actor.shape==="gauge"){
+      const [x,y,w,h,a,f]=poses[i];
+      if(a||h*scale<32||w*scale<44)continue;
+      c.save();c.fillStyle=colors[i];c.textAlign="center";c.textBaseline="middle";
+      c.font="600 "+clamp(.21*h,9/scale,13/scale)+"px system-ui";
+      c.fillText(Number(f.toFixed(1))+"%",x,y+.254*h,w*.65);
+      c.restore();
+    }
     for(const j of bars){
       paint(order[j.part]);
       const [x,y]=anchor(poses[j.base],...j.on);
@@ -880,6 +993,7 @@ export function workshop({stage,scene,state,status,canvasView,button,animate,set
       if(!amount&&(actors[i].attached||["root","stem"].includes(actors[i].shape)))return;
       const [u,v]=relative(pose,x,y);
       const pad=10/scale;
+      if(["wheel","fan"].includes(actors[i].shape)&&Math.hypot(u*w,v*h)>Math.min(w,h)+pad) return;
       const weight=rails.has(i)?Infinity:w*h;
       if(Math.abs(u)*w<=w+pad&&Math.abs(v)*h<=h+pad&&weight<area){id=i;area=weight;}
     });
@@ -888,7 +1002,7 @@ export function workshop({stage,scene,state,status,canvasView,button,animate,set
   canvas.onpointerdown=e=>{
     if(!metrics||e.button!==0||grip)return;
     stop();const [x,y]=coords(e),id=hit(x,y);
-    const handle=id<0?null:workshopHandle(frames,id,actors[id],state.progress,[x,y]);
+    const handle=handles[id]?workshopHandle(frames,id,actors[id],state.progress,[x,y]):null;
     const origin=handle?handlePoint(metrics.poses[id],handle):null;
     grip={id,x,y,handle,origin,p:e.pointerId,x0:e.clientX,start:state.progress,direction:0};
     canvas.setPointerCapture(e.pointerId);canvas.style.cursor=handle?"grabbing":id<0?"ew-resize":"default";
@@ -952,8 +1066,18 @@ export function workshop({stage,scene,state,status,canvasView,button,animate,set
       if(rocker){
         const {text}=rockerReading(actors,rocker,metrics.poses);
         const angle=metrics.poses[rocker.driver][4]-frames[0].poses[rocker.driver][4];
-        hint="拖动铰点 · "+actors[rocker.driver].label+"相对起点"+(angle>=0?"顺时针":"逆时针")+" "+Math.abs(angle).toFixed(1)+"°";
+        const drivingSlide=slides.find(j=>j.part===rocker.driver);
+        hint=drivingSlide?"拖动铰点 · "+stationText(carriageReading(actors,drivingSlide,metrics.poses)):
+          "拖动铰点 · "+actors[rocker.driver].label+"相对起点"+(angle>=0?"顺时针":"逆时针")+" "+Math.abs(angle).toFixed(1)+"°";
         if(mid)caption=text+"观察连杆两端，铰点之间的距离保持不变。";
+      }
+      if(relations.length){
+        const readings=relationReadings(actors,frames,metrics.poses);
+        const current=readings.find(r=>r.from===actors[id].label)??readings.find(r=>r.to===actors[id].label);
+        if(current) {
+          hint=current.name+" · "+current.text;
+          if(mid)caption=(action?hints[action.kind]:"拖动进度条")+"，对照两个部件相对起点的变化。";
+        }
       }
       if(scene.input.rope){
         const {left,right}=scene.input.rope,dy=metrics.poses[left][1]-frames[0].poses[left][1];

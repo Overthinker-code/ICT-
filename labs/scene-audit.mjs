@@ -118,6 +118,37 @@ function area(poly) {
 }
 const boxesTouch = (a, b) => a.r >= b.l && b.r >= a.l && a.b >= b.t && b.b >= a.t;
 
+// Split each polygon edge at its intersections with the exact circle.
+// An inside segment contributes a signed triangle, an outside segment a
+// circular sector. This also covers a circle wholly inside a solid.
+function diskOverlap({x,y,r},polygon) {
+  let area=0;
+  for (const [i,p] of polygon.entries()) {
+    const q=polygon[(i+1)%polygon.length];
+    const u=p[0]-x,v=p[1]-y,dx=q[0]-p[0],dy=q[1]-p[1];
+    const length=dx*dx+dy*dy;
+    if(length<1e-20)continue;
+    const dot=u*dx+v*dy;
+    const discriminant=length*r*r-(u*dy-v*dx)**2;
+    const cuts=[0];
+    if(discriminant>0) {
+      const half=Math.sqrt(discriminant);
+      for(const t of [(-dot-half)/length,(-dot+half)/length])if(t>0&&t<1)cuts.push(t);
+    }
+    cuts.push(1);
+    for(let n=1;n<cuts.length;n++) {
+      const a=cuts[n-1],b=cuts[n],m=(a+b)/2;
+      const ax=u+a*dx,ay=v+a*dy,bx=u+b*dx,by=v+b*dy;
+      const cross=ax*by-ay*bx;
+      // At an exact tangency the midpoint can round just inside the
+      // circle. It is never an interior chord without two intersections.
+      const chord=discriminant>0&&(u+m*dx)**2+(v+m*dy)**2<r*r;
+      area+=chord?cross:r*r*Math.atan2(cross,ax*bx+ay*by);
+    }
+  }
+  return Math.abs(area)/2;
+}
+
 // Convex clipping avoids declaring a collision between the empty corners of
 // two rotated bodies. Input outlines wind in their original local winding.
 export function overlapOf(a, b) {
@@ -139,7 +170,11 @@ export function overlapOf(a, b) {
   const sharedW = Math.min(aa.r, bb.r) - Math.max(aa.l, bb.l);
   const sharedH = Math.min(aa.b, bb.b) - Math.max(aa.t, bb.t);
   const smaller = Math.min(a.area, b.area);
-  if (!(smaller > 1e-7) || sharedW * sharedH < 0.15 * smaller) return 0;
+  if (!(smaller > 1e-7) || sharedW <= 0 || sharedH <= 0) return 0;
+  if(a.circle||b.circle) {
+    const shared=a.circle?diskOverlap(a.circle,b.polygon):diskOverlap(b.circle,a.polygon);
+    return shared<=1e-12*smaller?0:Math.min(1,shared/smaller);
+  }
   let out = a.polygon;
   for (let i = 0; i < b.polygon.length && out.length; i++) {
     const line = b.polygon[i],
@@ -171,6 +206,13 @@ function segmentDistance(p, a, b) {
 export function gapOf(a, b) {
   if (a.circle && b.circle)
     return Math.max(0, Math.hypot(a.circle.x - b.circle.x, a.circle.y - b.circle.y) - a.circle.r - b.circle.r);
+  if(a.circle||b.circle) {
+    const {x,y,r}=a.circle??b.circle;
+    const vertices=(a.circle?b:a).polygon;
+    const point=[x,y];
+    if(vertices.every((p,i)=>crosses(p,vertices[(i+1)%vertices.length],point)>=0))return 0;
+    return Math.max(0,Math.min(...vertices.map((p,i)=>segmentDistance(point,p,vertices[(i+1)%vertices.length])))-r);
+  }
   // Disjoint convex sets have a separating edge normal. In an actual
   // intersection, computing only vertex-to-edge distance would be wrong.
   let separated = false;

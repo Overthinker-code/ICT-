@@ -1,5 +1,11 @@
 import { frameAt, guideEnvelope } from "../labs/workshop.mjs";
-import { jointResiduals } from "../labs/joints.mjs";
+import { anchorFits, jointResiduals } from "../labs/joints.mjs";
+import { verifyParallel } from "./workshop-parallel.mjs";
+import { verifyRope } from "./workshop-rope.mjs";
+import { relationModel, relationResiduals } from "./workshop-relations.mjs";
+import { checkTravel, turnRequest } from "./workshop-travel.mjs";
+import { certifyClearance } from "./workshop-clearance.mjs";
+import { assemblyIssue } from "./workshop-assembly.mjs";
 import {
   gapOf,
   isSolid,
@@ -27,6 +33,58 @@ const absentContact =
   /不再|未(?:曾|能)?|尚|无接触|没有|不接触|不(?:会|与|跟|同|应|必|一定|直接).{0,12}(?:触|碰|贴)|悬在|上方|下方|附近|将要|即将|未必|若|如果|之前|接触前|避免|分离|脱离|松脱|远离|离开|可能|能否|是否|之后/;
 const touches = /紧贴|贴合|贴住|贴着|贴在|贴靠|抵住|顶住|压住|接触|相撞|撞到|正碰|碰到|落在.+[上面]/;
 const explanations = {
+  "uncertain-clearance": [
+    "在相邻两步之间，无法确认两个实体全程满足贴合或避让要求。",
+    "核对接触边、运动方向和间隙，必要时补上能确定转动路径的中间位置。",
+  ],
+  "invalid-conditions": [
+    "场景缺少已声明的运动条件或约束。",
+    "重新生成完整装配，保留导轨、铰点、运动范围及所有联动关系。",
+  ],
+  "rope-gap": [
+    "两侧绳段、固定轮或轮缘弧长不满足定长绳约束。",
+    "两载荷须沿轮缘切线等距反向运动，轮缘弧长应与绳端位移相等。",
+  ],
+  "parallel-gap": [
+    "平行机构的支点或承载件两端未同时闭合。",
+    "固定两个上支点，保持两杆等长、同向转动并接住承载件两端。",
+  ],
+  "transfer-gap": [
+    "活塞位置、阀门开闭或容积变化与液体转移过程不符。",
+    "核对每个行程内的阀门方向、活塞底面和三处液体的总体积。",
+  ],
+  "suspension-gap": [
+    "悬绳偏离了吊臂末端，或没有保持竖直。",
+    "固定吊臂一端，把竖直定长绳的两端分别接到吊臂和重物。",
+  ],
+  "invalid-relation": [
+    "联动的端点、输入量、几何条件或传动顺序无效。",
+    "核对轮缘、轴心、齿条和量值类型。每个从动量只允许一个上游输入。",
+  ],
+  "relation-gap": [
+    "从动量不满足已声明的比例、方向或接触位置。",
+    "只调整独立输入，让从动件按首帧的相对关系运动，并检查有效行程。",
+  ],
+  "idle-relation": [
+    "联动输入在演示中没有变化。",
+    "为输入量提供不同的关键位置，检查输入与从动件的对应关系。",
+  ],
+  "idle-drive": [
+    "连杆装配的输入、连接杆和从动件全程静止。",
+    "给驱动件添加真实的运动，或把它接入上游传动。不能只移动无关物件。",
+  ],
+  "wrong-direction": [
+    "明确写出的运动方向与实际轨迹相反。",
+    "按画面坐标核对这一步中的实际位移。向下为正，转角顺时针为正。",
+  ],
+  "reading-mismatch": [
+    "说明中写出的角度或百分数与复算值不符。",
+    "区分相对起点和相邻两步的变化量，也可以省去手填的读数。",
+  ],
+  "stored-pose": [
+    "保存的姿态与实际装配约束不一致。",
+    "保留原有长度和支点，重新求出从动件的每个关键位置。",
+  ],
   "invalid-scene": [
     "场景结构、索引或几何数据不完整。",
     "核对 actors、frames 的数量和顺序。每个物件在每帧须有一组有限的六项姿态。",
@@ -97,7 +155,8 @@ const validPose = (p) =>
   p.length === 6 &&
   p.every((n) => Number.isFinite(n) && Math.abs(n) <= 1e6) &&
   p[2] > 0 &&
-  p[3] > 0;
+  p[3] > 0 && Math.abs(p[4]) <= 2880 &&
+  p[5] >= -1e-7 && p[5] <= 100 + 1e-7;
 
 function validInput(input) {
   const { actors, frames, links } = input ?? {};
@@ -144,6 +203,7 @@ function validInput(input) {
   return links.every(
     (l) =>
       l &&
+      Number.isInteger(l.from) && Number.isInteger(l.to) &&
       index(l.from - 1, actors.length) &&
       index(l.to - 1, actors.length) &&
       l.from !== l.to &&
@@ -151,7 +211,8 @@ function validInput(input) {
       (l.via === undefined || (Array.isArray(l.via) && l.via.length <= 5 && l.via.every(point))),
   );
 }
-function validJoints(joints, count) {
+function validJoints(joints, actors, frames) {
+  const count=actors.length;
   if (!Array.isArray(joints) || joints.length > count * 2) return false;
   const needs = Array.from({ length: count }, () => []),
     children = new Set();
@@ -192,7 +253,35 @@ function validJoints(joints, count) {
     done.add(i);
     return true;
   }
-  return needs.every((_, i) => visit(i));
+  if (!needs.every((_, i) => visit(i))) return false;
+  const byPart = new Map(joints.map((j)=>[j.part,j]));
+  const fixed=(id,keys)=>frames.every((f)=>keys.every((k)=>Math.abs(f.poses[id][k]-frames[0].poses[id][k])<1e-8));
+  const equal=(a,b)=>a?.[0]===b?.[0]&&a?.[1]===b?.[1];
+  const seen=new Set();
+  for (const j of joints) {
+    if (needs[j.part].some((n)=>byPart.has(n)&&!seen.has(n))) return false;
+    seen.add(j.part);
+    for(const [id,xy] of [[j.base,j.on],[j.part,j.at]])
+      if(frames.some(f=>!anchorFits(actors[id],f.poses[id],xy)))return false;
+    const [,,w,h]=frames[0].poses[j.part],rail=frames[0].poses[j.base];
+    if (j.kind==="slide" && (byPart.has(j.base)||!fixed(j.base,[0,1,2,3,4])||!fixed(j.part,[2,3,4])||
+        !["surface","rod","wall","pipe"].includes(actors[j.base].shape)||rail[2]<=rail[3]||
+        !equal(j.on,[0,0])||!equal(j.at,[0,0]))) return false;
+    if (j.kind==="rocker" && (byPart.has(j.base)||!fixed(j.base,[0,1,2,3,4])||!fixed(j.part,[2,3])||
+        !Number.isFinite(j.reference)||typeof j.wind!=="boolean"||actors[j.part].shape!=="rod"||
+        !(w>h?Math.abs(j.at[0])===1&&j.at[1]===0:h>w&&Math.abs(j.at[1])===1&&j.at[0]===0))) return false;
+    if(j.kind==="bar"){
+      const t=byPart.get(j.target);
+      if(actors[j.part].shape!=="rod"||w<=h||!t||t.rod!==j.part||t.driver!==j.base||t.sign!==j.sign||!equal(t.driveAt,j.on)||
+        !equal(j.at,[-1,0])||!fixed(j.part,[2,3]))return false;
+      if(t.kind==="slide"?(j.rail!==t.base||j.targetAt!==undefined):
+        t.kind!=="rocker"||!equal(j.targetAt,[-t.at[0],-t.at[1]]))return false;
+    }else if(j.rod!==undefined) {
+      const link=byPart.get(j.rod);
+      if(link?.kind!=="bar"||link.target!==j.part)return false;
+    }
+  }
+  return true;
 }
 const linkKey = (i, j) => (i < j ? i + "," + j : j + "," + i);
 function familyPairs(joints, count) {
@@ -219,6 +308,48 @@ export function assertedContacts(text, actors) {
   }
   return contacts;
 }
+
+const travelContact = /相撞|碰撞|撞击|不得穿透|不能穿透|不重叠|不得重叠|不可穿过|不能穿过|撞到|碰到|抵住|顶住|不许穿过|避免穿透|不得相交/;
+
+// Keep only structured, bounded obligations. The user's text is not
+// needed to recheck a saved demonstration or to recover its geometry.
+export function workshopConditions(input,question,declared=[],turn) {
+  const {actors,frames}=input;
+  const pairs=[];
+  const contacts=assertedContacts(question,actors);
+  for(const {ids:[from,to],continuous} of contacts)if(continuous){
+    const ids=[from,to];
+    const joined=frames[0].joints?.some(j=>ids.includes(j.part)&&(ids.includes(j.base)||ids.includes(j.target)));
+    pairs.push({kind:"contact",from,to,...(!joined&&{strict:true})});
+  }
+  const solids=actors.flatMap((a,i)=>isSolid(a)&&!rigidDecoration.test(a.label)?[i]:[]);
+  for(const clause of String(question??"").split(/[，,。；;！？!?\n]/)){
+    const kind=travelContact.test(clause)?"separate":layerIntent.test(clause)?"layer":null;
+    if(!kind)continue;
+    const named=solids.length===2?solids:solids.filter(i=>clause.includes(actors[i].label));
+    if(named.length===2)pairs.push({kind,from:named[0],to:named[1]});
+  }
+  for(const r of declared)pairs.push({...r,strict:true});
+  const distinct=new Map(pairs.map(r=>[r.kind+"-"+linkKey(r.from,r.to),r]));
+  return {version:1,joints:frames[0].joints?.length??0,relations:frames[0].relations?.length??0,
+    rope:!!input.rope,parallel:!!input.parallel,pairCount:distinct.size,pairs:[...distinct.values()],...(turn&&{turn})};
+}
+function validConditions(input) {
+  const c=input.conditions, n=input.actors.length;
+  if(![undefined,"transfer","hanging"].includes(input.assembly))return false;
+  if(c===undefined)return true; // Older scenes did not record obligations.
+  return c?.version===1 && c.joints===(input.frames[0].joints?.length??0) &&
+    (c.assembly===undefined||c.assembly===input.assembly) &&
+    c.relations===(input.frames[0].relations?.length??0) &&
+    c.rope===!!input.rope && c.parallel===!!input.parallel &&
+    Array.isArray(c.pairs) && c.pairs.length<=108 &&
+    (c.pairCount===undefined||c.pairCount===c.pairs.length)&&
+    c.pairs.every(r=>r&&["contact","separate","layer"].includes(r.kind)&&(r.strict===undefined||r.strict===true)&&index(r.from,n)&&
+      index(r.to,n)&&r.from!==r.to&&isSolid(input.actors[r.from])&&isSolid(input.actors[r.to])) &&
+    (c.turn===undefined || (index(c.turn?.driver,n)&&typeof c.turn.show==="boolean"&&
+      [undefined,-1,1].includes(c.turn.direction)));
+}
+
 
 // A pair carried by the same rigid motion has the same intersection area.
 // Compare the second pose in the first body's local frame before clipping.
@@ -297,6 +428,33 @@ function motionSubject(frame, actors) {
       subjects.add(actors.findIndex((a) => a.label === name));
   }
   return subjects;
+}
+
+// Interpret only a literal, single-action claim whose subject is explicit.
+// A return stroke, a possible outcome or a comparison is not a displacement.
+function checkClaims(frame,actors,initial,previous,current,report) {
+  const names=actors.map(({label},id)=>({label,id})).sort((a,b)=>b.label.length-a.label.length);
+  for(const clause of String(frame.text??"").split(/[。，；,;:：！？!？?\n]/u)) {
+    const text=clause.trim().replace(stageLead,"");
+    if(/可能|假设|是否|能否|如果|若|然后|再|往复|先|后|回到|方向|速度|趋势|不再|并未|保持不动|时|过程中/.test(text.replaceAll("时针","")))continue;
+    const actor=names.find(a=>text.startsWith(a.label));
+    if(!actor)continue;
+    const i=actor.id,tail=text.slice(actor.label.length).replace(adverb,"");
+    const ref=/^(?:相对|相比|从)(?:起点|初始位置|初始姿态)/.test(tail)?initial:previous;
+    const action=tail.replace(/^(?:相对|相比|从)(?:起点|初始位置|初始姿态)/,"");
+    const angle=action.match(/^(顺时针|逆时针)(?:旋转|转动|转过|偏转|转)?\s*(?:(\d+(?:\.\d+)?)\s*(?:°|度))?$/);
+    const move=action.match(/^(?:向|往)([上下左右])(?:平移|移|移动|滑动|滑行|运动)$/);
+    const rate=action.match(/^(?:的)?(?:读数|量值|示数|开度|液位|水位|刻度)(?:为|是|达到|升至|降至|变为)\s*(\d+(?:\.\d+)?)\s*[%％]$/);
+    if(angle||move){
+      const axis=angle?4:/[左右]/.test(move[1])?0:1;
+      const sign=angle?angle[1]==="顺时针"?1:-1:/[右下]/.test(move[1])?1:-1;
+      const change=sign*(current[i][axis]-ref[i][axis]);
+      if(change<-.001)report("wrong-direction",i);
+      if(angle?.[2]&&Math.abs(change-Number(angle[2]))>.051)report("reading-mismatch",i);
+    }
+    if(rate&&["vessel","gauge","valve"].includes(actors[i].shape)&&Math.abs(current[i][5]-Number(rate[1]))>.051)
+      report("reading-mismatch",i);
+  }
 }
 
 // A small moving part may cross a thin barrier entirely between samples.
@@ -457,6 +615,7 @@ export function workshopAuditFeedback(report) {
 
 export function auditWorkshop(input, { question = "", clearance } = {}) {
   const found = new Map();
+  const checks = new Set();
   let sampledFrames = 0;
   function add(code, ids = [], step = 1, progress = 0, score = 0, severity = "error") {
     const key = code + "|" + ids.join(",");
@@ -482,7 +641,8 @@ export function auditWorkshop(input, { question = "", clearance } = {}) {
     const all = [...found.values()].map((f) => f.value);
     const errors = all.filter((i) => i.severity === "error"),
       warnings = all.filter((i) => i.severity === "warning");
-    return { ok: !errors.length, issues: [...errors.slice(0, 8), ...warnings.slice(0, 3)], sampledFrames };
+    return { ok: !errors.length, issues: [...errors.slice(0, 8), ...warnings.slice(0, 3)], sampledFrames,
+      checks: errors.length ? [] : [...checks] };
   }
   if (!validInput(input)) {
     add("invalid-scene");
@@ -491,10 +651,79 @@ export function auditWorkshop(input, { question = "", clearance } = {}) {
   const { actors, frames, links } = input,
     N = actors.length,
     joints = frames[0].joints ?? [];
-  if (!validJoints(joints, N)) {
+  if (!validJoints(joints, actors, frames)) {
     add("invalid-joint");
     return result();
   }
+  if(!validConditions(input)){
+    add("invalid-conditions");
+    return result();
+  }
+  const declared=input.conditions?.pairs??workshopConditions(input,question).pairs;
+  const declaredPairs=new Set(declared.map(r=>r.kind+"-"+linkKey(r.from,r.to)));
+  let model;
+  try {
+    model=relationModel(actors,frames,input.rope);
+  } catch {
+    add("invalid-relation");
+    return result();
+  }
+  try {
+    const turn=input.conditions?.turn??turnRequest(question,actors,frames);
+    checkTravel(frames,joints,turn,model);
+    if(joints.some(j=>j.rod!==undefined))checks.add("全行程可达性");
+    if(turn?.show)checks.add("整圈转角覆盖");
+  } catch (error) {
+    const target=joints.find(j=>j.driver!==undefined)??joints[0];
+    const progress=Number.isFinite(error.progress)?error.progress:50;
+    add("infeasible",target?[target.base,target.part]:[],Math.ceil(progress*(frames.length-1)/100)+1,progress);
+    return result();
+  }
+  if(input.rope!==undefined){
+    const failure=verifyRope(frames,input.rope,actors);
+    if(!input.rope||failure){
+      add("rope-gap",failure?.ids,failure?.step,failure?.progress);
+      return result();
+    }
+    checks.add("绳长与轮缘无滑移");
+  }
+  if(input.parallel!==undefined){
+    let failed;
+    try {failed=!input.parallel||verifyParallel(frames,input.parallel);}
+    catch {failed=true;}
+    if(failed){add("parallel-gap",failed.ids,failed.step,failed.progress);return result();}
+    checks.add("平行悬挂两端闭合");
+  }
+  if(input.assembly){
+    const failure=assemblyIssue(input),pump=input.assembly==="transfer";
+    if(failure){
+      add(pump?"transfer-gap":"suspension-gap",failure.ids,failure.step,failure.progress);
+      return result();
+    }
+    checks.add(pump?"液体容积与阀门行程":"悬绳定长与垂直方向");
+  }
+  const peakChanges=Array(frames[0].relations?.length??0).fill(0);
+  function verifyRelations(poses,step,progress) {
+    if(!model)return;
+    const residuals=relationResiduals(frames[0],poses,model);
+    for(const [i,r] of residuals.entries()){
+      if(!Number.isFinite(r.error)||r.error>1e-7)add("relation-gap",[r.from,r.to],step,progress,r.error);
+      peakChanges[i]=Math.max(peakChanges[i],Math.abs(r.change));
+    }
+  }
+  if(model||input.conditions){
+    for(const [i,f] of frames.entries()) {
+      const progress=i*100/(frames.length-1);
+      // frameAt solves dependent coordinates again. Check the stored
+      // keyframes independently first, so a changed target cannot disappear.
+      verifyRelations(f.poses,i+1,progress);
+      for(const r of jointResiduals(f.poses,joints)) {
+        if(!Number.isFinite(r.error)||r.error>1e-7)
+          add("stored-pose",[r.base,r.part],i+1,progress,r.error);
+      }
+    }
+  }
+  if(model)checks.add("联动方向与量值");
   const guides = joints.filter(j=>j.kind==="slide");
   const drivers = new Set(joints.flatMap((j) => [j.base, j.driver].filter(Number.isInteger)));
   const sameFamily = familyPairs(joints, N),
@@ -510,19 +739,23 @@ export function auditWorkshop(input, { question = "", clearance } = {}) {
     clauses.some(
       (c) => pattern.test(c) && (solidCount === 2 || [i, j].every((k) => c.includes(actors[k].label))),
     );
-  const travelContact = /相撞|碰撞|撞击|不得穿透|不重叠|不可穿过|不能穿过|撞到|碰到|抵住|顶住/;
+  const attachedPairs = new Set(
+    joints.flatMap((j) => [linkKey(j.base, j.part), ...(j.kind === "bar" ? [linkKey(j.part, j.target)] : [])]),
+  );
+  for(const r of frames[0].relations??[])if(r.kind==="shaft")linked.add(linkKey(r.from,r.to));
   for (let i = 0; i < N; i++)
     for (let j = i + 1; j < N; j++) {
-      const collision = pairContext(i, j, travelContact);
-      // Direct hinges and carriages overlap their guides by design. Two
-      // carriages on one guide, however, can collide with each other.
-      const sameRail = guides.some(a=>a.part===i&&guides.some(b=>b.part===j&&a.base===b.base));
+      const key=linkKey(i,j);
+      const explicit=declaredPairs.has("separate-"+key);
+      const collision = explicit || pairContext(i, j, travelContact);
+      // A pin sits in its bearing. Two OTHER parts in that mechanism can
+      // collide, including two children of the very same stationary base.
       if (
         !isSolid(actors[i]) ||
         !isSolid(actors[j]) ||
-        (sameFamily(i, j) && !(sameRail && collision)) ||
-        (linked.has(linkKey(i, j)) && !collision) ||
-        pairContext(i, j, layerIntent) ||
+        (sameFamily(i, j) && (!collision||attachedPairs.has(key)&&!explicit)) ||
+        (linked.has(key) && !collision) ||
+        (!explicit && (declaredPairs.has("layer-"+key)||pairContext(i, j, layerIntent))) ||
         actors[i].contact === j ||
         actors[j].contact === i ||
         rigidDecoration.test(actors[i].label) ||
@@ -535,18 +768,20 @@ export function auditWorkshop(input, { question = "", clearance } = {}) {
         covered: 0,
         total: 0,
         peak: null,
+        strict: explicit,
         solidContact: (clearance && [i,j].includes(clearance.mover) && ![i,j].includes(clearance.base)) ||
           collision || pairContext(i, j, /并排|分开摆放/),
       });
     }
-  const attachedPairs = new Set(
-    joints.flatMap((j) => [linkKey(j.base, j.part), ...(j.kind === "bar" ? [linkKey(j.part, j.target)] : [])]),
-  );
   const contactAt = frames.map((f) => assertedContacts(f.text, actors));
   const persistent = assertedContacts(
     typeof question === "string" ? question.slice(0, 1500) : "",
     actors,
   ).filter((c) => c.continuous);
+  for(const {from,to,kind,strict} of declared)if(kind==="contact"&&(strict||!persistent.some(c=>linkKey(...c.ids)===linkKey(from,to))))
+    persistent.push({ids:[from,to],continuous:true,strict});
+  if(persistent.length)checks.add("持续贴合抽样");
+  if(solidPairs.some(p=>p.solidContact))checks.add("实体干涉抽查");
   const conveyed = links.filter((l) => ["ray", "flow", "force"].includes(l.kind));
   const pathFocus = new Set(
     frames
@@ -582,7 +817,7 @@ export function auditWorkshop(input, { question = "", clearance } = {}) {
       const step = segment + (u ? 2 : 1);
       let poses;
       try {
-        poses = frameAt(frames, progress).poses;
+        poses = frameAt(frames, progress,input.assembly).poses;
       } catch {
         const target =
           joints.find((j) => ["slide", "rocker"].includes(j.kind) && j.driver !== undefined) ?? joints[0];
@@ -604,6 +839,13 @@ export function auditWorkshop(input, { question = "", clearance } = {}) {
       lastPoses = poses;
       if (!initial) initial = poses;
       if (u === 0) intervalStart = poses;
+      verifyRelations(poses,step,progress);
+      if(input.conditions&&(u===0||u===1)){
+        const stored=frames[segment+u].poses;
+        for(const [id,p] of poses.entries())if(p.some((v,k)=>Math.abs(v-stored[id][k])>1e-7))
+          add("stored-pose",[id],step,progress);
+      }
+      if(u===1)checkClaims(next,actors,initial,intervalStart,poses,(code,id)=>add(code,[id],step,progress));
       if (joints.length) {
         let residuals;
         try {
@@ -680,25 +922,25 @@ export function auditWorkshop(input, { question = "", clearance } = {}) {
           else if (signed < -0.55) add("rim-penetration", [i, wheel], step, progress, -signed);
         } else contacts.push({ ids: [i, wheel] });
       }
-      for (const { ids } of contacts) {
+      for (const { ids,strict } of contacts) {
         // A carriage straddles its rail and a pin sits inside its joint.
         // Their actual contact is already measured at the constrained anchor.
-        if (attachedPairs.has(linkKey(...ids))) continue;
+        if (!strict&&attachedPairs.has(linkKey(...ids))) continue;
         const [a, b] = ids.map((i) => bodies[i]);
         if (!a || !b) continue;
         const gap = gapOf(a, b);
         if (
           gap >
-          Math.max(
+          (strict ? .002 : Math.max(
             0.55,
             0.045 * Math.min(poses[ids[0]][2], poses[ids[0]][3], poses[ids[1]][2], poses[ids[1]][3]),
-          )
+          ))
         )
           add("missing-contact", ids, step, progress, gap);
         else if (gap < 1e-7) {
           const overlap = overlapOf(a, b);
           const support = ids.some(i=>["surface","wall"].includes(actors[i].shape));
-          if (overlap > 0.18 || (support && overlap>1e-8 && contactDepth(a,b)>.55))
+          if (overlap > (strict?1e-5:0.18) || (support && overlap>1e-8 && contactDepth(a,b)>.55))
             add("penetration", ids, step, progress, overlap);
         }
       }
@@ -711,7 +953,7 @@ export function auditWorkshop(input, { question = "", clearance } = {}) {
           continue;
         pair.total++;
         const overlap = pairOverlap(pair, a, b, poses[i], poses[j]);
-        const threshold = pair.solidContact ? 0.18 : 0.84;
+        const threshold = pair.strict ? 1e-5 : pair.solidContact ? 0.18 : 0.84;
         if (overlap < threshold) continue;
         pair.covered++;
         if (!pair.peak || pair.peak.overlap < overlap) pair.peak = { overlap, progress, step };
@@ -723,6 +965,13 @@ export function auditWorkshop(input, { question = "", clearance } = {}) {
     }
   }
   if (!validStatic && Math.max(...peakMotion) < 0.21) add("no-motion");
+  if(!validStatic)for(const j of joints)if(j.rod!==undefined&&
+      Math.max(peakMotion[j.part],peakMotion[j.driver],peakMotion[j.rod])<1e-7)
+    add("idle-drive",[j.driver,j.rod,j.part]);
+  for(const [i,value] of peakChanges.entries())if(!(value>1e-7)){
+    const r=frames[0].relations[i];
+    add("idle-relation",[r.from,r.to]);
+  }
   for (const pair of solidPairs) {
     if (!pair.peak) continue;
     const { overlap, progress, step } = pair.peak,
@@ -731,6 +980,15 @@ export function auditWorkshop(input, { question = "", clearance } = {}) {
     else if (pair.total && pair.covered / pair.total > 0.92 && overlap > 0.96)
       add("hidden-part", ids, step, progress, overlap);
     else add("possible-overlap", ids, step, progress, overlap, "warning");
+  }
+  const required=declared.filter(r=>r.kind==="separate"||r.kind==="contact"&&r.strict);
+  if(clearance)for(const {i,j} of solidPairs)
+    if([i,j].includes(clearance.mover)&&![i,j].includes(clearance.base))
+      required.push({kind:"separate",from:i,to:j});
+  if(required.length && ![...found.values()].some(f=>f.value.severity==="error")){
+    const failure=certifyClearance(actors,frames,required);
+    if(failure)add(failure.code,failure.ids,failure.step,failure.progress,failure.score);
+    else checks.add("连续接触与避让");
   }
   return result();
 }

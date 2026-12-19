@@ -1,15 +1,23 @@
-import {anchor,constrain,interpolate} from "../labs/joints.mjs";
-import {checkTravel,sizeIllustration} from "./workshop-travel.mjs";
+import {anchor,anchorFits,constrain,interpolate} from "../labs/joints.mjs";
+import {checkTravel,sizeIllustration,turnRequest} from "./workshop-travel.mjs";
+import {checkAuthoredTargets,relationModel} from "./workshop-relations.mjs";
 import {recoverAttachments,recoverStraightGuides} from "./workshop-attachments.mjs";
 
 // Only one unknown per part. Resolve the fixed-length bar and guide as a
 // single geometric intersection, then place the bar and any attached tools.
 const rotation=/连续(?:旋转|转动)|转(?:过|动)?(?:一圈|整圈|整周|满一圈)|完整一周|fullturn|fullrevolution/i;
-export function attach(actors,frames,question=""){
-  return compile(recoverStraightGuides(actors,frames,question),frames,null,rotation.test(question));
+export function attach(actors,frames,question="",options={}){
+  return compile(recoverStraightGuides(actors,frames,question),frames,null,question,options);
 }
-function compile(actors,frames,changes,fullTurn){
-  if(!actors.some(a=>a.pin||a.slide||a.bar))return {};
+function compile(actors,frames,changes,question,{relations=[],steps=[],rope}={}){
+  if(!relations.length&&!actors.some(a=>a.pin||a.slide||a.bar)){
+    const turn=turnRequest(question,actors,frames);
+    if(turn) {
+      try {checkTravel(frames,[],turn);}
+      catch(error){return {error:error.message+"。"};}
+    }
+    return {turn};
+  }
   const ids=new Map(actors.map((a,i)=>[a.label,i]));
   const byPart=new Map();
   const staticFields=(id,keys)=>frames.every(f=>keys.every(k=>f.poses[id][k]===frames[0].poses[id][k]));
@@ -56,18 +64,30 @@ function compile(actors,frames,changes,fullTurn){
         return {error:follower+" 必须是铰接在一端的定长摇杆，另一端连接 bar。"};
       const fixed=i=>plain(i)&&staticFields(i,[0,1,2,3,4]);
       const mount=byPart.get(base);
-      if(!fixed(joint.base)||!rigid(base)||(mount?mount.kind||!fixed(mount.base):!plain(base)||!staticFields(base,[0,1])))
-        return {error:"四杆机构需要两个固定支点，驱动件只能绕固定中心或 pin 旋转。"};
+      if(!fixed(joint.base)||!rigid(base)||(mount?mount.kind==="bar"||!fixed(mount.base):!plain(base)||!staticFields(base,[0,1])))
+        return {error:"摇杆需要固定支点。上游驱动销须在固定轴、摇杆或直线滑架上。"};
       const [x,y]=anchor(poses[joint.base],...joint.on);
-      const [cx,cy]=mount?anchor(poses[mount.base],...mount.on):poses[base];
-      const [a,b]=mount?.at??[0,0];
-      const dx=poses[base][2]*(u-a)/2,dy=poses[base][3]*(v-b)/2;
-      const radius=Math.hypot(dx,dy),span=Math.hypot(cx-x,cy-y);
-      if(radius<1e-7||span<1e-7)return {error:"曲柄销必须偏离转轴，两个支点不得重合。"};
-      // Choose an angular reference outside the path's branch cut. A crank
-      // enclosing the rocker pivot winds once per revolution.
-      joint.kind="rocker";joint.wind=radius>=span;
-      joint.reference=(joint.wind?Math.atan2(dy,dx):Math.atan2(cy-y,cx-x))*180/Math.PI;
+      joint.kind="rocker";
+      if(mount?.kind==="slide"){
+        // The moving pin stays on one line. Its normal faces a half-plane
+        // containing the entire path. For a collinear pivot use the initial
+        // ray; passing through the pivot is rejected by the reach proof.
+        const [sx,sy]=anchor(poses[base],u,v);
+        const rail=poses[mount.base],theta=rail[4]*Math.PI/180;
+        const across=(rail[1]+sy-poses[base][1]-y)*Math.cos(theta)-
+          (rail[0]+sx-poses[base][0]-x)*Math.sin(theta);
+        joint.wind=false;
+        joint.reference=Math.abs(across)>1e-8?rail[4]+Math.sign(across)*90:Math.atan2(sy-y,sx-x)*180/Math.PI;
+      }else{
+        const [cx,cy]=mount?anchor(poses[mount.base],...mount.on):poses[base];
+        const [a,b]=mount?.at??[0,0];
+        const dx=poses[base][2]*(u-a)/2,dy=poses[base][3]*(v-b)/2;
+        const radius=Math.hypot(dx,dy),span=Math.hypot(cx-x,cy-y);
+        if(radius<1e-7||span<1e-7)return {error:"曲柄销必须偏离转轴，两个支点不得重合。"};
+        // A crank enclosing the rocker pivot winds once per revolution.
+        joint.wind=radius>=span;
+        joint.reference=(joint.wind?Math.atan2(dy,dx):Math.atan2(cy-y,cx-x))*180/Math.PI;
+      }
       bar.targetAt=[-px||0,-py||0];
     }
     Object.assign(joint,{driver:base,driveAt:on,rod:part,sign});
@@ -86,6 +106,10 @@ function compile(actors,frames,changes,fullTurn){
     if(before===resolved.size)break;
   }
   if(resolved.size!==actors.length)return {error:"连接依赖成环。固定支座不写 pin，连杆两端只用 bar 声明。"};
+  for(const j of joints)for(const [id,xy] of [[j.base,j.on],[j.part,j.at]]){
+    if(frames.some(f=>!anchorFits(actors[id],f.poses[id],xy)))
+      return {error:actors[id].label+" 的铰点落在实体轮廓之外。圆轮锚点到中心的距离不得大于半径。"};
+  }
   // Correct the unambiguous double rotation of a named upright. Never
   // change an authored track, a constrained member, or a rotating body.
   for(const [idx,a] of actors.entries()){
@@ -96,9 +120,10 @@ function compile(actors,frames,changes,fullTurn){
       for(const f of frames)f.poses[idx][4]=0;
     }
   }
+  let turn;
   try{
     if(changes){
-      const widths=sizeIllustration(frames,joints,fullTurn);
+      const widths=sizeIllustration(frames,joints,rotation.test(question));
       if(!widths)return {error:"请重新核对复合运动的行程。"};
       if(!widths.size&&!changes.length)return {};
       for(const [id,to] of widths){
@@ -107,21 +132,30 @@ function compile(actors,frames,changes,fullTurn){
         for(const f of frames)f.poses[id][2]=to;
       }
     }
-    // Adjacent steps may share unchanged pose arrays from the model.
-    for(const f of frames)f.poses=constrain(f.poses.map(p=>[...p]),joints);
-    if(bars.length)checkTravel(frames,joints,fullTurn);
+    // Adjacent steps may share unchanged pose arrays from the model. Solve
+    // the reference pose first, before computing relative scalar changes.
+    const raw=frames.map(f=>f.poses);
+    const initial=frames[0];
+    if(joints.length)initial.joints=joints;
+    if(relations.length)initial.relations=relations;
+    initial.poses=constrain(raw[0].map(p=>p.slice()),joints);
+    const model=relationModel(actors,frames,rope);
+    for(let i=1;i<frames.length;i++)frames[i].poses=constrain(raw[i].map(p=>p.slice()),joints,initial);
+    checkAuthoredTargets(model,steps,frames,raw);
+    turn=turnRequest(question,actors,frames);
+    if(bars.length||model||turn)checkTravel(frames,joints,turn,model);
   }catch(error){
     if(!(error instanceof RangeError))throw error;
-    return {error:error.message+"。请核对导轨、杆长和装配方向。"};
+    return {error:error.message+(/[。]$/.test(error.message)?"":"。请核对导轨、杆长和装配方向。")};
   }
-  frames[0].joints=joints;
-  return {joints};
+  return {joints:joints.length?joints:undefined,turn};
 }
 
 // This helper is opt-in. Never infer that a dimensioned task, a request
 // about a jam, or a reference to a prior diagram can be freely rescaled.
 export function repairWorkshopTravel(raw,question){
   if(typeof question!=="string"||!question.trim()||raw?.layout!=="workshop")return null;
+  if(raw.relations?.length)return null;
   const q=question.normalize("NFKC").replace(/\s+/g,"");
   if(!/演示|画|展示|图解|模拟|示意|可视化|拖|运动|动画|如何|原理|怎么|工作|转动|搭建|搭起来|想看|illustrate|animate|show|simulate/i.test(q)||
      !/杆|吊臂|吊绳|滑块|滑轨|导轨|旋转|转盘|飞轮|活塞|柱塞|往复|驱动|传动|往返|机构|crank|slider|rail|piston/i.test(q))return null;
@@ -151,8 +185,8 @@ export function repairWorkshopTravel(raw,question){
   }
   const changes=[];
   recoverAttachments(plan,q,frames,index,changes);
-  const fullTurn=rotation.test([q,raw.opening,...steps.map(s=>s.text)].join("。"));
-  if(compile(actors,frames,changes,fullTurn).error||!changes.length)return null;
+  const text=[q,raw.opening,...steps.map(s=>s.text)].join("。");
+  if(compile(actors,frames,changes,text).error||!changes.length)return null;
   for(const {label,from,to,field} of changes){
     if(field!=="width")continue;
     const id=ids.get(label);
@@ -169,12 +203,12 @@ export function repairWorkshopTravel(raw,question){
 // into these samples; the browser solves every rendered pose directly.
 export function sweptFrames(frames){
   const joints=frames[0].joints;
-  if(!joints)return frames;
+  if(!joints&&!frames[0].relations)return frames;
   const result=[frames[0]];
   for(let i=1;i<frames.length;i++){
     const a=frames[i-1].poses,b=frames[i].poses;
-    const steps=Math.ceil(Math.max(...a.map((p,j)=>Math.abs(p[4]-b[j][4])))/5);
-    for(let j=1;j<steps;j++)result.push({poses:interpolate(a,b,j/steps,joints)});
+    const steps=Math.max(frames[0].relations?12:1,Math.ceil(Math.max(...a.map((p,j)=>Math.abs(p[4]-b[j][4])))/5));
+    for(let j=1;j<steps;j++)result.push({poses:interpolate(a,b,j/steps,joints,frames[0])});
     result.push(frames[i]);
   }
   return result;
@@ -196,7 +230,7 @@ export function alignAnnotations(input,question){
   }
   // The coordinate system is y-down. In a single-direction move its
   // screen-space rotation is unambiguous even when the narration reverses it.
-  if(!frames[0].joints)return;
+  if(!frames[0].joints||frames[0].relations)return;
   for(const [i,f] of frames.entries()){
     if(i===0||!/(?:顺|逆)时针/.test(f.text)||/先|再|然后|相反|若|假如|假设|如果|可能|(?:顺|逆)时针.*(?:顺|逆)时针/.test(f.text))continue;
     const signs=new Set(f.poses.map((p,n)=>Math.sign(p[4]-frames[i-1].poses[n][4])).filter(Boolean));

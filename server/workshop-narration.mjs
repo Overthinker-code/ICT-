@@ -44,6 +44,7 @@ export function alignCarriages({ frames, actors }) {
   for (const [i, frame] of frames.entries()) {
     const j = carriageOf(frames, frame.focus);
     if (!j || j.rod === undefined) continue;
+    if (frames[0].relations?.length && ![j.part,j.driver,j.base,j.rod].includes(frame.focus)) continue;
     const reading = carriageReading(actors, j, frame.poses);
     const position = stationText(reading);
     if (i === 0) {
@@ -96,6 +97,7 @@ export function alignRockers({ frames, actors }) {
   if (!devices?.length) return;
   for (const [i, f] of frames.entries()) {
     const j = devices.find((j) => [j.driver, j.part, j.rod].includes(f.focus)) ?? devices[0];
+    if (frames[0].relations?.length && ![j.part,j.driver,j.base,j.rod].includes(f.focus)) continue;
     const note = rockerReading(actors, j, f.poses);
     const part = actors[j.part].label,
       rod = actors[j.rod].label,
@@ -106,6 +108,13 @@ export function alignRockers({ frames, actors }) {
       continue;
     }
     const from = frames[i - 1].poses;
+    const upstream=frames[0].joints.find(up=>up.part===j.driver);
+    if(upstream?.kind==="slide"||upstream?.kind==="rocker") {
+      const delta=f.poses[j.part][4]-from[j.part][4];
+      f.text=note.text+part+(Math.abs(delta)<.1?"与上一步朝向相同，拖动查看中途位置。":
+        "相对上一步"+(delta>0?"顺时针":"逆时针")+"偏转 "+Math.abs(delta).toFixed(1)+"°。");
+      continue;
+    }
     const d = f.poses[j.driver][4] - from[j.driver][4];
     const change = f.poses[j.part][4] - from[j.part][4];
     const turn = Math.round(Math.abs(d) * 10) / 10 + "°";

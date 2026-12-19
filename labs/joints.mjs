@@ -7,6 +7,16 @@ export function anchor([x,y,w,h,angle],u,v){
   return [x+(w*u*c-h*v*s)/2,y+(w*u*s+h*v*c)/2];
 }
 
+// A point inside the rectangular pose is not necessarily on the part.
+// In particular, a pin at (1,1) floats outside a circular crank.
+export function anchorFits({shape},[, ,w,h],[u,v]){
+  if(shape==="wheel"||shape==="fan")
+    return Math.hypot(w*u,h*v)<=Math.min(w,h)+eps;
+  if(["ball","seed","cell","air","heat","lens","lamp"].includes(shape))
+    return Math.hypot(u,v)<=1+eps;
+  return Math.abs(u)<=1&&Math.abs(v)<=1;
+}
+
 export function railCoordinates([x,y,,,angle],[px,py]){
   const c=Math.cos(angle*rad),s=Math.sin(angle*rad);
   return [(px-x)*c+(py-y)*s,(py-y)*c-(px-x)*s];
@@ -57,40 +67,120 @@ function coordinate(poses,j){
   return q;
 }
 
-export function constrain(poses,joints){
-  for(const j of joints){
+// Positions are in the current viewport. Lengths exposed to an affine
+// relation stay in the original drawing units, even after a camera fit.
+export const channelIndex = {x:0,y:1,width:2,height:3,angle:4,amount:5};
+export function channelValue(poses,id,field,rail,scale=1) {
+  if(field==="travel")return railCoordinates(poses[rail],poses[id])[0]/scale;
+  const k=channelIndex[field];
+  return poses[id][k]/(k<4?scale:1);
+}
+
+// Reduce a physical transmission to its signed displacement law. The
+// constant term is the first solved pose, so phase and preload are retained.
+function transmission(edge,initial,byPart,scale) {
+  const {from,to,kind}=edge, a=initial[from], b=initial[to];
+  const fromRail=byPart.get(from)?.base, toRail=byPart.get(to)?.base;
+  let input="angle",output="angle",gain=1;
+  if(kind==="affine")({input,output,gain}=edge);
+  else if(kind==="mesh"||kind==="belt"){
+    gain=(kind==="mesh"||edge.crossed?-1:1)*a[2]/b[2];
+  }else if(kind==="rack"){
+    const forward=byPart.get(to)?.kind==="slide";
+    const wheel=forward?a:b,rail=initial[forward?toRail:fromRail];
+    const sign=Math.sign(railCoordinates(rail,wheel)[1]);
+    const lengthPerDegree=sign*rad*wheel[2]/(2*scale);
+    if(forward){output="travel";gain=lengthPerDegree;}
+    else{input="travel";gain=1/lengthPerDegree;}
+  }else if(kind!=="shaft")throw new RangeError("未声明的传动类型");
+  const start=channelValue(initial,from,input,fromRail,scale);
+  const end=channelValue(initial,to,output,toRail,scale);
+  return {from,to,input,output,fromRail,toRail,gain,start,end};
+}
+
+// A target may have several scalar inputs, e.g. an angle AND a liquid
+// level. A pin/slide then resolves the remaining positional coordinates.
+// Reject a dependency cycle instead of depending on the authored order.
+export function motionProgram({poses,joints=[],relations=[],unitScale=1}) {
+  const byPart=new Map(joints.map(j=>[j.part,j]));
+  const work=poses.map((_,part)=>{
+    const joint=byPart.get(part);
+    const needs=joint?[joint.base,joint.driver,joint.target].filter(Number.isInteger):[];
+    return {part,joint,needs,inputs:[]};
+  });
+  for(const edge of relations) {
+    const item=work[edge.to];
+    item.needs.push(edge.from);
+    item.inputs.push(transmission(edge,poses,byPart,unitScale));
+  }
+  const resolved=new Set(),order=[];
+  for(let n=0;n<work.length;n++) {
+    const before=resolved.size;
+    for(const item of work) {
+      if(resolved.has(item.part)||item.needs.some(id=>!resolved.has(id)))continue;
+      order.push(item);
+      resolved.add(item.part);
+    }
+    if(before===resolved.size)break;
+  }
+  if(resolved.size!==work.length)throw new RangeError("传动和铰接依赖成环，每个从动量只能有一个上游输入");
+  return order;
+}
+function assign(poses,term,scale) {
+  const {from,to,input,output,fromRail,toRail,gain,start,end}=term;
+  const value=end+gain*(channelValue(poses,from,input,fromRail,scale)-start);
+  if(!Number.isFinite(value))throw new RangeError("联动量无定义，请核对半径、量纲和比例");
+  if(output==="travel") {
+    const rail=poses[toRail];
+    [poses[to][0],poses[to][1]]=anchor(rail,2*value*scale/rail[2],0);
+  }else{
+    const k=channelIndex[output];
+    poses[to][k]=value*(k<4?scale:1);
+  }
+}
+
+export function constrain(poses,joints=[],model) {
+  if(model?.relations?.length) {
+    for(const {inputs,joint} of motionProgram(model)) {
+      for(const term of inputs)assign(poses,term,model.unitScale??1);
+      if(joint)constrainOne(poses,joint);
+    }
+    return poses;
+  }
+  for(const j of joints)constrainOne(poses,j);
+  return poses;
+}
+function constrainOne(poses,j){
     const pose=poses[j.part];
     const base=poses[j.base];
     if(j.kind==="rocker"){
       rocker(poses,j);
-      continue;
+      return;
     }
     if(j.kind==="slide"){
       const q=coordinate(poses,j);
       [pose[0],pose[1]]=anchor(base,2*q/base[2],0);
-      continue;
+      return;
     }
     const [x,y]=anchor(base,...j.on);
     if(j.kind==="bar"){
       const [u,v]=j.targetAt?anchor(poses[j.target],...j.targetAt):poses[j.target];
       pose[0]=(u+x)/2;pose[1]=(v+y)/2;
-      if(j.targetAt)continue; // rocker() already resolved the absolute angle.
+      if(j.targetAt)return; // rocker() already resolved the absolute angle.
       // Keep atan2's branch cut on the side opposite the selected assembly.
       const rail=poses[j.rail];
       const [along,across]=railCoordinates([x,y,0,0,rail[4]],[u,v]);
       pose[4]=rail[4]+(j.sign<0?180:0)+Math.atan2(across*j.sign,Math.abs(along))/rad;
-      continue;
+      return;
     }
     const [cx,cy]=anchor(pose,...j.at);
     pose[0]+=x-cx;
     pose[1]+=y-cy;
-  }
-  return poses;
 }
 
-export function interpolate(a,b,t,joints){
+export function interpolate(a,b,t,joints,model){
   const poses=a.map((p,i)=>p.map((v,j)=>v+(b[i][j]-v)*t));
-  return joints?constrain(poses,joints):poses;
+  return joints||model?.relations?.length?constrain(poses,joints,model):poses;
 }
 
 // World-coordinate diagnostics for audits. Measure the actual endpoints;

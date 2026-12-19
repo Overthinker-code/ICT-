@@ -1,4 +1,4 @@
-import { anchor, railCoordinates } from "./joints.mjs";
+import { anchor, railCoordinates, motionProgram, channelValue } from "./joints.mjs";
 
 // A station is a coordinate on the guide, not travel as a fraction of
 // the crank stroke. The two differ for offset mechanisms and long guides.
@@ -50,6 +50,43 @@ export function stationText({ part, start, position, driver, pin }) {
 export function carriageOf(frames, id) {
   const slides = frames[0].joints?.filter((j) => j.kind === "slide");
   return slides?.find((j) => j.part === id || j.rod === id || j.driver === id || j.base === id) ?? slides?.[0];
+}
+
+const relationNames = {mesh:"外啮合",shaft:"同轴",rack:"齿轮与齿条",belt:"带传动",affine:"按比例联动"};
+const fieldNames = {angle:"转角",travel:"沿轨位移",amount:"量值",x:"水平位移",y:"竖直位移",width:"宽度变化",height:"高度变化"};
+const tidy = v => Number(v.toFixed(6));
+function describe(label,{field,change,value}) {
+  const printed = (n) => Number(n.toFixed(2));
+  if (field === "angle") return label + (Math.abs(change)<1e-7 ? "在初始角度" :
+    (change>0?"顺时针":"逆时针") + printed(Math.abs(change)) + "°");
+  if (field === "amount") return label + " " + Number(value.toFixed(1)) + "%";
+  return label + fieldNames[field] + " " + (change>0?"+":"") + printed(change) + " 图示单位";
+}
+
+// Report differences in the authored coordinate system. The viewport can
+// translate freely, so a fitted centre is never presented as a measured x/y.
+export function relationReadings(actors, frames, poses) {
+  const first=frames[0];
+  if (!first.relations?.length) return [];
+  const program=motionProgram(first);
+  const value=(id,field,rail)=>{
+    const read=p=>channelValue(p,id,field,rail,first.unitScale);
+    const current=read(poses);
+    return {field,change:tidy(current-read(first.poses)),
+      ...(field==="amount"&&{value:tidy(current)}),
+      unit:field==="angle"?"°":field==="amount"?"%":"图示单位"};
+  };
+  return first.relations.map(edge=>{
+    const {from,to,kind}=edge;
+    const terms=program.find(item=>item.part===to).inputs;
+    const term=terms.find(t=>t.from===from&&(kind==="affine"?t.output===edge.output:
+      kind==="rack"?[t.input,t.output].includes("travel"):t.output==="angle"));
+    const input=value(from,term.input,term.fromRail),output=value(to,term.output,term.toRail);
+    const a=actors[from].label,b=actors[to].label;
+    return {kind,from:a,to:b,input,output,gain:tidy(term.gain),
+      name:edge.crossed?"交叉带传动":relationNames[kind],
+      text:describe(a,input)+"，"+describe(b,output)+"。"};
+  });
 }
 
 export function rockerReading(actors, j, poses) {

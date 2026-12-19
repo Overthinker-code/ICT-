@@ -127,7 +127,10 @@ export function compileDesign(spec, strategy, q) {
     if (!plan) return invalid("workshop");
     const { lab, error } = inspectWorkshop(plan, q);
     if (!lab) return invalid("workshop", error);
-    if (family && !raw) lab.input.assembly = family;
+    if (family && !raw) {
+      lab.input.assembly = family;
+      if (lab.input.conditions) lab.input.conditions.assembly = family;
+    }
     return { lab };
   }
   if (mode === "network" || (mode === "open" && spec.layout === "network")) {

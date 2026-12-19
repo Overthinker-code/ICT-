@@ -94,13 +94,58 @@ export function assemble(actors,frames,links) {
   return {actors:members,links:links.filter(link=>!exclude.has(link)),frames};
 }
 
+// Assemblies retain a compact law, not just the generated coordinates.
+// The liquid volumes and the contact between fluid and piston are affine
+// between keyframes once the chamber dimensions have been proved fixed.
+export function assemblyIssue({assembly,actors,frames,links}){
+  if(!assembly)return;
+  const first=frames[0].poses, joints=frames[0].joints??[];
+  const wrong=(i,ids=[])=>({ids,step:i+1,progress:i*100/(frames.length-1)});
+  const fixed=(poses,id,keys)=>keys.every(k=>poses[id][k]===first[id][k]);
+  const pin=(base,part,on,at)=>joints.some(j=>j.base===base&&j.part===part&&(!j.kind||j.kind==="pin")&&
+    on.every((v,k)=>v===j.on[k])&&at.every((v,k)=>v===j.at[k]));
+  if(assembly==="hanging"){
+    if(actors.length!==4||["block","rod","rod","block"].some((s,i)=>actors[i].shape!==s)||
+        !pin(0,1,[0,0],[-1,0])||!pin(1,2,[1,0],[0,-1])||!pin(2,3,[0,1],[0,-1])||
+        joints.length!==3||frames[0].relations?.length)return wrong(0);
+    for(const [i,{poses:p}] of frames.entries())if(!fixed(p,0,[0,1,2,3,4])||!fixed(p,1,[2,3])||
+        [2,3].some(n=>!fixed(p,n,[2,3])||p[n][4]!==0))return wrong(i,[1,2,3]);
+    return;
+  }
+  const shapes=["vessel","valve","vessel","block","valve","vessel","rod"];
+  if(assembly!=="transfer"||frames.length!==5||actors.length!==shapes.length||
+      shapes.some((s,i)=>actors[i].shape!==s)||!pin(3,6,[0,-1],[0,1])||joints.length!==1||
+      frames[0].relations?.length||links.length!==4||
+      [[1,2],[2,3],[3,5],[5,6]].some(([a,b])=>!links.some(l=>l.kind==="pipe"&&l.from===a&&l.to===b)))
+    return wrong(0);
+  const volume=p=>[0,2,5].reduce((sum,i)=>sum+p[i][2]*p[i][3]*p[i][5]/100,0);
+  const total=volume(first);
+  for(const [i,{poses:p}] of frames.entries()){
+    const [left,inlet,chamber,piston,outlet,right]=p;
+    if([0,1,2,4,5].some(n=>!fixed(p,n,[0,1,2,3,4]))||!fixed(p,3,[0,2,3])||!fixed(p,6,[2,3])||
+        p.some(q=>q[4]!==0)||Math.abs(chamber[2]-piston[2])>.002||
+        Math.abs(chamber[0]-piston[0])>1e-7||
+        !(left[0]<inlet[0]&&inlet[0]<chamber[0]&&chamber[0]<outlet[0]&&outlet[0]<right[0]))
+      return wrong(i,[2,3]);
+    if(Math.abs(volume(p)-total)>Math.max(.02,total*2e-5)||
+        Math.abs(chamber[1]+chamber[3]*(.5-chamber[5]/100)-piston[1]-piston[3]/2)>.002)
+      return wrong(i,[0,2,5]);
+    if(inlet[5]!==(i===1?100:0)||outlet[5]!==(i===3?100:0))return wrong(i,[1,4]);
+    if(!i)continue;
+    const prior=frames[i-1].poses;
+    const flow=i<=2?left[5]<prior[0][5]&&right[5]===prior[5][5]&&piston[1]<prior[3][1]:
+      left[5]===prior[0][5]&&right[5]>prior[5][5]&&piston[1]>prior[3][1];
+    if(!flow)return wrong(i,[0,3,5]);
+  }
+}
+
 // Solve one unambiguous contact with a stationary face. Orthogonally
 // project the free object's centre, preserving its authored travel along
 // the face. Constant radii or face-parallel blocks make this exact over
 // every interpolated segment. Coupled mechanisms must use their own solver.
 export function projectSupport(input, contacts, question) {
   const { actors, frames, links } = input;
-  if (!question.trim() || input.rope || frames[0].joints?.length || links.length ||
+  if (!question.trim() || input.rope || frames[0].joints?.length || frames[0].relations?.length || links.length ||
       actors.some(a => a.contact !== undefined || a.masonry || a.attached)) return;
   const text = [question,...frames.map(f=>f.text)].join(" ").normalize("NFKC");
   if (/\d|[°=<>≤≥%]|[零一两二三四五六七八九十百千万半]+(?:米|毫米|厘米|分米|寸|度|倍|分之|格|单位)|比例|给定|尺寸|按图|如图|原图|上图|照片|图片|之前|上次|刚才|沿用|附件|题设|标注|反弹|弹起|分离|脱离|离开|原样|卡住|间隙|悬空|保持原|能否|是否|碰撞|撞击|间距|无滑动|纯滚动/.test(text)) return;

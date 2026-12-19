@@ -1,4 +1,5 @@
-import { anchor, railCoordinates } from "../labs/joints.mjs";
+import { anchor, constrain, railCoordinates } from "../labs/joints.mjs";
+import { certifyCascade, compositeDriver } from "./workshop-cascade.mjs";
 
 // Certify an entire authored interval, including between all display samples.
 // Project into rail coordinates, reversing both axes for the minus branch.
@@ -128,20 +129,77 @@ function rockerLengths(frames, joint, parents, fullTurn) {
   return { low: Math.max(dmax - radius, radius - dmin), high: radius + dmin };
 }
 
-export function checkTravel(frames, joints, fullTurn = false) {
+// "Can turn continuously" requires reach over a complete rotation. "Show a
+// full turn" also requires that the authored angles actually cover one.
+const explicitTurn = /(?:转(?:动|过|完)?|旋转|绕行|转满)(?:完整的?|完)?(?:一整?圈|整圈|一整?周|整周|360(?:度|°))|完整(?:的)?一(?:圈|周)|full(?:turn|revolution)/i;
+const continuous = /连续(?:旋转|转动)|整周转动|continuousrotation/i;
+export function turnRequest(question, actors, frames) {
+  let q=String(question??"").normalize("NFKC").replace(/\s+/g,"");
+  if(!explicitTurn.test(q)&&!continuous.test(q)) {
+    const claim=frames.flatMap(f=>[f.label,f.text]).find(t=>typeof t==="string"&&explicitTurn.test(t));
+    if(claim)q=claim.normalize("NFKC").replace(/\s+/g,"");
+  }
+  if(/(?:无法|不能|转不到|不要求|不用|不需要|无需|是否|能否|可以吗).{0,10}(?:转|圈|周)|半圈|四分之一圈/.test(q))return;
+  const show=explicitTurn.test(q);
+  if(!show&&!continuous.test(q))return;
+  const initial=frames[0], joints=initial.joints??[];
+  const driven=new Set((initial.relations??[]).filter(r=>r.kind!=="affine"||r.output==="angle").map(r=>r.to));
+  const rotary=actors.flatMap((a,i)=>(
+    ["wheel","fan"].includes(a.shape) || joints.some(j=>j.driver===i || (j.part===i&&!j.kind)) ||
+    frames.some(f=>f.poses[i][4]!==initial.poses[i][4]))?[i]:[]);
+  if(!rotary.length)return show&&/轮|旋转|转盘|转轴|曲柄|偏心|转子|绕轴|crank|wheel|turn|revolution/i.test(q)?{driver:0,show}:undefined;
+  const cue=q.slice(0,q.search(show?explicitTurn:continuous));
+  const direction=cue.match(/(顺时针|逆时针)(?:连续|匀速|缓慢)?$/)?.[1];
+  const before=cue.replace(/(?:顺时针|逆时针)?(?:连续|匀速|缓慢)?$/,"");
+  const named=rotary.filter(i=>before.endsWith(actors[i].label)).sort((a,b)=>actors[b].label.length-actors[a].label.length);
+  const free=rotary.filter(i=>!driven.has(i)&&!joints.some(j=>j.part===i&&j.kind));
+  const options=named.length?named.slice(0,1):free.length?free:rotary;
+  const span=(id)=>Math.max(...frames.map(f=>f.poses[id][4]))-Math.min(...frames.map(f=>f.poses[id][4]));
+  const driver=options.sort((a,b)=>span(b)-span(a))[0];
+  return { driver, show,...(direction&&{direction:direction==="顺时针"?1:-1}) };
+}
+function wholeCircle(motion) {
+  if(motion.waves.length!==1||motion.vx||motion.vy)
+    throw new RangeError("不能从局部复合运动推断整圈行程，请给出完整的驱动角范围");
+  return {...motion,waves:[{...motion.waves[0],rate:tau}]};
+}
+export function checkTravel(frames, joints, fullTurn = false, model) {
   const parents = new Map(joints.map((j) => [j.part, j]));
+  const affected=new Set((frames[0].relations??[]).map(r=>r.to));
+  const complex=new Set();
+  const complete=(id)=>{
+    const angles=frames.map(f=>f.poses[id][4]);
+    return Math.max(...angles)-Math.min(...angles)>=360-1e-7;
+  };
+  if(fullTurn&&typeof fullTurn==="object") {
+    if(!Number.isInteger(fullTurn.driver)||!frames[0].poses[fullTurn.driver]||typeof fullTurn.show!=="boolean"||
+        ![undefined,1,-1].includes(fullTurn.direction))
+      throw new RangeError("整圈驱动对象无效");
+    if(fullTurn.direction&&frames.slice(1).some((f,i)=>
+        (f.poses[fullTurn.driver][4]-frames[i].poses[fullTurn.driver][4])*fullTurn.direction< -1e-7))
+      throw new RangeError("整圈驱动与指定转向不符。画布角度顺时针为正，逆时针为负");
+    if(fullTurn.show&&!complete(fullTurn.driver))
+      throw new RangeError("要求演示整圈，驱动角必须连续覆盖至少 360 度，不能只给局部角度或用往返累计");
+  }
   for (const joint of joints) {
     if (joint.rod === undefined) continue;
+    const entire=(fullTurn===true||fullTurn?.driver===joint.driver)&&!complete(joint.driver);
+    if(compositeDriver(joint,parents,affected)) {
+      if(entire)throw new RangeError("复合传动请给出完整的驱动角，不能从局部轨迹推断整圈可达");
+      complex.add(joint.part);
+      continue;
+    }
     const length = frames[0].poses[joint.rod][2];
     if (joint.kind === "rocker") {
-      const { low, high } = rockerLengths(frames, joint, parents, fullTurn);
+      const { low, high } = rockerLengths(frames, joint, parents, entire);
       if (length < low - eps || length > high + eps) throw new RangeError("中间姿态两圆不相交，摇杆够不到连杆");
       continue;
     }
     const half = frames[0].poses[joint.base][2] / 2;
     let budget = 16384;
     for (let i = 0; i < frames.length - 1; i++) {
-      const motion = orbit(frames, i, joint, parents);
+      const current = orbit(frames, i, joint, parents);
+      const motion = entire ? wholeCircle(current) : current;
       const { x, y, vx, vy, waves } = motion;
       const prefix = "第 " + (i + 1) + " 到 " + (i + 2) + " 步之间，";
       function certify(lo, hi, depth) {
@@ -182,6 +240,20 @@ export function checkTravel(frames, joints, fullTurn = false) {
       certify(0, 1, 0);
     }
   }
+  if(complex.size||affected.size)certifyCascade(frames,joints,complex,model?.racks);
+  if((complex.size||affected.size)&&typeof fullTurn==="object"&&fullTurn&&!complete(fullTurn.driver)){
+    // A short illustrative arc can be shown for a continuously rotating
+    // input. Its downstream constraints must still survive a complete turn.
+    const {driver,direction}=fullTurn;
+    if(affected.has(driver)||parents.get(driver)?.kind)
+      throw new RangeError("复合传动须给出独立输入的完整驱动角，无法从局部轨迹确认全程");
+    const first=frames[0],copy=first.poses.map(p=>p.slice());
+    const firstMove=frames.find(f=>Math.abs(f.poses[driver][4]-first.poses[driver][4])>1e-7);
+    if(!firstMove)throw new RangeError("连续转动的输入轮没有实际转角");
+    copy[driver][4]+=(direction??Math.sign(firstMove.poses[driver][4]-first.poses[driver][4]))*360;
+    const final=constrain(copy,joints,first);
+    checkTravel([first,{poses:final}],joints,false,model);
+  }
 }
 
 // Optional correction for an unscaled illustration only. For an isolated
@@ -219,8 +291,51 @@ function strokeBounds(m, L) {
   }
   return Math.max(...output.map(Math.abs));
 }
+// In an unscaled, serial illustration only the travel limit of a dedicated
+// rail is monotone: increasing it cannot change the motion. Find the
+// shortest certified extension on the 0.001-unit input grid. Bearings or
+// driver anchors on that same rail would invalidate the monotonicity.
+function sizeCascade(frames, joints, fullTurn) {
+  const rails=[...new Set(joints.filter(j=>j.kind==="slide"&&j.rod!==undefined).map(j=>j.base))];
+  if(!rails.length||joints.some(j=>rails.includes(j.driver)||rails.includes(j.base)&&j.kind!=="slide"))
+    return null;
+  const p=frames[0].poses;
+  const proposed=new Map();
+  function possible(){
+    try{
+      const trial=frames.map(({poses})=>{
+        const copy=poses.map(q=>q.slice());
+        for(const [id,width] of proposed)copy[id][2]=width;
+        return {poses:constrain(copy,joints)};
+      });
+      checkTravel(trial,joints,fullTurn);
+      return true;
+    }catch(error){
+      if(!(error instanceof RangeError))throw error;
+      return false;
+    }
+  }
+  if(possible())return proposed;
+  for(const id of rails)proposed.set(id,100);
+  if(!possible())return null;
+  for(const id of rails){
+    proposed.delete(id);
+    if(possible())continue;
+    let lo=Math.round(p[id][2]*1000),hi=100000;
+    while(hi-lo>1) {
+      const mid=Math.floor((lo+hi)/2);
+      proposed.set(id,mid/1000);
+      if(possible())hi=mid;
+      else lo=mid;
+    }
+    proposed.set(id,hi/1000);
+  }
+  return possible()?proposed:null;
+}
 export function sizeIllustration(frames, joints, fullTurn = false) {
   const parents = new Map(joints.map((j) => [j.part, j]));
+  if(joints.some(j=>j.rod!==undefined&&compositeDriver(j,parents,new Set())))
+    return sizeCascade(frames,joints,fullTurn);
   const widths = new Map();
   const expand = (id, required) => {
     const old = frames[0].poses[id][2];
@@ -245,7 +360,8 @@ export function sizeIllustration(frames, joints, fullTurn = false) {
     }
     const motions = [];
     for (let i = 0; i < frames.length - 1; i++) {
-      const m = orbit(frames, i, j, parents);
+      const current = orbit(frames, i, j, parents);
+      const m = fullTurn ? wholeCircle(current) : current;
       // Leave complex compound drives and authored dimensions untouched.
       if (m.waves.length > 1 || (m.waves.length && (m.vx || m.vy)) || parents.get(j.driver)?.kind === "slide")
         return null;

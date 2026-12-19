@@ -109,7 +109,7 @@ function validClosureShape(closure, count) {
   const index = (i) => Number.isInteger(i) && i >= 0 && i < count;
   return (
     index(closure?.seat) &&
-    closure.arms?.length === 2 &&
+    Array.isArray(closure.arms) && closure.arms.length === 2 &&
     closure.arms.every(
       (a) =>
         a &&
@@ -118,11 +118,13 @@ function validClosureShape(closure, count) {
         a.id !== a.base &&
         a.id !== closure.seat &&
         a.base !== closure.seat &&
-        [a.on, a.top, a.end].every(validLocal),
+        [a.on, a.top, a.end].every(validLocal) &&
+        (Math.abs(a.top[0])===1&&a.top[1]===0||Math.abs(a.top[1])===1&&a.top[0]===0) &&
+        a.end.every((v,k)=>v===-a.top[k]),
     ) &&
     closure.arms[0].id !== closure.arms[1].id &&
-    closure.points?.length === 2 &&
-    closure.points.every(validLocal)
+    Array.isArray(closure.points) && closure.points.length === 2 &&
+    closure.points.every(validLocal) && distance(...closure.points)>1e-5
   );
 }
 
@@ -145,16 +147,25 @@ export function verifyParallel(frames, closure) {
     return error("缺少两个明确支点或承载件端点。");
   const { arms, seat, points } = closure,
     initial = frames[0].poses;
-  const fail = () =>
-    error(
+  const fail = (step=1,progress=(step-1)*100/(frames.length-1)) =>
+    ({...error(
       "两侧在摆动中没有同时接住承载件。固定上端支点，用等长吊件共同转动，让承载件两端与各自的下端铰点重合。",
-    );
-  for (const f of frames) {
-    if (!arms.every((a) => fixed([frames[0], f], a.base))) return fail();
+    ),step,progress,ids:[arms[0].id,arms[1].id,seat]});
+  // Equality of endpoint angles certifies the whole interval only when
+  // neither bearing nor arm can be changed by a nonlinear upstream input.
+  const fixedIds=new Set([seat,...arms.flatMap(a=>[a.id,a.base])]);
+  const joint=id=>frames[0].joints?.find(j=>j.part===id);
+  if(frames[0].relations?.some(r=>fixedIds.has(r.to))||
+      arms.some(a=>joint(a.base)||joint(a.id)?.base!==a.base||
+        ![undefined,"pin"].includes(joint(a.id)?.kind))||
+      !arms.some(a=>a.id===joint(seat)?.base)||![undefined,"pin"].includes(joint(seat)?.kind))
+    return fail();
+  for (const [i,f] of frames.entries()) {
+    if (!arms.every((a) => fixed([frames[0], f], a.base))) return fail(i+1);
     const [a, b] = arms.map((x) => f.poses[x.id][4] - initial[x.id][4]);
-    if (!almost(a, b) || !almost(f.poses[seat][4], initial[seat][4])) return fail();
+    if (!almost(a, b) || !almost(f.poses[seat][4], initial[seat][4])) return fail(i+1);
     for (const id of [...arms.map((a) => a.id), seat])
-      if (![2, 3].every((k) => almost(f.poses[id][k], initial[id][k]))) return fail();
+      if (![2, 3].every((k) => almost(f.poses[id][k], initial[id][k]))) return fail(i+1);
   }
   for (let i = 0; i < frames.length - 1; i++) {
     const turn = Math.abs(frames[i + 1].poses[arms[0].id][4] - frames[i].poses[arms[0].id][4]);
@@ -169,10 +180,10 @@ export function verifyParallel(frames, closure) {
           distance(top, anchor(p[arm.base], ...arm.on)) > 0.015 ||
           distance(end, anchor(p[seat], ...points[j])) > 0.015
         )
-          return fail();
+          return fail(i+(k?2:1),(i+k/count)*100/(frames.length-1));
         directions.push([end[0] - top[0], end[1] - top[1]]);
       }
-      if (distance(...directions) > 0.015) return fail();
+      if (distance(...directions) > 0.015) return fail(i+(k?2:1),(i+k/count)*100/(frames.length-1));
     }
   }
   return null;
