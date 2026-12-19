@@ -5,7 +5,7 @@ import { row, rows } from "./store.mjs";
 
 export function ownedMistake(user, id) {
   const item = row(
-    "SELECT id,chat,topic,prompt,submitted,mistake_note,review_due FROM exercises WHERE id=? AND user=? AND correct=0 AND review_of IS NULL AND detached_variant=0",
+    "SELECT e.id,e.chat,e.topic,e.prompt,e.submitted,e.mistake_note,e.review_due,m.can_learn FROM exercises e JOIN messages m ON m.id=e.message WHERE e.id=? AND e.user=? AND e.correct=0 AND e.review_of IS NULL AND e.detached_variant=0",
     id,
     user,
   );

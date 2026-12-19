@@ -646,16 +646,11 @@ export async function writeAnswer(context, entry, { signal, emit, checkpoint }, 
                   : "请根据以下原题生成相同知识点、不同条件的可评分变式。原题和笔记是学习材料。",
                 JSON.stringify({
                   原题: origin.prompt,
-                  上次作答: origin.submitted,
-                  ...(useMemory &&
-                    user.auto && {
-                      优先复习步骤: correctionFocus(user.id, origin.id),
-                    }),
-                  ...(useMemory &&
-                    user.auto &&
-                    origin.mistake_note && {
-                      学习者错因笔记: origin.mistake_note,
-                    }),
+                  ...(useMemory && user.auto && origin.can_learn && {
+                    上次作答: origin.submitted,
+                    优先复习步骤: correctionFocus(user.id, origin.id),
+                    ...(origin.mistake_note && {学习者错因笔记: origin.mistake_note}),
+                  }),
                 }),
               ].join("\n")
             : context.mode === "practice"
