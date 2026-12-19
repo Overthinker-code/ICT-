@@ -169,8 +169,16 @@ export function stageEvidence(lab) {
   if(input.helix) evidence.helix=input.helix;
   if(input.imaging?.parallel){
     const {screen,focal,unit,diameter,brightness,fixedScreen}=input.imaging;
+    const mirror = 2 * focal - screen;
+    const pair = !fixedScreen && input.stops.find(stop => stop.set.screenAt === mirror && mirror !== screen);
+    const read = evidence.initial.read;
     evidence.imaging={parallel:true,screen,focal,unit,fixedScreen,brightness,
-      ...(diameter!=null&&{diameter}),heightRatio:rounded((focal-screen)/focal)};
+      ...(diameter!=null&&{diameter}),heightRatio:rounded((focal-screen)/focal),
+      ...(pair && {symmetricScreens: {
+        positions:[screen,rounded(mirror)],distanceToFocus:Math.abs(read.offset),
+        spotRatio:read.spotRatio,...(diameter!=null && {spotWidth:read.spotWidth}),
+      }}),
+    };
   } else if(input.imaging){
     const {object,screen,sharp,unit,focal}=input.imaging;
     evidence.imaging={object,screen,sharp,unit,focal};
@@ -251,8 +259,15 @@ export function stageOpening(input, evidence) {
   if(input.helix) return input.helix.law+" 拖动主图旋转视角，停在一圈处对比横向投影与轴向位移。";
   if(input.imaging?.parallel) {
     const p=input.imaging;
+    const r=evidence.initial.read;
+    const pair=evidence.imaging.symmetricScreens;
+    const width=p.diameter!=null && Number.isFinite(r.spotWidth) && !r.focused
+      ? "入射束径 "+fmtLens(p.diameter)+" "+p.unit+"，光斑直径 "+fmtLens(r.spotWidth)+" "+p.unit+"。" : "";
+    const compare=pair
+      ? "把屏移到镜后 "+fmtLens(pair.positions[1])+" "+p.unit+"，离焦距离相同，光斑一样大，但上下两条边缘光线的位置正好互换。"
+      : p.fixedScreen ? "保持屏位，调节入射光强对照。" : "拖动光屏到焦平面前后对照。";
     return "平行光沿主轴入射。焦距 "+fmtLens(p.focal)+" "+p.unit+"，镜屏距 "+fmtLens(p.screen)+" "+p.unit+"。"+
-      beamCaption(p,evidence.initial.read)+(p.fixedScreen?"保持屏位，调节入射光强对照。":"拖动光屏到焦平面前后对照。");
+      beamCaption(p,r)+width+compare;
   }
   if(input.imaging) return input.imaging.law+"平移蓝色透镜，观察从同一个物点发出的光能否在屏上重合。";
   if(input.quotient) return input.quotient.law+"拖动蓝色探针，直接对照原分母与函数值。";

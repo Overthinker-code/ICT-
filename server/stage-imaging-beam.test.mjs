@@ -122,3 +122,31 @@ test("区分轴向准直束、有限物体及超出薄透镜假设的情境", ()
     assert.equal(composeStage({ imaging: source }, undefined, q + extra).error, true);
   }
 });
+
+test("移动屏优先对照焦点两侧等距位置，实测光斑等宽且上下两光线互换", () => {
+  for(const [focal,screen,diameter] of [[30,18,2.5],[14,22,1.5],[40,8,undefined],[2,1.35,.07]]){
+    const source={parallel:true,screen,focal,...(diameter!=null && {diameter})};
+    const result=composeStage({imaging:source,unit:"cm"});
+    const lab=readConceptScene(result.html), model=stageCompiler(lab.input);
+    const pair=result.verified.evidence.imaging.symmetricScreens;
+    near(pair.positions[1],2*focal-screen);
+    assert.equal(pair.spotRatio,Number(Math.abs(1-screen/focal).toPrecision(9)));
+    const [left,right]=pair.positions.map(screenAt=>model.frame({screenAt,brightness:1}));
+    near(left.points.HitA.y,right.points.HitB.y);
+    near(left.measurements.spotRatio,right.measurements.spotRatio);
+    if (diameter) {
+      near(left.measurements.spotWidth,diameter*Math.abs(1-screen/focal));
+      assert.equal(pair.spotWidth,Number(left.measurements.spotWidth.toPrecision(9)));
+    }
+    else assert.ok(!Object.hasOwn(pair,"spotWidth"));
+    assert.ok(lab.input.stops.some(s=>s.title==="等距对照"));
+    assert.match(result.summary,/一样大/);
+  }
+});
+test("屏位固定、焦平面重合或另一侧不可达，均不承诺可切换等距位置",()=>{
+  for(const patch of [{fixedScreen:true},{screen:20},{screen:98}]){
+    const result=composeStage({imaging:{...source,...patch},unit:"cm"});
+    assert.equal(result.verified.evidence.imaging.symmetricScreens,undefined);
+    assert.doesNotMatch(result.summary,/一样大/);
+  }
+});

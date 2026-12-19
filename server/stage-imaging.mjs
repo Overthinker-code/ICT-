@@ -173,10 +173,21 @@ function compileBeam(source, unit) {
     stop(1, "基准光强");
     stop(3, "强光对照");
   } else {
-    stop(0.5 * focal, "焦前");
-    stop(focal, "焦平面");
-    stop(1.5 * focal, "焦后");
-    stop(screen, "初始屏位");
+    // Defocus is signed. When both positions are reachable, reflect the
+    // pupil's screen across the focal plane rather than assuming a 1:2 ratio.
+    const mirror = 2 * focal - screen;
+    const paired = mirror >= size.min && mirror <= size.max &&
+      Math.abs(screen - focal) > focal * 1e-6;
+    if (paired) {
+      stop(screen, "初始屏位");
+      stop(focal, "焦平面");
+      stop(mirror, "等距对照");
+    } else {
+      stop(0.5 * focal, "焦前");
+      stop(focal, "焦平面");
+      stop(1.5 * focal, "焦后");
+      stop(screen, "初始屏位");
+    }
   }
   return {
     unit, imaging: p, driver, controls, stops,
