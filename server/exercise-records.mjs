@@ -1,0 +1,43 @@
+import { practiceHint } from "./grading.mjs";
+import { bad, ownedChat } from "./http-input.mjs";
+import { progress } from "./steps.mjs";
+import { row, rows } from "./store.mjs";
+
+export function ownedMistake(user, id) {
+  const item = row(
+    "SELECT id,chat,topic,prompt,submitted,mistake_note,review_due FROM exercises WHERE id=? AND user=? AND correct=0 AND review_of IS NULL AND detached_variant=0",
+    id,
+    user,
+  );
+  if (!item) throw bad(404, "错题不存在");
+  return item;
+}
+
+export function ownedExercise(owner, id) {
+  const a = row(
+    "SELECT e.*,m.can_learn FROM exercises e JOIN messages m ON m.id=e.message WHERE e.user=? AND e.id=?",
+    owner,
+    id,
+  );
+  if (!a) throw bad(404, "练习不存在");
+  ownedChat(owner, a.chat);
+  return a;
+}
+export function stepLog(id) {
+  return rows(
+    "SELECT * FROM step_entries WHERE exercise=? ORDER BY revision",
+    id,
+  );
+}
+export function workFor(id, plan, reveal) {
+  const state = progress(plan, stepLog(id), reveal);
+  const hints = rows("SELECT * FROM exercise_hints WHERE exercise=?", id);
+  for (const [i, p] of state.parts.entries()) {
+    const h = hints.find((x) => x.part === p.id);
+    if (h) {
+      p.usedHint = h.level;
+      p.hint = practiceHint(p.prompt, h.level, plan.parts[i].method, h.focus);
+    }
+  }
+  return state;
+}
