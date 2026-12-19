@@ -595,7 +595,7 @@ export async function writeAnswer(context, entry, { signal, emit, checkpoint }, 
         !shortAnswerRequested(q) && independentExplanation(q) && clients.menu.some(t=>t.name==="math_build"||t.name==="physics_build");
       const previousStage=allowStage && !photo && !image && !evidence.selected.length && history.length
         ? stageCandidate(row,user.id,id,q,experiment):null;
-      const requestedPlan=previousStage ? sceneAffinity(q,{editing:true}) : context.affinity;
+      const requestedPlan=previousStage ? sceneAffinity(q,{editing:true,priorQuery:history.findLast(m=>m.role==="user")?.body}) : context.affinity;
       const focus=allowStage && (requestedPlan?.method!=="revise_scene"||previousStage) ? requestedPlan : null;
       const next = localSolver ? async observations=>({
         calls:[],finish:"stop",

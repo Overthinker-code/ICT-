@@ -38,7 +38,7 @@ export function affineBounds(model) {
       const all = extent([min, max, ...ends]);
       return [all, all];
     }
-    return [extent([min, max]), extent(ends)];
+    return [extent([min, max]), extent(model.composition ? [...ends, min, max] : ends)];
   }
   const probes = model.references.map((u) => model.frame({ u }));
   if (model.wedge) {
@@ -51,6 +51,18 @@ export function affineBounds(model) {
       ...probes.flatMap((f) => [f.read.y, f.read.net, f.series[0].b]),
     ]);
     return [[-x * 0.035, x], range];
+  }
+  if (model.triangle) {
+    const roots = probes
+      .map((f) => f.read.root)
+      .filter(Number.isFinite)
+      .sort((a, b) => Math.abs(a) - Math.abs(b));
+    const ref = Math.max(1e-6, Math.abs(roots[Math.floor(roots.length / 2)] ?? 1));
+    const useful = roots.filter((r) => Math.abs(r) <= ref * 8 || r === model.initial.read.root);
+    const offsets = probes.map((f) => f.read.b);
+    // Keep the two axis intercepts on screen without letting one almost
+    // horizontal asymptote shrink every other state.
+    if (useful.length && useful.some((n) => n !== 0)) return [extent(useful), extent(offsets)];
   }
   const offsets = probes.flatMap((f) => f.series.map((l) => l.b));
   const size = Math.max(1, ...offsets.map(Math.abs)),
@@ -180,6 +192,43 @@ export function drawAffine(ctx, w, h, frame, model, bounds, ghost) {
       }
     }
   };
+  if (model.composition) {
+    line([xx[0], xx[0]], [xx[1], xx[1]], blue, 1.9, [7, 4]);
+    const u = model.composition.fixed;
+    if (u !== undefined) {
+      dot(u, u, blue, 6.2);
+      dot(u, u, "white", 3.4);
+    }
+    const { x, y } = read;
+    if (Math.abs(Y(x) - Y(y)) > 3) {
+      line([x, x], [x, y], amber, 2.8);
+      dot(x, x, blue, 4);
+    }
+  }
+  if (model.triangle) {
+    function shade(m, draft) {
+      if (!m.area) return;
+      ctx.beginPath();
+      ctx.moveTo(X(0), Y(0));
+      ctx.lineTo(X(m.root), Y(0));
+      ctx.lineTo(X(0), Y(m.b));
+      ctx.closePath();
+      ctx.fillStyle = draft ? "#3267ac16" : "#018a7526";
+      ctx.fill();
+      ctx.strokeStyle = draft ? "#3f6ca890" : "#007866a8";
+      ctx.lineWidth = 1.8;
+      if (draft) ctx.setLineDash([5, 4]);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      if (draft || !contains(m.root, 0)) return;
+      const width = Math.abs(m.root * sx),
+        height = Math.abs(m.b * sy);
+      if (width >= 135 && height >= 94)
+        text("S = " + show(m.area), X(m.root * 0.31), Y(m.b * 0.3), "center", jade, 14, true, width * 0.46);
+    }
+    if (ghost && frame.u !== initial.u) shade(initial.read, true);
+    shade(read, false);
+  }
   if (inverse) line([xx[0], xx[0]], [xx[1], xx[1]], "#708785", 1.3, [5, 5]);
   if (model.wedge) {
     const base = model.baseline;
@@ -188,7 +237,7 @@ export function drawAffine(ctx, w, h, frame, model, bounds, ghost) {
       line([0, base.y], [base.x, base.y], "#738c8f", 1.3, [4, 4]);
       dot(base.x, base.y, "#758887", 4.2);
     }
-  } else if (ghost) initial.series.forEach((l, i) => plot(l, i, true));
+  } else if (ghost && !model.composition) initial.series.forEach((l, i) => plot(l, i, true));
   if (
     model.pair &&
     !model.wedge &&
@@ -271,7 +320,9 @@ export function drawAffine(ctx, w, h, frame, model, bounds, ghost) {
         if (handle && near(handle.x, handle.y)) continue;
         if (inverse && near(X(y), Y(x))) continue;
         if (model.wedge && near(X(x), Y(read.net))) continue;
-        const freespace = series.reduce(
+        if (model.composition && near(X(x), Y(x))) continue;
+        const occupied = model.composition ? [...series, { m: 1, b: 0 }] : series;
+        const freespace = occupied.reduce(
           (acc, l) =>
             Math.min(acc, Math.abs(Y(l.m * (xx[0] + (tx + length / 2 - left) / sx) + l.b) - (ty + 13))),
           Infinity,

@@ -1,3 +1,4 @@
+import { stageCompiler } from "../labs/stage-model.mjs";
 import { isProgramKind } from "./scene-kinds.mjs";
 import { reviseTransmission } from "./stage-transmission.mjs";
 import { updateAffine } from "./affine-tool.mjs";
@@ -42,7 +43,7 @@ export const editStageTool = {
   },
 };
 const editCue =
-  /(?:这[个张幅]|上[次一面张]|刚[刚才]|接着|继续|叠[加到在]|保留|其[他余].{0,3}不变|原[来图先]|换[为成个一下]|改|再[把将加移动]|保持|调[成到]|翻倍|减半|如果[把将]|换一下|增加|减少|翻转|逆序|反过来|反向|换为|切到|反着)/;
+  /(?:这[个张幅]|上[次一面张]|刚[刚才]|接着|继续|叠[加到在]|保留|其[他余].{0,3}不变|原[来图先]|换[为成个一下]|改|再[把将加移动]|保持|调[成到]|翻倍|减半|如果[把将]|换一下|增加|减少|翻转|逆序|反过来|反向|换为|切到|反着|封住|设为障碍|去掉障碍|不固定)/;
 export function stageCandidate(row, owner, chat, query, experiment) {
   if (experiment && (experiment.server !== "visual" || experiment.readings)) return;
   if (!experiment && !editCue.test(query)) return;
@@ -218,10 +219,15 @@ export function reviseStage(prior, change, question) {
       );
     }
     if (input.chain) {
-      const { gx, gy, branch } = state ?? prior.defaults;
+      const active = {...prior.defaults,...state};
       if (!change.chain) return invalid("定长链请传入修改后的 chain。");
+      const {x,y} = stageCompiler(input).frame(active).points.T;
+      // A changed track has a new parameterization. Unless the learner
+      // picked a new target, start at the beginning of the new track.
+      const {targets, ...geometry} = input.chain;
+      const chain = { ...geometry, branch:active.branch, ...(!change.chain.rail && {targets:[[x,y]]}), ...change.chain };
       return composeStage(
-        { title, unit: input.unit, chain: { ...input.chain, branch, targets: [[gx, gy]], ...change.chain } },
+        { title, unit: input.unit, chain },
         prior,
         question,
       );

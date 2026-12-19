@@ -16,6 +16,37 @@ const equation = ({ m, b }) =>
     : fmt(b);
 function status(model, f, inside) {
   const { x, y, root } = f.read;
+  if (model.composition) {
+    const result =
+      f.read.gap === 0
+        ? "输入和输出相同。"
+        : "输出比输入" + (f.read.gap < 0 ? "小 " : "大 ") + fmt(Math.abs(f.read.gap)) + "。";
+    return (
+      result +
+      (model.composition.mode === "all"
+        ? "绿色直线与 y = x 重合，每个输入都成立。"
+        : model.composition.mode === "none"
+          ? "两条直线平行，不会相交。"
+          : !f.read.gap
+            ? "此处两条直线相交，试着移开圆点。"
+            : "左右拖动，让橙色线段缩短到零。")
+    );
+  }
+  if (model.triangle) {
+    if (f.read.area === undefined) return "直线水平，与两坐标轴没有围成三角形。";
+    if (!f.read.area) return "两个截点在原点重合，面积为 0。";
+    const off = inside === false ? "横截点在视窗外。" : "";
+    return (
+      off +
+      "底 " +
+      fmt(Math.abs(root)) +
+      " × 高 " +
+      fmt(Math.abs(f.read.b)) +
+      " ÷ 2 = " +
+      fmt(f.read.area) +
+      "。截距有正负，长度总取绝对值。"
+    );
+  }
   if (f.mode === "parallel") return "两条直线的斜率相同，截距不同，没有交点。";
   if (f.mode === "coincident") return "两条直线重合，整条线上的点都是公共点。";
   if (model.wedge) {
@@ -101,6 +132,19 @@ export function affineScene(lab) {
     div(l, "af-name").textContent = "交换坐标";
     div(l, "af-eq").textContent = "(x, y) → (y, x)";
   }
+  let flow;
+  if (model.composition) {
+    const key = div(legends, "af-label af-identity");
+    key.style.setProperty("--line-hue", colors[1]);
+    div(key, "af-name").textContent = "输入不变";
+    div(key, "af-eq").textContent = "y = x";
+    const strip = div(stage, "af-track");
+    flow = [null, ...model.composition.pipeline].map((fn, i) => {
+      const box = div(strip, "af-hop");
+      div(box, "af-operator").textContent = fn ? fn.name + "(x) = " + equation(fn) : "输入 x";
+      return div(box, "af-value");
+    });
+  }
   const split = model.wedge && div(stage, "af-split");
   const paper = div(stage, "af-paper");
   const help = div(stage, "af-legend");
@@ -177,7 +221,15 @@ export function affineScene(lab) {
     }
   };
   const stops = div(stage, "af-stops");
-  const chips = landmarks.map((u) => button(fmt(u) + unit, () => seek(u), false, stops));
+  const chips = landmarks.map((u) => {
+    const matching =
+      model.triangle &&
+      u !== value &&
+      model.initial.read.area > 0 &&
+      Math.abs(model.frame({ u }).read.area - model.initial.read.area) < 1e-9 * model.initial.read.area;
+    const prefix = model.composition?.fixed === u ? "交点  " : matching ? "等面积  " : "";
+    return button(prefix + fmt(u) + unit, () => seek(u), false, stops);
+  });
   if (!model.map) {
     const compare = button(
       model.wedge ? "对照原均衡" : "对照初始位置",
@@ -192,7 +244,9 @@ export function affineScene(lab) {
     compare.setAttribute("aria-pressed", "true");
   }
   div(help, "af-hint").textContent = model.map
-    ? "沿横轴移动圆点，查看对应值"
+    ? model.composition
+      ? "左右拖动图面，逐层代入"
+      : "沿横轴移动圆点，查看对应值"
     : "上下拖动空心圆，改变" + label;
   control("u", label, min, max, step, unit);
   const cues = Object.fromEntries(landmarks.map((u, i) => ["stop" + i, () => ({ u })]));
@@ -230,7 +284,15 @@ export function affineScene(lab) {
       chips.forEach((b, i) =>
         b.setAttribute("aria-pressed", String(Math.abs(state.u - landmarks[i]) < step * 1e-4)),
       );
-      readout.textContent = status(model, f, view?.inside);
+      if (flow) {
+        flow.forEach((el, i) => (el.textContent = fmt(f.path[i])));
+        flow.at(-1).parentNode.toggleAttribute("data-match", f.read.gap === 0);
+      }
+      readout.textContent = status(
+        model,
+        f,
+        model.triangle ? view && f.read.root >= view.xx[0] && f.read.root <= view.xx[1] : view?.inside,
+      );
       return f.read;
     },
   };

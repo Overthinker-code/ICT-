@@ -21,10 +21,22 @@ export function narrationGuide(verified) {
       guide +
       "每个状态的独立变量在 set，结果在 read。对照正在显示的位置、选定时刻和目标。注意分量、方向、极限状态和理想化条件。"
     );
+  if (verified.type === "affineScene" && verified.evidence?.source?.pipeline)
+    return (
+      guide +
+      "从最里层一步步代入，化简后与 y=x 联立，说明满足条件的输入有几个。例算只引用 path 中真实的相邻两步，有唯一交点时可以直接点选交点。"
+    );
+  if (verified.type === "affineScene" && verified.evidence?.source?.triangle)
+    return (
+      guide +
+      "把两个截点分别代入原式。用截距的绝对值求三角形的底和高，同时考察参数正负号，说明零截距的退化情况。"
+    );
   if (verified.type === "affineScene")
     return (
       guide +
-      (verified.evidence?.source?.wedge ? "从原始逆需求、未含税的逆供给出发。买方实付价减卖方实收价等于单位税额，补贴取负。第二条绘图线是供给加价差，交点纵坐标是买方实付价。用无价差的均衡价对比买卖双方，核对两方分担之和。成交量为零时只报告临界值。" : "") +
+      (verified.evidence?.source?.wedge
+        ? "从原始逆需求、未含税的逆供给出发。买方实付价减卖方实收价等于单位税额，补贴取负。第二条绘图线是供给加价差，交点纵坐标是买方实付价。用无价差的均衡价对比买卖双方，核对两方分担之和。成交量为零时只报告临界值。"
+        : "") +
       "先用原题的变量写出直线。系数对 [a,b] 表示 a+b×参数。注意横纵轴含义、单位、分母为零时平行或重合、端点是否包含。观察区间若为演示范围不能据此截断原题的解集。若求取值范围，从方程或不等式推导，再核对边界。"
     );
   if (verified.type !== "traceScene") return "";

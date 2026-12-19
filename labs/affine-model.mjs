@@ -1,3 +1,4 @@
+import { linearChain } from "./affine-chain.mjs";
 // A first-degree family is represented by its coefficients, not executable
 // expressions. [a,b] denotes a + b*u. The same coordinate u drives all rows.
 const need = (test, message) => {
@@ -78,8 +79,9 @@ function events(lines, { min, max }, map) {
     .filter((v, i, vs) => !i || cancel(v, vs[i - 1]) !== 0);
 }
 export function affineModel(source) {
+  if (source && Object.hasOwn(source, "pipeline")) return linearChain(source);
   need(
-    item(source, ["lines", "parameter", "axes", "quadrant", "domain", "inverse", "at", "wedge"]),
+    item(source, ["lines", "parameter", "axes", "quadrant", "domain", "inverse", "at", "wedge", "triangle"]),
     "请只传直线、坐标轴、参数和观察位置。",
   );
   const { lines: raw, parameter, domain, inverse, axes = ["x", "y"], quadrant, at: stops = [] } = source;
@@ -163,7 +165,34 @@ export function affineModel(source) {
     d.name = "买方愿付价";
     s.name = "供给价加单位价差";
   }
+  const triangle = source.triangle === true;
+  need(source.triangle === undefined || typeof source.triangle === "boolean", "坐标轴截距三角形应为布尔值。");
+  need(
+    !triangle || (!map && lines.length === 1 && lines[0].m.some(Boolean)),
+    "截距三角形须与两个坐标轴都有唯一交点。",
+  );
   const levels = events(lines, control, map);
+  if (triangle) {
+    const { m, b } = lines[0];
+    const m0 = at(m, value),
+      b0 = at(b, value);
+    // Find all parameters giving the initial area. The two signs in
+    // b² = ±2Sm cover both signs of the slope without losing vertices.
+    if (m0)
+      for (const sign of [-1, 1]) {
+        const k = (sign * b0 * b0) / Math.abs(m0);
+        for (const root of zeroes(b[1] ** 2, 2 * b[0] * b[1] - k * m[1], b[0] ** 2 - k * m[0])) {
+          if (
+            root >= min &&
+            root <= max &&
+            at(m, root) &&
+            !levels.concat(value).some((n) => cancel(root, n) === 0)
+          )
+            levels.push(root);
+        }
+      }
+    levels.sort((a, b) => a - b);
+  }
   if (wedge && min < 0 && max > 0 && !levels.includes(0)) {
     levels.push(0);
     levels.sort((a, b) => a - b);
@@ -182,6 +211,7 @@ export function affineModel(source) {
       : pair
         ? { x: metric("交点 · " + axes[0]), y: metric("交点 · " + axes[1]), det: metric("斜率差") }
         : { m: metric("斜率"), b: metric("纵截距"), root: metric("横截距") };
+  if (triangle) quantities.area = metric("截距三角形面积");
   function frame({ u }) {
     need(finite(u) && u >= min && u <= max, "参数不在允许范围内。");
     const series = lines.map((l) => ({ name: l.name, m: at(l.m, u), b: at(l.b, u) }));
@@ -219,6 +249,7 @@ export function affineModel(source) {
     } else {
       mode = "line";
       read = { m: p.m, b: p.b, ...(p.m ? { root: -p.b / p.m } : {}) };
+      if (triangle && p.m) read.area = Math.abs(read.root * p.b) / 2;
       quadrants = lineVisits(p.m, p.b);
     }
     need(Object.values(read).every(Number.isFinite), "交点超出可表示的数值范围。");
@@ -230,6 +261,7 @@ export function affineModel(source) {
     lines,
     axes: wedge ? ["成交量 Q", "单位价格" + (control.unit ? " / " + control.unit : "")] : axes,
     wedge,
+    triangle,
     baseline,
     quadrant,
     control: { key: "u", ...control, step: (max - min) / 400 },

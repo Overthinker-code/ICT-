@@ -1,13 +1,41 @@
+import { bindAffine, interceptTriangle } from "./affine-input.mjs";
 import { affineModel, afNumber as show } from "../labs/affine-model.mjs";
 import { buildConceptArtifact } from "./concept-artifact.mjs";
 export const affineGuide =
-  "一或两条以同一个参数变化的直线、供需交点变化，只传 title 与 affine:{lines:[{name:名称,m:斜率,b:截距},...],parameter:{label:参数名,min:下限,max:上限,value:起点},axes?:[横轴名,纵轴名],quadrant?:目标象限整数1到4,at?:要观察的参数值数组}。统一为 纵=m×横+b。m、b 各填常数或 [常数项,参数系数]，如随参数 t 变化的量 a+c*t 填 [a,c]。题目未给参数范围可选演示区间。从量税或每单位补贴另设 wedge:true，横轴为数量、纵轴为单价，第一条逆需求，第二条逆供给的截距填 [原截距,1]，参数为每单位税额（补贴为负），上限不超过逆需求截距减原供给截距。若只考察固定直线在闭区间上取值及反函数，则仅传 lines:[单条常数系数的线]、domain:[左,右]、inverse:true，不传 parameter。";
+  "一或两条以同一个参数变化的直线、供需交点变化，只传 title 与 affine:{lines:[{name:名称,m:斜率,b:截距},...],parameter:{label:参数名,min:下限,max:上限,value:起点},axes?:[横轴名,纵轴名],quadrant?:目标象限整数1到4,at?:要观察的参数值数组}。统一为 纵=m×横+b。m、b 各填常数或 [常数项,参数系数]，如随参数 t 变化的量 a+c*t 填 [a,c]。题目未给参数范围可选演示区间。从量税或每单位补贴另设 wedge:true，横轴为数量、纵轴为单价，第一条逆需求，第二条逆供给的截距填 [原截距,1]，参数为每单位税额（补贴为负），上限不超过逆需求截距减原供给截距。若只考察固定直线在闭区间上取值及反函数，则仅传 lines:[单条常数系数的线]、domain:[左,右]、inverse:true，不传 parameter。两坐标轴和直线围成三角形时加 triangle:true。连续函数作用则只传 pipeline:[{name:短英文名,m:数值斜率,b:数值截距},...]，从里到外按实际计算顺序写2至6项，重复作用就重复原函数，不传复合结果。";
 const quadrant = ["", "一", "二", "三", "四"];
 const location = (k) => (k ? "第" + quadrant[k] + "象限" : "坐标轴上");
 const format = (model, u) => model.control.label + " = " + show(u) + (model.control.unit || "");
 function detail(model, f) {
   const { x, y, m, b } = f.read,
     prefix = format(model, f.u) + " 时，";
+  if (model.composition) {
+    const list = f.path.map(show);
+    return (
+      "输入依次经过 " +
+      model.composition.pipeline.map((fn) => fn.name).join("、") +
+      "，得到 " +
+      list.join(" → ") +
+      "。" +
+      (f.read.gap === 0 ? "最终值等于输入。" : "最终值与输入相差 " + show(Math.abs(f.read.gap)) + "。")
+    );
+  }
+  if (model.triangle) {
+    return (
+      prefix +
+      (f.read.area === undefined
+        ? "直线水平，没有唯一的横截距。"
+        : !f.read.b
+          ? "直线通过原点，两个截点重合，面积为 0。"
+          : "两个截点为 (" +
+            show(f.read.root) +
+            ", 0) 与 (0, " +
+            show(b) +
+            ")。取截距的绝对值作底和高，面积为 " +
+            show(f.read.area) +
+            "。")
+    );
+  }
   if (model.wedge) {
     const unit = model.control.unit || "";
     const { net, buyerChange, sellerChange } = f.read;
@@ -67,13 +95,28 @@ function detail(model, f) {
   return prefix + "斜率为 " + show(m) + "，纵截距为 " + show(b) + "。直线" + where + "。";
 }
 function evidence(model, source) {
-  const law = model.wedge
-    ? "纵坐标 y 是买方实付价。第二条已加上单位价差 u，卖方实收 net 等于 y−u。双方变动均相对于无价差的均衡价计算。成交量归零处为停市边界。"
-    : model.map
-      ? "自变量在闭区间取值，交换坐标表示反关系。只有斜率非零时该区间存在反函数。"
-      : model.pair
-        ? "两直线斜率不等才有唯一交点。平行和重合分开处理。横纵坐标为零的点不属于任何象限。"
-        : "考察整条直线，不受当前视口影响。横轴、纵轴均不属于任何象限。";
+  if (model.composition)
+    return {
+      source,
+      law: "pipeline 按从里向外的实际顺序作用于每个实数，window 只表示可拖动窗口。每一步结果见 path，gap 是最终输出减输入。判断回到原值应解复合结果与 y=x 的交点。",
+      equation: model.composition.equation,
+      fixed: model.composition.fixed,
+      conclusion: model.composition.conclusion,
+      initial: model.initial,
+      observations: model.references.map((u) => {
+        const { path, read } = model.frame({ u });
+        return { u, path, read };
+      }),
+    };
+  const law = model.triangle
+    ? "截距三角形的面积等于横、纵截距绝对值乘积的一半。截距可为负数；初始面积也可能对应另一个参数。水平线不围成三角形。"
+    : model.wedge
+      ? "纵坐标 y 是买方实付价。第二条已加上单位价差 u，卖方实收 net 等于 y−u。双方变动均相对于无价差的均衡价计算。成交量归零处为停市边界。"
+      : model.map
+        ? "自变量在闭区间取值，交换坐标表示反关系。只有斜率非零时该区间存在反函数。"
+        : model.pair
+          ? "两直线斜率不等才有唯一交点。平行和重合分开处理。横纵坐标为零的点不属于任何象限。"
+          : "考察整条直线，不受当前视口影响。横轴、纵轴均不属于任何象限。";
   return {
     source,
     law,
@@ -89,12 +132,15 @@ function evidence(model, source) {
 function visits(model) {
   const { min, max, value } = model.control,
     mid = min + (max - min) / 2;
-  const sorted = [...new Set([min, max, ...model.stops, value, ...model.levels, mid])]
+  const sorted = [...new Set([value, ...model.levels, ...model.stops, min, max, mid])]
     .slice(0, 7)
     .sort((a, b) => a - b);
   return sorted;
 }
 export function composeAffine(title, source, question = "") {
+  source = bindAffine(source, question);
+  if (source?.lines?.length === 1 && source.parameter && interceptTriangle(question))
+    source = { ...source, triangle: true };
   // Preserve the distinction even if a planner described the shifted
   // equations but omitted the display flag. Never infer it from slopes alone.
   if (
@@ -130,7 +176,17 @@ export function composeAffine(title, source, question = "") {
     detail: { guidance },
   }));
   product.displaySummary =
-    (model.wedge ? "供需与价差" : model.map ? "区间映射" : model.pair ? "直线交点" : "斜率与截距") +
+    (model.composition
+      ? "逐层代入与不动点"
+      : model.triangle
+        ? "截距与面积"
+        : model.wedge
+          ? "供需与价差"
+          : model.map
+            ? "区间映射"
+            : model.pair
+              ? "直线交点"
+              : "斜率与截距") +
     " · 已复算 " +
     product.verification.samples +
     " 组状态";
@@ -162,6 +218,10 @@ export function updateAffine(prior, change) {
     throw Error("请只修改 affine 中的目标范围、直线或参数。");
   const current = prior.input.source;
   const next = { ...current, ...patch };
+  if (current.pipeline && patch.initial == null && prior.state?.u != null) {
+    const { min, max } = affineModel({ ...next, initial: undefined }).control;
+    next.initial = Math.min(max, Math.max(min, prior.state.u));
+  }
   if (current.parameter) {
     if (
       Object.hasOwn(patch, "parameter") &&

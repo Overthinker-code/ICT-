@@ -6,6 +6,35 @@ const value = (a, u) => (Array.isArray(a) ? a[0] + a[1] * u : a);
 function check(input, model, p, m) {
   const { u } = p,
     { mode, quadrants } = model.frame(p);
+  if (model.composition) {
+    // The drawn graph uses folded coefficients. Verify the dependency
+    // graph by independent forward substitution at each waypoint and
+    // check fixed points by solving the inverse collinearity condition.
+    const f = model.frame(p);
+    const forward = (x, trace = false) => {
+      for (const [i, fn] of input.source.pipeline.entries()) {
+        x = x * fn.m + fn.b;
+        if (trace) same("复合的第" + (i + 1) + "层", f.path[i + 1], x);
+      }
+      return x;
+    };
+    const { fixed, mode, equation } = model.composition;
+    const end = forward(u, true);
+    same("原输入", m.x, u);
+    same("最终输出", m.y, end);
+    same("回到输入的偏差", m.gap, end - u, Math.max(Math.abs(u), Math.abs(end), 1));
+    same("复合直线", equation.m * u + equation.b, end, Math.abs(equation.m * u) + Math.abs(equation.b));
+    const base = forward(0),
+      delta = forward(1) - base - 1;
+    if (mode === "one") {
+      same("不动点复算", forward(fixed), fixed, Math.abs(equation.b) + Math.abs(fixed));
+      same("两点确定交点", delta * fixed, -base, Math.abs(fixed) + Math.abs(base));
+    } else {
+      same("与恒等线平行", delta, 0, Math.max(Math.abs(base), 1));
+      if ((mode === "all") !== (base === 0)) fail("identity", "与恒等线重合的条件不成立。");
+    }
+    return result("逐层代入与不动点", "每步输出", "交点", "回到原值");
+  }
   const equations = input.source.lines.map((l) => ({ slope: value(l.m, u), offset: value(l.b, u) }));
   const [f, g] = equations;
   const approx = (key, actual, exp, scale) => same(key, actual, exp, Math.abs(scale));
@@ -45,6 +74,12 @@ function check(input, model, p, m) {
     same("纵截距", m.b, f.offset);
     if (f.slope) res(f, m.root, 0);
     else absent("唯一横截距", m.root);
+    if (model.triangle) {
+      if (f.slope) {
+        if (!(m.area >= 0)) fail("area", "三角形面积须非负。");
+        same("截距三角形面积", m.area * 2 * Math.abs(f.slope), f.offset * f.offset);
+      } else absent("水平线无封闭三角形", m.area);
+    }
     // Independently probe all intervals cut by the two axes.
     const root = m.root ?? 0,
       radius = Math.abs(root) + 1 + Math.abs(root) * 0.25;
@@ -83,7 +118,13 @@ export function auditAffine(input, defaults) {
       ...report,
       ok: true,
       checked: true,
-      rules: model.wedge ? [...rules, "独立复算价差与双方价格变动"] : rules,
+      rules: model.composition
+        ? ["参数与观察窗", "逐层代入", "复合系数", "不动点与恒等映射"]
+        : model.triangle
+          ? [...rules, "截距与三角形面积"]
+          : model.wedge
+            ? [...rules, "独立复算价差与双方价格变动"]
+            : rules,
       samples: samples.size,
     };
   } catch (error) {

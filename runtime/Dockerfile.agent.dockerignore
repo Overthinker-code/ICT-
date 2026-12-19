@@ -39,6 +39,8 @@
 !server/experiment-verification.mjs
 !server/extra-verification.mjs
 !server/scene-audit.mjs
+!server/affine-input.mjs
+!server/linear-input.mjs
 !server/scene-affinity.mjs
 !server/scene-narration.mjs
 !server/trace-audit.mjs
@@ -70,6 +72,7 @@
 !labs/stage-model.mjs
 !labs/trace-model.mjs
 !labs/affine-model.mjs
+!labs/affine-chain.mjs
 !labs/trace-data.mjs
 !labs/trace-data-view.mjs
 !labs/trace-dom.mjs

@@ -1,7 +1,28 @@
+import { declaredChain, interceptTriangle } from "./affine-input.mjs";
 // A hint narrows *how to describe the first tool call*. Values, boundaries,
 // equations and steps are extracted by the model and checked by the solver.
 // Uncertain or competing fits retain the normal menu. A retry always reopens it.
 const contracts = [
+  [
+    "trace:paths",
+    /网格|点阵|格点|棋盘|方格|格子|grid|lattice/i,
+    /右|right/i,
+    /下|down/i,
+    /路径|走法|路[线径数]|多少条|几条|最短|计数|paths?/i,
+    /\d/,
+  ],
+  [
+    "trace:lcs",
+    /最长公共子序列|最长共同子序列|\blcs\b|longest common subsequence/i,
+    /[a-zA-Z]{2}.*[a-zA-Z]{2}|[“「‘"']|[、,]|\d/,
+  ],
+  [
+    "chain",
+    /导轨|滑槽|轨道上|straight guide|slider.*track/i,
+    /连杆|刚性杆|双杆|两(?:根|条|段)杆|长度|杆长|臂长|links?|arm/i,
+    /铰|关节|两解|装配|轴|支点|铰链|joint|pivot|hinge/i,
+    /\d/,
+  ],
   [
     "affine",
     /(?:一次函数|直线|线性关系|linear functions?|straight line)/i,
@@ -147,6 +168,8 @@ const incompatible = {
   affine:
     /最高限价|价格上限|限价上限|价格下限|最低限价|二次|平方|圆|椭圆|抛物线|反比例|分段|切线|对数|三角函数|指数|二阶|双曲线|\^|²|sin\(|cos\(|1\s*\/\s*x|x\s*\*?\s*x|quadratic/i,
   span: /四杆|四连杆|对角线|动力学|受力|外接圆|内切圆|周长固定|铰链力|滑轮|三棱锥/,
+  "trace:paths": /斜走|向上走|对角线|向左走|加权|传送门|骑士|环绕|diagonal|weighted/i,
+  "trace:lcs": /连续子串|编辑距离|最长公共子串|三条|三个序列|substring|edit distance/i,
   "trace:series": /概率|百分比|复利|累计求和|加权/,
   transmission: /(?<!不|无|没有|忽略|不发生|不考虑|不允许)打滑|过载|同步齿|张力|卷扬|绳长/,
   motion:
@@ -157,13 +180,26 @@ const incompatible = {
   optics: /坐标|端点|半透|焦距|凸|凹/,
   "trace:scan": /反转核|翻转(?:权重|卷积核)|有填充|非零填充|填充为\s*[1-9]/,
 };
-export function sceneAffinity(query, { editing = false } = {}) {
+export function sceneAffinity(query, { editing = false, priorQuery = "" } = {}) {
   if (!query || query.length > 2200 || stop.test(query)) return null;
   const q = query
     .replace(/([a-zA-Z)])([²³⁴⁵⁶⁷⁸⁹])/g, "$1^$2")
     .normalize("NFKC")
     .replace(/−/g, "-");
-  if (editing && partialChange.test(q)) return { method: "revise_scene" };
+  // A reference such as "把这个点封住" belongs to the selected experiment.
+  // Do not treat a new standalone request as a revision merely for sharing a topic.
+  const request = declaredChain(query);
+  if (request) return { method: "compose_scene", protocol: "affine", kind: "pipeline" };
+  const follow =
+    priorQuery &&
+    /还是|同样|改[为成]|拖|刚才|上面|继续|再把|沿用|依然|不固定|仍|不变/.test(q) &&
+    /截距|两轴|两坐标轴|斜率|三角形/.test(q) &&
+    !/光线|光路|折射|透镜|反射|物理/.test(q) &&
+    interceptTriangle(priorQuery);
+  if (interceptTriangle(q) || (follow && !editing))
+    return { method: "compose_scene", protocol: "affine", kind: "triangle" };
+  if (editing && (partialChange.test(q) || follow || /更新刚才|封住|设为障碍|去掉障碍/.test(q)))
+    return { method: "revise_scene" };
   const hits = new Set(
     contracts.flatMap(([method, ...tests]) =>
       tests.every((test) => test.test(q)) &&
@@ -186,6 +222,15 @@ export function stagePrompt(focus) {
   if (focus.method === "revise_scene")
     return "这次修改刚才的实验。请沿用 version 和原输入，只发变化项，按用户选中的状态继续。";
   const field = focus.protocol;
+  if (focus.kind === "pipeline")
+    return "用 compose_scene 的 affine.pipeline 逐层表示题设函数，按从内到外的实际运算次序，同一函数每用一次占一项。只传 title、affine.pipeline，自动求不动点。";
+  if (focus.kind === "triangle")
+    return "用 compose_scene 的 affine 直线族及 triangle:true。保留原斜率、截距与参数初值。可自由改变的截距未给范围时，演示区间包含零与初值的相反数。";
+  if (field === "chain")
+    return "用 compose_scene 的 chain 表示两个转动关节，lengths 按从基点到目标的次序。若目标受直线导轨约束必须给 rail 的两个端点，不可换成二维自由拖动；names 依次是固定点、中间铰点、目标点。";
+  if (focus.kind === "paths")
+    return "使用 trace 的 paths，shape 是格点的行列数；题中若按方格计数则两维各加一。从左上到右下，不传计数结果。";
+  if (focus.kind === "lcs") return "使用 trace 的 lcs，a、b 按题目顺序原样传入，不传递推表或结果。";
   return (
     "本题适合在 compose_scene 中使用 " +
     field +
@@ -230,6 +275,52 @@ export function focusedDefinitions(focus, definitions, functions) {
   const properties = Object.fromEntries(
     ["title", "unit", protocol].filter((k) => schema.properties[k]).map((k) => [k, schema.properties[k]]),
   );
+  if (focus.kind === "pipeline") {
+    properties.affine = {
+      type: "object",
+      required: ["pipeline"],
+      properties: {
+        pipeline: {
+          type: "array",
+          minItems: 2,
+          maxItems: 6,
+          description: "按计算次序，最先作用的写在前面。",
+          items: {
+            type: "object",
+            required: ["name", "m", "b"],
+            properties: {
+              name: { type: "string" },
+              m: { type: "number", description: "斜率" },
+              b: { type: "number", description: "截距" },
+            },
+          },
+        },
+      },
+    };
+  }
+  if (protocol === "trace" && ["paths", "lcs"].includes(focus.kind)) {
+    const paths = focus.kind === "paths";
+    properties.trace = {
+      type: "object",
+      required: paths ? ["kind", "shape"] : ["kind", "a", "b"],
+      properties: {
+        kind: { type: "string", enum: [focus.kind] },
+        ...(paths
+          ? {
+              shape: { type: "array", items: { type: "integer" }, description: "[行数,列数]，1 至 10" },
+              blocked: {
+                type: "array",
+                items: { type: "array", items: { type: "integer" } },
+                description: "封住的格点 [[行,列],…]，从1开始",
+              },
+            }
+          : {
+              a: { type: "string", description: "原序列一，1至12个字符" },
+              b: { type: "string", description: "原序列二，1至12个字符" },
+            }),
+      },
+    };
+  }
   if (protocol === "flight") {
     properties.flight = {
       ...properties.flight,

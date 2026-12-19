@@ -104,9 +104,55 @@
 .af-split {
   padding: 6px 10px;
   text-align: center;
-  font: 600 14px/1.4 system-ui, sans-serif;
+  font:
+    600 14px/1.4 system-ui,
+    sans-serif;
   font-variant-numeric: tabular-nums;
   color: #62401f;
   background: #fff7ec;
   border-radius: 7px;
+}
+.af-identity .af-name:before {
+  background: repeating-linear-gradient(90deg, var(--line-hue) 0 5px, transparent 5px 8px);
+}
+.af-track {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 7px 17px;
+  padding: 3px 5px;
+  font-variant-numeric: tabular-nums;
+}
+.af-hop {
+  position: relative;
+  flex: 1 1 86px;
+  background: #f0f5f5;
+  padding: 8px 12px;
+  border-radius: 10px;
+  text-align: center;
+}
+.af-hop:not(:first-child)::before {
+  content: "→";
+  color: #52817f;
+  position: absolute;
+  top: 50%;
+  left: -15px;
+  transform: translateY(-52%);
+}
+.af-hop:last-child {
+  background: #fef3e8;
+  color: #923d14;
+}
+.af-hop[data-match] {
+  background: #ddf5ea;
+  color: #046858;
+}
+.af-operator {
+  font-size: 13px;
+  line-height: 1.4;
+  color: #3e6261;
+}
+.af-value {
+  font-size: 18px;
+  font-weight: 650;
+  line-height: 1.5;
 }
