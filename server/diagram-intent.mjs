@@ -9,8 +9,10 @@ import { instrumentIntent } from "./instrument-lesson.mjs";
 import { wantsJourney } from "./journey.mjs";
 import { workshopIntent } from "./workshop.mjs";
 
+// Both callers already ask independentExplanation to resolve translation intent.
+// A second match on an example can wrongly suppress an architecture lesson.
 export const unrelatedTask =
-  /翻译(?:成|为|下|一下)|译成|用.{0,8}翻译|写(?:[一两\d]|篇|个|出|作)|文案|续写|诗歌|编程|写代码|给.{0,3}句答案|(?:用|只需|就用|只要)[一二两三四五六七八九\d]+句|不想(?:看|做|要)(?:图|画布|可视化)|\b(?:translate|write a|no diagrams?|without a graph|text only)\b/i;
+  /写(?:[一两\d]|篇|个|出|作)|文案|续写|诗歌|编程|写代码|给.{0,3}句答案|(?:用|只需|就用|只要)[一二两三四五六七八九\d]+句|不想(?:看|做|要)(?:图|画布|可视化)|\b(?:write a|no diagrams?|without a graph|text only)\b/i;
 
 export const explicitTable =
   /(?:对照|对比|比较)(?:一览)?表|(?:列|用|做|整理成)(?:一张|个)?表(?:格)?(?:来)?(?:对照|对比|区分|比较)/;
@@ -69,7 +71,7 @@ export function diagramCandidate(q, display) {
   )
     return false;
   if (
-    /撞向|撞上|相撞|正碰|弹性碰|完全非弹性|高考|第.{1,5}题|证明|求解|解方程|定积分|微积分|微分.{0,8}积分|积分.{0,8}微分|导数|立体几何|截面|弹簧|碰撞|斜面|带电粒子|电磁|画函数|坐标|题图|查论文|新闻|今天|最新|代码|程序|翻译(?!软件|系统|工具|模型|原理|器)|写信|创作|[=＝]/.test(
+    /撞向|撞上|相撞|正碰|弹性碰|完全非弹性|高考|第.{1,5}题|证明|求解|解方程|定积分|微积分|微分.{0,8}积分|积分.{0,8}微分|导数|立体几何|截面|弹簧|碰撞|斜面|带电粒子|电磁|画函数|坐标|题图|查论文|新闻|今天|最新|代码|程序|写信|创作|[=＝]/.test(
       q,
     )
   )

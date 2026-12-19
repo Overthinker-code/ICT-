@@ -68,3 +68,23 @@ test("人数、次数和观测值分开读取，保留重复值和极值选择",
   assert.deepEqual(b.defaults,{index:0,value:100});
   assert.match(b.opening,/80分/);
 });
+
+test("positional edits retain the original sample index, units, duplicate values and order",()=>{
+  const series = "抽取 6 个样本，8、-5、6、-5、0、12，";
+  for(const [verb, index, target] of [
+    ["最后一个数调成 -3",5,-3],
+    ["将第四个数据改为 18",3,18],
+    ["把第 2 项调整到 -1",1,-1],
+    ["倒数第三个点换成 0",3,0],
+    ["最高分改为 22",5,22],
+    ["最后一项变为 2.15",5,2.15],
+  ]) {
+    const q = series + verb + "，平均数和中位数如何变化？";
+    assert.deepEqual(statisticsLesson(q)?.defaults,{index,value:target},q);
+  }
+  for (const edit of ["第0个数改为 2", "第七个数据换成 2", "排序后第一个数换成 5", "第一项改为 2，第三项调为 1", "最后两个数替换为 1"]) {
+    const q=series+edit+"，中位数怎么变？";
+    assert.equal(statisticsLesson(q),null,q);
+  }
+  assert.equal(statisticsLesson("12cm、8cm、4cm，把第一项改为 3m，中位数怎么变？"),null);
+});

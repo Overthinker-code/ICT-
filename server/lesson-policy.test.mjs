@@ -47,3 +47,15 @@ test("文字追问保留原题条件；资料、历史和混合排除始终优�
  }
  for(const q of ["只用文字版附件","只用文字稿","不要参考讲义，只用文字说明","忽略上个回答，只用文字","只用《文字》","只用文字回答，排除第二段"])assert.equal(ask(q),false,q);
 });
+
+import { conceptLab } from "./concept-lab.mjs";
+test("an example survives the whole routing chain, while commands stay text-only", () => {
+  for (const q of [
+    "用一个翻译案例解释 Transformer 里面的交叉注意力，给我看看架构图",
+    "用机器翻译举例说明 Transformer 的自注意力和交叉注意力，有图可拖。",
+    "用法语和中文的翻译过程来讲编码器和解码器，画个 Transformer。",
+  ]) assert.equal(conceptLab(q)?.kind, "transformer", q);
+  for (const q of ["帮我翻译这个 Transformer 架构图", "把这段 Transformer 的论文翻译成中文", "Translate this Transformer caption"]) {
+    assert.equal(conceptLab(q), null, q);
+  }
+});
