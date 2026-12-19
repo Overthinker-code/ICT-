@@ -15,17 +15,36 @@ function parse(question){
     .replace(/\\(?:text|mathrm)\{([^{}]+)\}/g,"$1").replace(/\\mu/g,"μ")
     .replace(/(?:×|\\times|·|\*)10\^?\{?([+-]?\d+)\}?/g,"e$1")
     .replace(/(微|毫|纳|皮)库仑/g,"$1库");
-  const opposed=/异号|异种|一正一负|一负一正|正负(?:点)?电荷|电偶极子|±/.test(q);
-  const positives=/两(?:个|枚)?(?:等量的?|相同的?)?正(?:点)?电荷|[均都](?:是|为)?正(?:电荷|点电荷)|同为正|等量正(?:点)?电荷/.test(q);
-  const negatives=/两(?:个|枚)?(?:等量的?|相同的?)?负(?:点)?电荷|[均都](?:是|为)?负(?:电荷|点电荷)|同为负|等量负(?:点)?电荷/.test(q);
+  // First recognise quantity and polarity as separate attributes. A phrase
+  // such as “大小相同的” must not hide the charge sign that follows it.
+  if (/(?:只有|仅知|其中|有)一(?:个|枚|颗|只)(?:是|为|带|带有|的电荷为)?[正负]/.test(q) &&
+      !/另一个|其余|同号|异号/.test(q)) return null;
+  const pairDescription=q
+    .replace(/(?:电荷量|带电量|电量|大小|绝对值)(?:不相等|不等|不一样|不同|有差异)的?/g,"不等量")
+    .replace(/(?:电荷量|带电量|电量|大小|绝对值|电荷量大小)?(?:完全|恰好|都|均)?(?:相等|相同|一样|一致)的?/g,"等量")
+    .replace(/(?:二|2|两)(?:个|枚|粒|颗|只|处)?(?:都是|全是|都为|均为|均是|都是带|都带有?|均带有?)?/g,"两")
+    .replace(/(?:负的|带负电的|带负的)(?=点?电荷)/g,"负")
+    .replace(/(?:正的|带正电的|带正的)(?=点?电荷)/g,"正");
+  const signs = [...pairDescription.matchAll(/([正负])(?:点)?电荷/g)].map(m=>m[1]);
+  const opposed=/异号|异种|一正一负|一负一正|正负(?:点)?电荷|电偶极子|±|左正右负|左负右正/.test(q) ||
+    signs.length===2 && signs[0]!==signs[1];
+  const explicitPair=/(?:两|一对)(?:等量的?|不等量的?|同号的?)?[正负]点?电荷|(?:等量|同号)的?[正负]点?电荷/.test(pairDescription) || signs.length===2;
+  const carries=sign=>new RegExp("(?:[均都全](?:带有?|是|为)?|同为)"+sign+"(?:的?点)?电").test(q) ||
+    (!opposed && explicitPair && signs.length>0 && signs.every(s=>s===sign));
+  const positives=carries("正"),negatives=carries("负");
   const same=positives||negatives||/同号|同种/.test(q);
-  const unequal=/不等量|电荷量(?:不等|不同)|大小不同|大小不等|电量不等/.test(q);
-  const equal=/(?<!不)等量|大小相等|电荷量相等|电偶极子/.test(q);
+  const unequal=/不等量|(?:电荷量|电量|大小|绝对值)不(?:相)?(?:等|同|一样)/.test(pairDescription);
+  const equal=/(?<!不)等量|电偶极子/.test(pairDescription);
+  if (equal && !same && !opposed && !/\d/.test(q) && !/例如|举例|对照|对比|比较/.test(q))return null;
   if(equal&&unequal || same&&opposed&&!/对比|比较|切换|变化|区别|不同|两种|同号和异号|同号与异号/.test(q))return null;
-  const reverse=negatives||/左负右正|一负一正|左[侧边]?(?:的)?(?:电荷)?(?:为|是)?负/.test(q);
+  const reverse=negatives||opposed&&signs.length===2&&signs[0]==="负"||/左负右正|一负一正|左[侧边]?(?:的)?(?:电荷)?(?:为|是)?负/.test(q);
   if(positives&&negatives || /电荷量之比|大小之比|点电荷数|未知电荷|不能使用示例/.test(q))return null;
   const sign=reverse?-1:1;
   let q1=2*sign,q2=(unequal?1:2)*(same&&!opposed?sign:-sign);
+  // A sign or magnitude stated for just one member is not enough to
+  // infer the other. Leave it to clarification rather than a default pair.
+  if (!opposed && !same && (signs.length || /带[正负]电/.test(q)) &&
+      !new RegExp(num+"(?:"+units+")").test(q))return null;
   const pair=q.match(new RegExp("("+num+")(?:和|与|及|、|,)("+num+")("+units+")(?![a-zA-Z])"));
   if(pair)q=q.replace(pair[0],pair[1]+pair[3]+"和"+pair[2]+pair[3]);
   const charges=[];
@@ -107,7 +126,7 @@ function fieldDirection(ex,ey){
 export function electrostaticLesson(q){
   if(typeof q!=="string"||q.length>260||!independentExplanation(q)||shortAnswerRequested(q)||presentationMode(q)==="text")return null;
   if(/只(?:用|要|讲|看|给|列|需)|纯文|不要(?:演示|画布|画|实验)|不用(?:演示|画布|画|实验)|不需要(?:演示|画布|画|实验)|不要示例|不能假设|只问|条件不足|条件不够|信息不足|数据不足|缺少|缺失|条件是否|未知|无法确定|不确定|表格|连线外|连线延长线|几倍|球壳|弹簧|重力|碰撞|速度|力学|摆球|绳|棱镜|干涉|偏振|折射|微分|积分|电介质|两对|第三|多组|多电荷|多个|电荷阵列|等边|等腰|电荷分布|电荷面密度|沿轴|沿直线移动|公式推导|写一|作文|试题|提示|先别|质点|只作|不需要可视化/.test(q))return null;
-  if(!/点电荷|等势线|电场线|电偶极子|[两双]个?.{0,8}电荷|同号.{0,6}电荷|异号.{0,6}电荷/.test(q) ||
+  if(!/点电荷|等势线|电场线|电偶极子|[两双]个?[^。，？！]{0,19}电荷|同号.{0,6}电荷|异号.{0,6}电荷/.test(q) ||
      !/电场|场强|电势|等势|电偶极子/.test(q))return null;
   if(/匀强|均匀电场|运动|轨迹|电场力|受力|加速度|偏转|动力学|动能|电势能|做功|电势差|电压|粒子|磁场|电磁|电流|电路|导体|接地|电容|平行板|平板|金属|带电球|绝缘体|介质|电通量|高斯|镜像|势垒|三维|立体|感应|屏蔽|电解|势函数|偶极矩|电子|质子|库仑力|负试探|正试探|示意题|证明|编程|代码|题图|如图|选项|命题|出题|诗歌|对错|禁止.{0,4}示例|只给|不要示例|推导|单个|孤立|一个点电荷|[三四五六七八九十3-9](?:个|枚|粒).{0,5}电荷/.test(q))return null;
   const parsed=parse(q);

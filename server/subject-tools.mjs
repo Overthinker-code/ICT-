@@ -137,6 +137,10 @@ export function quantitativeInteraction(query){
 
 export function presentationMode(query, preference = "auto") {
   const text = presentationIntent(query);
+  // In “上图” the same word can ask for an illustration or point at the
+  // preceding figure. An explicit negative instruction takes precedence
+  // over both the auto preference and any subject-specific suggestion.
+  if (/(?:不用|不要|不必|无需|不需要|(?<![识区分辨鉴特判])别)(?:再|给我|给|帮我){0,2}(?:上|放|插|贴|加|带|附上|整)(?:一张|任何|什么|个)?(?:插图|配图|图(?:片|解|表)?|动图|动画|画布)|先不(?:配图|作图|上图|出图)/.test(text)) return "text";
   if (/不想(?:看|要|做|用)(?:任何|这个|看)?(?:图|画布|动画|实验|可视化)|只(?:用|要)?(?:回答|输出)?文字|(?:no|without)\s+(?:a\s+|any\s+)?(?:chart|diagram|visual|plot|graph|image)|text[- ]only/i.test(text)) return "text";
   if (translationRequest(text) || /仅(?:需|用|给|输出|限)?(?:纯)?文字|(?:纯文字|文字)(?:回答|讲解|说明|作答|解释)?(?:就好|即可|就行|足够)|(?:^|[，。！？,;；\s])(?:请)?(?:纯文字|不画图|不出图)|不(?:要|必|需|需要|用)?(?:再|给我|帮我)?(?:出图|配图|画图)|只告诉我缺/.test(text)) return "text";
   const negative = /(?:不(?:用|要|必|需要)|(?<![识区分辨鉴特判])别|无需)(?:再|帮我|给我|另外|生成|打开|使用|用|绘制|展示|显示|任何|附|配|作|做|画|出|示意|函数|可视化|可交互|互动|交互){0,5}(?:图|画布|动画|实验|可视化|轨迹)|只(?:要|需)?(?:用?文字|讲解|推公式)|(?<![识区分辨鉴特判])别(?:再)?画/;

@@ -30,3 +30,25 @@ test("拒绝条件不够、条件冲突、多装置、纯文字与其他题型",
     "画出点电荷附近电子的运动轨迹","算算电势差，点电荷形成的电场","求力学平衡，点电荷连接弹簧","给我出一道点电荷场强题"])
       assert.equal(electrostaticLesson(q),null,q);
 });
+
+test("电量大小和电性分开解析，保持叠加方向",()=>{
+  const plan=q=>electrostaticLesson(q)?.args.parameters;
+  for(const [q,sign] of [
+    ["一对电荷量相同的负点电荷，中点处的电场抵消吗？",-1],
+    ["两枚均带正电的点电荷怎样叠加场强？",1],
+    ["两个绝对值完全一样的正电荷，中点电场怎么画？",1],
+    ["等量、同为负的点电荷，中点电势怎样？",-1],
+    ["两个带电量相等的负点电荷连线的中点的电场线怎么画？",-1]
+  ]){
+    const m=plan(q);assert.ok(m,q);
+    assert.equal(Math.sign(m.q1),sign,q);
+    assert.equal(m.q1,m.q2,q);
+    assert.equal(electricAt(m).field,0,q);
+  }
+  for(const q of [
+    "有两个点电荷，只知道其中一个是正电荷，能画出中点电场吗？",
+    "两个等量点电荷的中点电场为零吗？",
+    "等量的正点电荷分别为 +2 nC 和 -2 nC，间距 2m，中点的电场怎样？",
+  ])assert.equal(plan(q),undefined,q);
+});
+

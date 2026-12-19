@@ -201,3 +201,11 @@ test("真实 MCP 发现、原题版本、测量引用与账号边界", async (t)
   await a("tools/physics", "PUT", { enabled: false });
   assert.equal((await a("boot")).tools.find((s) => s.id === "physics").installed, false);
 });
+
+test("口语化的拒绝配图高于默认画布，指代上图不触发拒绝",()=>{
+  for(const q of ["别加图片，用文字说。","别再给我上一张图。","先不上图，直接说明理由。","不需要贴图。","不用插图，写成一段。"])
+    assert.equal(presentationMode(q,"canvas"),"text",q);
+  for(const q of ["识别上图，生成可交互的实验","别只给我文字，请画图","请区分上图的两种情况"])
+    assert.equal(presentationMode(q,"canvas"),"canvas",q);
+});
+
