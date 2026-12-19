@@ -1,4 +1,4 @@
-export function scalarCompiler(variables, limit = 1e6) {
+export function scalarCompiler(variables, limit = 1e6, onDomain) {
   const text = (value, length) => typeof value === "string" && value.trim() && value.length <= length;
   const bounded = value => Number.isFinite(value) && Math.abs(value) <= limit;
   const math = { sqrt: Math.sqrt, cbrt: Math.cbrt, abs: Math.abs, sin: Math.sin, cos: Math.cos,
@@ -29,16 +29,34 @@ export function scalarCompiler(variables, limit = 1e6) {
       if (parameter && (token === "t" || token === "x")) return (_p,t) => t;
       if (Object.hasOwn(variables, token)) return p => p[token];
       if (Object.hasOwn(math, token)) {
-        take("("); const part = expression(1); take(")"); return (p,t) => math[token](part(p,t));
+        take("(");
+        const start = i, part = expression(1);
+        if (onDomain && !parameter && ["sqrt", "asin", "acos", "ln", "log", "tan"].includes(token))
+          onDomain(token, tokens.slice(start, i));
+        take(")");
+        // A tangent point can have (0.3 - 0.2)^2 - 0.01 just below zero.
+        // Use the scale of the cancelling terms, never an absolute epsilon
+        // that would turn a small negative constant into a valid square root.
+        if (token === "sqrt" && part.sum) {
+          const [a, b, sign] = part.sum;
+          return (p, t) => {
+            const u = a(p, t), v = sign * b(p, t), value = u + v;
+            const limit = 4 * Number.EPSILON * (Math.abs(u) + Math.abs(v));
+            return Math.sqrt(Number.isFinite(value) && value < 0 && -value <= limit ? 0 : value);
+          };
+        }
+        return (p,t) => math[token](part(p,t));
       }
       throw Error("表达式 " + value + " 中有未声明的变量或不支持的符号。");
     }
     function expression(minimum) {
       let left = primary();
       while (Object.hasOwn(binding,tokens[i]) && binding[tokens[i]] >= minimum) {
-        const op = tokens[i++], prior = left;
+        const op = tokens[i++], prior = left, start = i;
         const right = expression(binding[op] + (op === "^" ? 0 : 1));
+        if (onDomain && !parameter && op === "/") onDomain("/", tokens.slice(start, i));
         left = (p,t) => operators[op](prior(p,t),right(p,t));
+        if (op === "+" || op === "-") left.sum = [prior, right, op === "+" ? 1 : -1];
       }
       return left;
     }

@@ -804,7 +804,7 @@ function verifyModel(kind, p, m, input, section, signedRegions) {
     case "transformer":
       return transformer(p, m, input);
     case "workshop": {
-      const { ok, issues, sampledFrames } = auditWorkshop(input);
+      const { ok, issues, sampledFrames, checks = [] } = auditWorkshop(input);
       const scope = "机构运动 · " + sampledFrames + " 帧，仅复核几何关系";
       if (!ok) return { ...result(scope), ok: false, issues };
       return {
@@ -813,6 +813,7 @@ function verifyModel(kind, p, m, input, section, signedRegions) {
           "插值与边界",
           "可见部件重叠",
           ...(input.frames[0].joints?.length ? ["运动副约束"] : []),
+          ...checks,
         ),
         issues,
       };

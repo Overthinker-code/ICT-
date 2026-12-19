@@ -28,6 +28,7 @@
 !shared/canvas-lesson.mjs
 !shared/instrument-scenes.mjs
 !server/plot-physics.mjs
+!server/plot-domain.mjs
 !server/constructed-audit.mjs
 !server/experiment-rules.mjs
 !server/experiment-subjects.mjs

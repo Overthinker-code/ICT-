@@ -1,3 +1,5 @@
+import { auditOperands, axisSamples, jointSamples, sweepValues } from "./plot-domain.mjs";
+export { sweepValues } from "./plot-domain.mjs";
 import { polynomialTools } from "../math-mcp/domains/polynomial.mjs";
 import { domainUtilities } from "../math-mcp/domains/shared.mjs";
 import { areaConstraint, verticalBalance } from "./plot-physics.mjs";
@@ -419,32 +421,6 @@ export function preparePlot(args) {
   return copy;
 }
 
-export function sweepValues(field) {
-  const { min, max, step } = field;
-  return [
-    ...new Set(
-      [0, 0.25, 0.5, 0.75, 1].map((f) => {
-        if (f === 0) return min;
-        if (f === 1) return max;
-        const raw = min + (max - min) * f;
-        if (!finite(step) || step <= 0) return raw;
-        return Math.max(
-          min,
-          Math.min(
-            max,
-            Number(
-              (
-                min +
-                Math.min(Math.floor((max - min) / step + 1e-10), Math.round((raw - min) / step)) * step
-              ).toPrecision(13),
-            ),
-          ),
-        );
-      }),
-    ),
-  ];
-}
-
 // The same exact coefficient parser used for calculus supplies all interior
 // critical points of a single polynomial, not a best-of-five sample.
 function plotExtrema(entries, input, compile) {
@@ -585,7 +561,10 @@ export function checkedAreaText(content, proof) {
 // the model chose the right physical law for an arbitrary word problem.
 export function auditPlot(params, measurements, input, sweep = false) {
   const { controls = {}, points = [], curves = [], readings = [], window: w = [-8, 8, -6, 6] } = input;
-  const compile = scalarCompiler(controls);
+  const domains = new Map();
+  const compile = scalarCompiler(controls, 1e6, sweep
+    ? (kind, tokens) => domains.set(kind + ":" + tokens.join(" "), [kind, tokens])
+    : undefined);
   if (Object.keys(controls).length > 10 || points.length > 16 || curves.length > 12 || readings.length > 12)
     fail("size", "构造规模超限。");
   const markers = points.map((pt) => [compile(pt.x), compile(pt.y), pt.label]);
@@ -686,6 +665,7 @@ export function auditPlot(params, measurements, input, sweep = false) {
   for (const [key, f] of entries)
     if (!finite(params[key]) || params[key] < f.min || params[key] > f.max)
       fail("range", "参数 " + key + " 超出可调范围。");
+  const domainCount = sweep && auditOperands([...domains.values()], entries, params);
   const base = probe(params, "当前参数");
   const extrema = sweep && plotExtrema(entries, input, compile);
   let count = 1;
@@ -693,7 +673,7 @@ export function auditPlot(params, measurements, input, sweep = false) {
     for (const [key, f] of entries) {
       let changed = false,
         moved = false;
-      for (const v of sweepValues(f)) {
+      for (const v of axisSamples(f, entries.length)) {
         if (v === params[key]) continue;
         const s = probe({ ...params, [key]: v }, key + "=" + v);
         count++;
@@ -720,15 +700,10 @@ export function auditPlot(params, measurements, input, sweep = false) {
       probe({ ...params, [extrema.key]: x }, extrema.quantity + "驻点");
       count++;
     }
-  // Catch interactions that never fail with the other sliders at defaults.
-  if (sweep && entries.length > 1) {
-    for (let i = 0; i < 4; i++) {
-      const corner = Object.fromEntries(
-        entries.map(([k, f], j) => [k, i === 1 || (i > 1 && j % 2 === i % 2) ? f.max : f.min]),
-      );
-      probe(corner, "组合边界" + (i + 1));
-      count++;
-    }
+  const combinations = sweep ? jointSamples(entries, params) : null;
+  for (const state of combinations?.states ?? []) {
+    probe(state, "联调 " + entries.map(([k]) => k + "=" + Number(state[k].toPrecision(7))).join("、"));
+    count++;
   }
   return {
     ...result(
@@ -737,7 +712,8 @@ export function auditPlot(params, measurements, input, sweep = false) {
       "图形可见性",
       ...(metrics.length ? ["表达式与读数"] : []),
       ...(count > 1 ? ["单变量抽样"] : []),
-      ...(sweep && entries.length > 1 ? ["组合边界抽样"] : []),
+      ...(domainCount ? ["定义域边界"] : []),
+      ...(combinations?.states.length ? [combinations.grid ? "步长网格联调" : "组合边界抽样"] : []),
       ...(extrema ? [extrema.quantity + "驻点与端点"] : []),
       ...(group ? ["分量之和"] : []),
       ...new Set(geometry.map((r) => r.name)),
