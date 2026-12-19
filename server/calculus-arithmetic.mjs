@@ -16,7 +16,7 @@ function scalar(source) {
   catch { return NaN; }
 }
 
-function falseEquality(markdown) {
+export function falseEquality(markdown) {
   for (const [, display, inline, paren, bracket] of markdown.matchAll(formulas)) {
     const parts = (display ?? inline ?? paren ?? bracket).split(/(=|\\approx|\\simeq)/);
     let previous = scalar(parts[0]);

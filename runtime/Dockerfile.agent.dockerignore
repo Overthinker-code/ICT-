@@ -15,6 +15,7 @@
 !server/agent.mjs
 !server/calculus-answer.mjs
 !server/calculus-arithmetic.mjs
+!server/projection-narration.mjs
 !server/grading.mjs
 !server/methods.mjs
 !server/model.mjs

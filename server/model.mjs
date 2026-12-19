@@ -6,6 +6,7 @@ import { checkPlotInstructions, plotGuidance } from "./plot-interaction.mjs";
 import {areaCheckFor,checkedAreaText,checkedLinkageText} from "./constructed-audit.mjs";
 import { protectedCall } from "./agent-envelope.mjs";
 import { agentArtsFetch } from "./agentarts-iam.mjs";
+import { checkedProjectionText, projectionProof } from "./projection-narration.mjs";
 import { checkCalculusArithmetic } from "./calculus-arithmetic.mjs";
 import { validExercise } from "./tools.mjs";
 import { createHash } from "node:crypto";
@@ -511,7 +512,9 @@ export function maasTurn(context, fetcher = fetch) {
     const linkage = (canvasAnswer || synthesize) && !completed && observations.filter(o=>o.has_view).at(-1)?.verified?.verification?.linkage;
     const areaProof = (canvasAnswer || synthesize) && !completed && areaCheckFor(query,observations);
     const verifyArithmetic = calculusAnswer?.signedRegions?.length > 0;
-    const checkParagraphs = (verifyArithmetic || interaction?.mode === "read") && !(areaProof || linkage);
+    const projection = (canvasAnswer || synthesize) && !completed && projectionProof(activeViews);
+    const inspectLesson = !!(areaProof || linkage || projection);
+    const checkParagraphs = (verifyArithmetic || interaction?.mode === "read") && !inspectLesson;
     function checkText(content) {
       return checkPlotInstructions(verifyArithmetic ? checkCalculusArithmetic(content) : content, interaction);
     }
@@ -648,7 +651,7 @@ export function maasTurn(context, fetcher = fetch) {
                   clearTimeout(firstTextDeadline);
                 }
                 if (checkParagraphs && event.type === "text") checkedText(event.text);
-                else if(!(areaProof||linkage) || event.type!=="text") emit?.(event);
+                else if(!inspectLesson || event.type!=="text") emit?.(event);
               }
             },
             { progress, signal: attemptSignal, onStructuredText:lesson ? onStructuredText : undefined },
@@ -730,8 +733,11 @@ export function maasTurn(context, fetcher = fetch) {
       msg = choice?.message;
     if (!msg) throw Error("模型暂未返回可用的回答");
     const content = typeof msg.content === "string" ? msg.content : "";
-    const text = (linkage ? checkedLinkageText(content,linkage) : areaProof ? checkedAreaText(content,areaProof) : checkText(content)).trim();
-    if((areaProof||linkage) && text && !msg.tool_calls?.length)emit?.({type:"text",text});
+    const text = (linkage ? checkedLinkageText(content,linkage)
+      : areaProof ? checkedAreaText(content,areaProof)
+      : projection ? checkedProjectionText(checkText(content),projection)
+      : checkText(content)).trim();
+    if(inspectLesson && text && !msg.tool_calls?.length)emit?.({type:"text",text});
     if (choice.finish_reason === "length") {
       return {
         calls: [],
