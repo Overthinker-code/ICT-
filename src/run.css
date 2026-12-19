@@ -760,3 +760,36 @@
 .source-grid rect { stroke:#29786e;stroke-width:.55;fill:#cdece4; }
 .source-grid div:first-child rect { stroke:#396492;fill:#d9e8f9; }
 .source-grid div:last-child rect { stroke:#52736a;fill:#e4eeeb; }
+
+.run-receipt {
+  font-size:12.5px;
+  font-variant-numeric: tabular-nums;
+  color:var(--muted);
+}
+.run-receipt summary {
+  display:flex; width:fit-content; align-items:center; gap:5px;
+  cursor:pointer; padding:5px 0;
+  list-style:none;
+  line-height:1.4;
+}
+.run-receipt summary::-webkit-details-marker {display:none}
+.run-receipt[open] summary, .run-receipt summary:hover {color:var(--pine)}
+.run-receipt[open] .receipt-chevron {transform:rotate(90deg)}
+.receipt-content {
+  margin:6px 0 0; padding:5px 15px 10px; max-width:460px;
+  border:1px solid color-mix(in srgb,currentColor 16%,transparent);
+  border-radius:12px;
+  background:color-mix(in srgb, currentColor 3.2%, transparent);
+}
+.receipt-content dl, .receipt-moments {
+  border-bottom:1px solid color-mix(in srgb,currentColor 14%,transparent);
+  margin:0; padding:8px 0;
+}
+.receipt-moments {
+  display:flex; gap:6px 24px; flex-wrap:wrap;
+}
+.receipt-content dl > div {display:flex; gap:12px; justify-content:space-between; line-height:1.8;}
+.receipt-content dd {margin:0; white-space:nowrap}
+.receipt-moments b {font-weight:600; color:var(--pine); margin-left:3px;}
+.receipt-tokens {margin-top:8px}
+.receipt-content > p {margin:8px 0 0; font-size:11.5px; line-height:1.55}

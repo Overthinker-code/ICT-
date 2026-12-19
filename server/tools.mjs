@@ -1,3 +1,4 @@
+import { recordInvocation } from "./execution-log.mjs";
 import { plotInteraction } from "./plot-interaction.mjs";
 import { preparePlot } from "./constructed-audit.mjs";
 import { verifyToolExperiment } from "./experiment-verification.mjs";
@@ -107,7 +108,7 @@ export async function connectTools(servers, signal, { reuseDefinitions=false } =
             ? tools.filter(t => t.name === sibling.id + "_build" || t.name === sibling.id + "_revise")
             : tools;
           if (iam && !selected.length) errors.push(sibling.title);
-          else connections.set(sibling.id, { client: c, ready, invalidate, tools: selected.slice(0, 64) });
+          else connections.set(sibling.id, { client: c, channel:iam ? "hostedMcp" : sibling.builtin ? "localMcp" : "mcp", ready, invalidate, tools: selected.slice(0, 64) });
         }
         if (!siblings.some(x => connections.has(x.id))) await c.close().catch(() => {});
       } catch {
@@ -139,7 +140,7 @@ export async function connectTools(servers, signal, { reuseDefinitions=false } =
         catch(error){return {status:"needs_clarification",summary:error.message,html:null,scene:null,server:request.server,tool:tool.name};}
       }
       await entry.ready(signal);
-      const result = await entry.client.callTool(
+      const result = await recordInvocation(entry.channel, () => entry.client.callTool(
         { name: tool.name, arguments: args },
         undefined,
         {
@@ -160,7 +161,7 @@ export async function connectTools(servers, signal, { reuseDefinitions=false } =
             },
           }),
         },
-      ).catch(e=>{entry.invalidate();throw e;});
+      )).catch(e=>{entry.invalidate();throw e;});
       if (result.isError) {
         const invalid = result.content?.some(
           (b) =>

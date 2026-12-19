@@ -13,7 +13,7 @@ import {
 import { promisify } from "node:util";
 import { mkdirSync } from "node:fs";
 import path from "node:path";
-import { runtimeLabel, provider, modelId, supportsEffort } from "./model.mjs";
+import { runtimeLabel, provider, modelId, supportsEffort, hostedInference } from "./model.mjs";
 import { registry } from "./tools.mjs";
 const scrypt = promisify(hash);
 const filename = process.env.DB_PATH || ".data/workspace.sqlite";
@@ -398,10 +398,12 @@ export function dashboard(id) {
       id,
     ),
     runtime: runtimeLabel,
+    hostedInference,
     provider,
     supportsEffort,
     model: ["maas", "agentarts-sdk"].includes(provider) ? modelId : null,
     tools: registry().map((s) => ({
+      ...(s.builtin && s.auth==="agentarts-iam" && {hosted:true}),
       id: s.id,
       title: s.title,
       description: s.description || "",

@@ -1,3 +1,4 @@
+import { recordInvocation } from "./execution-log.mjs";
 import { isProgramKind } from "./scene-kinds.mjs";
 import { planningGuide, narrationGuide } from "./scene-narration.mjs";
 import { focusedDefinitions } from "./scene-affinity.mjs";
@@ -47,6 +48,7 @@ if (
 export const supportsEffort =
   ["maas", "agentarts-sdk"].includes(provider) &&
   modelId === "deepseek-v4.1-flash-1017";
+export const hostedInference = provider==="maas" && Boolean(hostedURL);
 export const runtimeLabel = {
   maas: modelId === "deepseek-v4.1-flash-1017" ? "DeepSeek Flash" : modelId,
   agentarts: "AgentArts",
@@ -538,7 +540,7 @@ export function maasTurn(
       if (active.aborted) onAbort();
     });
     const receive = async (attemptSignal) => {
-      const post = () => send(remote || (sdk ? sdkURL : endpoint), {
+      const post = () => recordInvocation(remote ? "workload" : sdk ? "sdk" : "direct", () => send(remote || (sdk ? sdkURL : endpoint), {
         method: "POST",
         redirect: "error",
         headers: {
@@ -561,7 +563,7 @@ export function maasTurn(
             : body,
         ),
         signal: attemptSignal,
-      });
+      }));
       attempts++;
       let res = await post();
       // Retry a transient gateway response only before the first stream.

@@ -162,6 +162,7 @@ function reduceEvent(turn, event) {
       return {
         ...turn,
         outcome: event.status,
+        ...(event.receipt && {receipt:event.receipt}),
         reason: event.reason,
         ended: event.at,
         parts: turn.parts.map((part) =>

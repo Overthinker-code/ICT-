@@ -86,13 +86,16 @@ export function Dialog({ dialog, close, state, onResult }) {
         <div className="runtime-summary">
           <dl>
             <div><dt>运行方式</dt><dd>{state.provider==="agentarts-sdk" ? "AgentArts SDK" :
-              state.provider==="maas"?"本机工作台":state.runtime==="AgentArts"?"AgentArts 工作流":"离线工作台"}</dd></div>
+              state.hostedInference ? "工作台编排 · AgentArts 托管推理" : state.provider==="maas"?"工作台直连 MaaS":state.runtime==="AgentArts"?"AgentArts 工作流":"离线工作台"}</dd></div>
             {state.model && <div><dt>模型服务</dt><dd>华为云 MaaS</dd></div>}
             {state.model && <div><dt>模型标识</dt><dd>{state.model}</dd></div>}
+            {state.tools.some(t => t.hosted && t.installed) && (
+              <div><dt>学科工具</dt><dd>AgentArts 托管 MCP</dd></div>
+            )}
             <div><dt>已添加工具</dt><dd>{state.tools.filter(t=>t.installed).length} 个</dd></div>
           </dl>
           <p>{state.model||state.runtime==="AgentArts"
-            ?"模型根据提问和本轮启用的工具决定是否打开画布。"
+            ?"每轮只选用与问题相关的服务。展开回答末尾的「本次生成」，可以查看实际调用和耗时。"
             :"可以整理课题、保存对话和管理记忆。服务端配置模型后即可提问。"}</p>
         </div>
       ) : (

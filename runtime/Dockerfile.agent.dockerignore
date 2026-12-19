@@ -39,6 +39,7 @@
 !server/experiment-verification.mjs
 !server/extra-verification.mjs
 !server/scene-audit.mjs
+!server/execution-log.mjs
 !server/discrete-schema.mjs
 !server/trace-dp-audit.mjs
 !server/discrete-audit.mjs

@@ -1,3 +1,4 @@
+import { observeLesson } from "./execution-log.mjs";
 import { randomUUID } from "node:crypto";
 import { atomic, db, row, rows, run } from "./store.mjs";
 import { applyTurnEvent, emptyTurn } from "../shared/turn-state.mjs";
@@ -254,6 +255,7 @@ export function watchRun(entry, signal, send) {
 }
 
 export function launchRun(entry, executor) {
+  const report = observeLesson(entry.created);
   const controller = new AbortController();
   let seq = lastSeq(entry.id),
     timeline = emptyTurn(entry.created),
@@ -263,6 +265,7 @@ export function launchRun(entry, executor) {
     if (!active.has(entry.id)) return;
     const event = { ...frame, at: Date.now(), seq: ++seq };
     addEvent(entry.id, seq, event);
+    report.observe(event);
     timeline = applyTurnEvent(timeline, event);
     broadcast(entry.id);
   }
@@ -296,7 +299,7 @@ export function launchRun(entry, executor) {
   setImmediate(async () => {
     let outcome;
     try {
-      outcome = await executor({
+      outcome = await report.run(() => executor({
         signal: controller.signal,
         emit,
         checkpoint: (value) => {
@@ -307,7 +310,7 @@ export function launchRun(entry, executor) {
             entry.id,
           );
         },
-      });
+      }));
     } catch (error) {
       // A final short delta may still be waiting in the 48 ms batch.
       flush();
@@ -330,7 +333,8 @@ export function launchRun(entry, executor) {
       clearInterval(lease);
       active.delete(entry.id);
     }
-    settle(entry, outcome, timeline, seq);
+    const receipt=report.finish(Date.now());
+    settle(entry, receipt ? {...outcome, receipt} : outcome, timeline, seq);
   });
 }
 

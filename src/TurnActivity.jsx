@@ -20,6 +20,7 @@ import {
   Wrench,
 } from "lucide-react";
 
+import RunReceipt from "./RunReceipt.jsx";
 import Answer from "./AnswerView.jsx";
 import { turnActivity } from "../shared/turn-state.mjs";
 const empty = [];
@@ -635,6 +636,7 @@ export function RunTimeline({
             modelUpdate={turn?.phase!=="writing" && turn?.progress}/>
         </div>
       )}
+      {!active && turn?.receipt && <RunReceipt receipt={turn.receipt} usage={run.usage} />}
       {!active && reason && (
         <div className="turn-outcome" data-outcome={stopped} role="status">
           {stopped === "stopped" ? (
