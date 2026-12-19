@@ -538,3 +538,26 @@ test("构造画布的推理等待有界，回收阶段保留首段且不重复�
   assert.equal(JSON.parse(requests[1].messages.at(-1).content).visible_opening,opening);
   assert.equal(requests[1].tools,undefined);
 });
+
+test("首次建模 SSE 在返回有效内容前断开，可重试一次；部分正文及拒绝请求均不可重播",async()=>{
+  const stream=text=>new Response(text,{headers:{"Content-Type":"text/event-stream"}});
+  const frame=p=>"data: "+JSON.stringify(p)+"\n\n";
+  const start=frame({choices:[{delta:{tool_calls:[{index:0,id:"partial",function:{name:"partial",arguments:"{"}}]}}]});
+  const prose=frame({choices:[{delta:{content:"已经输出"}}]});
+  for (const [fragment,tries] of [[start,2],[prose,1],[frame({error:{code:403}}),1]]){
+    let attempts=0;
+    const events=[];
+    const next=maasTurn({...context,tools:[{...tool,server:"math",name:"math_build"}],emit:e=>events.push(e)},async()=>{
+      if(++attempts===1)return stream(fragment);
+      return packet({content:"已完成"});
+    });
+    if(tries===2){
+      const result=await next([],{planCanvas:true});
+      assert.equal(result.text,"已完成");
+      assert.equal(result.timing.attempts,2);
+      assert.equal(result.timing.retryReason,"empty-tool-stream");
+      assert.equal(events.filter(e=>e.phase==="recovering").length,1);
+    }else await assert.rejects(next([]));
+    assert.equal(attempts,tries);
+  }
+});

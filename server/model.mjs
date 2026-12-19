@@ -438,6 +438,7 @@ export function maasTurn(
       emittedProse = true;
     }
     let firstReasoningMs, firstTextMs, firstTextDeadline, retryTimer;
+    let recoveredEmptyStream=false;
     let attempts = 0, stallTimer, stallWatch, recoveredStall=false;
     const stallMs=supplement?timeoutConfig("MAAS_SUPPLEMENT_IDLE_RETRY_MS",18000):0;
     const reasoningWait = plotted ? timeoutConfig("MAAS_PLOT_FIRST_TEXT_MS",28000) : boundedThinking ? timeoutConfig("MAAS_CALCULUS_FIRST_TEXT_MS", 35000) : 0;
@@ -447,6 +448,7 @@ export function maasTurn(
         effort: body.thinking.type === "enabled" ? effort : "none",
         ...(attempts > 1 && { attempts }),
         ...(recoveredStall && {retryReason:"supplement-idle"}),
+        ...(recoveredEmptyStream && {retryReason:"empty-tool-stream"}),
         ...(firstReasoningMs !== undefined && { firstReasoningMs }),
         ...(firstTextMs !== undefined && { firstTextMs }),
       };
@@ -567,6 +569,23 @@ export function maasTurn(
     // first-frame timeout in a queue. Cancel the silent stream before one retry.
     // Keep the original overall deadlines and never replay tools or partial text.
     async function requestCompletion() {
+      // A gateway can accept the request and then close its SSE response
+      // before delivering a complete tool plan. No tool has been dispatched
+      // at this point. Never replay a visible answer, a previous call or a
+      // partially consumed document. Share the one-retry budget with HTTP.
+      if (tools.length && emit && !lesson && !practice && !sdk && !resuming &&
+          !observations.length && !image && !images.length && !reading && !final) {
+        try {
+          return await receive(active);
+        } catch (error) {
+          if (error?.code!=="MODEL_STREAM_INTERRUPTED" || active.aborted || attempts!==1 ||
+              firstTextMs!==undefined || Date.now()-started>=Math.min(firstMs,12000)) throw error;
+          recoveredEmptyStream=true;
+          emit({type:"phase",phase:"recovering"});
+          await pause(350,undefined,{signal:active});
+          return receive(active);
+        }
+      }
       const planning = lesson && typeof onStructuredText === "function";
       if ((!planning && (!standaloneText || lesson || final)) || sdk || !emit || practice || resuming ||
           tools.length || observations.length || image || images.length || reading)
