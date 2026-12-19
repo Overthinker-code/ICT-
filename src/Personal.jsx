@@ -1,4 +1,3 @@
-import {ExperimentHistory} from "./LabCheck.jsx";
 import React, { useEffect, useRef, useState } from "react";
 import {
   BookOpenText,
@@ -549,24 +548,22 @@ function AccountProfile({
           }}
         />
       ) : (
-        <>
-          <ExperimentHistory key={state.accountKey} openFigure={openFigure}/>
-          <MistakeBook
-            accountKey={state.accountKey}
-            enabled={state.user.auto}
-            openRecall={recall}
-            attemptIndex={new Map(state.attempts.map((a) => [a.id, a]))}
-            counts={state.reviewCounts}
-            {...{ review, repeat, notify, importMistake }}
-            startPractice={studyActions.startPractice}
-            projects={state.projects}
-            original={(item) => {
-              const chat = state.chats.find((c) => c.id === item.chat && !c.deleted);
-              if (chat) resume(chat, item.id);
-              else notify("原对话已不可用");
-            }}
-          />
-        </>
+        <MistakeBook
+          openFigure={openFigure}
+          accountKey={state.accountKey}
+          enabled={state.user.auto}
+          openRecall={recall}
+          attemptIndex={new Map(state.attempts.map((a) => [a.id, a]))}
+          counts={state.reviewCounts}
+          {...{ review, repeat, notify, importMistake }}
+          startPractice={studyActions.startPractice}
+          projects={state.projects}
+          original={(item) => {
+            const chat = state.chats.find((c) => c.id === item.chat && !c.deleted);
+            if (chat) resume(chat, item.id);
+            else notify("原对话已不可用");
+          }}
+        />
       )}
     </section>
   );

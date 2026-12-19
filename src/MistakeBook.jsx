@@ -1,6 +1,7 @@
 import { diagnosis } from "./mistake-diagnosis.mjs";
 import { causeTags } from "../shared/study-focus.mjs";
 import { StepHistory } from "./StepExercise.jsx";
+import { ExperimentHistory, useExperimentHistory } from "./LabCheck.jsx";
 import React, { useState, useEffect } from "react";
 import {
   BookOpen,
@@ -591,6 +592,7 @@ export default function MistakeBook(props) {
 
 function AccountMistakes({
   accountKey,
+  openFigure,
   enabled,
   openRecall = false,
   attemptIndex,
@@ -630,6 +632,20 @@ function AccountMistakes({
     [reload, setReload] = useState(0);
   const [adding, setAdding] = useState(false);
   const [recall, setRecall] = useState(openRecall);
+  const [section, setSection] = useState("practice");
+  const history = useExperimentHistory(enabled && !!openFigure);
+  const labCount = history.items.length;
+  const practice = counts.total > 0;
+  const experiments = labCount > 0 && (!practice || section === "labs");
+  // A pending or failed request is not evidence that the entire book is empty.
+  const showPractice = !experiments && (practice || (!history.loading && !history.error));
+  const subtitle = experiments
+    ? "已记录 " + labCount + " 次实验复盘，可以回到作答时的画面。"
+    : practice
+      ? counts.pending ? "还有 " + counts.pending + " 道题的变式待练" : "已答对全部错题的变式"
+      : history.loading || history.error
+        ? "在这里回顾练习和实验判断。"
+        : "把遇到的难题留在这里，方便下次练习。";
   useEffect(() => {
     try {
       sessionStorage.setItem(stateKey, JSON.stringify({ filter, query, page }));
@@ -724,21 +740,42 @@ function AccountMistakes({
       <div className="book-title">
         <div>
           <h2 tabIndex={-1}>我的错题本</h2>
-          <small>{counts.total ? (counts.pending ? "还有 "+counts.pending+" 道题的变式待练" : "已答对全部错题的变式") : "把遇到的难题留在这里，方便下次练习。"}
-            {dueCount > 0 && " · " + dueCount + " 道复习到期"}</small>
+          <small>{subtitle}{!experiments && dueCount > 0 && " · " + dueCount + " 道复习到期"}</small>
         </div>
         <div className="book-actions">
-          {counts.total>0 && <button className="chip print-book" title="打印本页复习单" aria-label="打印本页复习单"
+          {practice && !experiments && <button className="chip print-book" title="打印本页复习单" aria-label="打印本页复习单"
             onClick={()=>window.print()} disabled={!data?.items.length}><Printer size={16}/></button>}
           <button className="chip" onClick={() => setAdding(true)}><Plus size={15}/>收录错题</button>
-          {counts.total>0 && <>
-            <button className="chip book-practice" aria-label="选择自测主题" onClick={startPractice}><span>选择</span>自测<span>主题</span></button>
+          {(practice || experiments || history.error) && (
+            <button className="chip book-practice" aria-label="选择自测主题" onClick={startPractice}>
+              <span>选择</span>自测<span>主题</span>
+            </button>
+          )}
+          {practice && !experiments && (
             <button className="chip recall-start" disabled={!data?.items.length} onClick={()=>setRecall(true)}>
               <Layers size={15}/>逐题回想
             </button>
-          </>}
+          )}
         </div>
       </div>
+      {practice && labCount > 0 && (
+        <div className="book-sections" role="group" aria-label="切换复习内容">
+          <button aria-pressed={!experiments} onClick={() => setSection("practice")}>
+            练习错题 <span>{counts.total} 道</span>
+          </button>
+          <button aria-pressed={experiments} onClick={() => setSection("labs")}>
+            实验复盘 <span>{labCount} 次</span>
+          </button>
+        </div>
+      )}
+      {history.error && (
+        <p className="book-lab-error" role="alert">
+          实验复盘暂时无法读取。{history.error}
+          <button className="chip" onClick={history.retry}>重新读取复盘</button>
+        </p>
+      )}
+      {!practice && history.loading && <p className="quiet" role="status">正在读取复盘记录…</p>}
+      {experiments && <ExperimentHistory {...{history, openFigure, notify}} />}
       {recall && data?.items.length > 0 && (
         <RecallSheet key={JSON.stringify(data.items.map(row => row.id))} items={data.items}
           repeat={repeat} close={() => setRecall(false)} />
@@ -750,6 +787,8 @@ function AccountMistakes({
           close={() => setAdding(false)}
           done={() => {
             setAdding(false);
+            setSection("practice");
+            setPacket(null);
             setQuery("");
             setPage(1);
             setFilter("pending");
@@ -757,7 +796,7 @@ function AccountMistakes({
           }}
         />
       )}
-      {counts.total>0 && <div className="book-controls">
+      {practice && !experiments && <div className="book-controls">
         <div className="memory-filters" role="group" aria-label="按复习进度筛选">
           {[
             ["pending", "待复习", counts.pending],
@@ -797,14 +836,14 @@ function AccountMistakes({
           {query && <button aria-label="清空错题搜索" onClick={() => { setQuery(""); setPage(1); }}><X size={15} /></button>}
         </div>
       </div>}
-      {counts.total > 0 && <div className="mistake-cause-filter" role="group" aria-label="按自己的错因标签检索">
+      {practice && !experiments && <div className="mistake-cause-filter" role="group" aria-label="按自己的错因标签检索">
         <small>错因标签</small>
         {causes.slice(0,4).map(([label, prefix]) => (
           <button key={prefix} aria-pressed={query === prefix}
             onClick={() => { setQuery(query === prefix ? "" : prefix); setPage(1); }}>{label}</button>
         ))}
       </div>}
-      {error ? (
+      {!showPractice ? null : error ? (
         <p role="alert">
           {error} <button onClick={() => setReload((v) => v + 1)}>重试</button>
         </p>
@@ -856,7 +895,7 @@ function AccountMistakes({
             {query
               ? "没有匹配的错题"
               : !counts.total
-                ? "还没有收录练习错题"
+                ? "还没有收录错题"
                   : filter === "due"
                     ? "目前没有到期的复习"
                   : filter === "pending"
@@ -867,7 +906,8 @@ function AccountMistakes({
             {query
               ? "可以换一个知识点或关键词。"
               : !counts.total
-                ? "随堂练习和自测里答错的题会自动收录。也可以手动添加纸上的错题，记下当时的想法。"
+                ? "随堂练习和自测里答错的题会自动收录。也可以手动添加纸上的错题，记下当时的想法。" +
+                  (enabled ? "完成实验复核后，还能在这里回放判断过程。" : "")
                 : filter==="due" ? "到期且未推迟的复习会显示在这里。"
                 : filter==="pending" ? "可以查看全部错题，换个情境检验自己的理解。" : "完成一道关联变式后，这里会显示最新结果。"}
           </p>

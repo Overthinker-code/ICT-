@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef } from "react";
-import { ScanLine, RotateCcw, ChevronDown, Trash2, X } from "lucide-react";
+import { ScanLine, RotateCcw, ChevronDown, Trash2, X, FlaskConical } from "lucide-react";
 import { api } from "./api.js";
 import "./lab-check.css";
 
@@ -222,83 +222,175 @@ export function LabCheck({ data, snapshot, restore, ready, explored }) {
   );
 }
 
-export function ExperimentHistory({ openFigure }) {
-  const [items, update] = useState([]),
-    [error, fail] = useState(""),
-    [deleting, ask] = useState(null);
+// The book owns the load so it can distinguish an empty practice list from
+// a genuinely empty book. AccountMistakes remounts at an account boundary.
+export function useExperimentHistory(enabled) {
+  const [batch, setBatch] = useState(null);
+  const [version, setVersion] = useState(0);
+  const [selection, select] = useState(null);
   useEffect(() => {
+    if (!enabled) {
+      setBatch(null);
+      select(null);
+      return;
+    }
     let active = true;
     api("lab-history").then(
-      (list) => {
-        if (active) update(list);
-      },
-      (e) => {
-        if (active) fail(e.message);
-      },
+      (items) => { if (active) setBatch({ items }); },
+      (e) => { if (active) setBatch({ error: e.message }); },
     );
-    return () => {
-      active = false;
-    };
-  }, []);
-  async function remove(id) {
-    try {
-      await api("lab-history/" + id, "DELETE");
-      update((list) => list.filter((x) => x.artifact !== id));
-      ask(null);
-    } catch (e) {
-      fail(e.message);
-    }
-  }
-  if (!items.length && !error) return null;
+    return () => { active = false; };
+  }, [enabled, version]);
+  return {
+    loading: enabled && !batch,
+    error: enabled && batch?.error,
+    items: enabled ? batch?.items ?? [] : [],
+    selection,
+    select,
+    retry() {
+      setBatch(null);
+      setVersion((n) => n + 1);
+    },
+    cleared(artifact) {
+      setBatch((old) => old?.items
+        ? { items: old.items.filter((event) => event.artifact !== artifact) }
+        : old);
+    },
+  };
+}
+
+function LabTime({ at }) {
+  const date = new Date(at);
+  if (at == null || !Number.isFinite(date.valueOf())) return null;
+  return (
+    <time dateTime={date.toISOString()}>
+      {date.toLocaleString("zh-CN", {
+        ...(date.getFullYear() !== new Date().getFullYear() && { year: "numeric" }),
+        month: "short", day: "numeric", hour: "2-digit", minute: "2-digit",
+      })}
+    </time>
+  );
+}
+
+function ExperimentReview({ event, openFigure }) {
+  const restore = (reading) =>
+    openFigure({ id: event.artifact, chat: event.chat, message: event.message, reading });
+  return (
+    <article className="book-lab-review" aria-label={event.skill + " · 实验判断"}>
+      <header>
+        <h3 title={event.title}><FlaskConical size={17} aria-hidden="true" />{event.skill}</h3>
+        <LabTime at={event.at} />
+        <span className="book-lab-result" data-status={event.status}>{event.reason}</span>
+      </header>
+      <p className="book-lab-question">{event.prompt}</p>
+      <div className="book-lab-reasoning">
+        <div>
+          <small>你的判断</small>
+          <strong>{event.choice}</strong>
+          <p>{event.basis}</p>
+        </div>
+        <div>
+          <small>参考判断</small>
+          <strong>{event.answer}</strong>
+          <p>{event.explanation}</p>
+        </div>
+      </div>
+      <div className="lab-options book-lab-actions" role="group" aria-label="回放对照">
+        <span>回放对照</span>
+        <button className="book-lab-restore" title="回到作答时的画面" onClick={() => restore(event.reading)}>
+          <RotateCcw size={14} aria-hidden="true" />作答时
+        </button>
+        {event.comparisons?.map((c, i) => (
+          <button key={i} onClick={() => restore(c)}>
+            {c.label}
+            {Number.isFinite(c.measurements?.intensity) && " · " + c.measurements.intensity.toFixed(2)}
+          </button>
+        ))}
+      </div>
+      {event.kind === "double_slit" && (
+        <p className="book-lab-caption">
+          对照时固定中央探针和入射条件。数值为理论相对光强，光点为抽样结果。
+        </p>
+      )}
+    </article>
+  );
+}
+
+export function ExperimentHistory({ history, openFigure, notify }) {
+  const [deleting, ask] = useState(null);
+  const [busy, setBusy] = useState(false);
+  const [error, fail] = useState("");
+  const panel = useRef(null);
+  const { items, selection, select } = history;
+  const current = items.find((event) => event.id === selection) ?? items[0];
   const groups = new Map();
   for (const item of items) {
     if (!groups.has(item.skill)) groups.set(item.skill, []);
     groups.get(item.skill).push(item);
   }
+  function show(id) {
+    select(id);
+    ask(null);
+    fail("");
+    requestAnimationFrame(() => {
+      panel.current?.focus({ preventScroll: true });
+      panel.current?.scrollIntoView({ block: "nearest" });
+    });
+  }
+  async function remove(id) {
+    if (busy) return;
+    setBusy(true);
+    fail("");
+    try {
+      await api("lab-history/" + id, "DELETE");
+      history.cleared(id);
+      ask(null);
+      if (panel.current) notify?.("已清除此图的复盘，图解和对话仍保留。");
+    } catch (e) {
+      fail(e.message);
+    } finally {
+      setBusy(false);
+    }
+  }
+  if (!current) return null;
   return (
     <section className="lab-history" aria-label="实验复盘">
-      <h3>实验复盘</h3>
-      {error && <p role="alert">{error}</p>}
+      <div ref={panel} tabIndex={-1} className="book-lab-selected">
+        <ExperimentReview event={current} openFigure={openFigure} />
+      </div>
       {Array.from(groups, ([skill, list]) => (
-        <details key={skill}>
+        <details key={skill} className="book-lab-group">
           <summary>
-            {skill}{" "}
-            <small>
-              {list.length} 次 · 最近一次{list[0].reason}
-            </small>
+            <span>{skill}</span>{" "}
+            <small>{list.length} 次 · 最近一次{list[0].reason}</small>
+            <span className="book-lab-more">
+              <span>查看记录</span><span>收起记录</span><ChevronDown size={14} aria-hidden="true" />
+            </span>
           </summary>
-          {list.map((e) => (
-            <article key={e.id}>
-              <small>
-                {new Date(e.at).toLocaleString("zh-CN")} · {e.title}
-              </small>
-              <strong>{e.prompt}</strong>
-              <p>
-                你的判断　{e.choice} · {e.basis}
-              </p>
-              <Answer
-                event={e}
-                ready
-                restore={(reading) =>
-                  openFigure({ id: e.artifact, chat: e.chat, message: e.message, reading })
-                }
-              />
-              {deleting === e.id ? (
+          {list.map((event) => (
+            <div className="book-lab-entry" key={event.id}>
+              <button className="book-lab-pick" aria-pressed={event.id === current.id}
+                onClick={() => show(event.id)}>
+                <LabTime at={event.at} />
+                <span>{event.title}</span>
+                <small>{event.reason}</small>
+                <b>{event.id === current.id ? "正在查看" : "查看这次"}</b>
+              </button>
+              {deleting === event.id ? (
                 <div className="lab-options">
                   <small>清除此图的全部复盘，保留图解和对话。</small>
-                  <button onClick={() => ask(null)}>
-                    <X size={13} />
-                    取消
+                  {error && <span role="alert">{error}</span>}
+                  <button disabled={busy} onClick={() => { ask(null); fail(""); }}>
+                    <X size={13} />取消
                   </button>
-                  <button onClick={() => remove(e.artifact)}>确认清除</button>
+                  <button disabled={busy} onClick={() => remove(event.artifact)}>确认清除</button>
                 </div>
               ) : (
-                <button className="lab-clear" onClick={() => ask(e.id)}>
-                  <Trash2 size={13} />
-                  清除此图复盘
+                <button disabled={busy} className="lab-clear" onClick={() => { ask(event.id); fail(""); }}>
+                  <Trash2 size={13} />清除此图复盘
                 </button>
               )}
-            </article>
+            </div>
           ))}
         </details>
       ))}

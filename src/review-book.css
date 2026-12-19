@@ -563,3 +563,203 @@
 @media print {
   .review-book .book-focus, .review-book .book-note-conflict, .review-book .mistake-cause-filter { display: none; }
 }
+
+/* Experiment replays live beside practice mistakes in the same book. */
+.review-book .book-sections {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin-top: 15px;
+}
+.review-book .book-sections button {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 34px;
+  padding: 6px 12px;
+  border-radius: 9px;
+  color: var(--profile-sub);
+  font-size: 13px;
+}
+.review-book .book-sections button span {
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.review-book .book-sections button:hover { background: var(--profile-faint); }
+.review-book .book-sections button[aria-pressed=true] {
+  background: var(--profile-tint);
+  color: var(--profile-accent);
+  font-weight: 620;
+}
+.review-book .book-lab-error {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  color: var(--warning-ink);
+  font-size: 13px;
+}
+.review-book .lab-history {
+  color: var(--profile-ink);
+  padding: 0;
+  margin-top: 18px;
+  background: none;
+  border: 0;
+  border-radius: 0;
+  overflow-wrap: anywhere;
+}
+.review-book .lab-history small { margin: 0; }
+.review-book .lab-history .book-lab-review {
+  background: #f6faf9;
+  border: 1px solid var(--profile-border);
+  border-radius: 14px;
+  padding: 18px 21px;
+  margin: 0 0 13px;
+}
+.review-book .book-lab-selected:focus-visible { outline: 2px solid var(--profile-accent); outline-offset: 3px; }
+.review-book .book-lab-review header,
+.review-book .book-lab-review h3,
+.review-book .book-lab-group summary,
+.review-book .book-lab-more,
+.review-book .book-lab-entry {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 13px;
+}
+.review-book .book-lab-review h3 {
+  margin: 0;
+  font-size: 15px;
+  color: var(--profile-accent);
+  gap: 7px;
+}
+.review-book .lab-history time,
+.review-book .book-lab-more {
+  color: var(--profile-sub);
+  font-size: 12px;
+  font-weight: 450;
+}
+.review-book .book-lab-result {
+  margin-left: auto;
+  padding: 3px 9px;
+  color: #885126;
+  background: #fff2df;
+  border-radius: 7px;
+  font-size: 12px;
+  font-weight: 570;
+}
+.review-book .book-lab-result[data-status=correct] {
+  color: var(--profile-accent);
+  background: #e1f2eb;
+}
+.review-book .book-lab-review .book-lab-question {
+  margin: 15px 0;
+  font: 600 17px/1.6 system-ui, sans-serif;
+  color: var(--profile-ink);
+}
+.review-book .book-lab-reasoning {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
+  padding: 14px 0;
+  margin-bottom: 16px;
+  background: white;
+  border: 1px solid #e2ebe8;
+  border-radius: 11px;
+}
+.review-book .book-lab-reasoning > div { padding: 0 17px; }
+.review-book .book-lab-reasoning > div + div { border-left: 1px solid var(--hair); }
+.review-book .book-lab-reasoning strong {
+  margin: 2px 0 3px;
+  font-weight: 650;
+  font-size: 16px;
+}
+.review-book .book-lab-reasoning > div + div strong { color: var(--profile-accent); }
+.review-book .book-lab-reasoning p {
+  margin: 0;
+  color: var(--profile-sub);
+  font-size: 14px;
+  line-height: 1.7;
+}
+.review-book .book-lab-actions {
+  margin: 0;
+  gap: 8px;
+  font-variant-numeric: tabular-nums;
+}
+.review-book .book-lab-actions span {
+  margin-right: 3px;
+  font-weight: 570;
+}
+.review-book .book-lab-actions button {
+  min-height: 35px;
+  border-radius: 9px;
+  padding: 6px 12px;
+  color: var(--profile-accent);
+}
+.review-book .book-lab-actions .book-lab-restore {
+  background: var(--profile-accent);
+  border-color: var(--profile-accent);
+  color: white;
+}
+.review-book .book-lab-actions .book-lab-restore:hover { background: #00594f; }
+.review-book .lab-history .book-lab-caption {
+  margin: 10px 0 0;
+  font-size: 12px;
+  color: var(--profile-sub);
+}
+.review-book .book-lab-group { border-bottom: 1px solid var(--hair); }
+.review-book .book-lab-group summary {
+  padding: 13px 2px;
+  list-style: none;
+  font-weight: 610;
+}
+.review-book .book-lab-group summary::-webkit-details-marker { display: none; }
+.review-book .book-lab-more {
+  margin-left: auto;
+  gap: 5px;
+}
+.review-book .book-lab-group summary:hover .book-lab-more,
+.review-book .book-lab-group button:hover { color: var(--profile-accent); }
+.review-book .book-lab-group:not([open]) .book-lab-more span:last-of-type,
+.review-book .book-lab-group[open] .book-lab-more span:first-of-type { display: none; }
+.review-book .book-lab-group[open] .book-lab-more svg { transform: rotate(180deg); }
+.review-book .book-lab-entry {
+  padding: 5px 0;
+  gap: 6px 12px;
+  border-top: 1px solid var(--hair);
+}
+.review-book .book-lab-entry .book-lab-pick {
+  text-align: left;
+  flex: 1 1 420px;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  border-radius: 9px;
+  padding: 10px;
+  min-width: 0;
+}
+.review-book .book-lab-pick span { flex: 1 1 150px; }
+.review-book .book-lab-pick b { font-weight: 500; color: var(--profile-accent); }
+.review-book .book-lab-pick[aria-pressed=true] { background: var(--profile-tint); }
+.review-book .book-lab-pick:hover { background: var(--profile-faint); }
+@container (max-width: 640px) {
+  .review-book .lab-history .book-lab-review { padding: 13px; }
+  .review-book .book-lab-review .book-lab-question { font-size: 16px; }
+  .review-book .book-lab-reasoning {
+    grid-template-columns: minmax(0, 1fr);
+    padding: 0 12px;
+  }
+  .review-book .book-lab-reasoning > div { padding: 10px 0; }
+  .review-book .book-lab-reasoning > div + div { border: 0; border-top: 1px solid var(--hair); }
+  .review-book .book-lab-reasoning p { font-size: 13px; }
+  .review-book .book-lab-actions button { padding: 5px 8px; }
+  .review-book .book-lab-group summary { gap: 3px 9px; }
+  .review-book .book-lab-group summary small { flex-basis: 100%; order: 1; }
+}
+@container (max-width: 440px) {
+  .review-book .book-lab-review header { gap: 7px 9px; }
+  .review-book .book-lab-result { margin-left: 0; }
+  .review-book .book-lab-actions span { flex-basis: 100%; }
+}
+@media print {
+  .review-book .book-sections,
+  .review-book .lab-history { display: none; }
+}
