@@ -1,0 +1,308 @@
+import { stageEvidence, stageOpening } from "./stage-evidence.mjs";
+import { stageCompiler } from "../labs/stage-model.mjs";
+import { compileRolling, rollingGuide } from "./stage-rolling.mjs";
+import { compileFlight, flightGuide } from "./stage-flight.mjs";
+import { compileProfile, profileGuide } from "./stage-profile.mjs";
+import { compileMotion, motionGuide } from "./stage-motion.mjs";
+import { compileChain } from "./stage-chain.mjs";
+import { compileRayPath, hingedMirrors } from "./stage-optics.mjs";
+import { compileLinkage, linkageGuide, prepareLinkage } from "./stage-linkage.mjs";
+import { compileBalance } from "./stage-balance.mjs";
+import { scanStage } from "./stage-audit.mjs";
+import { buildConceptArtifact } from "./concept-artifact.mjs";
+
+const rows = (description) => ({ type: "array", items: { type: "object" }, description });
+export const stageTool = {
+  server: "visual",
+  name: "compose_scene",
+  title: "搭建并核验动态场景",
+  description:
+    "用有尺寸的实物、连接和约束组合交互实验。适合专用求解器未覆盖的机械、光路、几何构造、流量和多阶段运动。按同一比例建模，x向右 y向上，角为弧度，所有长度用同一单位。按 controls → values → points → readings 的顺序定义，禁用代码，自定义名用英文字母数字或下划线。表达式可用 + - * / ^、pi、sin cos tan asin acos atan abs sqrt exp ln floor、min(a,b) max(a,b) clamp(x,lo,hi) hypot(x,y) atan2(y,x) mod(a,b) select(x,非负分支,负分支) 或 select(x<y,真分支,假分支)，各分支须有定义。后续表达式可引用先定义点的 A_x A_y。只绘制 objects 中的对象，标题、标注简短中文。",
+  inputSchema: {
+    type: "object",
+    required: ["title"],
+    properties: {
+      title: { type: "string" },
+      unit: { type: "string", description: "图中长度单位" },
+      optics: {
+        type: "object",
+        description:
+          "平面反射镜光路必用。两面镜子只比较夹角时，只需传 title 和 optics:{angles:[初始度数,其它度数,...]}。否则另给 controls + points；optics:{surfaces:[{edge:[镜面端点名,端点名],hit:反射点名},...],span?:首尾光段长度}。按路径排列。单镜另填source:光源点名。两面镜只给面及两个反射点（可取各自中点），程序按光路可逆性计算入射和出射方向。自动画镜面、光线与角度读数。省略 objects 和 readings 亦可。",
+      },
+      linkage: { type: "object", description: linkageGuide },
+      flight: { type: "object", description: flightGuide },
+      profile: { type: "object", description: profileGuide },
+      motion: { type: "object", description: motionGuide },
+      chain: {
+        type: "object",
+        description:
+          "平面两段定长链、目标点逆解、切换装配与不可达演示，只传 title、unit 和 chain:{lengths:[长1,长2],origin:[基点x,基点y],targets:[[目标x,目标y],...]}。程序生成装配分支与最近可达点。闭合四杆用 linkage，其余多杆用 points 与 meet。",
+      },
+      rolling: { type: "object", description: rollingGuide },
+      balance: {
+        type: "object",
+        description:
+          "有容量上限的连续流入、流出、蓄积与排空，优先仅填 title 及 balance:{capacity,initial,label,unit,timeUnit,rates:[{at:0,in:数,out:数},{at:下一段开始时刻,in:数,out:数}],until?:观察终点}；默认自动计算满或空的时刻。此时省略所有其他属性。",
+      },
+      controls: rows(
+        "1–8 个 {key,label,unit,min,max,value,step?,discrete?}。min<max，value 必须是问题初值，离散量 discrete:true 需步长。",
+      ),
+      driver: { type: "string", description: "播放时实际驱动物体变化的控件 key" },
+      values: rows("可选，依次命名中间量 {key,expr}。"),
+      points: rows(
+        "锚点 {id,x,y,drag?}。x,y 取数或表达式。也可将 x,y 换成 {center:点名,radius,angle} 或 {between:[点名,点名],ratio} 或两圆交点 {meet:[点名,点名],radii:[杆长,杆长],side:1或-1}。drag 填改变这个点位置的控件 key。",
+      ),
+      objects: rows(
+        "每项 {type,label?,tone?} 加以下定位与尺寸字段。tone 可选 jade blue amber rose ink mist。point pin ball source 用 at:点名；circle wheel gear 用 at,r,angle?,teeth?；block tank lens 用 at 为中心,w,h,angle?,fill?（0–1液位）；line guide rod rope spring arrow ray track dimension band 用 from,to 两个点名；rack 为齿条，需 from,to,r,teeth，后两项取自配对齿轮；area 用 points 点名数组；trail 用 at 示运动轨迹。show? 表达式>0才显示。",
+      ),
+      readings: rows(
+        "1–9 个 {key,label,unit,expr} 或 {key,label,unit,distance:[点名,点名]}，由同一组状态得出。",
+      ),
+      checks: rows(
+        "约束或守恒关系 {label,left,op,right}，op 为 eq ge le，左右各为合法数式，应在全区间成立。",
+      ),
+      stops: rows("2–4 个关键时刻 {title,set:{参数名:数},note}，解释物体此时的变化。"),
+    },
+  },
+};
+
+function text(value, n, fallback = "") {
+  if (value == null) return fallback;
+  if (typeof value !== "string") throw Error("标题、单位和标签使用纯文本。");
+  const s = value.trim().replace(/[\x00-\x1f\x7f\u202a-\u202e\u2066-\u2069]/g, "");
+  if (s.length > n) throw Error("请缩短标题或标签「" + s.slice(0, 12) + "…」。");
+  return s || fallback;
+}
+function rowList(value, key, keys) {
+  if (value == null) return [];
+  if (!Array.isArray(value) || value.length > 64) throw Error(key + " 需为有限数组。");
+  return value.map((row) => {
+    if (!row || typeof row !== "object" || Array.isArray(row)) throw Error(key + " 每项需为对象。");
+    return Object.fromEntries(keys.filter((k) => Object.hasOwn(row, k)).map((k) => [k, row[k]]));
+  });
+}
+const numeric = (x) => (typeof x === "string" && x.trim() && Number.isFinite(+x) ? +x : x);
+const series = (args, k, fields) => rowList(args[k], k, fields.split(" "));
+const toneNames = ["jade", "blue", "amber", "rose", "ink", "mist"];
+
+// Preserve real spatial units only. Litres describe inventory, never the
+// length of a freely drawn segment on a schematic.
+function spatialUnit(raw) {
+  const unit = text(raw, 12);
+  return /^(?:[pnuμµmcdhkM]?m|in|ft|km|ly|au|英寸|英尺|公里|光年|天文单位|[千分毫厘微纳皮]?米)$/i.test(unit)
+    ? unit
+    : "";
+}
+// Short protocols expand into the same bounded scene as a free construction.
+// Only metadata returned by our compiler may assert a verified physical law.
+const specializations = {
+  flight: compileFlight,
+  profile: compileProfile,
+  motion: compileMotion,
+  linkage: compileLinkage,
+  chain: compileChain,
+  balance: (args, unit, previous) => compileBalance(args, previous?.input?.balance?.current),
+};
+const protocolFields = ["flight", "profile", "motion", "chain", "assembly", "balance", "rolling"];
+function resolveProtocol(raw, previous, question) {
+  const types = [...Object.keys(specializations), "rolling", "optics"].filter((k) => raw[k] != null);
+  if (types.length > 1) throw Error("请只选一种装配约束。");
+  const [type] = types;
+  if (type && Object.hasOwn(specializations, type))
+    return specializations[type](raw[type], spatialUnit(raw.unit), previous);
+  return raw.optics?.angles ? hingedMirrors(raw.optics) : compileRolling(raw, question);
+}
+function describeProtocol(input) {
+  const { stops, unit, points, objects, values, readings } = input;
+  if (input.optics)
+    return {
+      path: input.optics,
+      stops,
+      interaction: "镜面与反射点随控件变化，角度从实际光段测得。入射角以法线为基准。",
+    };
+  if (input.chain)
+    return {
+      chain: input.chain,
+      stops,
+      interaction: "拖动目标，虚线显示另一种装配；内外圈之间可达，基点处等长链的转向不唯一。",
+    };
+  const type = protocolFields.find((k) => input[k]);
+  return type ? { [type]: input[type], stops } : { points, objects, values, readings, stops, unit };
+}
+export function stageLab(args, previous, question = "") {
+  if (!args || typeof args !== "object" || JSON.stringify(args).length > 26000)
+    throw Error("请精简场景数据。");
+  const title = text(args.title, 52, "动态实验");
+  const raw = args;
+  args = resolveProtocol(raw, previous, question);
+  const protocol = args !== raw ? protocolFields.find((k) => args[k]) : null;
+  const controls = series(args, "controls", "key label unit min max step value discrete").map((c) => ({
+    ...c,
+    label: text(c.label, 20, c.key),
+    unit: text(c.unit, 14),
+    discrete:
+      c.discrete === true ||
+      (c.discrete == null && numeric(c.min) === 0 && numeric(c.max) === 1 && numeric(c.step) === 1),
+    min: numeric(c.min),
+    max: numeric(c.max),
+    value: numeric(c.value),
+    step: numeric(c.step),
+  }));
+  const input = {
+    ...(protocol ? { [protocol]: args[protocol] } : {}),
+    unit: spatialUnit(args.unit),
+    driver: args.driver ?? controls[0]?.key,
+    controls,
+    values: series(args, "values", "key expr"),
+    points: series(args, "points", "id x y between ratio center radius angle meet radii side drag dragY"),
+    objects: series(args, "objects", "type from to at points w h r angle teeth fill show label tone").map(
+      (o) => ({ ...o, label: text(o.label, 22), tone: toneNames.includes(o.tone) ? o.tone : undefined }),
+    ),
+    readings: series(args, "readings", "key label unit expr distance").map((r) => ({
+      ...r,
+      label: text(r.label, 24, r.key),
+      unit: text(r.unit, 14),
+    })),
+    checks: series(args, "checks", "label left right op").map((c) => ({
+      ...c,
+      label: text(c.label, 32, "约束"),
+    })),
+  };
+  if (input.assembly && raw.linkage.initial == null && previous?.input?.assembly) {
+    for (const c of controls) {
+      const v = previous.state?.[c.key];
+      if (Number.isFinite(v) && v >= c.min && v <= c.max) c.value = v;
+    }
+  }
+  if (input.rolling) {
+    // Keep editable authoring data separate from the generated contacts,
+    // dimensions, guards and check results. Never treat it as a verified frame.
+    const r = input.rolling;
+    const rack = raw.objects?.find(
+      (o) => o.type === "rack" || (r.rack?.includes(o.from) && r.rack.includes(o.to)),
+    );
+    input.rollingSource = {
+      driver: input.driver,
+      rolling: raw.rolling ?? {
+        kind: r.kind,
+        gear: r.gear,
+        ...(r.mate ? { mate: r.mate } : rack ? { rack: [rack.from, rack.to] } : {}),
+      },
+      controls: series(raw, "controls", "key label unit min max step value discrete"),
+      values: series(raw, "values", "key expr"),
+      points: series(raw, "points", "id x y between ratio center radius angle meet radii side drag dragY"),
+      objects: series(raw, "objects", "type from to at points w h r angle teeth fill show label tone"),
+      readings: series(raw, "readings", "key label unit expr distance"),
+      checks: series(raw, "checks", "label left right op"),
+    };
+  }
+  // A repeated formula is a reference, not a second declaration. Do not
+  // silently accept another expression for an existing variable.
+  const formulas = new Map(input.values.map((v) => [v.key, v.expr]));
+  for (const r of input.readings) {
+    if (!r.distance && formulas.has(r.key) && r.expr === formulas.get(r.key)) r.expr = r.key;
+    if (r.expr === r.key && controls.some((c) => c.key === r.key)) r.key = "read" + r.key;
+  }
+  compileRayPath(input, args.optics, question);
+  if (input.optics && raw.optics?.angles) input.optics.angles = [...new Set(raw.optics.angles)];
+  const linkage = prepareLinkage(input, question);
+  if (linkage) input.linkage = linkage;
+  const model = stageCompiler(input);
+  const { driver, defaults } = model;
+  const names = new Set(controls.map((c) => c.key));
+  input.stops = series(args, "stops", "title set note")
+    .slice(0, 5)
+    .map((stop, i) => {
+      const pairs = Object.entries(stop.set ?? {});
+      if (!pairs.length || pairs.some(([k, v]) => !names.has(k) || !Number.isFinite(numeric(v))))
+        throw Error("关键时刻必须指定现有控件的有限数值。");
+      const set = Object.fromEntries(pairs.map(([k, v]) => [k, numeric(v)]));
+      model.frame({ ...defaults, ...set });
+      return { title: text(stop.title, 26, "观察 " + (i + 1)), set, note: text(stop.note, 180) };
+    });
+  if (!input.stops.length) {
+    const c = driver;
+    input.stops = Array.from(new Set([c.min, c.value, c.max]))
+      .sort((a, b) => a - b)
+      .map((x) => ({
+        title: c.label + " " + x + c.unit,
+        set: { [c.key]: x },
+        note: "观察物体位置和读数的变化。",
+      }));
+  }
+  const { bounds, primary, verification, initial } = scanStage(input, defaults);
+  input.bounds = bounds;
+  input.primary = primary;
+  const quantities = Object.fromEntries(input.readings.map(({ key, label, unit }) => [key, { label, unit }]));
+  return {
+    kind: "dynamicScene",
+    title,
+    input,
+    defaults,
+    quantities,
+    verification,
+    initial,
+    steps: input.stops.map((s, i) => ["stop" + i, s.title, s.note]),
+    opening:
+      "改变" +
+      driver.label +
+      "，观察" +
+      input.readings
+        .map((r) => r.label)
+        .slice(0, 2)
+        .join("、") +
+      "如何变化。",
+  };
+}
+
+export function composeStage(args, previous, question = "") {
+  let lab;
+  try {
+    lab = stageLab(args, previous, question);
+  } catch (e) {
+    const issue =
+      e instanceof TypeError ? "检查各对象的键名、尺寸和引用，控制量与点须先定义。" : e.message.slice(0, 220);
+    return {
+      summary: "未通过动态场景核验。" + issue + " 请只修改不满足条件的部分，重新调用 compose_scene。",
+      displaySummary: issue,
+      repairCanvas: true,
+      status: "needs_clarification",
+      error: true,
+    };
+  }
+  const artifact = buildConceptArtifact(lab);
+  const { input, initial, verification } = lab;
+  const values = Object.fromEntries(
+    input.readings.map(({ key, label, unit }) => [key, { value: initial[key], label, unit }]),
+  );
+  artifact.lessonTargets = lab.steps.map(([key, label, guidance], i) => ({
+    id: "v" + (i + 1),
+    label,
+    action: { kind: "plot", key },
+    detail: { guidance },
+  }));
+  artifact.displaySummary =
+    input.objects.length +
+    " 个物件 · " +
+    input.controls.length +
+    " 个参数 · 已检查 " +
+    verification.samples +
+    " 组状态";
+  const evidence = stageEvidence(lab);
+  artifact.verified = {
+    // The numerical solver has closed these systems. An explanatory pass
+    // can use its frames directly; leave open-ended derivations to the tutor.
+    type: lab.kind,
+    evidence,
+    solvedByConstraint:
+      !!(input.optics || protocolFields.some((k) => input[k])) &&
+      !/详细推导|严谨证明|证明题|逐式|prove|derive in detail/i.test(question),
+    controls: input.controls,
+    values,
+    verification,
+    driver: input.driver,
+    stage: describeProtocol(input),
+  };
+  artifact.summary = stageOpening(input, evidence);
+  return artifact;
+}

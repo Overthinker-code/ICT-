@@ -1,4 +1,4 @@
-export function scalarCompiler(variables, limit = 1e6, onDomain) {
+export function scalarCompiler(variables, limit = 1e6, onDomain, functions = {}) {
   const text = (value, length) => typeof value === "string" && value.trim() && value.length <= length;
   const bounded = value => Number.isFinite(value) && Math.abs(value) <= limit;
   const math = { sqrt: Math.sqrt, cbrt: Math.cbrt, abs: Math.abs, sin: Math.sin, cos: Math.cos,
@@ -28,6 +28,36 @@ export function scalarCompiler(variables, limit = 1e6, onDomain) {
       if (token === "pi" || token === "e") return () => token === "pi" ? Math.PI : Math.E;
       if (parameter && (token === "t" || token === "x")) return (_p,t) => t;
       if (Object.hasOwn(variables, token)) return p => p[token];
+      // Only the host may supply functions. Never infer a property or call
+      // target from a parameter, dotted path or arbitrary model content.
+      if (Object.hasOwn(functions, token)) {
+        const fn = functions[token];
+        take("(");
+        let first = expression(1);
+        // A conditional accepts either a signed threshold or a single
+        // comparison. Comparisons cannot escape into coordinate arithmetic.
+        if (token === "select" && ["<", ">", "=", "!"].includes(tokens[i])) {
+          let op = tokens[i++];
+          if (tokens[i] === "=") op += tokens[i++];
+          if (op === "!") throw Error("条件中的不等于请写为 !=。");
+          const left = first, right = expression(1);
+          first = (p,t) => {
+            const a = left(p,t), b = right(p,t);
+            if (!Number.isFinite(a) || !Number.isFinite(b)) return NaN;
+            const ok = op === "<" ? a < b : op === ">" ? a > b : op === ">=" ? a >= b :
+              op === "<=" ? a <= b : op === "!=" ? a !== b : a === b;
+            return ok ? 1 : -1;
+          };
+        }
+        const args = [first];
+        while (tokens[i] === ",") { i++; args.push(expression(1)); }
+        take(")");
+        if (fn.length !== args.length) throw Error(token + " 需要 " + fn.length + " 个参数。");
+        return (p,t) => {
+          const values = args.map(run => run(p,t));
+          return values.every(Number.isFinite) ? fn(...values) : NaN;
+        };
+      }
       if (Object.hasOwn(math, token)) {
         take("(");
         const start = i, part = expression(1);

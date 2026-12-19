@@ -1,0 +1,300 @@
+import { stageCompiler, onGrid } from "../labs/stage-model.mjs";
+import { axisSamples, jointSamples, auditOperands } from "./plot-domain.mjs";
+import { verifyRollingFrame } from "./stage-rolling.mjs";
+import { verifyChainFrame } from "./stage-chain.mjs";
+import { verifyRayPath } from "./stage-optics.mjs";
+import { verifyLinkageFrame } from "./stage-linkage.mjs";
+import { verifyFlightFrame } from "./stage-flight.mjs";
+import { verifyProfileFrame } from "./stage-profile.mjs";
+import { verifyMotionFrame } from "./stage-motion.mjs";
+import { verifyBalance } from "./stage-balance.mjs";
+import { fail, result, same } from "./experiment-rules.mjs";
+
+// Back-substitute constraints in Cartesian coordinates independently of how
+// the model finds the points. Squared lengths alone lose the elbow branch.
+function inspectGeometry(model, { vars: s, points }) {
+  for (const g of model.geometric) {
+    const P = points[g.id],
+      origin = points[g.center ?? g.a],
+      B = points[g.b];
+    const dx = P.x - origin.x,
+      dy = P.y - origin.y;
+    const distance = Math.hypot(dx, dy);
+    if (g.kind === "orbit") {
+      same(g.id + " 轨道半径", distance, g.radius(s), g.radius(s));
+      if (distance > 1e-9)
+        same(g.id + " 相位", (Math.cos(g.angle(s)) * dx + Math.sin(g.angle(s)) * dy) / distance, 1);
+    } else if (g.kind === "between") {
+      const x = B.x - origin.x,
+        y = B.y - origin.y,
+        scale = x * x + y * y;
+      same(g.id + " 共线", dx * y - dy * x, 0, scale);
+      same(g.id + " 分点", dx * x + dy * y, g.ratio(s) * scale, scale);
+    } else {
+      same(g.id + " 第一杆长", distance, g.r1(s));
+      same(g.id + " 第二杆长", Math.hypot(P.x - B.x, P.y - B.y), g.r2(s));
+      const side = (B.x - origin.x) * dy - (B.y - origin.y) * dx;
+      if (side * Math.sign(g.side(s)) < -1e-9 * g.r1(s) * g.r2(s))
+        fail("branch", g.id + " 的装配方向发生翻转。");
+    }
+  }
+  for (const r of model.readings) {
+    if (!r.distance) continue;
+    const [a, b] = r.distance.map((id) => points[id]);
+    same(r.label, s[r.key] ** 2, (a.x - b.x) ** 2 + (a.y - b.y) ** 2);
+  }
+}
+
+function inspectFrame(model, p) {
+  let shot;
+  try {
+    shot = model.frame(p);
+  } catch (e) {
+    fail(
+      "state",
+      e.message +
+        " 对应参数 " +
+        Object.entries(p)
+          .map(([k, v]) => k + "=" + Number(v.toPrecision(6)))
+          .join(", ") +
+        "。",
+    );
+  }
+  inspectGeometry(model, shot);
+  verifyFlightFrame(model.input.flight, shot);
+  verifyProfileFrame(model.input.profile, shot);
+  verifyMotionFrame(model.input.motion, shot);
+  verifyBalance(model.input.balance, shot);
+  verifyRollingFrame(model.input, shot);
+  verifyChainFrame(model.input.chain, shot);
+  verifyRayPath(model.input, shot);
+  verifyLinkageFrame(model.input, shot);
+  if (
+    !shot.objects.some(
+      (o) =>
+        o.type !== "trail" &&
+        o.type !== "guide" &&
+        (o.nodes.length === 1 ||
+          o.nodes.some((n) => Math.hypot(n.x - o.nodes[0].x, n.y - o.nodes[0].y) > 1e-10)),
+    )
+  )
+    fail("empty", "此时没有可见的主体，请保留装置或参考轮廓。");
+  return shot;
+}
+
+export function checkStageFrame(input, p, m) {
+  const model = stageCompiler(input);
+  const shot = inspectFrame(model, p);
+  for (const r of model.readings) same(r.label, m[r.key], shot.measurements[r.key]);
+  return result(
+    "动态场景 · 当前状态",
+    "控件范围",
+    "读数复算",
+    ...(model.geometric.length ? ["几何约束回代"] : []),
+    ...model.checks.map((c) => c.label),
+  );
+}
+
+function framing() {
+  let left = Infinity,
+    right = -Infinity,
+    bottom = Infinity,
+    top = -Infinity;
+  const include = (x, y, r = 0, h = r) => {
+    left = Math.min(left, x - r);
+    right = Math.max(right, x + r);
+    bottom = Math.min(bottom, y - h);
+    top = Math.max(top, y + h);
+  };
+  return {
+    add({ objects }) {
+      for (const o of objects) {
+        const c = Math.abs(Math.cos(o.angle ?? 0)),
+          s = Math.abs(Math.sin(o.angle ?? 0));
+        const w = (o.w ?? 0) / 2,
+          h = (o.h ?? 0) / 2;
+        const r =
+          (o.r ?? 0) *
+          (o.type === "gear" ? 1 + 2 / (o.teeth || 12) : o.type === "rack" ? 5 / (o.teeth || 12) : 1);
+        for (const p of o.nodes) include(p.x, p.y, Math.max(r, c * w + s * h), Math.max(r, s * w + c * h));
+      }
+    },
+    get bounds() {
+      const a = Math.max(right - left, top - bottom);
+      if (!(a > 1e-10 && Number.isFinite(a))) fail("geometry", "画面缺少可分辨的空间尺度。");
+      return { left, right, bottom, top };
+    },
+  };
+}
+
+function samples(model, presets) {
+  const { controls, defaults, driver } = model;
+  const entries = controls.map((c) => [c.key, c]);
+  const states = new Map();
+  function put(p) {
+    const state = Object.fromEntries(
+      controls.map((c) => [c.key, c.discrete ? onGrid(c, p[c.key]) : p[c.key]]),
+    );
+    states.set(Object.values(state).join(","), state);
+  }
+  put(defaults);
+  for (const pre of presets) put({ ...defaults, ...pre.set });
+  for (const c of controls) {
+    for (const value of axisSamples(c, controls.length)) put({ ...defaults, [c.key]: value });
+  }
+  for (let i = 1; i < 128; i++)
+    put({ ...defaults, [driver.key]: driver.min + ((driver.max - driver.min) * i) / 128 });
+  for (const p of jointSamples(entries, defaults).states) put(p);
+  return states.values();
+}
+
+const close = (a, b) => Math.abs(a - b) <= 1e-9 * Math.max(1, Math.abs(a), Math.abs(b));
+function different(a, b) {
+  if (a.objects.length !== b.objects.length) return true;
+  return a.objects.some((o, i) => {
+    const next = b.objects[i];
+    return (
+      o.index !== next.index ||
+      o.nodes.some((p, j) => !close(p.x, next.nodes[j].x) || !close(p.y, next.nodes[j].y)) ||
+      ["angle", "fill", "r", "w", "h", "teeth"].some((k) => !close(o[k] ?? 0, next[k] ?? 0))
+    );
+  });
+}
+
+// Compute one camera envelope. Re-fitting on every tick would make expanding
+// bodies look stationary. Replays still verify every incoming frame.
+export function scanStage(input, defaults) {
+  const model = stageCompiler(input);
+  if (defaults) for (const c of model.controls) same(c.key, defaults[c.key], c.value);
+  const domainChecks = auditOperands(
+    model.operands,
+    model.controls.filter((c) => !c.discrete).map((c) => [c.key, c]),
+    model.defaults,
+  );
+  const scene = framing(),
+    primary = framing(),
+    drag = new Set(),
+    influence = new Set();
+  const structure = input.assembly ? framing() : null;
+  if (input.profile?.source.kind === "lift") {
+    const radius = input.profile.base + input.profile.peak;
+    const disk = { objects: [{ nodes: [{ x: 0, y: 0 }], r: radius }] };
+    primary.add(disk);
+    scene.add(disk);
+  }
+  let initial,
+    n = 0,
+    animated = false;
+  for (const p of samples(model, input.stops ?? [])) {
+    const shot = inspectFrame(model, p);
+    initial ??= shot;
+    scene.add(shot);
+    // Auxiliary circles can be orders of magnitude larger than a nearly
+    // straight linkage. Keep the whole linkage in view over the full stroke.
+    if (structure) structure.add({ objects: shot.objects.filter((o) => o.type !== "circle") });
+    const { start, target } = input.rolling ?? {};
+    const local = start != null && target != null && start !== target;
+    if (
+      (!local || (p[input.driver] - target) * (p[input.driver] - start) <= 0) &&
+      model.controls.every((c) => c === model.driver || p[c.key] === c.value)
+    )
+      primary.add(shot);
+    n++;
+    const changed = model.controls.filter((c) => p[c.key] !== c.value);
+    if (changed.length !== 1) continue;
+    const control = changed[0];
+    const moved = different(shot, initial);
+    if (moved || model.readings.some((r) => !close(shot.measurements[r.key], initial.measurements[r.key])))
+      influence.add(control.key);
+    if (control === model.driver && moved) animated = true;
+    for (const point of input.points) {
+      if (point.drag !== control.key) continue;
+      const P = shot.points[point.id],
+        Q = initial.points[point.id];
+      if (!close(P.x, Q.x) || !close(P.y, Q.y)) drag.add(point.id);
+    }
+  }
+  if (!animated)
+    fail(
+      "feedback",
+      "驱动参数 " + model.driver.key + " 改变后物体没有响应。请将坐标、尺寸、液面或角度与它关联。",
+    );
+  for (const p of input.points)
+    if (p.drag && !drag.has(p.id)) fail("drag", p.id + " 的位置不随 " + p.drag + " 变化，请检查拖动关系。");
+  const inactive = model.controls.filter((c) => !influence.has(c.key));
+  for (const c of inactive) {
+    // A secondary control may have no effect at t=0 or at a closed valve.
+    // Exercise one degree of freedom while keeping every other variable
+    // fixed. An out-of-reach initial target can mask both elbow branches.
+    const probes = [...(input.stops ?? [])].map((s) => ({ ...model.defaults, ...s.set }));
+    for (const fraction of [1, 0.5, 0.25, 0.75, 0]) {
+      const setting = (knob) => {
+        const v = knob.min + fraction * (knob.max - knob.min);
+        return knob.discrete ? onGrid(knob, v) : v;
+      };
+      probes.push({ ...model.defaults, [model.driver.key]: setting(model.driver) });
+      probes.push(Object.fromEntries(model.controls.map((k) => [k.key, setting(k)])));
+    }
+    if (input.chain) {
+      const {
+        origin: [x, y],
+        lengths,
+      } = input.chain;
+      probes.push({ ...model.defaults, gx: x + Math.max(...lengths), gy: y });
+    }
+    const responsive = probes.some((q) => {
+      const a = inspectFrame(model, { ...q, [c.key]: c.min }),
+        b = inspectFrame(model, { ...q, [c.key]: c.max });
+      n += 2;
+      return (
+        different(a, b) || model.readings.some((r) => !close(a.measurements[r.key], b.measurements[r.key]))
+      );
+    });
+    if (!responsive) fail("unused", c.label + " 没有影响物体或读数。");
+  }
+  const rules = [
+    "控件边界与组合",
+    "运动与读数联动",
+    ...(input.flight ? ["能量、飞行时间和水平位移回代"] : []),
+    ...(input.profile ? ["折点回代与分段校验"] : []),
+    ...(input.motion ? ["位置求导与数值差分复核"] : []),
+    ...(input.linkage ? ["刚性杆长回代"] : []),
+    ...(input.optics ? ["镜面交点与光路可逆性"] : []),
+    ...(input.chain ? ["可达性与装配分支"] : []),
+    ...(input.rolling ? ["节线接触与无滑动传动"] : []),
+    ...(input.balance ? ["分段收支与容量回代"] : []),
+    ...(domainChecks ? ["表达式定义域"] : []),
+    ...(model.geometric.length ? ["几何约束回代"] : []),
+    ...model.checks.map((c) => c.label),
+  ];
+  return {
+    bounds: scene.bounds,
+    primary: structure?.bounds ?? primary.bounds,
+    initial: initial.measurements,
+    verification: {
+      version: "stage-1",
+      checked: true,
+      ok: true,
+      scope: "动态场景 · " + n + " 组状态",
+      samples: n,
+      domainChecks,
+      rules,
+      issues: [],
+    },
+  };
+}
+
+export function auditStage(input, defaults) {
+  try {
+    return scanStage(input, defaults).verification;
+  } catch (e) {
+    return {
+      version: "stage-1",
+      ok: false,
+      checked: false,
+      scope: "动态场景",
+      rules: [],
+      issues: [{ code: e.rule || "stage", message: e.message }],
+    };
+  }
+}

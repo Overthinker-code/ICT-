@@ -39,7 +39,9 @@ import { eclipseReading } from "../labs/eclipses.mjs";
 import { sequenceReading } from "../labs/progression.mjs";
 import { routeReading } from "../labs/route-motion.mjs";
 import { cartReadings } from "../labs/cart-pendulum.mjs";
+import { stageCompiler } from "../labs/stage-model.mjs";
 const solvers={
+  dynamicScene:(s,input)=>stageCompiler(input).frame(s).measurements,
   progression:sequenceReading,
   routeMotion:routeReading,
   trianglePair:triangleReadings,fourierSquare:fourierReadings,

@@ -147,6 +147,15 @@ export function presentationMode(query, preference = "auto") {
   if (negative.test(text) || /(?:不要|不用|别|无需)把[^，。！？]{0,10}画(?:出来|出|成图)/.test(text) || /(?:请|仅|只)?用纯文字|只看文字/.test(text)) return "text";
   if (preference !== "auto") return preference;
   if (quantitativeInteraction(text)) return "canvas";
+  // Imperatives can omit 动, 一下 or 图. Keep requests to manipulate text,
+  // translate or give a short verbal answer out of the solver.
+  if(!shortAnswerRequested(text) && !/(?:不要|不用|别|无需|不必)(?:再)?(?:拖|画|演示|测|动|调)|图书|拖延|拖欠/.test(text)
+    && (/(?:帮我|我想|想|请|让我|能|可以|来|直接|[，。？！]|^)(?:不能|否|够|不能让我|看着)?拖(?:到|着|一?[拉拖]|时间|角度|坐标|滑杆|指针|滑块|参数|速度|位置|光线|物体|顶点|点[A-Z])/.test(text)
+      || /(?:分开|分别|一起|同时|并排|逐[步层帧]|按比例)(?:给我)?画(?:出来|一下|一画|[，。？！]|$)/.test(text)
+      || /(?:逐[步层帧轴]|动态|分段|按时间|按顺序)(?:显示|展示|演示|标出|标记|播放)/.test(text)))return "canvas";
+  if (/\d/.test(text) && /(?:我想|想|请|让我|能否|能不能|可不可以|可以|让).{0,15}(?:移动|转动|调到|拖动|切换|旋转|拨动|滑动|拖拽|拖一下|演给我看|摆到|调节|滑块)|拖.{0,8}给我看/.test(text)
+      && /[°度]|\d\s*(?:[mcdk]?m\b|[秒米]|kg|N\b)|(?:时间|角度|距离|物体|轨迹|运动|坐标|顶点|位置|平面)|[（(]\s*-?\d/.test(text)
+      && !/不要|不用|别|无须|无需|不必|只需|只要|^求证/.test(text)) return "canvas";
   if (/(?:让我|能否|可以|能|试着|希望|想|想要|用鼠标)?拖(?:动|一拖|着|开)?(?:一下)?(?:\w+|宽度|高度|角度|位置|入射角|杆长|两脚|间距|顶点|滑块|半径|横坐标|纵坐标)|(?:横向|左右|上下)拖动/.test(text) && /[0-9]|坐标|角度|面积|长度|轨迹|曲线/.test(text) && !/不要拖|不用拖|不想拖/.test(text))return "canvas";
   if (/画布(?:上|里|中)?(?:来|进行|上)?(?:演示|展示|讲解|模拟|还原|重建|呈现|说明|解释|验证|复现)|(?:用|通过|借助)[^，。！？；\n]{0,16}画布(?:[，。！？；]|$)/.test(text)) return "canvas";
   if (calculusMode(text) === "relationship") return "canvas";

@@ -369,3 +369,38 @@ test("empty exhausted turns recover with existing evidence and no new tools",asy
   assert.match(result.text,/先比较两侧的水势/);
   assert.ok(events.some(event=>event.phase==="recovering"));
 });
+
+test("相同参数重试只执行一次；相同原因两次拒绝后收束，保留每个调用的回执", async () => {
+  for (const vary of [false, true]) {
+    let attempts=0, steps=0;
+    const result=await runTurn({
+      requestCanvas:true, signal:new AbortController().signal, describe:c=>c.name,
+      execute:()=>{attempts++;return {error:true,repairCanvas:true,summary:"分母在区间内可能为零"};},
+      next:(seen,options)=>{
+        if(++steps>4)assert.fail("修复没有按上限结束");
+        if(options.final){
+          assert.deepEqual(seen.map(x=>x.callId),["m1","m2"]);
+          return {calls:[],text:"在断点处分段讨论。"};
+        }
+        return {calls:[{server:"math",name:"math_build",id:"m"+steps,arguments:{d:vary?steps:0}}]};
+      },
+    });
+    assert.equal(attempts,vary?2:1);
+    assert.equal(result.trace.length,2);
+    assert.equal(result.trace[1].status,vary?"failed":"skipped");
+    assert.match(result.text,/断点/);
+  }
+});
+
+test("模型流中断仍保留已结算的 token 和请求次数",async()=>{
+  const error=Object.assign(Error("interrupted"),{code:"MODEL_STREAM_INTERRUPTED"});
+  await assert.rejects(runTurn({
+    signal:new AbortController().signal,describe:c=>c.name,
+    execute:()=>({summary:"ok"}),
+    next:seen=>{
+      if(seen.length)throw error;
+      return {calls:[call("m1",1)],usage:{prompt_tokens:123,completion_tokens:82,prompt_cache_hit_tokens:42},timing:{attempts:2}};
+    },
+  }),e=>e===error);
+  assert.deepEqual(error.turnUsage,{input:123,output:82,cachedInput:42,requests:2});
+});

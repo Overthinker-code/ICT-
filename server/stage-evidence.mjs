@@ -1,0 +1,182 @@
+import { stageCompiler } from "../labs/stage-model.mjs";
+
+// The tutor and the student must be looking at the same state. A direction
+// to the goal is not a joint angle. A rate at a stop is not the accumulated
+// quantity. Provide the actual values, field names, signs and units.
+const rounded = (x) => Number(x.toPrecision(9));
+function vector(pt) {
+  return [rounded(pt.x), rounded(pt.y)];
+}
+function conclusions(input) {
+  if (input.flight)
+    return (
+      "出口速度取决于供能落差，飞行时间取决于出口与落点的高度差；两者共同决定射程。没有供能落差时不会水平飞出，贴地时没有飞行段。按相同物理时刻比较两次位置。" +
+      (input.flight.example ? "初始出口高度取总高度的三分之一作示例。" : "")
+    );
+  if (input.profile)
+    return input.profile.source.kind === "lift"
+      ? "升程由转角在各折点间线性插值。基圆仅作示意，推杆长度不变。"
+      : "纵向读数是当前值，累计量是从起点至当前位置的有向面积，过零时负面积抵消正面积。";
+  if (input.motion)
+    return "先由坐标对时间求导获得速度和加速度，再沿瞬时速度及其法向投影。切向分量带符号，法向给出大小；速度为零时不能用单位切向量。位移与箭头的倍率不同。";
+  if (input.chain)
+    return "距离从基点量起。首段方位角从 x 正向量到第一段，和目标的方位角不同；相对转角从首段量到第二段，逆时针为正。按两杆长度差的绝对值与长度和判断可达性。弯折时对照两次装配的实际肘点。越界时分清请求位置和实际末端。";
+  if (input.balance)
+    return "切换时刻的读数使用切换后的进出速率，存量连续。达到容量上限后，溢出量不能记入存量。";
+  if (input.optics) return "每次入射角以局部法线为准。区分两镜夹角、单次入射角和首尾光束的方向夹角。";
+  if (input.rolling)
+    return "接触位置与随轮转动的标记点不同。无滑动时节圆接触处的两侧切向速度相同。符号按图中坐标轴与转动正向。";
+  if (input.assembly)
+    return "核对机架、主动杆与从动杆。仅在能闭合的角区间转动，到共线边界时说明哪两个交点重合。";
+  return "读数由同一组参数求得。若使用几何约束，请指出哪一条约束在操作中保持不变。";
+}
+export function stageEvidence(lab) {
+  const { input, defaults } = lab;
+  const model = stageCompiler(input);
+  function snapshot(p) {
+    const { measurements, points, vars } = model.frame(p);
+    const read = Object.fromEntries(Object.entries(measurements).map(([k, v]) => [k, rounded(v)]));
+    if (input.flight)
+      return {
+        read,
+        H: rounded(vars.H),
+        h: rounded(vars.h),
+        position: vector(points.P),
+        landing: vector(points.L),
+      };
+    if (input.motion)
+      return {
+        read,
+        position: vector(points.P),
+        decomposition: vars.direction ? [rounded(vars.aT), rounded(vars.aN)] : null,
+      };
+    if (input.chain) {
+      // At some singularities there are infinitely many nearest poses.
+      // Only reference the pose actually drawn.
+      return { read, elbow: vector(points.J), tip: vector(points.P), goal: vector(points.T) };
+    }
+    return { read };
+  }
+  const observations = input.stops.map((s, index) => ({
+    index: index + 1,
+    set: s.set,
+    ...snapshot({ ...defaults, ...s.set }),
+  }));
+  const move = input.points.filter((p) => p.drag).map(({ id, drag, dragY }) => ({ id, drag, dragY }));
+  return { law: conclusions(input), initial: snapshot(defaults), observations, dragHandles: move };
+}
+
+const clean = (x) =>
+  String(x)
+    .replace(/[\x00-\x1f<>\[\]*\x60$\\]/g, "")
+    .slice(0, 36);
+const fmt = (x) => (Math.abs(x) < 1e-11 ? 0 : Number(x.toPrecision(6)));
+const pair = (xy) => "(" + xy.map(fmt).join(", ") + ")";
+export function stageOpening(input, evidence) {
+  const { initial } = evidence,
+    { read } = initial;
+  const c = input.controls.find((k) => k.key === input.driver);
+  const unit = clean(input.unit);
+  if (input.chain) {
+    const [a, b] = input.chain.lengths;
+    const working =
+      "两段杆的末端距基点最短 " + fmt(Math.abs(a - b)) + unit + "，最远 " + fmt(a + b) + unit + "。";
+    const target = "目标 " + pair(initial.goal) + " 距基点 " + fmt(read.span) + unit;
+    if (read.residual > 1e-10 * (a + b))
+      return (
+        working + target + "，最近能到 " + pair(initial.tip) + "，还差 " + fmt(read.residual) + unit + "。"
+      );
+    if (read.span < 1e-10 * (a + b)) return working + "目标在基点，两段等长的杆可以折回，转轴位置不唯一。";
+    return (
+      working +
+      target +
+      "。图中实线装配的转轴在 " +
+      pair(initial.elbow) +
+      "，第一段从水平向右量起转过 " +
+      fmt(read.baseAngle) +
+      "°，第二段相对第一段转过 " +
+      fmt(read.jointAngle) +
+      "°。"
+    );
+  }
+  if (input.assembly) {
+    const { min, max, inner, outer, fullTurn, regular } = input.assembly;
+    return (
+      "若主动杆转一整圈，两圆的圆心距会从 " +
+      fmt(min) +
+      unit +
+      " 变到 " +
+      fmt(max) +
+      unit +
+      "。两杆能接合的距离范围是 " +
+      fmt(inner) +
+      " 到 " +
+      fmt(outer) +
+      unit +
+      "。" +
+      (fullTurn
+        ? regular
+          ? "前一个区间完全落在后一个区间内，全程都有两个交点。"
+          : "全周都能接合，但转到两圆相切处会出现临界位置。"
+        : "部分角度的两圆没有交点，因而不能整转。")
+    );
+  }
+  if (input.balance) {
+    const { current } = input.balance;
+    const change = evidence.observations.findLast((entry) => entry.set.elapsed > 0);
+    if (change)
+      return (
+        clean(current.label) +
+        "从 " +
+        fmt(read.total) +
+        clean(current.unit) +
+        " 开始，经过 " +
+        fmt(change.set.elapsed) +
+        clean(current.timeUnit) +
+        " 后为 " +
+        fmt(change.read.total) +
+        clean(current.unit) +
+        "。" +
+        (change.read.prior != null
+          ? "同一时刻，原方案为 " + fmt(change.read.prior) + clean(current.unit) + "。"
+          : "")
+      );
+  }
+  const fields = input.readings.filter((r) => r.key !== c.key);
+  const label = (r, at) => clean(r.label) + " " + fmt(at[r.key]) + clean(r.unit);
+  const main = input.rolling || input.optics;
+  const target = input.rolling?.target;
+  const other = evidence.observations.findLast(
+    (s) =>
+      s.set[c.key] !== undefined && (target != null ? s.set[c.key] === target : s.set[c.key] !== c.value),
+  );
+  if (main && other) {
+    const field = input.optics
+      ? fields.find((r) => r.key === "beamChange")
+      : (fields.find((r) => r.key === input.rolling?.readings.output) ?? fields[0]);
+    if (field)
+      return (
+        "把" +
+        clean(c.label) +
+        "调到 " +
+        fmt(other.set[c.key]) +
+        clean(c.unit) +
+        " 时，" +
+        label(field, other.read) +
+        "。"
+      );
+  }
+  return (
+    "初始" +
+    clean(c.label) +
+    "为 " +
+    fmt(c.value) +
+    clean(c.unit) +
+    "，" +
+    fields
+      .slice(0, 2)
+      .map((r) => label(r, read))
+      .join("，") +
+    "。"
+  );
+}

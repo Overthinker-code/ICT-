@@ -78,14 +78,21 @@ export async function runTurn({
   }
   let final = !!resumed;
   let canvasAnswer = false;
-  let calculusAnswer, opening = "", constructed;
+  let calculusAnswer, opening = "", constructed, composed;
   let recovery = false, recoveryNext = false, fallbackText = "";
   let repairNext = false, repaired = false;
+  let invalidStages = 0;
+  const failedTools=new Map();
+  const failureCounts=new Map();
+  let repairCount=0;
+  let rejectedRepeat=false;
+  const modelledCanvas=/^(?:math|physics)_(?:build|revise)$|^(?:compose|revise)_scene$/;
+  const evidenceNote = "按 evidence.initial 和 observations 中已复算的关键帧讲解，read 的数值名对应 values。讲清 law，分清控制量、测量量和单位。勿猜测装配、坐标或补造手势。";
   const toolSteps = reading ? 2 : maxSteps;
   for (let step = 1; step <= maxSteps + 1; step++) {
     signal.throwIfAborted();
     final ||= step > toolSteps || count >= maxCalls;
-    const planCanvas = requestCanvas && !reading && !final && (!observations.length || recoveryNext || repairNext);
+    const planCanvas = !reading && !final && (requestCanvas && (!observations.length || recoveryNext) || repairNext);
     const localPlan = step === 1 && firstCall;
     if (!localPlan) emit?.({ type: "model-step", step, final, ...(planCanvas && { planCanvas: true }),
       ...(repairNext && { repair:true }), ...(canvasAnswer && { canvasAnswer:true }) });
@@ -98,8 +105,8 @@ export async function runTurn({
       ? "按工具返回的校验提示修正实验参数和结构，保留题设；信息本身不足时先确认。" : "";
     try {
       response = localPlan ? { calls: [firstCall] } : await next(observations, {
-        final, canvasAnswer, calculusAnswer, opening, note: note + cueNote, planCanvas,
-        verifiedExplanation: verifiedExplanation && !!calculusAnswer,
+        final, canvasAnswer, calculusAnswer, opening, note: note + (composed?evidenceNote:"") + cueNote, planCanvas,
+        verifiedExplanation: (verifiedExplanation && !!calculusAnswer) || !!composed?.verified?.solvedByConstraint,
       });
     } catch (error) {
       signal.throwIfAborted();
@@ -231,6 +238,11 @@ export async function runTurn({
       let status = "done";
       const started = Date.now();
       if (result) status = "cached";
+      else if (failedTools.has(key)) {
+        status="skipped";
+        result={error:true, summary:"同一组建模条件已被拒绝，未重复执行。"+failedTools.get(key)};
+        rejectedRepeat=true;
+      }
       else if (admitted >= perBatch || count >= maxCalls) {
         status = "skipped";
         result = {
@@ -270,6 +282,19 @@ export async function runTurn({
         if (readOnly && !result.error) prior.set(key, result);
         if (!result.error) results.push(result);
       }
+      if(modelledCanvas.test(call.name) && ["visual","math","physics"].includes(call.server) &&
+        result.error && (result.repairCanvas || result.failure==="invalid-input") && !reading && !localPlan){
+        // A schema rejection is deterministic; a timeout is not. Avoid both
+        // replaying the same invalid object and rewriting irrelevant fields
+        // while repeating the very same error.
+        const reason=String(result.displaySummary||result.summary||"").slice(0,240);
+        failedTools.set(key,reason);
+        const signature=call.server+"."+call.name+" "+reason;
+        const n=(failureCounts.get(signature)||0)+1;
+        failureCounts.set(signature,n);
+        invalidStages++;
+        if(n>=2)rejectedRepeat=true;
+      }
       repairable ||= result.repairCanvas === true || result.failure === "invalid-input";
       const entry = {
         ...action,
@@ -303,6 +328,7 @@ export async function runTurn({
       onObservation?.(observations);
       emit?.({ ...entry, type: "tool-end" });
       if (entry.view && result.artifactId && !result.error) onCanvas?.(result);
+      if (result.server==="visual" && result.scene?.type==="dynamicScene" && result.verification?.ok && result.verified && result.artifactId && entry.view && !result.error)composed=result;
       const verifiedMath = result.server === "math" && !!result.verified && !!result.artifactId && entry.view && !result.error;
       solvedMathCanvas ||= verifiedMath;
       if(verifiedMath && result.scene?.type==="constructed_plot" && result.verification?.checked) constructed=result;
@@ -323,8 +349,12 @@ export async function runTurn({
         return { calls: [], text: result.explanation, finish: "stop", trace, results, usage };
       }
     }
-    canvasAnswer = (finishCanvas || localPlan) && !reading && response.calls.length === 1 && solvedMathCanvas &&
-      (requestCanvas || !!constructed || (focusedCalculus && !!calculusScene));
+    canvasAnswer = (finishCanvas || localPlan) && !reading && response.calls.length === 1 &&
+      (!!composed || (solvedMathCanvas && (requestCanvas || !!constructed || (focusedCalculus && !!calculusScene))));
+    if (canvasAnswer && composed && !opening) {
+      opening=composed.summary;
+      emit?.({type:"answer",text:opening});
+    }
     if(canvasAnswer && constructed && !opening){
       const {values,controls}=constructed.verified;
       const list=Object.entries(values??{}).filter(([,r])=>Number.isFinite(r.value)).slice(0,3);
@@ -356,10 +386,11 @@ export async function runTurn({
         targets: lessonTargets.map(({ label, detail }) => ({ label, guidance: detail?.guidance })),
       };
     }
-    final = canvasAnswer || !advanced || count >= maxCalls || step === toolSteps;
-    if (requestCanvas && !reading && !final && !repaired && repairable && !observations.some(item => item.has_view)) {
+    final = canvasAnswer || !advanced || count >= maxCalls || step === toolSteps || invalidStages >= 3 || rejectedRepeat;
+    if ((requestCanvas || finishCanvas) && !reading && !final && (!repaired || (invalidStages>0 && repairCount<2)) && repairable && !observations.some(item => item.has_view)) {
       repairNext = true;
       repaired = true;
+      repairCount++;
     }
   }
   throw Error("资料整理未完成，请重试本轮");

@@ -33,6 +33,11 @@ export function diagramCandidate(q, display) {
   // A literary genre named in a list is a subject, not an instruction to write a poem.
   const intent = explicitTable.test(q) ? q.replace(/([、和与])诗歌(?=[、和与，,。的])/g, "$1文体") : q;
   if (unrelatedTask.test(intent)) return false;
+  // Numeric constraints and a requested change of pose call for a solver,
+  // even when the learner also asks for a comparison.
+  if (!explicitTable.test(q) && /\d/.test(q) &&
+    /(?:长度|臂长|转角|杆长|杆|转动|旋转|连杆|机械臂|齿轮|反射|转速|半径|轨迹|装配|平移|交点|平面镜|斜率|水位|流量|容量|落点)/.test(q) &&
+    /[°×=＝]|\d\s*(?:毫米|厘米|升|米|度|千克|秒|mm|cm|m\b|kg|N\b|L\b)|\d.{0,5}[,，:：].{0,5}\d/u.test(q)) return false;
   const goal = visualGoal(q);
   if (goal === "network" || goal === "compare") return true;
   if (

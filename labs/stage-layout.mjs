@@ -1,0 +1,117 @@
+// Camera coordinates are in CSS pixels. Keep the horizontal and vertical
+// scales identical, including after a resize, to preserve angles and lengths.
+const clamp = (x, lo, hi) => Math.min(hi, Math.max(lo, x));
+export function camera(box, width, height, focus, zoom = 1) {
+  const padX = Math.min(width * 0.14, 70),
+    padY = Math.min(height * 0.19, 54);
+  const sx = box.right - box.left,
+    sy = box.top - box.bottom;
+  const fit = Math.min((width - 2 * padX) / (sx || 1e-12), (height - 2 * padY) / (sy || 1e-12));
+  const scale = fit * zoom;
+  const center = (a, b, aim, room) => {
+    const middle = (a + b) / 2;
+    if (zoom <= 1 || !Number.isFinite(aim)) return middle;
+    const freedom = Math.max(0, (b - a - room / scale) / 2);
+    return clamp(aim, middle - freedom, middle + freedom);
+  };
+  const cx = center(box.left, box.right, focus?.x, width - 2 * padX),
+    cy = center(box.bottom, box.top, focus?.y, height - 2 * padY);
+  return {
+    width,
+    height,
+    scale,
+    screen: ({ x, y }) => ({ x: width / 2 + (x - cx) * scale, y: height / 2 + (cy - y) * scale }),
+    world: ({ x, y }) => ({ x: cx + (x - width / 2) / scale, y: cy + (height / 2 - y) / scale }),
+  };
+}
+export function rect(p, w, h) {
+  return { x: p.x - w / 2, y: p.y - h / 2, w, h };
+}
+function overlap(a, b, pad = 0) {
+  const w = Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x) + pad;
+  const h = Math.min(a.y + a.h, b.y + b.h) - Math.max(a.y, b.y) + pad;
+  return Math.max(0, w) * Math.max(0, h);
+}
+const directions = [
+  [0, -1],
+  [0, 1],
+  [1, 0],
+  [-1, 0],
+  [1, -1],
+  [-1, -1],
+  [1, 1],
+  [-1, 1],
+];
+export function arrange(captions, obstacles, view, cache = new Map()) {
+  const placed = [];
+  const { width, height } = view;
+  for (const item of captions) {
+    const { w, h, anchor: a, radius = 0, id } = item;
+    if (a.x < 0 || a.y < 0 || a.x > width || a.y > height) continue;
+    let best,
+      cost = Infinity;
+    const old = cache.get(id);
+    for (let ring = 0; ring < 4; ring++)
+      for (const [i, [u, v]] of directions.entries()) {
+        const radiusAdjust = u && v ? 0.7 : 1;
+        const d = (radius + 8 + ring * 18) * radiusAdjust;
+        const center = {
+          x: clamp(a.x + u * (d + w / 2), 6 + w / 2, width - 6 - w / 2),
+          y: clamp(a.y + v * (d + h / 2), 6 + h / 2, height - 6 - h / 2),
+        };
+        const box = rect(center, w, h);
+        const lead = { x: clamp(a.x, box.x, box.x + w), y: clamp(a.y, box.y, box.y + h) };
+        let rank = ring * 12 + i + (old && old.direction !== i ? 19 : 0);
+        const len = Math.hypot(lead.x - a.x, lead.y - a.y);
+        rank += Math.max(0, radius + 5 - len) * 28 + len * 0.1;
+        for (const other of placed) rank += overlap(box, other.box, 3) * 45;
+        for (const other of obstacles) rank += overlap(box, other, 1) * (0.6 * (other.weight ?? 1));
+        if (rank < cost) {
+          best = { ...item, box, lead, len, direction: i };
+          cost = rank;
+        }
+      }
+    // No stacking on top of another caption: the full legend remains
+    // selectable below the picture if space genuinely runs out.
+    if (placed.some((c) => overlap(c.box, best.box) > 0.1)) continue;
+    placed.push(best);
+    cache.set(id, best);
+  }
+  return placed;
+}
+
+// One-dimensional inverse kinematics. Search the drag path, then refine
+// around the closest branch. Near a self-intersection keep the prior branch.
+export function invertPath(model, state, point, target, scale) {
+  const c = model.controls.find((k) => k.key === point.drag);
+  const span = c.max - c.min;
+  const n = c.discrete ? Math.min(256, Math.round(span / c.step)) : 64;
+  let best = state[c.key],
+    score = Infinity;
+  const trial = (x) => {
+    let value = clamp(x, c.min, c.max);
+    if (c.discrete) value = clamp(c.min + Math.round((value - c.min) / c.step) * c.step, c.min, c.max);
+    let p;
+    try {
+      p = model.frame({ ...state, [c.key]: value }).points[point.id];
+    } catch {
+      return;
+    }
+    const d = Math.hypot(p.x - target.x, p.y - target.y) * scale;
+    const quality = d + (Math.abs(value - state[c.key]) / span) * 2.5;
+    if (quality < score) {
+      best = value;
+      score = quality;
+    }
+  };
+  trial(best);
+  for (let i = 0; i <= n; i++) trial(c.min + (span * i) / n);
+  let radius = span / n;
+  for (let i = 0; i < 14; i++) {
+    const x = best;
+    radius /= 2;
+    trial(x - radius);
+    trial(x + radius);
+  }
+  return Number(best.toPrecision(12));
+}

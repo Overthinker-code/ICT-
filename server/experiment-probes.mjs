@@ -1,5 +1,7 @@
 // Exercise the same solvers as a drag on the canvas; verify their outputs
 // independently before serialising the interactive scene.
+import { stageCompiler } from "../labs/stage-model.mjs";
+import { auditStage } from "./stage-audit.mjs";
 import { extraLive, extraControls } from "./extra-probes.mjs";
 import { triangleReadings } from "../labs/triangle-pair.mjs";
 import { fourierReadings } from "../labs/fourier-square.mjs";
@@ -22,6 +24,7 @@ import { verifyExperiment, hasPhysicsCheck } from "./experiment-verification.mjs
 
 export function liveConcept(kind, input, p) {
   switch (kind) {
+    case "dynamicScene": return {measurements:stageCompiler(input).frame(p).measurements};
     case "trianglePair":
       return { measurements: triangleReadings(p) };
     case "fourierSquare":
@@ -157,6 +160,7 @@ function probes(kind, p, input) {
 }
 
 export function verifyConcept({ kind, defaults, input }) {
+  if(kind==="dynamicScene")return auditStage(input,defaults);
   let samples;
   try {
     samples = probes(kind, defaults, input);

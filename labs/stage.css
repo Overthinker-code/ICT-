@@ -1,0 +1,163 @@
+[data-kind="dynamicScene"] .stage {
+  display: block;
+  isolation: isolate;
+  background: #fbfdfd;
+}
+[data-kind="dynamicScene"] .stage canvas {
+  touch-action: none;
+}
+[data-kind="dynamicScene"] .stage canvas.ruler {
+  cursor: crosshair;
+}
+.stage-tools,
+.stage-stops {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex-wrap: wrap;
+}
+.stage-tools {
+  position: absolute;
+  top: 8px;
+  right: 9px;
+  z-index: 1;
+}
+.stage-tools button,
+.stage-stops button {
+  min-height: 28px;
+  padding: 4px 9px;
+  line-height: 1.35;
+  border-radius: 7px;
+  font-size: 0.89rem;
+  font-weight: 560;
+  color: #2c5859;
+  border-color: #d8e4e2;
+  background: rgba(255, 255, 255, 0.95);
+}
+.stage-tools button:hover,
+.stage-stops button:hover,
+.stage-tools [aria-pressed="true"],
+.stage-stops [aria-pressed="true"] {
+  background: #e2f2ee;
+  border-color: #9bc8c0;
+  color: #08685d;
+}
+.stage-stops {
+  counter-reset: n;
+  gap: 6px;
+}
+.stage-stops button::before {
+  counter-increment: n;
+  content: counter(n);
+  margin-right: 0.55em;
+  opacity: 0.75;
+  font-size: 0.9em;
+}
+.stage-key {
+  font-size: 0.9rem;
+  color: var(--sub);
+  padding-inline: 4px;
+}
+.drag-marker {
+  position: absolute;
+  transform: translate(-50%, -50%);
+  height: 32px;
+  width: 32px;
+  border-radius: 100%;
+  cursor: grab;
+  touch-action: none;
+}
+.drag-marker:focus-visible {
+  outline: 2px solid #07665f;
+  outline-offset: 2px;
+}
+.dragging,
+.dragging .drag-marker {
+  cursor: grabbing;
+}
+[data-kind="dynamicScene"] .status {
+  min-height: 1.6em;
+  color: #324e53;
+  font-size: 0.96rem;
+}
+[data-kind="dynamicScene"] .metrics {
+  grid-template-columns: repeat(auto-fit, minmax(110px, 1fr));
+  border-block: 1px solid var(--line);
+  gap: 0;
+}
+[data-kind="dynamicScene"] .measure {
+  border: 0;
+  position: relative;
+}
+[data-kind="dynamicScene"] .measure:not(:first-child)::before {
+  content: "";
+  position: absolute;
+  background: var(--line);
+  inset: 12px auto 12px 0;
+  width: 1px;
+}
+[data-kind="dynamicScene"] .measure strong {
+  color: #075e59;
+}
+[data-kind="dynamicScene"] .toolbar button {
+  min-height: 32px;
+}
+[data-kind="dynamicScene"] .toolbar button:disabled {
+  opacity: 0.46;
+}
+
+.stage-branches {
+  position: absolute;
+  top: 9px;
+  left: 10px;
+  display: flex;
+  align-items: center;
+  z-index: 1;
+  background: #eff3f4;
+  border: 1px solid #dce7e8;
+  padding: 2px;
+  border-radius: 9px;
+}
+.stage-branches button {
+  background: transparent;
+  font-size: 0.9rem;
+  font-weight: 600;
+  min-height: 26px;
+  padding: 4px 10px;
+  border: 0;
+  color: #536c6c;
+  border-radius: 7px;
+}
+.stage-branches button[aria-pressed="true"] {
+  background: white;
+  color: #006d60;
+  box-shadow: 0 1px 4px #002d3026;
+}
+
+.profile-strip {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  align-items: center;
+  gap: 8px;
+  padding: 6px 8px;
+  border-radius: 10px;
+  background: #f4f8f7;
+}
+.profile-strip svg {
+  width: 100%;
+  height: 76px;
+  display: block;
+  touch-action: none;
+  cursor: ew-resize;
+  overflow: visible;
+}
+.profile-axis {
+  display: grid;
+  gap: 6px;
+  color: #446361;
+  font-size: 0.88rem;
+  white-space: nowrap;
+}
+.profile-axis strong {
+  color: #184744;
+}

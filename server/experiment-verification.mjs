@@ -1,5 +1,6 @@
 // Keep independent reference checks separate from the rendering solvers.
 // Rules identify what was checked; a skipped model is never a verified result.
+import { checkStageFrame } from "./stage-audit.mjs";
 import { auditPlot } from "./constructed-audit.mjs";
 import { extraKinds, extraCheck } from "./extra-verification.mjs";
 import { scalarCompiler } from "../math-mcp/scalar-expression.mjs";
@@ -803,6 +804,8 @@ function verifyModel(kind, p, m, input, section, signedRegions) {
       return division(p, m, input);
     case "transformer":
       return transformer(p, m, input);
+    case "dynamicScene":
+      return checkStageFrame(input,p,m);
     case "workshop": {
       const { ok, issues, sampledFrames, checks = [] } = auditWorkshop(input);
       const scope = "机构运动 · " + sampledFrames + " 帧，仅复核几何关系";

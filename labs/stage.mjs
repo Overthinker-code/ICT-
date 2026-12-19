@@ -1,0 +1,469 @@
+import { stageCompiler, onGrid } from "./stage-model.mjs";
+import { camera, invertPath } from "./stage-layout.mjs";
+import { profileChart } from "./stage-profile.mjs";
+import { paintStage } from "./stage-painter.mjs";
+
+const format = (x) => (Math.abs(x) < 1e-11 ? 0 : Number(x.toPrecision(5)));
+function armRegion(input, shot) {
+  const {
+    lengths: [a, b],
+    origin: [x, y],
+    targets,
+  } = input.chain;
+  // Frame the mechanism and its requested goals, rather than every corner
+  // of the square swept by the two independent target sliders.
+  const span = a + b;
+  const near = targets.filter(([u, v]) => Math.hypot(u - x, v - y) <= span * 1.5);
+  const r = Math.max(a * 0.75, span * 0.29);
+  const pts = [
+    shot.points.T,
+    shot.points.J,
+    shot.points.P,
+    ...shot.objects.filter((o) => o.type === "guide").flatMap((o) => o.nodes),
+  ];
+  const xs = [...near.map((p) => p[0]), ...pts.map((p) => p.x)],
+    ys = [...near.map((p) => p[1]), ...pts.map((p) => p.y)];
+  return {
+    left: Math.min(x - r, ...xs),
+    right: Math.max(x + r, ...xs),
+    bottom: Math.min(y - r * 0.5, ...ys),
+    top: Math.max(y + r, ...ys),
+  };
+}
+function make(tag, cls, owner) {
+  const el = document.createElement(tag);
+  el.className = cls;
+  owner.append(el);
+  return el;
+}
+function pathsFor(model, input, state) {
+  const ids = [...new Set(input.objects.filter((o) => o.type === "trail").map((o) => o.at))];
+  const paths = Object.fromEntries(ids.map((id) => [id, []]));
+  if (!ids.length) return paths;
+  const c = model.driver,
+    n = c.discrete ? Math.min(192, Math.round((c.max - c.min) / c.step)) : 160;
+  const previous = new Map();
+  for (let i = 0; i <= n; i++) {
+    const value = c.min + ((c.max - c.min) * i) / n;
+    let frame;
+    try {
+      frame = model.frame({ ...state, [c.key]: c.discrete ? onGrid(c, value) : i === n ? c.max : value });
+    } catch {
+      previous.clear();
+      continue;
+    }
+    for (const id of ids) {
+      const a = previous.get(id),
+        b = frame.points[id];
+      const jump =
+        a &&
+        Math.hypot(a.x - b.x, a.y - b.y) >
+          Math.hypot(input.bounds.right - input.bounds.left, input.bounds.top - input.bounds.bottom) * 0.16;
+      if (!a || jump) paths[id].push([]);
+      paths[id].at(-1).push(b);
+      previous.set(id, b);
+    }
+  }
+  return paths;
+}
+
+export function dynamicScene(lab) {
+  const { stage, state, set, button, scene, control } = lab;
+  const { input } = scene,
+    model = stageCompiler(input),
+    driver = model.driver;
+  const movable = input.points.filter((p) => p.drag);
+  const cache = new Map(),
+    handles = [];
+  let view,
+    shot,
+    drag = null,
+    zoom = 1,
+    focus,
+    selected,
+    measure = [],
+    ruler = false,
+    pathKey,
+    paths;
+  const span = driver.max - driver.min;
+  const travel = input.rolling,
+    directed =
+      Number.isFinite(travel?.target) && Number.isFinite(travel.start) && travel.target !== travel.start;
+  const clip = directed ? { from: travel.start, until: travel.target } : {};
+  const speed =
+    directed && !driver.discrete
+      ? Math.abs(travel.target - travel.start) / 5
+      : driver.discrete
+        ? span / (Math.max(3, Math.min(12, span / driver.step)) * driver.step)
+        : span / 9;
+  // The shared player advances a discrete control in whole units. For a
+  // non-unit lattice advance a separate tick index below.
+  const playback =
+    driver.discrete && driver.step !== 1
+      ? discreteClock(lab, driver)
+      : lab.animate("播放", driver.key, driver.max, speed, {
+          min: driver.min,
+          once: true,
+          discrete: driver.discrete,
+          ...clip,
+        });
+  const stop = () => playback();
+  const plot = input.profile ? profileChart(lab, stop) : null;
+  function stepBy(dir) {
+    stop();
+    const step = driver.step ?? span / 100;
+    const value = state[driver.key] + dir * step;
+    set({
+      [driver.key]: driver.discrete
+        ? onGrid(driver, value)
+        : format(Math.max(driver.min, Math.min(driver.max, value))),
+    });
+  }
+  const back = button("上一步", () => stepBy(-1));
+  const next = button("单步", () => stepBy(1));
+  for (const c of input.controls) {
+    if (input.chain && c.key === "branch") {
+      const group = make("div", "stage-branches", stage);
+      lab.choice(
+        c.key,
+        [
+          ["装配 A", 1],
+          ["装配 B", 0],
+        ],
+        group,
+      );
+    } else control(c.key, c.label, c.min, c.max, c.step ?? (c.max - c.min) / 240, c.unit);
+  }
+  const tools = make("div", "stage-tools", stage);
+  const measureButton = button(
+    input.unit ? "测距" : "图上测距",
+    () => {
+      stop();
+      measure = [];
+      ruler = !ruler;
+      set({});
+    },
+    false,
+    tools,
+  );
+  measureButton.hidden = !!input.balance;
+  let overview = false;
+  const regionButton =
+    input.chain || input.assembly
+      ? button(
+          input.chain ? "可达区域" : "两圆全景",
+          () => {
+            stop();
+            overview = !overview;
+            zoom = 1;
+            focus = undefined;
+            cache.clear();
+            set({});
+          },
+          false,
+          tools,
+        )
+      : null;
+  const zoomButton = button(
+    "局部放大",
+    () => {
+      stop();
+      zoom = zoom === 1 ? 1.8 : 1;
+      focus = shot?.points[selected ?? movable[0]?.id];
+      set({});
+    },
+    false,
+    tools,
+  );
+  const draw = lab.canvasView(stage, (ctx, width, height) => {
+    if (!(width > 1 && height > 1) || !shot) return;
+    const { start, target } = input.rolling ?? {};
+    const normal =
+      input.primary &&
+      (target == null ||
+        start == null ||
+        start === target ||
+        (state[driver.key] - start) * (state[driver.key] - target) <= 0) &&
+      model.controls.every((c) => c === driver || state[c.key] === c.value);
+    // Do not move the scale under a finger. The initial envelope covers
+    // the entire driving stroke at the original settings.
+    const region = overview
+      ? input.bounds
+      : input.chain
+        ? armRegion(input, shot)
+        : normal || input.assembly
+          ? input.primary
+          : input.bounds;
+    const frame = drag?.frame ?? region;
+    if (drag) drag.frame = frame;
+    view = camera(frame, width, height, focus, zoom);
+    const labels = paintStage(ctx, view, shot, {
+      input,
+      cache,
+      paths,
+      selected,
+      dragging: drag?.id,
+      measure: measure.map((p) => shot.points[p.id] ?? p),
+    });
+    // Preserve uncommon crowded labels in the key below, never stack them.
+    const visible = new Set(labels.map((t) => t.id));
+    const hidden = shot.objects.filter((o) => o.label && !visible.has(o.index));
+    const key = hidden.map((o) => o.label).join(" · ");
+    if (legend.textContent !== key) {
+      legend.textContent = key;
+      legend.hidden = !key;
+    }
+    for (const { el, p } of handles) {
+      const pos = view.screen(shot.points[p.id]);
+      el.style.left = pos.x + "px";
+      el.style.top = pos.y + "px";
+      el.hidden = pos.x < 0 || pos.x > width || pos.y < 0 || pos.y > height;
+      el.setAttribute("aria-valuenow", state[p.drag]);
+    }
+  });
+  const canvas = stage.querySelector("canvas");
+  canvas.dataset.minHeight = "288";
+  const legend = document.createElement("div");
+  legend.className = "stage-key";
+  legend.hidden = true;
+  stage.after(legend);
+  const snap = make("div", "stage-stops", stage.parentElement);
+  stage.parentElement.insertBefore(snap, lab.status);
+  const cues = {},
+    buttons = [];
+  for (const [i, item] of input.stops.entries()) {
+    const key = "stop" + i;
+    cues[key] = () => ({ ...item.set });
+    const b = button(
+      item.title,
+      () => {
+        stop();
+        set(cues[key]());
+      },
+      false,
+      snap,
+    );
+    b.title = item.note;
+    buttons.push(b);
+  }
+  function match() {
+    return input.stops.findIndex((stop) =>
+      Object.entries(stop.set).every(([k, v]) => Math.abs(v - state[k]) <= 1e-6 * Math.max(1, Math.abs(v))),
+    );
+  }
+  for (const p of movable) {
+    const el = make("div", "drag-marker", stage);
+    const c = model.controls.find((c) => c.key === p.drag);
+    const dy = model.controls.find((c) => c.key === p.dragY);
+    const name =
+      p.id === input.rolling?.index?.tip
+        ? "主动轮标记"
+        : p.id === input.rolling?.index2?.tip
+          ? "从动轮标记"
+          : p.id === input.rolling?.material
+            ? "齿条标记"
+            : (input.objects.find((o) => o.at === p.id && o.label)?.label ?? p.id);
+    el.tabIndex = 0;
+    el.setAttribute("role", "slider");
+    el.setAttribute("aria-valuemin", c.min);
+    el.setAttribute("aria-valuemax", c.max);
+    el.setAttribute("aria-label", "拖动" + name + "调节" + c.label);
+    el.title = "拖动" + name + " · " + c.label;
+    el.onkeydown = (e) => {
+      const axis = dy && ["ArrowUp", "ArrowDown"].includes(e.key) ? dy : c;
+      if (!["ArrowRight", "ArrowLeft", "ArrowUp", "ArrowDown", "Home", "End"].includes(e.key)) return;
+      e.preventDefault();
+      e.stopPropagation();
+      stop();
+      const v =
+        e.key === "Home"
+          ? axis.min
+          : e.key === "End"
+            ? axis.max
+            : state[axis.key] +
+              (axis.step ?? (axis.max - axis.min) / 100) *
+                (["ArrowRight", "ArrowUp"].includes(e.key) ? 1 : -1);
+      set({ [axis.key]: onGrid(axis, v) });
+    };
+    handles.push({ el, p });
+  }
+  const pos = (e) => {
+    const b = canvas.getBoundingClientRect();
+    return { x: e.clientX - b.left, y: e.clientY - b.top };
+  };
+  const pointAt = (e, items) => {
+    const t = pos(e);
+    let closest,
+      dist = 24;
+    for (const p of items) {
+      const a = view.screen(shot.points[p.id]),
+        d = Math.hypot(a.x - t.x, a.y - t.y);
+      if (d < dist) {
+        closest = p;
+        dist = d;
+      }
+    }
+    return closest;
+  };
+  const move = (e) => {
+    if (!drag || !view || drag.pointer !== e.pointerId) return;
+    const at = view.world(pos(e));
+    if (drag.dragY) {
+      set({ [drag.drag]: at.x, [drag.dragY]: at.y });
+      return;
+    }
+    const v = invertPath(model, state, drag, at, view.scale);
+    const c = model.controls.find((c) => c.key === drag.drag);
+    set({ [c.key]: c.discrete ? onGrid(c, v) : v });
+  };
+  stage.onpointerdown = (e) => {
+    if (e.button !== 0 || !view || !shot || e.target.closest("button") || drag) return;
+    const P = pointAt(e, ruler ? input.points : movable);
+    if (ruler) {
+      stop();
+      if (measure.length >= 2) measure = [];
+      measure.push(P ? { id: P.id } : view.world(pos(e)));
+      set({});
+      return;
+    }
+    if (!P) {
+      if (zoom > 1) {
+        focus = view.world(pos(e));
+        set({});
+      }
+      return;
+    }
+    stop();
+    e.preventDefault();
+    drag = { ...P, pointer: e.pointerId };
+    selected = P.id;
+    stage.setPointerCapture(e.pointerId);
+    stage.classList.add("dragging");
+    draw(state);
+  };
+  stage.onpointermove = move;
+  function release(e) {
+    if (!drag || drag.pointer !== e.pointerId) return;
+    if (e.type === "pointerup") move(e);
+    drag = null;
+    stage.classList.remove("dragging");
+    set({});
+  }
+  stage.onpointerup = stage.onpointercancel = stage.onlostpointercapture = release;
+  return {
+    stop,
+    cues,
+    reset() {
+      measure = [];
+      ruler = false;
+      overview = false;
+      zoom = 1;
+      selected = focus = undefined;
+      cache.clear();
+      set(scene.defaults);
+    },
+    chapter() {
+      const i = match();
+      return i < 0 ? undefined : i;
+    },
+    render() {
+      try {
+        shot = model.frame(state);
+      } catch {
+        stop();
+        shot = null;
+        view = null;
+        canvas.getContext("2d").clearRect(0, 0, canvas.width, canvas.height);
+        for (const { el } of handles) el.hidden = true;
+        legend.hidden = true;
+        for (const b of buttons) b.setAttribute("aria-pressed", "false");
+        lab.status.textContent = "当前组合不满足约束，已暂停读数。请调回上一状态或重置实验。";
+        return {};
+      }
+      const key = model.controls
+        .filter((c) => c !== driver)
+        .map((c) => state[c.key])
+        .join(",");
+      if (key !== pathKey) {
+        pathKey = key;
+        paths = pathsFor(model, input, state);
+      }
+      draw(state);
+      plot?.(shot);
+      const index = match();
+      buttons.forEach((b, i) => b.setAttribute("aria-pressed", String(i === index)));
+      back.disabled = state[driver.key] <= driver.min;
+      next.disabled = state[driver.key] >= driver.max;
+      measureButton.setAttribute("aria-pressed", String(ruler));
+      canvas.classList.toggle("ruler", ruler);
+      if (regionButton) {
+        regionButton.textContent = overview ? "聚焦机构" : input.chain ? "可达区域" : "两圆全景";
+        regionButton.setAttribute("aria-pressed", String(overview));
+      }
+      zoomButton.textContent = zoom > 1 ? "全景" : "局部放大";
+      const P = measure.map((p) => shot.points[p.id] ?? p);
+      const status = ruler
+        ? P.length < 2
+          ? P.length
+            ? "再点一个位置，近处的点会自动吸附。"
+            : "在画面中点选测量起点和终点。"
+          : (input.unit ? "距离 " : "图上距离 ") +
+            format(Math.hypot(P[0].x - P[1].x, P[0].y - P[1].y)) +
+            (input.unit ? " " + input.unit : "") +
+            "。再点一次可重新测量。"
+        : input.stops[index]?.note ||
+          (input.flight && shot.vars.h === 0
+            ? "出口贴地，没有空中飞行段。"
+            : input.flight && shot.measurements.head === 0
+              ? "没有供能落差，当前未飞出。飞行时长和射程按零显示。"
+              : input.motion
+                ? shot.vars.direction
+                  ? "切向加速度 " +
+                    format(shot.vars.aT) +
+                    "，法向加速度大小 " +
+                    format(shot.vars.aN) +
+                    " " +
+                    input.motion.accelUnit +
+                    "。速度与加速度箭头分别按固定倍率绘制。"
+                  : "此刻速度接近零，切向与法向的方向不确定。"
+                : input.chain
+                  ? shot.measurements.residual > 1e-8
+                    ? "红色箭头表示目标超出可达范围的距离。"
+                    : "拖动目标改变两段的方向。虚线表示同一目标的另一种装配。"
+                  : movable.length
+                    ? "拖动圆环可改变" +
+                      model.controls.find((c) => c.key === movable[0].drag).label +
+                      "，对照下方读数。"
+                    : "播放或单步改变" + driver.label + "，对照下方读数。");
+      if (lab.status.textContent !== status) lab.status.textContent = status;
+      return shot.measurements;
+    },
+  };
+}
+
+function discreteClock({ button, state, set }, c) {
+  let timer;
+  const reset = () => {
+    clearInterval(timer);
+    timer = null;
+    play.textContent = "播放";
+  };
+  const play = button(
+    "播放",
+    () => {
+      if (timer) {
+        reset();
+        return;
+      }
+      if (state[c.key] >= c.max) set({ [c.key]: c.min });
+      play.textContent = "暂停";
+      timer = setInterval(() => {
+        const next = onGrid(c, state[c.key] + c.step);
+        set({ [c.key]: next });
+        if (next >= c.max) reset();
+      }, 480);
+    },
+    true,
+  );
+  return reset;
+}

@@ -50,6 +50,8 @@ import {
 import { bindFiles, libraryCall, libraryTools, selectEvidence } from "./materials.mjs";
 import { activityTopic, explicitGuidance, preferredStyle, studyTopic } from "./memory.mjs";
 import { createTurn, provider, supportsEffort } from "./model.mjs";
+import { editStageTool, stageCandidate, editGuide, reviseStage } from "./stage-revision.mjs";
+import { composeStage, stageTool } from "./stage-tool.mjs";
 import { subjectMenu } from "./subject-menu.mjs";
 import { plotLesson } from "./plot-lesson.mjs";
 import { reciprocalLesson } from "./reciprocal-lesson.mjs";
@@ -245,7 +247,7 @@ export async function writeAnswer(context, entry, { signal, emit, checkpoint }, 
     currentLesson?.abort();
     const artifact = result.artifactId;
     const solidGuide=result.server==="math" && ["solid_section","solid_projection","right_pyramid_sphere","pyramid_dihedral","solid_dihedral","pyramid_parallel","rectangular_pyramid"].includes(result.scene?.type);
-    const exactGuide = (solidGuide || focusedCalculus && result.scene?.type === "calculus" || result.server==="physics" && Object.hasOwn(instruments,result.scene?.type)) ? canvasGuideFromTargets(result.lessonTargets, artifact)
+    const exactGuide = (result.scene?.type==="dynamicScene" || solidGuide || focusedCalculus && result.scene?.type === "calculus" || result.server==="physics" && Object.hasOwn(instruments,result.scene?.type)) ? canvasGuideFromTargets(result.lessonTargets, artifact)
       : !result.explanation ? [] : result.server === "math" ? (
         (result.lessonTargets.some(target=>target.action.key==="footDistance") || result.explanation.includes("#canvas-" + artifact + "-v")) ? canvasGuideFromTargets(result.lessonTargets, artifact) : frustumGuide(result.lessonTargets))
       : result.scene?.type === "spring_ramp_return" ? springRampGuide(result.lessonTargets)
@@ -585,6 +587,12 @@ export async function writeAnswer(context, entry, { signal, emit, checkpoint }, 
         : lessonMode === "integral"
         ? "本题比较有向积分和流过的总量。直接调用 math_build，type=calculus、output=canvas、inputs.mode=integral。将题目的时间变量写为 x，表达式填 inputs.expression，题设区间端点填 parameters.a 和 parameters.b，未给定的矩形数量和取样位置由工具生成。省略 source，不需要先生成通用函数图。"
         : "";
+      const allowStage = provider==="maas" && context.mode==="explain" && context.scope===null &&
+        context.labDisplay!=="text" && !firstCall && !lookup && !studentTest && !sourcePractice && !continued &&
+        !hasPriorWork && !calculusPlan && !context.instrument && !evidence.restricted &&
+        !shortAnswerRequested(q) && independentExplanation(q) && clients.menu.some(t=>t.name==="math_build"||t.name==="physics_build");
+      const previousStage=allowStage && !photo && !image && !evidence.selected.length && history.length
+        ? stageCandidate(row,user.id,id,q,experiment):null;
       const next = localSolver ? async observations=>({
         calls:[],finish:"stop",
         text:observations.find(o=>o.has_view)?.summary || "离线实验未能核对这组条件，问题已保留。连接模型后可以继续讲解。"
@@ -618,16 +626,18 @@ export async function writeAnswer(context, entry, { signal, emit, checkpoint }, 
           !planningDiagram && !studentTest && !sourcePractice && context.mode === "explain" &&
           context.labDisplay !== "text" && independentExplanation(q) && !translationRequest(q) &&
           clients.menu.some(tool => tool.server === "math" && tool.name === "math_build") ? modelVisualBrief(q) : "",
+          previousStage ? editGuide(previousStage) : "",
+          allowStage ? "若题意清楚且实体操作有助理解，请在这一轮直接构建实验。先用匹配的专用求解器。如果题中物体、运动或几何约束不能被专用类型准确表达，优先调用 compose_scene 组合动态实物；连杆、轨道、液位、光路都应呈现实体，机构转动按角度计算，闭合四杆只给 title、unit、linkage。其它杆系用 rod、pin、meet。镜面反射用 optics 反算光路，仅有两面夹角时用 optics.angles 按题目顺序列角度，自动补全反射点。若用 rod，两端间距不可变；平移的推杆两个端点要一起移动，变化的间隔用 dimension。二维两段杆定位、有无解与切换分支，优先仅传 title、unit 和 chain。水头恒定的侧孔射流或由高度差决定初速的水平飞出使用 flight，water_jet 仅用于已知射程反求速度和流量。若是分段线性力与功、速度累计位移、凸轮升程只传 title、unit 和 profile（折点列表），不必自行构造。给定二维坐标函数或能由题设求出轨迹函数时，只给 title、unit、motion，含关键时刻。切法向分解和合力由程序求取。其余物体位置、速度、加速度、力、角度随时刻或条件变化，优先用 compose_scene 的 points、trail、arrow 和 readings 共同驱动，不要用纯曲线。有限容量随时间收支优先只交 title 和 balance，按流量切换时刻分段。标清初值和变化范围。纯函数、统计图用 math_build。不要为简答或缺少关键条件的题硬作图。" : "",
           calculusPlan,
           context.instrument ? "本题适用的实验候选为 "+(context.instrument==="duality"?"double_slit，设置 duality=1，用同一光学台验证双缝和光电效应":context.instrument)+"。按完整问题核对适用条件；多种独立装置或不适用时按题设决定。": "",
-          planningDiagram && !benchPlan ? "本次未构建出适合题意的短图。直接给出完整讲解。不要承诺画布或询问学习者是否需要已要求的图。" : "",
+          planningDiagram && !allowStage && !benchPlan ? "本次未构建出适合题意的短图。直接给出完整讲解。不要承诺画布或询问学习者是否需要已要求的图。" : "",
           context.labDisplay === "text" ? "本轮只作文字讲解。需要核算时使用 compute。"
             : context.labDisplay === "canvas" ? "学习者要自己操作。题意明确时，用已启用的学科工具生成 canvas；关键条件模糊时先确认。能由运动方向、相切或相似等已知约束推出的量属于建模结果。把等比演示单位写入 scaleNote，不把推得的方向、位置或演示比例列为 uncertainties。" : "",
           context.labDisplay === "canvas" && clients.menu.some((tool) => tool.server === "math" || tool.server === "physics") ?
             "比较题目所问与工具实际返回的对象、条件、单位和关键读数。选错类型时改用匹配的工具，或说明还需核对什么。图形必须来自本轮 has_view=true 的工具结果；未取得时不要承诺已绘图或指向右侧。" : "",
           photo && context.labDisplay === "canvas" ?
             "把本轮原图读到的题干和各小问写入工具的 source.originalText。建模前对照原图逐字符复读各小问中的点、棱与平面，A 和 A₁ 等不同点不可混淆。保留图上的坐标、方向、正负号。物理速度图按曲线标的物块读取各自初末速度，把第一次交点的横、纵坐标分别记为共速时刻和共速速度，禁止把终点当交点。保留图上符号单位，原图确实看不清时才列入 uncertainties。" : "",
-          sceneContext.length ? "若本轮明确要求继续改已有实验，使用 revise 仅改变化的条件。新输入题目或上传题图请用 build。最近版本：" + JSON.stringify(sceneContext) : "",
+          !previousStage && sceneContext.length ? "若本轮明确要求继续改已有实验，使用 revise 仅改变化的条件。新输入题目或上传题图请用 build。最近版本：" + JSON.stringify(sceneContext) : "",
           context.mode === "hint" ? "分层提示：只给下一步提示并等待作答。" : "",
         ]
           .filter(Boolean)
@@ -667,8 +677,10 @@ export async function writeAnswer(context, entry, { signal, emit, checkpoint }, 
         memory,
         project: project?.name || null,
         tools: [
+          ...(previousStage?[editStageTool]:[]),
+          ...(allowStage ? [stageTool] : []),
           ...subjectMenu(clients.menu, {
-            query: q, scenes: sceneContext, focusPhysics, workflow: provider === "agentarts",
+            query: q, scenes: previousStage?[]:sceneContext, focusPhysics, workflow: provider === "agentarts",
             source: !!(photo || image || evidence.selected.length || evidence.images?.length),
           }),
           ...(evidence.selected.length && !(photo && evidence.selected.length === 1 && !confirmed.length) ? libraryTools : []),
@@ -694,7 +706,7 @@ export async function writeAnswer(context, entry, { signal, emit, checkpoint }, 
         firstCall,
         focusedCalculus,
         verifiedExplanation: !!lessonMode,
-        requestCanvas: context.labDisplay === "canvas" && clients.menu.length > 0,
+        requestCanvas: (context.labDisplay === "canvas" || !!previousStage && /改|调成|换成|叠加|叠在|重画|演示/.test(q)) && clients.menu.length > 0,
         finishCanvas: context.labDisplay !== "text" && context.mode === "explain" && !lookup && !sourcePractice &&
           !/分别.{0,16}(?:画|建模|场景)|多(?:个|张)(?:场景|画布|实验)|(?:两|三|四|[2-9])(?:个|张)(?:场景|画布|实验)|每(?:问|题).{0,8}(?:各|单独|一个)/.test(q),
         details: studentTest
@@ -706,6 +718,8 @@ export async function writeAnswer(context, entry, { signal, emit, checkpoint }, 
                   : {}
           : toolOutput,
         describe(call) {
+          if (call.server===stageTool.server && call.name===stageTool.name)return stageTool.title;
+          if(call.server===editStageTool.server && call.name===editStageTool.name)return editStageTool.title;
           if (call.server === literatureTool.server) return "检索公开论文";
           if (call.server==="physics" && call.name==="physics_build") {
             const subject=call.arguments?.type;
@@ -767,6 +781,15 @@ export async function writeAnswer(context, entry, { signal, emit, checkpoint }, 
               fetch,
               evidence.headline,
             );
+          }
+          const revising=previousStage && call.name===editStageTool.name;
+          if (allowStage && call.server===stageTool.server && (call.name===stageTool.name||revising)) {
+            progress({message:"联动控件与物体，逐组校验运动范围、约束和数值"});
+            const result=await timedPreparation(emit,"stage_check",()=>revising
+              ? reviseStage(previousStage,call.arguments,q) : composeStage(call.arguments,undefined,q));
+            signal.throwIfAborted();
+            if(result.html)result.artifactId=storeArtifact(entry.reply,result,revising?{parentId:previousStage.id}:{});
+            return result;
           }
           if (!available(user.id).some((s) => s.id === call.server))
             throw Error("工具尚未启用");

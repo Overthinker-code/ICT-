@@ -73,7 +73,8 @@ import { attention, binarySearch, clamp, diceSupport, factorialTrace, fibonacciT
 import { busBraking, lunar, supplyDemand, waves } from "./visuals.mjs";
 import { coast, pendulumFrame, pendulums } from "./dynamics.mjs";
 
-const makers = { progression, routeMotion, trianglePair, fourierSquare, unet, stoma, capillary, balance, freeSurface, curveArea, rollingRace, opticalBench, liquid, pivot, slice, accumulation, sound, expansion, windowLab, linkage, sampling, doppler, drive, flux, cartPendulum, referenceFrames, fluids, projection, workshop, neutralization, tides, condensation, river, pricing, bounces, machines, hydrogen, lamps, strings, journey, diffusion, dissection, sorting, eclipses, transformer, network, mirror:mountMirror, gas, lens, largeAngle, lookup, diceLesson, lunar:lunarPhases, permutation, statistics, perspective, division, cellMap, leaf, ecology, rainbow, acidity, curve, interference, seasons, sky: atmosphere };
+import { dynamicScene } from "./stage.mjs";
+const makers = { dynamicScene, progression, routeMotion, trianglePair, fourierSquare, unet, stoma, capillary, balance, freeSurface, curveArea, rollingRace, opticalBench, liquid, pivot, slice, accumulation, sound, expansion, windowLab, linkage, sampling, doppler, drive, flux, cartPendulum, referenceFrames, fluids, projection, workshop, neutralization, tides, condensation, river, pricing, bounces, machines, hydrogen, lamps, strings, journey, diffusion, dissection, sorting, eclipses, transformer, network, mirror:mountMirror, gas, lens, largeAngle, lookup, diceLesson, lunar:lunarPhases, permutation, statistics, perspective, division, cellMap, leaf, ecology, rainbow, acidity, curve, interference, seasons, sky: atmosphere };
 const palette = ["#157b70","#365d9c","#a36434","#9c4669"];
 function element(tag, text, className) {
   const node = document.createElement(tag);
@@ -1169,7 +1170,8 @@ function render(send=true){
     if (challengeText.textContent!==message) challengeText.textContent=message;
   }
   for(const [key,text,unit] of metricViews){
-    const result=readings[key];
+    const exact=readings[key];
+    const result=scene.input?.motion && Math.abs(exact)<1e-12 ? 0 : exact;
     if(scene.kind==="freeSurface"&&(key==="period"||key==="elapsed"))text.parentElement.hidden=!state.slosh;
     const output=Number.isFinite(result)?(unit==="元"?result.toFixed(2):Number(result.toPrecision(5)))+ (unit?" "+unit:""):"—";
     if(text.textContent!==output)text.textContent=output;
@@ -1256,13 +1258,14 @@ function choice(key,options,owner){
   const pair=options.map(([label,value])=>[button(label,()=>{widget.stop?.();set({[key]:value});},false,owner),value]);
   inputRefresh.push(()=>pair.forEach(([item,value])=>item.setAttribute("aria-pressed",String(state[key]===value))));
 }
-function animate(label,key,max,speed,{min=0,once=false,discrete=false}={}){
+function animate(label,key,max,speed,{min=0,once=false,discrete=false,from=min,until=max}={}){
+  const signed=until<from?-1:1;
   let frame=0,previous=0,reported=0,carry=0;
   const rate=element("select");
   rate.setAttribute("aria-label","播放速度");
   for (const factor of [.25,.5,1,1.5,2])rate.add(new Option(factor+"×",factor));
   rate.value="1";
-  const play=button(label,()=>{if(frame)stop();else{if(state[key]>=max)set({[key]:min});play.textContent="暂停";frame=requestAnimationFrame(tick);}},true);
+  const play=button(label,()=>{if(frame)stop();else{if((state[key]-until)*signed>=0||(state[key]-from)*signed<0)set({[key]:from});play.textContent="暂停";frame=requestAnimationFrame(tick);}},true);
   play.after(rate);
   function stop(){
     const playing=!!frame;
@@ -1272,10 +1275,10 @@ function animate(label,key,max,speed,{min=0,once=false,discrete=false}={}){
   function tick(now){
     if(previous&&now-previous>=30){
       const increment=Math.min(.1,(now-previous)/1000)*(typeof speed==="function"?speed():speed)*Number(rate.value)+carry;
-      const value=state[key]+(discrete?Math.floor(increment):increment);
+      const value=state[key]+signed*(discrete?Math.floor(increment):increment);
       carry=discrete?increment%1:0;
       if(discrete && value===state[key]){previous=now;frame=requestAnimationFrame(tick);return;}
-      if((once||["braking","osmosis"].includes(scene.kind))&&value>=max){set({[key]:max});stop();return;}
+      if((once||["braking","osmosis"].includes(scene.kind))&&(value-until)*signed>=0){set({[key]:until});stop();return;}
       const report=now-reported>220;
       set({[key]:value>=max ? min + (value-min)%(max-min) : value},report);
       if(report)reported=now;
@@ -1322,18 +1325,18 @@ function queueExplanation(readings){
     }
   },trial?.kind==="prediction"?0:340);
 }
-if(prediction){
+if(prediction||scene.kind==="dynamicScene"){
   addEventListener("pointerdown",event=>{
-    if(!event.target.closest?.("canvas,svg,input[type=range]"))return;
+    if(!event.target.closest?.("canvas,svg,.drag-marker,input[type=range]"))return;
     clearTimeout(coachTimer);dragging=true;
-    prediction.hold();
+    prediction?.hold();
   },true);
   for(const type of ["pointerup","pointercancel","blur","lostpointercapture"])addEventListener(type,event=>{
     if(!dragging||(type==="blur"&&event.target!==window))return;
     dragging=false;
-    prediction.release();
+    prediction?.release();
     fitAfterDrag?.();fitAfterDrag=undefined;
-    queueExplanation(coachReadings);
+    if(prediction)queueExplanation(coachReadings);
   },true);
 }
 const challenge=challengeFor(scene);

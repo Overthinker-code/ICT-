@@ -41,6 +41,7 @@ const kinds = new Set([
   "slice",
   "neutralization",
   "workshop",
+  "dynamicScene",
   "sorting",
   "linkage",
   "division",
