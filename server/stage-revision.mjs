@@ -1,3 +1,4 @@
+import { reviseTransmission } from "./stage-transmission.mjs";
 import { updateTrace } from "./trace-tool.mjs";
 import { composeStage, stageTool } from "./stage-tool.mjs";
 import { readConceptScene } from "./concept-artifact.mjs";
@@ -18,6 +19,7 @@ export const editStageTool = {
       balance: schema.balance,
       chain: schema.chain,
       motion: schema.motion,
+      transmission: schema.transmission,
       flight: schema.flight,
       trace: schema.trace,
       profile: schema.profile,
@@ -36,7 +38,7 @@ export const editStageTool = {
   },
 };
 const editCue =
-  /(?:这[个张幅]|上[次一面张]|刚[刚才]|接着|继续|叠[加到在]|保留|其[他余].{0,3}不变|原[来图先]|换[为成个一下]|改|再[把将加移动]|保持|调[成到]|翻倍|减半|如果[把将]|换一下|增加|减少)/;
+  /(?:这[个张幅]|上[次一面张]|刚[刚才]|接着|继续|叠[加到在]|保留|其[他余].{0,3}不变|原[来图先]|换[为成个一下]|改|再[把将加移动]|保持|调[成到]|翻倍|减半|如果[把将]|换一下|增加|减少|翻转|逆序|反过来|反向|换为|切到|反着)/;
 export function stageCandidate(row, owner, chat, query, experiment) {
   if (experiment && (experiment.server !== "visual" || experiment.readings)) return;
   if (!experiment && !editCue.test(query)) return;
@@ -62,7 +64,7 @@ export function editGuide(prior) {
   const { balance, driver, controls, points, objects, values, unit, checks, readings } = input;
   function source() {
     if (prior.kind === "traceScene") return { trace: input.source };
-    for (const key of ["flight", "profile", "motion"])
+    for (const key of ["transmission", "flight", "profile", "motion"])
       if (input[key]) return { [key]: input[key].source, unit };
     if (input.optics?.angles) return { optics: { angles: input.optics.angles } };
     if (input.rollingSource) return { ...input.rollingSource, unit };
@@ -145,6 +147,10 @@ export function reviseStage(prior, change, question) {
     if (change.trace) return invalid("离散过程需要另建场景。");
     if (input.optics?.angles && change.optics?.angles) {
       return composeStage({ title, optics: { angles: change.optics.angles } }, prior, question);
+    }
+    if (input.transmission) {
+      const transmission = reviseTransmission(input.transmission, change.transmission, state);
+      return composeStage({ title, unit: input.unit, transmission }, prior, question);
     }
     if (input.flight) {
       if (!change.flight) return invalid("请用 flight 修改供能或出口条件。");

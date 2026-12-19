@@ -39,8 +39,11 @@
 !server/experiment-verification.mjs
 !server/extra-verification.mjs
 !server/scene-audit.mjs
+!server/scene-affinity.mjs
+!server/scene-narration.mjs
 !server/trace-audit.mjs
 !server/stage-flight.mjs
+!server/stage-transmission.mjs
 !server/stage-profile.mjs
 !server/stage-motion.mjs
 !server/stage-linkage.mjs
@@ -63,6 +66,9 @@
 !labs/scene-audit.mjs
 !labs/stage-model.mjs
 !labs/trace-model.mjs
+!labs/trace-data.mjs
+!labs/trace-data-view.mjs
+!labs/trace-dom.mjs
 !chord-studio.mjs
 !conic-hit.mjs
 !runtime/subject-mcp.mjs

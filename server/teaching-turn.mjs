@@ -39,7 +39,7 @@ import { bad, ownedChat } from "./http-input.mjs";
 import { impactLesson } from "./impact-lesson.mjs";
 import { instrumentBody, instrumentPlan } from "./instrument-lesson.mjs";
 import { lessonGuidance } from "./lesson-guidance.mjs";
-import { canBuildConcept, timedPreparation } from "./lesson-policy.mjs";
+import { canBuildConcept, mayCompose, timedPreparation } from "./lesson-policy.mjs";
 import {
   linkPaperMarkers,
   literatureTool,
@@ -51,6 +51,7 @@ import { bindFiles, libraryCall, libraryTools, selectEvidence } from "./material
 import { activityTopic, explicitGuidance, preferredStyle, studyTopic } from "./memory.mjs";
 import { createTurn, provider, supportsEffort } from "./model.mjs";
 import { editStageTool, stageCandidate, editGuide, reviseStage } from "./stage-revision.mjs";
+import { sceneAffinity, stagePrompt } from "./scene-affinity.mjs";
 import { composeStage, stageTool } from "./stage-tool.mjs";
 import { subjectMenu } from "./subject-menu.mjs";
 import { plotLesson } from "./plot-lesson.mjs";
@@ -311,7 +312,7 @@ export async function writeAnswer(context, entry, { signal, emit, checkpoint }, 
       return null;
     }
   }
-  const planningDiagram = !context.instrument && !lab && !calculus && !discovery && canBuildConcept(context, continued) && !evidence.selected.length && !lookup &&
+  const planningDiagram = !context.affinity && !context.instrument && !lab && !calculus && !discovery && canBuildConcept(context, continued) && !evidence.selected.length && !lookup &&
     supportsEffort && diagramCandidate(q, context.labDisplay);
   let directed=false;
   if (lab?.kind==="transformer" && provider==="maas" && !evidence.selected.length && !lookup) {
@@ -535,7 +536,7 @@ export async function writeAnswer(context, entry, { signal, emit, checkpoint }, 
         clients.menu.some(tool=>tool.server==="math"&&tool.name==="math_build") && coordinatePlanePlan(q);
       // Only a self-contained first question can bypass model planning. Every
       // constructed scene still goes through the enabled subject's MCP solver.
-      const freshScene = !directLesson && !directPlane && !circle && !directPhysics && focusedCalculus &&
+      const freshScene = !context.affinity?.method && !directLesson && !directPlane && !circle && !directPhysics && focusedCalculus &&
         !studentTest && !lookup && !history.length && canBuildConcept(context,continued) &&
         !evidence.selected.length && !user.instructions;
       const mathPlan = (freshScene || context.resolvedMath) && !studentTest && !lookup && !evidence.selected.length &&
@@ -589,15 +590,18 @@ export async function writeAnswer(context, entry, { signal, emit, checkpoint }, 
         : "";
       const allowStage = provider==="maas" && context.mode==="explain" && context.scope===null &&
         context.labDisplay!=="text" && !firstCall && !lookup && !studentTest && !sourcePractice && !continued &&
-        !hasPriorWork && !calculusPlan && !context.instrument && !evidence.restricted &&
+        !hasPriorWork && !calculusPlan && !context.instrument && mayCompose(context, evidence) &&
         !shortAnswerRequested(q) && independentExplanation(q) && clients.menu.some(t=>t.name==="math_build"||t.name==="physics_build");
       const previousStage=allowStage && !photo && !image && !evidence.selected.length && history.length
         ? stageCandidate(row,user.id,id,q,experiment):null;
+      const requestedPlan=previousStage ? sceneAffinity(q,{editing:true}) : context.affinity;
+      const focus=allowStage && (requestedPlan?.method!=="revise_scene"||previousStage) ? requestedPlan : null;
       const next = localSolver ? async observations=>({
         calls:[],finish:"stop",
         text:observations.find(o=>o.has_view)?.summary || "离线实验未能核对这组条件，问题已保留。连接模型后可以继续讲解。"
       }) : createTurn({
         sessionId: id,
+        sceneFocus:focus,
         ...(experiment?.figure && !clients.menu.length && !needsAllTools && !files.length && !image && !hasPriorWork &&
           {lessonGuide:"你是绘语的学习助手。根据随问题附带的画布快照回答这个具体疑问。按要求换例子或核对已选模块，结合当前读数解释最直接的原因，再给一个可复验的操作。权重和输出已由程序按当前参数算好，只有明确要求推导时才展开算式。不要重讲整节课，不要编造图外数值。数学式用 $...$。"}),
         standaloneText: servers.length < enabled.length && !clients.menu.length,
@@ -627,6 +631,7 @@ export async function writeAnswer(context, entry, { signal, emit, checkpoint }, 
           context.labDisplay !== "text" && independentExplanation(q) && !translationRequest(q) &&
           clients.menu.some(tool => tool.server === "math" && tool.name === "math_build") ? modelVisualBrief(q) : "",
           previousStage ? editGuide(previousStage) : "",
+          stagePrompt(focus),
           allowStage ? "若题意清楚且实体操作有助理解，请在这一轮直接构建实验。先用题设与输入相符的类型，不能将读数当作已知量。序列、窗口、编号、缓存和循环状态用 compose_scene 的 trace 只传原数据与操作，让程序逐步复算。如果题中物体、运动或几何约束不能被专用类型准确表达，优先调用 compose_scene 组合动态实物；连杆、轨道、液位、光路都应呈现实体，机构转动按角度计算，闭合四杆只给 title、unit、linkage。其它杆系用 rod、pin、meet。镜面反射用 optics 反算光路，仅有两面夹角时用 optics.angles 按题目顺序列角度，自动补全反射点。若用 rod，两端间距不可变；平移的推杆两个端点要一起移动，变化的间隔用 dimension。二维两段杆定位、有无解与切换分支，优先仅传 title、unit 和 chain。水头恒定的侧孔射流或由高度差决定初速的水平飞出使用 flight，water_jet 仅用于已知射程反求速度和流量。若是分段线性力与功、速度累计位移、凸轮升程只传 title、unit 和 profile（折点列表），不必自行构造。给定二维坐标函数或能由题设求出轨迹函数时，只给 title、unit、motion，含关键时刻。切法向分解和合力由程序求取。其余物体位置、速度、加速度、力、角度随时刻或条件变化，优先用 compose_scene 的 points、trail、arrow 和 readings 共同驱动，不要用纯曲线。有限容量随时间收支优先只交 title 和 balance，按流量切换时刻分段。标清初值和变化范围。纯函数、统计图用 math_build。不要为简答或缺少关键条件的题硬作图。" : "",
           calculusPlan,
           context.instrument ? "本题适用的实验候选为 "+(context.instrument==="duality"?"double_slit，设置 duality=1，用同一光学台验证双缝和光电效应":context.instrument)+"。按完整问题核对适用条件；多种独立装置或不适用时按题设决定。": "",
@@ -706,7 +711,7 @@ export async function writeAnswer(context, entry, { signal, emit, checkpoint }, 
         firstCall,
         focusedCalculus,
         verifiedExplanation: !!lessonMode,
-        requestCanvas: (context.labDisplay === "canvas" || !!previousStage && /改|调成|换成|叠加|叠在|重画|演示/.test(q)) && clients.menu.length > 0,
+        requestCanvas: (!!focus || context.labDisplay === "canvas" || !!previousStage && /改|调成|换成|叠加|叠在|重画|演示/.test(q)) && clients.menu.length > 0,
         finishCanvas: context.labDisplay !== "text" && context.mode === "explain" && !lookup && !sourcePractice &&
           !/分别.{0,16}(?:画|建模|场景)|多(?:个|张)(?:场景|画布|实验)|(?:两|三|四|[2-9])(?:个|张)(?:场景|画布|实验)|每(?:问|题).{0,8}(?:各|单独|一个)/.test(q),
         details: studentTest

@@ -183,3 +183,99 @@ test("未识别的字段、形状、越界状态和多余参数不会被静默�
   ])
     assert.equal(composeStage({ trace }).error, true, JSON.stringify(trace));
 });
+
+test("Softmax 按行遮挡，不共享被屏蔽列，温度改变分布但不改变遮挡范围", () => {
+  const logits = {
+    kind: "normalize",
+    cells: [
+      [-500, 1e4, 1e4],
+      [2, 3, 1e4],
+      [-4, -4, -4],
+    ],
+    causal: true,
+    at: 2,
+  };
+  const a = composeStage({ trace: logits });
+  assert.equal(a.verification.samples, 6);
+  const weights = a.verified.evidence.observations.map((f) => f.weights);
+  assert.deepEqual(weights[0], [1, 0, 0]);
+  assert.deepEqual(weights[2], [0.33333333, 0.33333333, 0.33333333]);
+  assert.ok(Math.abs(weights[1][1] - 1 / (1 + Math.exp(-1))) < 1e-7);
+  assert.equal(weights[1][2], 0);
+  const model = traceModel(logits);
+  const free = model.frame({ cursor: 1, view: 0 });
+  assert.deepEqual(free.weights, [0, 0.5, 0.5]);
+  const hot = traceModel({ ...logits, temperature: 10 }).frame({ cursor: 2, view: 1 });
+  assert.ok(hot.weights[1] < weights[1][1]);
+  assert.equal(hot.weights[2], 0);
+  const same = traceModel({ kind: "normalize", equal: true, size: 6 });
+  assert.deepEqual(same.frame({ cursor: 4, view: 1 }).weights, [0.25, 0.25, 0.25, 0.25, 0, 0]);
+  for (const patch of [
+    { equal: true },
+    { size: 4 },
+    { causal: "true" },
+    { temperature: 0 },
+    {
+      cells: [
+        [1, 2],
+        [1, 2],
+        [1, 2],
+      ],
+    },
+  ]) {
+    assert.throws(() => traceModel({ ...logits, ...patch }));
+  }
+});
+test("相邻变化不伪造第一个观测前的数据，负值和初值可回放", () => {
+  const trace = {
+    kind: "series",
+    items: [11, 14, 12, 15, 15],
+    label: "存量",
+    unit: "件",
+    view: "delta",
+    at: 2,
+  };
+  const model = traceModel(trace);
+  assert.deepEqual(model.frame({ cursor: 2, view: 1 }).values, [null, 3, -2, 3, 0]);
+  assert.deepEqual(model.frame({ cursor: 2, view: 0 }).values, trace.items);
+  assert.equal(model.frame({ cursor: 2, view: 0 }).read.change, -2);
+  assert.equal(composeStage({ trace }).verification.samples, 8);
+  assert.throws(() => traceModel({ ...trace, items: [1, "二"] }));
+  assert.throws(() => traceModel({ ...trace, items: [0] }));
+});
+
+test("给定目标的相邻交换逐帧达到下界，重复项保序，允许零步和反向回放", () => {
+  for (const [items, target, min] of [
+    [["甲", "乙", "丙", "丁"], ["丙", "甲", "丁", "乙"], 3],
+    [[2, 4, 2, 4], [4, 4, 2, 2], 3],
+    [[0], [0], 0],
+    [[1, 2, 3, 4, 5, 6, 7, 8, 9], [9, 8, 7, 6, 5, 4, 3, 2, 1], 36],
+  ]) {
+    const source = { kind: "arrange", items, target };
+    const product = composeStage({ title: "顺序", trace: source });
+    assert.equal(product.verification.checked, true);
+    const model = traceModel(source);
+    assert.equal(model.total, min + 1);
+    for (let cursor = min + 1; cursor >= 1; cursor--) {
+      const frame = model.frame({ cursor, view: 1 });
+      assert.deepEqual(frame.read, { minimum: min, swaps: cursor - 1, remaining: min - cursor + 1 });
+      if (cursor === 1)
+        assert.deepEqual(
+          frame.before.map((x) => x.value),
+          items,
+        );
+      if (cursor === min + 1)
+        assert.deepEqual(
+          frame.after.map((x) => x.value),
+          target,
+        );
+    }
+  }
+  for (const wrong of [
+    { target: [1, 1] },
+    { target: [2, "1"] },
+    { target: [1, 2], operations: [["swap", 2, 1]] },
+  ]) {
+    assert.throws(() => traceModel({ kind: "arrange", items: [1, 2], ...wrong }));
+  }
+});

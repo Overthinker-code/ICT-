@@ -8,6 +8,17 @@ function vector(pt) {
   return [rounded(pt.x), rounded(pt.y)];
 }
 function conclusions(input) {
+  if (input.transmission) {
+    const { source } = input.transmission;
+    return source.kind === "belt"
+      ? (source.exampleDistance ? "轴距和皮带总长为示例尺寸，不得当作题设。" : "") +
+          "两轮无滑动，轮缘线速大小相同，转速比等于半径反比。开口时两轮同向，交叉时反向。转角逆时针为正。轴距影响带长，不改变传动比。"
+      : "丝杠只旋转，螺母止转。导程=螺距×头数，移动距离=导程×圈数的绝对值。向右为正，正角为从" +
+          (source.view === "right" ? "右" : "左") +
+          "端看逆时针，当前螺纹" +
+          (source.hand === "right" ? "右旋" : "左旋") +
+          "。";
+  }
   if (input.flight)
     return (
       "出口速度取决于供能落差，飞行时间取决于出口与落点的高度差；两者共同决定射程。没有供能落差时不会水平飞出，贴地时没有飞行段。按相同物理时刻比较两次位置。" +
@@ -144,8 +155,26 @@ export function stageOpening(input, evidence) {
   }
   const fields = input.readings.filter((r) => r.key !== c.key);
   const label = (r, at) => clean(r.label) + " " + fmt(at[r.key]) + clean(r.unit);
-  const main = input.rolling || input.optics;
-  const target = input.rolling?.target;
+  if (input.transmission?.source.kind === "belt") {
+    const { rpm, angle, crossed, exampleDistance } = input.transmission.source;
+    if (rpm && angle === undefined) {
+      const speed = fields.find((r) => r.key === "beltSpeed");
+      return (
+        "主动轮每分钟转 " +
+        fmt(rpm) +
+        " 圈，从动轮每分钟转 " +
+        fmt(read.outRPM) +
+        " 圈。" +
+        (crossed ? "皮带交叉，两轮反向转动。" : "开口传动，两轮同向转动。") +
+        "轮缘与皮带不打滑，" +
+        label(speed, read) +
+        "。" +
+        (exampleDistance ? "图中轴距为示意值，转速比只取决于两个半径。" : "")
+      );
+    }
+  }
+  const main = input.transmission || input.rolling || input.optics;
+  const target = input.transmission?.target ?? input.rolling?.target;
   const other = evidence.observations.findLast(
     (s) =>
       s.set[c.key] !== undefined && (target != null ? s.set[c.key] === target : s.set[c.key] !== c.value),
@@ -153,7 +182,15 @@ export function stageOpening(input, evidence) {
   if (main && other) {
     const field = input.optics
       ? fields.find((r) => r.key === "beamChange")
-      : (fields.find((r) => r.key === input.rolling?.readings.output) ?? fields[0]);
+      : (fields.find(
+          (r) =>
+            r.key ===
+            (input.transmission
+              ? input.transmission.source.kind === "belt"
+                ? "output"
+                : "shift"
+              : input.rolling?.readings.output),
+        ) ?? fields[0]);
     if (field)
       return (
         "把" +

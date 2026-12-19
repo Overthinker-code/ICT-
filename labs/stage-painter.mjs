@@ -308,6 +308,188 @@ export function paintStage(ctx, view, shot, { input, paths, cache, measure, sele
     objects.push({ ...rect(p, a * W + d * H, a * H + d * W), weight: o.type === "tank" ? 0.2 : 1 });
     return Math.min(W, H) / 2;
   }
+  function drawTransmission(drive) {
+    const { source, unit, target } = drive;
+    const { points, vars, measurements: m } = shot;
+    const map = id => screen(points[id]);
+    const at = id => shot.objects.find(o => o.refs[0] === id);
+    const value = n => round(n, 5) + (unit ? " " + unit : "");
+    function caption(text) {
+      // Centre-distance text must not cover the belt crossing or either
+      // pulley. The camera always keeps this footer clear at 1×.
+      ctx.save();
+      ctx.font = "600 12px" + font;
+      ctx.textAlign = "right";
+      ctx.textBaseline = "middle";
+      const width = Math.min(w - 24, ctx.measureText(text).width + 20);
+      const b = { x: w - width - 12, y: h - 37, w: width, h: 25 };
+      box(b, 6, "#ffffffef", "#cededf");
+      ctx.fillStyle = "#395962";
+      ctx.fillText(text, w - 22, b.y + 13, width - 20);
+      objects.push({ ...b, weight: 30 });
+      ctx.restore();
+    }
+    function wheel(id, sign) {
+      const o = at(id), p = map(id), r = o.r * scale;
+      const [color, tint] = tones[o.tone];
+      rotating(o, p, r, color, tint);
+      objects.push(rect(p, 2 * r + 6, 2 * r + 6));
+      label(o.index, o.label, p, color, r + 3, 4);
+      // The curved arrow shows rotation from the start to the requested
+      // angle, including at a full turn when the spokes coincide again.
+      if (r < 16) return;
+      const arc = Array.from({ length: 24 }, (_, i) => {
+        const a = o.angle + sign * (.58 + i * .069);
+        return shift(p, .64 * r * Math.cos(a), -.64 * r * Math.sin(a));
+      });
+      line(arc, "#ffffffcc", 4.8);
+      line(arc, color, 2);
+      arrow(arc[15], arc.at(-1), color, 8);
+    }
+    const forward = Math.sign(target);
+    if (source.kind === "belt") {
+      const [A, B, P, Q, S, T, M] = ["A", "B", "P", "Q", "S", "T", "M"].map(map);
+      const [r, R] = source.radii.map(x => x * scale);
+      const width = Math.min(8, Math.max(4, .1 * Math.min(r, R)));
+      const azimuth = (p, c) => Math.atan2(p.y - c.y, p.x - c.x);
+      segment(A, B, "#6d91965e", 1.2, [6, 5]);
+      wheel("A", forward);
+      wheel("B", source.crossed ? -forward : forward);
+      ctx.save();
+      ctx.beginPath();
+      ctx.moveTo(P.x, P.y);
+      ctx.lineTo(Q.x, Q.y);
+      ctx.arc(B.x, B.y, R, azimuth(Q, B), azimuth(S, B), !source.crossed);
+      ctx.lineTo(T.x, T.y);
+      ctx.arc(A.x, A.y, r, azimuth(T, A), azimuth(P, A), true);
+      ctx.closePath();
+      const stroke = (color, weight) => {
+        ctx.strokeStyle = color;
+        ctx.lineWidth = weight;
+        ctx.stroke();
+      };
+      const loop = (m.exampleLength ?? m.length) * scale;
+      // Maintain a resolvable spacing at 2× playback. Tick travel is tied
+      // to the pitch circle, so its limiting speed follows the smaller wheel.
+      const repeat = loop / Math.max(3, Math.floor(loop / Math.max(48, 1.45 * Math.min(r, R))));
+      const belt = offset => {
+        stroke("#324e58", width);
+        stroke("#8298a0", width * .51);
+        ctx.setLineDash([1.8, repeat - 1.8]);
+        ctx.lineDashOffset = offset - m.travel * scale;
+        stroke("#ecf4f5", width * .54);
+        ctx.setLineDash([]);
+      };
+      belt(0);
+      if (source.crossed) {
+        // A short overpass at the intersection separates the straight
+        // strands. Keep the ticks on the same material coordinates.
+        const f = r / (r + R), d = Math.hypot(Q.x - P.x, Q.y - P.y);
+        const t = Math.min(f * .55, (1 - f) * .55, 11 / d);
+        const point = s => shift(P, s * (Q.x - P.x), s * (Q.y - P.y));
+        const a = point(f - t), b = point(f + t);
+        ctx.beginPath();
+        ctx.moveTo(a.x, a.y);
+        ctx.lineTo(b.x, b.y);
+        stroke("#fbfdfd", width + 5);
+        belt((f - t) * d);
+      }
+      ctx.restore();
+      avoidLine(P, Q, width + 4);
+      avoidLine(S, T, width + 4);
+      // On a crossed belt use the longer half of each free strand.
+      for (const [a, b] of [[P, Q], [T, S]]) {
+        const d = Math.hypot(b.x - a.x, b.y - a.y);
+        if (d < 68) continue;
+        const t = source.crossed ? r > R ? .33 : .67 : .5;
+        const s = forward * (a === P ? 1 : -1);
+        const x = (b.x - a.x) / d, y = (b.y - a.y) / d;
+        const center = shift(a, x * d * t, y * d * t);
+        const p = shift(center, -s * x * 13, -s * y * 13);
+        const q = shift(center, s * x * 6, s * y * 6);
+        arrow(p, q, "#344e58", 8.5);
+      }
+      dot(M, 5.7, "#c3435c", "#fff", 2);
+      objects.push(rect(M, 14, 14));
+      caption((source.crossed ? "交叉带 · 反向" : "开口带 · 同向") +
+        (source.exampleDistance ? " · 示例轴距 " : " · 轴距 ") + value(source.distance));
+      return;
+    }
+    const shaft = at("Shaft"), nut = at("N");
+    const [C, N, Z, D, U, W] = ["Shaft", "N", "Z", "D", "U", "W"].map(map);
+    const height = shaft.h * scale, width = shaft.w * scale, top = C.y - height / 2;
+    const left = C.x - width / 2, right = C.x + width / 2;
+    const blue = "#375d88", gold = "#99501c", jade = "#11776c";
+    wheel("A", forward);
+    const housing = rect(C, width, height);
+    box(housing, 3, "#dce9f5", blue, 1.4);
+    objects.push(rect(C, width, 2.13 * height));
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(left, top, width, height);
+    ctx.clip();
+    // Front half of each helix in an orthographic side view. Rotation
+    // comes from the shaft, independent of the nut's translated position.
+    const pitch = source.pitch * scale, lead = pitch * source.starts;
+    const phase = -vars.winding * vars.axial / (2 * Math.PI);
+    const x0 = origin.x + lead * (phase - Math.floor(phase));
+    const ridge = i => {
+      const x = x0 + i * pitch;
+      return Array.from({ length: 25 }, (_, k) => ({
+        x: x + vars.winding * lead * k / 48,
+        y: C.y - .5 * height * Math.cos(Math.PI * k / 24),
+      }));
+    };
+    const first = Math.floor((left - x0 - lead / 2) / pitch);
+    const last = Math.ceil((right - x0 + lead / 2) / pitch);
+    for (let i = first; i <= last; i++) {
+      const primary = i % source.starts === 0;
+      if ((primary ? lead : pitch) < 2.8) continue;
+      line(ridge(i), primary ? blue : "#7e9aba", primary ? 2.2 : 1.2);
+    }
+    segment(shift(C, -width / 2, 0), shift(C, width / 2, 0), "#fff9", 1, [7, 4]);
+    ctx.restore();
+    const nw = nut.w * scale, nh = nut.h * scale;
+    for (const s of [-1, 1]) {
+      const x = C.x + s * width * .438;
+      box(rect({ x, y: C.y }, .32 * height, 1.36 * height), 2, "#c8d7df", "#607783", 1.2);
+      segment({ x, y: top }, { x, y: top + height }, "#8095a0", 1.2);
+      const y = N.y + s * (nh / 2 + 2);
+      segment({ x: left, y }, { x: right, y }, "#6e8690", 2);
+    }
+    box(rect(N, nw, nh), 4, "#f8d7a4", gold, 1.8);
+    for (const s of [-1, 1]) {
+      const y = N.y + s * nh * .37;
+      box(rect({ x: N.x, y }, nw * 1.12, nh * .22), 3, "#f4bf74", gold);
+      for (const side of [-1, 1]) dot({ x: N.x + side * nw * .35, y }, 2, "#fff5dc", gold, 1);
+    }
+    if (height >= 48) label(nut.index, nut.label, N, gold, nh / 2, 2);
+    // Axial gauge. Adjacent marks are one pitch apart. Their full span
+    // is one lead, irrespective of the number of starts.
+    segment(U, W, blue, 1.5);
+    for (let j = 0; j <= source.starts; j++) {
+      if (pitch < 2.8 && j && j < source.starts) continue;
+      const p = shift(U, j * pitch, 0), size = j && j < source.starts ? 3.5 : 6;
+      segment(shift(p, 0, -size), shift(p, 0, size), blue, 1.5);
+    }
+    avoidLine(U, W, 11);
+    const gauge = "导程 " + value(m.lead) + (m.starts > 1 ? " = " + m.starts + " × " + value(m.pitch) : "");
+    // These two rulers have a preferred side independent of motion. Do
+    // not inherit cramped label directions from the pre-resize canvas.
+    cache?.delete(-61);
+    cache?.delete(height >= 48 ? -62 : nut.index);
+    label(-61, gauge, midpoint(U, W), blue, 4, 5);
+    if (pitch < 2.8)
+      caption(lead < 2.8 ? "螺纹过密，已略去" : "仅示一条螺旋线");
+    for (const p of [Z, D]) segment({ x: p.x, y: C.y + nh / 2 + 3 }, p, jade + "88", 1.2, [3, 3]);
+    segment(Z, D, jade, 2.2);
+    arrow(Z, D, jade, 9);
+    dot(Z, 3, "#fff", jade, 1.5);
+    avoidLine(Z, D, 9);
+    const shiftText = "位移 " + (m.shift > 0 ? "+" : "") + value(m.shift);
+    label(height >= 48 ? -62 : nut.index, (height >= 48 ? "" : nut.label + " · ") + shiftText,
+      midpoint(Z, D), jade, 5, 5);
+  }
   ctx.save();
   ctx.lineJoin = "round";
   ctx.lineCap = "round";
@@ -429,7 +611,9 @@ export function paintStage(ctx, view, shot, { input, paths, cache, measure, sele
     ctx.fillText(s, w - 23, h - 21);
     objects.push({ x: w - bw - 13, y: h - 37, w: bw + 4, h: 30, weight: 30 });
   }
-  for (const o of shot.objects.slice().sort((a, b) => (ranks[a.type] ?? 0) - (ranks[b.type] ?? 0))) {
+  if (input.transmission) drawTransmission(input.transmission);
+  const visible = input.transmission ? [] : shot.objects.slice();
+  for (const o of visible.sort((a, b) => (ranks[a.type] ?? 0) - (ranks[b.type] ?? 0))) {
     const nodes = o.nodes.map(screen),
       p = nodes[0];
     if (input.balance?.previous && o.type === "guide" && o.tone === "rose") continue;

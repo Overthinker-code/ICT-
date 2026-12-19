@@ -1,3 +1,4 @@
+import { probabilities, series } from "./trace-data.mjs";
 // Bounded discrete experiments. The model supplies the input, never the
 // snapshots or lesson values. Replay can seek to any step in either direction.
 const ok = (cond, message) => {
@@ -219,10 +220,37 @@ function cache(s) {
   );
 }
 
+// Pull each requested value from the nearest unmatched position. Keeping
+// equal elements in their original order avoids gratuitous crossings.
+function adjacent({ items, target, operations }) {
+  ok(
+    operations === undefined &&
+      items.length > 0 &&
+      Array.isArray(target) &&
+      target.length === items.length &&
+      target.every(atom),
+    "相邻交换请只给原序列和等长目标序列，不另给 operations。",
+  );
+  const order = items.slice(),
+    steps = [];
+  for (let i = 0; i < target.length; i++) {
+    let j = order.indexOf(target[i], i);
+    ok(j >= 0, "目标序列与原序列的元素和重复次数需要一致。");
+    for (; j > i; j--) {
+      [order[j - 1], order[j]] = [order[j], order[j - 1]];
+      steps.push(["swap", j, j + 1]);
+    }
+  }
+  return steps;
+}
+
 // Stable identities distinguish equal values through moves and swaps.
 function arrange(s) {
-  const { items, operations } = s;
-  ok(Array.isArray(operations) && int(operations.length, 1, 32), "operations 为 1 到 32 次有序操作。");
+  const { items } = s;
+  const minimal = Object.hasOwn(s, "target");
+  const operations = minimal ? adjacent(s) : s.operations;
+  if (!minimal)
+    ok(Array.isArray(operations) && int(operations.length, 1, 32), "operations 为 1 到 32 次有序操作。");
   let uid = 0;
   const acc = items.map((value) => ({ value, id: ++uid }));
   let swaps = 0;
@@ -273,6 +301,22 @@ function arrange(s) {
       read: { size: acc.length, swaps, count: before.length },
     };
   });
+  if (minimal) {
+    const minimum = steps.length;
+    const start = items.map((value, i) => ({ value, id: i + 1 }));
+    steps.unshift({ op: "start", before: start, after: start, focus: [] });
+    return frameOf(
+      s,
+      steps.length,
+      {
+        swaps: metric("已交换"),
+        remaining: metric("剩余逆序对"),
+        minimum: metric("最少交换"),
+      },
+      (i) => ({ ...steps[i], read: { swaps: i, remaining: minimum - i, minimum } }),
+      { label: "显示方式", items: ["数值", "原始编号"], value: 0 },
+    );
+  }
   return frameOf(
     s,
     steps.length,
@@ -315,13 +359,24 @@ function cycle(s) {
     (i) => ({ ...history[i], past: history.slice(0, i + 1).map((item) => item.active[0]) }),
   );
 }
-const variants = { grid, scan, window: windowed, cache, arrange, cycle };
+const variants = {
+  normalize: (s) => probabilities(s, frameOf),
+  series: (s) => series(s, frameOf),
+  grid,
+  scan,
+  window: windowed,
+  cache,
+  arrange,
+  cycle,
+};
 const keys = {
+  normalize: ["size", "cells", "equal", "temperature", "causal"],
+  series: ["items", "unit", "label", "view"],
   grid: ["shape", "order", "base"],
   scan: ["cells", "kernel", "shape", "stride", "op"],
   window: ["items", "width", "stride", "op"],
   cache: ["items", "capacity", "policy"],
-  arrange: ["items", "operations"],
+  arrange: ["items", "operations", "target"],
   cycle: ["items", "start", "until", "changes"],
 };
 export function traceModel(source) {
@@ -331,14 +386,14 @@ export function traceModel(source) {
       !Array.isArray(source) &&
       typeof source.kind === "string" &&
       Object.hasOwn(variants, source.kind),
-    "请选择 grid、scan、window、cache、arrange 或 cycle。",
+    "请选择 grid、scan、window、cache、arrange、cycle、series 或 normalize。",
   );
   const allowed = ["kind", "at", ...keys[source.kind]];
   ok(
     Object.keys(source).every((k) => allowed.includes(k)),
     "当前操作仅允许 " + allowed.join("、") + "。",
   );
-  if (!["grid", "scan"].includes(source.kind)) {
+  if (!["grid", "scan", "normalize"].includes(source.kind)) {
     ok(
       Array.isArray(source.items) &&
         int(source.items.length, source.kind === "arrange" ? 0 : 1, 24) &&

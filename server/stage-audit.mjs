@@ -4,6 +4,7 @@ import { verifyRollingFrame } from "./stage-rolling.mjs";
 import { verifyChainFrame } from "./stage-chain.mjs";
 import { verifyRayPath } from "./stage-optics.mjs";
 import { verifyLinkageFrame } from "./stage-linkage.mjs";
+import { verifyTransmissionFrame } from "./stage-transmission.mjs";
 import { verifyFlightFrame } from "./stage-flight.mjs";
 import { verifyProfileFrame } from "./stage-profile.mjs";
 import { verifyMotionFrame } from "./stage-motion.mjs";
@@ -61,6 +62,7 @@ function inspectFrame(model, p) {
     );
   }
   inspectGeometry(model, shot);
+  verifyTransmissionFrame(model.input.transmission, shot);
   verifyFlightFrame(model.input.flight, shot);
   verifyProfileFrame(model.input.profile, shot);
   verifyMotionFrame(model.input.motion, shot);
@@ -255,6 +257,7 @@ export function scanStage(input, defaults) {
   const rules = [
     "控件边界与组合",
     "运动与读数联动",
+    ...(input.transmission ? ["传动方向、节线长度与线角位移复核"] : []),
     ...(input.flight ? ["能量、飞行时间和水平位移回代"] : []),
     ...(input.profile ? ["折点回代与分段校验"] : []),
     ...(input.motion ? ["位置求导与数值差分复核"] : []),

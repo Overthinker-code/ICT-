@@ -2,6 +2,7 @@ import { composeTrace, traceGuide } from "./trace-tool.mjs";
 import { stageEvidence, stageOpening } from "./stage-evidence.mjs";
 import { stageCompiler } from "../labs/stage-model.mjs";
 import { compileRolling, rollingGuide } from "./stage-rolling.mjs";
+import { compileTransmission, transmissionGuide } from "./stage-transmission.mjs";
 import { compileFlight, flightGuide } from "./stage-flight.mjs";
 import { compileProfile, profileGuide } from "./stage-profile.mjs";
 import { compileMotion, motionGuide } from "./stage-motion.mjs";
@@ -31,6 +32,7 @@ export const stageTool = {
           "平面反射镜光路必用。两面镜子只比较夹角时，只需传 title 和 optics:{angles:[初始度数,其它度数,...]}。否则另给 controls + points；optics:{surfaces:[{edge:[镜面端点名,端点名],hit:反射点名},...],span?:首尾光段长度}。按路径排列。单镜另填source:光源点名。两面镜只给面及两个反射点（可取各自中点），程序按光路可逆性计算入射和出射方向。自动画镜面、光线与角度读数。省略 objects 和 readings 亦可。",
       },
       linkage: { type: "object", description: linkageGuide },
+      transmission: { type: "object", description: transmissionGuide },
       flight: { type: "object", description: flightGuide },
       trace: { type: "object", description: traceGuide },
       profile: { type: "object", description: profileGuide },
@@ -98,6 +100,7 @@ function spatialUnit(raw) {
 // Short protocols expand into the same bounded scene as a free construction.
 // Only metadata returned by our compiler may assert a verified physical law.
 const specializations = {
+  transmission: compileTransmission,
   flight: compileFlight,
   profile: compileProfile,
   motion: compileMotion,
@@ -105,7 +108,16 @@ const specializations = {
   chain: compileChain,
   balance: (args, unit, previous) => compileBalance(args, previous?.input?.balance?.current),
 };
-const protocolFields = ["flight", "profile", "motion", "chain", "assembly", "balance", "rolling"];
+const protocolFields = [
+  "transmission",
+  "flight",
+  "profile",
+  "motion",
+  "chain",
+  "assembly",
+  "balance",
+  "rolling",
+];
 function resolveProtocol(raw, previous, question) {
   const types = [...Object.keys(specializations), "rolling", "optics"].filter((k) => raw[k] != null);
   if (types.length > 1) throw Error("请只选一种装配约束。");
@@ -280,6 +292,8 @@ export function composeStage(args, previous, question = "") {
       error: true,
     };
   }
+  const evidence = stageEvidence(lab);
+  lab.opening = stageOpening(lab.input, evidence);
   const artifact = buildConceptArtifact(lab);
   const { input, initial, verification } = lab;
   const values = Object.fromEntries(
@@ -298,7 +312,6 @@ export function composeStage(args, previous, question = "") {
     " 个参数 · 已检查 " +
     verification.samples +
     " 组状态";
-  const evidence = stageEvidence(lab);
   artifact.verified = {
     // The numerical solver has closed these systems. An explanatory pass
     // can use its frames directly; leave open-ended derivations to the tutor.
@@ -313,6 +326,6 @@ export function composeStage(args, previous, question = "") {
     driver: input.driver,
     stage: describeProtocol(input),
   };
-  artifact.summary = stageOpening(input, evidence);
+  artifact.summary = lab.opening;
   return artifact;
 }

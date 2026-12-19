@@ -1,3 +1,5 @@
+import { planningGuide, narrationGuide } from "./scene-narration.mjs";
+import { focusedDefinitions } from "./scene-affinity.mjs";
 import { checkPlotInstructions, plotGuidance } from "./plot-interaction.mjs";
 import {areaCheckFor,checkedAreaText,checkedLinkageText} from "./constructed-audit.mjs";
 import { protectedCall } from "./agent-envelope.mjs";
@@ -69,9 +71,38 @@ function makeFunctions(menu) {
       .update(JSON.stringify([tool.server, tool.name]))
       .digest("hex")
       .slice(0, 14);
-    entries.set(readable + "_" + suffix, tool);
+    // A built-in scene verb has a unique wire name. Duplicate services still
+    // receive distinct identifiers, including user-configured lookalikes.
+    const nativeScene = tool.server === "visual" && ["compose_scene","revise_scene"].includes(tool.name)
+      && menu.filter(t=>t.name===tool.name).length===1;
+    entries.set(nativeScene ? readable : readable + "_" + suffix, tool);
   }
   return entries;
+}
+
+function invalidPlan(reason, message) {
+  throw Object.assign(new Error(message),{invalidPlan:reason});
+}
+function requestable(error) {
+  return ["name","args","identity"].includes(error?.invalidPlan);
+}
+function decodeCalls(native, functions, definitions) {
+  const ids=new Set();
+  return native.map(c=>{
+    const id=c?.id, name=c?.function?.name;
+    const entry=functions.get(name);
+    if (!entry || !definitions?.some(t=>t.function.name===name))
+      invalidPlan("name","MaaS 返回了无效的工具调用");
+    if (c.type!=="function" || typeof id!=="string" || !id || ids.has(id))
+      invalidPlan("identity","MaaS 返回了无效的工具调用");
+    ids.add(id);
+    let args;
+    try { args=JSON.parse(c.function.arguments); }
+    catch { invalidPlan("args","MaaS 工具参数不是有效 JSON"); }
+    if (!args || typeof args!=="object" || Array.isArray(args))
+      invalidPlan("args","MaaS 工具参数需要对象");
+    return {id,server:entry.server,name:entry.name,arguments:args};
+  });
 }
 
 export function createTurn(context) {
@@ -103,6 +134,7 @@ export function maasTurn(
     project,
     experiment,
     tools,
+    sceneFocus = null,
     instructions = "",
     learnerInstructions = "",
     resuming = false,
@@ -254,9 +286,11 @@ export function maasTurn(
           }) },
         ];
       }
-      if (synthesize || canvasAnswer)
+      if (synthesize || canvasAnswer) {
+        const tutor = activeViews.length===1 && !lessonGuide && !image && !images.length && !sources
+          ? narrationGuide(activeViews[0].verified) : "";
         return [
-          ...initial,
+          ...(tutor?[{role:"system",content:tutor},...initial.slice(1)]:initial),
           {
             role: "user",
             content: JSON.stringify({
@@ -268,6 +302,7 @@ export function maasTurn(
             }),
           },
         ];
+      }
       if (!reading)
         return [
           ...messages,
@@ -388,12 +423,16 @@ export function maasTurn(
       body.max_tokens = standaloneText && lessonGuide && effort==="max" ? 12288 : 8192;
     }
     if (planCanvas) {
+      if (!observations.length && sceneFocus?.method && body.tools && !note)
+        body.tools = focusedDefinitions(sceneFocus, definitions, functions);
+      if (body.tools && body.tools!==definitions && !lessonGuide && !sources && !image && !images.length)
+        body.messages=[{role:"system",content:planningGuide},...messages.slice(1)];
       body.max_tokens = 5000;
       if (provider === "maas" && supportsEffort && body.tools && tools.some(tool => /^(?:math|physics)_(?:build|revise)$/.test(tool.name)))
         body.tool_choice = "required";
     }
     if ((synthesize && !canvasAnswer) || verifiedExplanation) body.max_tokens = 4096;
-    const plotted = canvasAnswer && observations.some(o=>o.has_view&&["constructed_plot","dynamicScene"].includes(o.verified?.type)&&o.verified.verification?.checked);
+    const plotted = canvasAnswer && observations.some(o=>o.has_view&&["constructed_plot","dynamicScene","traceScene"].includes(o.verified?.type)&&o.verified.verification?.checked);
     const boundedThinking = !!calculusAnswer && effort === "max" && body.thinking.type === "enabled";
     if (boundedThinking) body.max_tokens = 4096;
     if (reading) {
@@ -446,6 +485,7 @@ export function maasTurn(
     function timing() {
       return {
         effort: body.thinking.type === "enabled" ? effort : "none",
+        ...(planCanvas && {menuSize:body.tools?.length??0, ...(sceneFocus && {sceneProtocol:sceneFocus.kind||sceneFocus.protocol||sceneFocus.method||"open"})}),
         ...(attempts > 1 && { attempts }),
         ...(recoveredStall && {retryReason:"supplement-idle"}),
         ...(recoveredEmptyStream && {retryReason:"empty-tool-stream"}),
@@ -659,33 +699,16 @@ export function maasTurn(
     }
     const native = msg.tool_calls ?? [];
     if (!Array.isArray(native)) throw Error("MaaS 工具请求格式错误");
-    const ids = new Set();
-    const calls = native.map((c) => {
-      const entry = functions.get(c.function?.name);
-      if (
-        !entry ||
-        c.type !== "function" ||
-        typeof c.id !== "string" ||
-        !c.id ||
-        ids.has(c.id)
-      )
-        throw Error("MaaS 返回了无效的工具调用");
-      ids.add(c.id);
-      let args;
-      try {
-        args = JSON.parse(c.function.arguments);
-      } catch {
-        throw Error("MaaS 工具参数不是有效 JSON");
-      }
-      if (!args || typeof args !== "object" || Array.isArray(args))
-        throw Error("MaaS 工具参数需要对象");
-      return {
-        id: c.id,
-        server: entry.server,
-        name: entry.name,
-        arguments: args,
-      };
-    });
+    let calls;
+    try {
+      calls = decodeCalls(native, functions, body.tools);
+    } catch (error) {
+      if (!planCanvas || !requestable(error) || !sceneFocus || observations.length || final) throw error;
+      // Do not dispatch even the valid subset of a malformed group. runTurn
+      // already permits one fresh planning turn, with the full menu restored.
+      return {calls:[], text:"", finish:"invalid-tool",
+        timing:{...timing(),invalidPlan:error.invalidPlan},usage:packet.usage};
+    }
     if (calls.length) {
       messages.push({
         role: "assistant",

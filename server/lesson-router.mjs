@@ -1,3 +1,4 @@
+import { sceneAffinity } from "./scene-affinity.mjs";
 import { localMathLesson } from "../local-math.mjs";
 import { apparentLesson } from "./apparent-lesson.mjs";
 import { directCalculus } from "./calculus-plan.mjs";
@@ -59,9 +60,16 @@ export async function answer(context, entry, runtime, continued) {
   if(unitCircle?.render)context={...context,labDisplay:"canvas",resolvedCircle:unitCircle};
   const physics=physical && standalone && !exact && (inclineLesson(context.q) ?? orbitLesson(context.q) ?? electrostaticLesson(context.q) ?? apparentLesson(context.q) ?? oscillatorLesson(context.q) ?? prismLesson(context.q) ?? throwLesson(context.q) ?? circuitLesson(context.q) ?? impactLesson(context.q));
   if (exact || physics)context={...context,labDisplay:"canvas",resolvedMath:exact,resolvedPhysics:physics};
-  const candidate = canVisualize && !unitCircle?.render && !exact && !physics ? conceptLab(context.q,previous) : null;
+  // Detect a data shape before a broad concept matches one word of the question.
+  // Existing exact subject plans, the user's display preference and source scopes win.
+  const affinity = canVisualize && !unitCircle?.render && !exact && !physics && provider==="maas" &&
+    supportsEffort && !wantsRelatedPapers(context.q) && context.enabled.some(s=>s.id==="math"||s.id==="physics") &&
+    !/只给提示|不要直接|不揭晓|先让我|不要.{0,4}(?:作图|画图|实验|可视化)/.test(context.user.instructions||"")
+    ? sceneAffinity(context.q,{editing:["dynamicScene","traceScene"].includes(previous?.kind)}) : null;
+  if(affinity)context={...context,affinity};
+  const candidate = canVisualize && !affinity?.method && !unitCircle?.render && !exact && !physics ? conceptLab(context.q,previous) : null;
   const knownLab = candidate && !sceneConflict(context.q,candidate.kind) ? candidate : null;
-  const instrument=physics?.args?.type || physical && !knownLab && !exact && instrumentIntent(context.q,priorBench);
+  const instrument=physics?.args?.type || physical && !knownLab && !exact && !affinity?.method && instrumentIntent(context.q,priorBench);
   if(instrument)context={...context,labDisplay:"canvas",instrument,priorBench};
   // Offline, a formatting preference must not disable the only exact solver.
   // Keep the original routing for restrictions and for cloud personalization.
@@ -69,7 +77,7 @@ export async function answer(context, entry, runtime, continued) {
     !/提示|不要|禁止|仅|只能|别[画给]|不[画用给要]|不需要|先让我|不要直接|不直接|[a-z]/i.test(m.value));
   const calculus = canVisualize && !exact && !instrument && solverReady && !context.user.instructions && allowsCalculus && !context.history.length
     && context.enabled.some(server => server.id === "math") && !wantsRelatedPapers(context.q) ? directCalculus(context.q) : null;
-  const wantsDiagram = canVisualize && !exact && !instrument && !calculus && supportsEffort && diagramCandidate(context.q, context.labDisplay);
+  const wantsDiagram = canVisualize && !affinity && !exact && !instrument && !calculus && supportsEffort && diagramCandidate(context.q, context.labDisplay);
   const discoverEarly = !knownLab && !wantsDiagram && !continued && provider !== "offline" && context.mode === "explain" &&
     context.labDisplay === "canvas" && context.enabled.length > 0;
   const discovery = discoverEarly ? timedPreparation(emit, "mcp_discovery", () => connectTools(context.enabled, signal)) : null;

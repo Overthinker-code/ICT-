@@ -84,6 +84,21 @@ export function arrange(captions, obstacles, view, cache = new Map()) {
 // around the closest branch. Near a self-intersection keep the prior branch.
 export function invertPath(model, state, point, target, scale) {
   const c = model.controls.find((k) => k.key === point.drag);
+  const drive = model.input?.transmission;
+  if (drive && point.id === "I") {
+    // Keep the accumulated revolutions. A global nearest-point search has
+    // one equally close solution per turn and can jump across a whole lead.
+    const { A, I } = model.frame(state).points;
+    const x = I.x - A.x, y = I.y - A.y;
+    const u = target.x - A.x, v = target.y - A.y;
+    if (Math.hypot(u, v) * scale < 2) return state[c.key];
+    const delta = Math.atan2(x * v - y * u, x * u + y * v);
+    return clamp(state[c.key] + delta * drive.period / (2 * Math.PI), c.min, c.max);
+  }
+  if (drive?.source.kind === "screw" && point.id === "N") {
+    const end = model.frame({ ...state, [c.key]: drive.target }).points.N;
+    return clamp((target.x / end.x) * drive.target, c.min, c.max);
+  }
   const span = c.max - c.min;
   const n = c.discrete ? Math.min(256, Math.round(span / c.step)) : 64;
   let best = state[c.key],

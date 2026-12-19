@@ -3,13 +3,17 @@ import { traceLandmarks } from "./trace-audit.mjs";
 import { buildConceptArtifact } from "./concept-artifact.mjs";
 
 export const traceGuide =
-  "离散步骤、序列与矩阵交互只填 title 和 trace。以下按 kind 选择一种，at 可选，表示首屏聚焦第几步或第几个编号，从 1 计。grid:{kind:'grid',shape:[行数,列数],order:'row'或'column',base:1或0,at}。scan:{kind:'scan',cells:二维数组,kernel:权重矩阵,op:'dot',stride:1} 逐窗对应相乘求和，不翻核无填充，池化则不给 kernel，改用 shape:[高,宽] 和 op:'max'|'min'|'mean'|'sum'。window:{kind:'window',items:[各元素],width,op:'distinct'|'sum'|'mean'|'min'|'max'}。cache:{kind:'cache',items:请求序列,capacity,policy:'lru'或'fifo'} 初始为空。arrange:{kind:'arrange',items:初始序列,operations:[['swap',i,j],['move',i,j],['reverse',i,j],['pop'],['shift'],['push',值],['unshift',值]]}，位置从 1 起，左端为头。cycle:{kind:'cycle',items:顺序数组,start:首项时刻,until:终点整数时刻,changes:[[时刻,之后每步增量]]} 默认每步+1，可在切换时刻之后用 -1 反向。按题目原始输入生成，不自己编结果。";
+  "离散步骤、序列与矩阵交互只填 title 和 trace。normalize:{kind:'normalize',cells:原始得分方阵,causal:true,temperature:1,at:查询行号} 逐行 Softmax，因果遮挡含自己。若原始分全相同，可用 size:序列长度 和 equal:true 代替 cells。series:{kind:'series',items:[连续各期读数],unit, label,view:'level'或'delta'} 等间隔序列的值与增量对照。以下按 kind 选择一种，at 可选，表示首屏聚焦第几步或第几个编号，从 1 计。grid:{kind:'grid',shape:[行数,列数],order:'row'或'column',base:1或0,at}。scan:{kind:'scan',cells:二维数组,kernel:权重矩阵,op:'dot',stride:1} 逐窗对应相乘求和，不翻核无填充，池化则不给 kernel，改用 shape:[高,宽] 和 op:'max'|'min'|'mean'|'sum'。window:{kind:'window',items:[各元素],width,op:'distinct'|'sum'|'mean'|'min'|'max'}。cache:{kind:'cache',items:请求序列,capacity,policy:'lru'或'fifo'} 初始为空。相邻交换求最少次数只给 {kind:'arrange',items:初始序列,target:目标序列}，由工具构造并校验最短路线。其它顺序操作 arrange:{kind:'arrange',items:初始序列,operations:[['swap',i,j],['move',i,j],['reverse',i,j],['pop'],['shift'],['push',值],['unshift',值]]}，位置从 1 起，左端为头。cycle:{kind:'cycle',items:顺序数组,start:首项时刻,until:终点整数时刻,changes:[[时刻,之后每步增量]]} 默认每步+1，可在切换时刻之后用 -1 反向。按题目原始输入生成，不自己编结果。";
 const laws = {
+  normalize:
+    "每一行对应一个查询位置。先确定允许看到的列，再仅对这些列做 Softmax，其他列的概率严格为 0。因果遮挡时第 i 行只允许前 i 列（含自己），查看行从 1 开始。",
+  series:
+    "等间隔观测值。第 i 段用第 i+1 期的数减第 i 期。第 1 期之前无对照，不能把第一项当成从零开始的增量。",
   grid: "先减起始编号。逐行用列数作除数，逐列用行数作除数；商与余数是从零起的偏移，界面行列从 1 起。",
   scan: "从左上到右下，不越界、不填充。dot 不翻转核，切换逐格、全部仅影响已显示的输出数目。row、column 是窗口左上角在输入中的一基位置。",
   window: "只保留完整窗口，按指定步长滑动。点选下方的某个结果，可以回看它用到哪些元素。",
   cache:
-    "从空集合开始，顺序从左到右。LRU 按最近一次访问更新次序，FIFO 按首次放入的先后排列；两者满时都先移除最左项。",
+    "从空集合开始。after 数组顺序为旧→新。最左端为下一个淘汰候选，最右端为最近访问（LRU）或最近插入（FIFO）。",
   arrange: "位置从 1 起。对照操作前与操作后。可切到原始编号辨别值相同的元素。",
   cycle: "首项是起点状态。切换时刻本身保持已经到达的状态，新的步幅影响它之后的状态。",
 };
@@ -17,6 +21,35 @@ const list = (arr) => arr.map(showNumber).join("、") || "空";
 function detail(s, cursor, f) {
   const r = f.read;
   switch (s.kind) {
+    case "normalize":
+      return (
+        "查询第 " +
+        r.query +
+        " 行，" +
+        r.visible +
+        " 个位置参与归一化。该行权重依次为 " +
+        list(f.weights) +
+        "。"
+      );
+    case "series":
+      return (
+        "从第 " +
+        cursor +
+        " 期到第 " +
+        (cursor + 1) +
+        " 期，" +
+        f.label +
+        "从 " +
+        showNumber(r.from) +
+        f.unit +
+        " 变为 " +
+        showNumber(r.to) +
+        f.unit +
+        "，相差 " +
+        showNumber(Math.abs(r.change)) +
+        f.unit +
+        "。"
+      );
     case "grid":
       return "编号 " + r.number + " 在第 " + r.row + " 行第 " + r.column + " 列。";
     case "scan":
@@ -48,13 +81,24 @@ function detail(s, cursor, f) {
         "。"
       );
     case "arrange":
+      if (s.target)
+        return (
+          (cursor === 1 ? "初始顺序为 " : "已交换 " + r.swaps + " 次，顺序为 ") +
+          list(f.after.map((x) => x.value)) +
+          "。与目标相比还有 " +
+          r.remaining +
+          " 对次序相反。"
+        );
       return "第 " + cursor + " 步后，序列为 " + list(f.after.map((x) => x.value)) + "。";
   }
 }
 function summaryOf(f, s) {
+  if (s.kind === "normalize")
+    return { read: f.read, weights: f.weights.map((n) => Number(n.toPrecision(8))) };
   if (s.kind === "arrange")
     return { read: f.read, after: f.after.map((x) => x.value), removed: f.removed?.value };
-  if (s.kind === "cache") return { read: f.read, after: f.after, evicted: f.evicted };
+  if (s.kind === "cache")
+    return { read: f.read, after: f.after, oldest: f.after[0], newest: f.after.at(-1), evicted: f.evicted };
   if (s.kind === "cycle") return { read: f.read, visible: s.items[f.read.position - 1] };
   return { read: f.read };
 }
@@ -67,11 +111,15 @@ export function composeTrace(title, source, question = "") {
   const steps = landmarks.map((cursor, i) => {
     const f = at(cursor);
     const label =
-      source.kind === "cycle"
-        ? "时刻 " + f.read.tick
-        : source.kind === "grid"
-          ? "编号 " + f.read.number
-          : "第 " + cursor + (source.kind === "scan" ? " 格" : " 步");
+      source.kind === "arrange" && source.target
+        ? cursor === 1
+          ? "起点"
+          : "交换 " + (cursor - 1) + " 次"
+        : source.kind === "cycle"
+          ? "时刻 " + f.read.tick
+          : source.kind === "grid"
+            ? "编号 " + f.read.number
+            : "第 " + cursor + (source.kind === "scan" ? " 格" : " 步");
     return ["stop" + i, label, detail(source, cursor, f)];
   });
   const initial = at(defaults.cursor);
@@ -97,7 +145,10 @@ export function composeTrace(title, source, question = "") {
   // every location. Include symbolic sequences when that is the result.
   const all = total <= 32 ? Array.from({ length: total }, (_, i) => i + 1) : landmarks;
   const evidence = {
-    law: laws[source.kind],
+    law:
+      source.kind === "arrange" && source.target
+        ? "按目标顺序标号，同值按出现先后配对。起点的逆序对数是下界。交换相邻两项只影响这一对，每次至多消去一个逆序。演示每次消去一个，最后为零，故步数恰好最少。观察位置 1 是初始状态。"
+        : laws[source.kind],
     initial: summaryOf(initial, source),
     observations: all.map((cursor) => ({ cursor, ...summaryOf(at(cursor), source) })),
     ...(initial.results && {
@@ -113,7 +164,7 @@ export function composeTrace(title, source, question = "") {
     verification: result.verification,
     controls,
     solvedByConstraint:
-      !["arrange"].includes(source.kind) &&
+      (source.kind !== "arrange" || !!source.target) &&
       !/详细推导|严谨证明|证明题|逐式|prove|derive in detail/i.test(question),
     values: Object.fromEntries(
       Object.entries(quantities).map(([k, v]) => [k, { ...v, value: initial.read[k] }]),
@@ -134,6 +185,20 @@ export function updateTrace(prior, change) {
     throw Error("修改同一个离散过程请保留 kind，并仅给 trace 的改动项。");
   const source = { ...prior.input.source, ...change.trace };
   const current = prior.state ?? prior.defaults;
+  if (source.kind === "arrange") {
+    if (Object.hasOwn(change.trace, "target") && !Object.hasOwn(change.trace, "operations"))
+      delete source.operations;
+    if (Object.hasOwn(change.trace, "operations") && !Object.hasOwn(change.trace, "target"))
+      delete source.target;
+  }
+  if (source.kind === "normalize") {
+    if (change.trace.causal == null) source.causal = !!current.view;
+    if (change.trace.cells !== undefined) {
+      delete source.equal;
+      if (!Object.hasOwn(change.trace, "size")) delete source.size;
+    } else if (change.trace.equal === true) delete source.cells;
+  }
+  if (source.kind === "series" && change.trace.view == null) source.view = current.view ? "delta" : "level";
   if (source.kind === "grid" && change.trace.order == null) source.order = current.view ? "column" : "row";
   if (source.kind === "cache" && change.trace.policy == null) source.policy = current.view ? "fifo" : "lru";
   if (change.trace.at === undefined) {

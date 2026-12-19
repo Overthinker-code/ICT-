@@ -54,7 +54,43 @@ function memoryReference(s, view, end, frame) {
   match(frame.evicted, drop);
   return { hits, hit: +hit, slots: entries.length, misses: end - hits };
 }
+// Independently compute the minimum by matching repeated occurrences in
+// order. A legal adjacent transposition changes the inversion count by one.
+function relativeInversions(current, target) {
+  const used = new Set();
+  const ranks = current.map((value) => {
+    const j = target.findIndex((v, i) => v === value && !used.has(i));
+    if (j < 0) fail("permutation", "元素与目标序列不匹配。");
+    used.add(j);
+    return j;
+  });
+  let inversions = 0;
+  for (let i = 0; i < ranks.length; i++) for (let j = 0; j < i; j++) if (ranks[j] > ranks[i]) inversions++;
+  return inversions;
+}
+function minimumReference(s, cursor, frame) {
+  const minimum = relativeInversions(s.items, s.target);
+  const swaps = cursor - 1;
+  const next = frame.before.slice();
+  if (swaps) {
+    const { a, b } = frame;
+    if (frame.op !== "swap" || a < 1 || b > next.length || b !== a + 1) fail("adjacent", "需交换相邻两项。");
+    [next[a - 1], next[b - 1]] = [next[b - 1], next[a - 1]];
+  } else
+    match(
+      next,
+      s.items.map((value, i) => ({ value, id: i + 1 })),
+    );
+  match(frame.after, next);
+  const remaining = relativeInversions(
+    next.map((x) => x.value),
+    s.target,
+  );
+  if (swaps + remaining !== minimum) fail("distance", "剩余逆序数与已有步数不一致。");
+  return { swaps, remaining, minimum };
+}
 function arrayReference(s, cursor, frame) {
+  if (s.target) return minimumReference(s, cursor, frame);
   let data = s.items.map((value, i) => ({ value, id: i + 1 }));
   let swaps = 0,
     id = data.length;
@@ -81,6 +117,31 @@ function arrayReference(s, cursor, frame) {
 function independent(s, p, f) {
   const i = p.cursor - 1;
   switch (s.kind) {
+    case "normalize": {
+      const n = s.cells?.length ?? s.size;
+      const row = s.cells?.[i] ?? Array(n).fill(0);
+      const visible = p.view ? i + 1 : n;
+      const t = s.temperature ?? 1;
+      // Compare each normalised entry against the other logits directly,
+      // independent of max shifting and of the numerical implementation.
+      const expected = row.map((x, j) =>
+        j >= visible ? 0 : 1 / row.slice(0, visible).reduce((sum, v) => sum + Math.exp((v - x) / t), 0),
+      );
+      for (let j = 0; j < n; j++) {
+        same("行权重", f.table[i][j], expected[j], 1);
+        same("行视图", f.weights[j], expected[j], 1);
+        if (j >= visible && f.table[i][j] !== 0) fail("mask", "被遮挡的位置不应有权重。");
+      }
+      return { query: i + 1, visible, self: expected[i], total: 1 };
+    }
+    case "series": {
+      const a = s.items[i],
+        b = s.items[i + 1];
+      const view = p.view ? s.items.map((v, k) => (k === 0 ? null : v - s.items[k - 1])) : s.items;
+      match(view, f.values);
+      same("恢复原始观测", a + f.read.change, b, Math.max(Math.abs(a), Math.abs(b)));
+      return { from: a, to: b, change: b - a };
+    }
     case "scan": {
       const w = s.kernel?.[0].length ?? s.shape[1],
         h = s.kernel?.length ?? s.shape[0];
@@ -161,6 +222,18 @@ export function auditTrace(input, defaults) {
     match(input.landmarks, traceLandmarks(model));
     for (const [k, v] of Object.entries(expected)) same(k, defaults[k], v);
     let samples = 0;
+    if (input.source.kind === "arrange" && input.source.target) {
+      let previous;
+      for (let cursor = 1; cursor <= model.total; cursor++) {
+        const f = model.frame({ cursor, view: 0 });
+        if (previous) match(f.before, previous);
+        previous = f.after;
+      }
+      match(
+        previous.map((x) => x.value),
+        input.source.target,
+      );
+    }
     for (let cursor = 1; cursor <= model.total; cursor++)
       for (const view of model.lenses ? [0, 1] : [undefined]) {
         const p = { cursor, ...(view !== undefined && { view }) };

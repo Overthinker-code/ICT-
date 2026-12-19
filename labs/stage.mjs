@@ -4,6 +4,30 @@ import { profileChart } from "./stage-profile.mjs";
 import { paintStage } from "./stage-painter.mjs";
 
 const format = (x) => (Math.abs(x) < 1e-11 ? 0 : Number(x.toPrecision(5)));
+function stepValue(c, x, dir, from, until) {
+  // Step and play follow the same signed stroke. The requested goal can
+  // fall between two ticks, or land just beyond a rounded grid point.
+  const sign = Math.sign(until - from);
+  const step = c.step ?? (c.max - c.min) / 100;
+  const value = x + dir * sign * step;
+  const eps = Math.min(step * 1e-6, Math.abs(until - from) * 1e-9);
+  if ((value - from) * sign <= eps) return from;
+  if ((value - until) * sign >= -eps) return until;
+  return c.discrete ? onGrid(c, value) : value;
+}
+function transmissionStatus(input, { vars: { angle }, measurements: m }) {
+  const { source: s } = input.transmission;
+  const unit = s.angleUnit === "°" ? "度" : s.angleUnit === "rad" ? "弧度" : "圈";
+  const rotation = x => !x ? "处于起点" :
+    (x < 0 ? "顺时针 " : "逆时针 ") + format(Math.abs(x)) + " " + unit;
+  const rate = s.rpm ? "输入 " + format(s.rpm) + " r/min，播放仅示意。" : "";
+  if (s.kind === "belt")
+    return rate + (s.crossed ? "交叉带" : "开口带") + "，主动轮" + rotation(angle) +
+      "，从动轮" + rotation(m.output) + "。" + (s.exampleDistance ? "轴距、带长和包角为示例。" : "");
+  return rate + "从" + (s.view === "right" ? "右" : "左") + "端看，" + (s.hand === "right" ? "右旋" : "左旋") +
+    "丝杠" + rotation(angle) + "，螺母" + (!m.shift ? "处于起点" :
+      "相对起点向" + (m.shift < 0 ? "左" : "右") + " " + format(Math.abs(m.shift)) + " " + input.unit) + "。";
+}
 function armRegion(input, shot) {
   const {
     lengths: [a, b],
@@ -86,13 +110,21 @@ export function dynamicScene(lab) {
     pathKey,
     paths;
   const span = driver.max - driver.min;
-  const travel = input.rolling,
+  const travel = input.rolling ?? input.transmission,
     directed =
       Number.isFinite(travel?.target) && Number.isFinite(travel.start) && travel.target !== travel.start;
   const clip = directed ? { from: travel.start, until: travel.target } : {};
+  const { from = driver.min, until = driver.max } = clip;
+  const sign = Math.sign(until - from);
+  const transfer = input.transmission;
+  // Slow the illustration for step-up drives and for a large number of
+  // thread starts. Keep repeated detail from appearing to run backwards.
+  const detail = transfer?.source.kind === "belt"
+    ? transfer.source.radii[0] / transfer.source.radii[1] : (transfer?.source.starts ?? 1) / 4;
+  const seconds = transfer ? Math.max(5, Math.abs(transfer.target) / transfer.period * Math.max(1, detail) * .8) : 5;
   const speed =
     directed && !driver.discrete
-      ? Math.abs(travel.target - travel.start) / 5
+      ? Math.abs(travel.target - travel.start) / seconds
       : driver.discrete
         ? span / (Math.max(3, Math.min(12, span / driver.step)) * driver.step)
         : span / 9;
@@ -100,7 +132,7 @@ export function dynamicScene(lab) {
   // non-unit lattice advance a separate tick index below.
   const playback =
     driver.discrete && driver.step !== 1
-      ? discreteClock(lab, driver)
+      ? discreteClock(lab, driver, from, until)
       : lab.animate("播放", driver.key, driver.max, speed, {
           min: driver.min,
           once: true,
@@ -111,13 +143,7 @@ export function dynamicScene(lab) {
   const plot = input.profile ? profileChart(lab, stop) : null;
   function stepBy(dir) {
     stop();
-    const step = driver.step ?? span / 100;
-    const value = state[driver.key] + dir * step;
-    set({
-      [driver.key]: driver.discrete
-        ? onGrid(driver, value)
-        : format(Math.max(driver.min, Math.min(driver.max, value))),
-    });
+    set({ [driver.key]: stepValue(driver, state[driver.key], dir, from, until) });
   }
   const back = button("上一步", () => stepBy(-1));
   const next = button("单步", () => stepBy(1));
@@ -177,7 +203,7 @@ export function dynamicScene(lab) {
   );
   const draw = lab.canvasView(stage, (ctx, width, height) => {
     if (!(width > 1 && height > 1) || !shot) return;
-    const { start, target } = input.rolling ?? {};
+    const { start, target } = travel ?? {};
     const normal =
       input.primary &&
       (target == null ||
@@ -218,7 +244,8 @@ export function dynamicScene(lab) {
       el.style.left = pos.x + "px";
       el.style.top = pos.y + "px";
       el.hidden = pos.x < 0 || pos.x > width || pos.y < 0 || pos.y > height;
-      el.setAttribute("aria-valuenow", state[p.drag]);
+      el.setAttribute("aria-valuenow", transfer && p.id === "N" ? shot.measurements.shift : state[p.drag]);
+      if (transfer) el.setAttribute("aria-valuetext", transmissionStatus(input, shot));
     }
   });
   const canvas = stage.querySelector("canvas");
@@ -256,17 +283,22 @@ export function dynamicScene(lab) {
     const c = model.controls.find((c) => c.key === p.drag);
     const dy = model.controls.find((c) => c.key === p.dragY);
     const name =
-      p.id === input.rolling?.index?.tip
-        ? "主动轮标记"
-        : p.id === input.rolling?.index2?.tip
-          ? "从动轮标记"
-          : p.id === input.rolling?.material
-            ? "齿条标记"
-            : (input.objects.find((o) => o.at === p.id && o.label)?.label ?? p.id);
+      transfer && p.id === "I"
+        ? "输入转角标记"
+        : p.id === input.rolling?.index?.tip
+          ? "主动轮标记"
+          : p.id === input.rolling?.index2?.tip
+            ? "从动轮标记"
+            : p.id === input.rolling?.material
+              ? "齿条标记"
+              : (input.objects.find((o) => o.at === p.id && o.label)?.label ?? p.id);
     el.tabIndex = 0;
     el.setAttribute("role", "slider");
-    el.setAttribute("aria-valuemin", c.min);
-    el.setAttribute("aria-valuemax", c.max);
+    const nut = !!transfer && p.id === "N";
+    const end = nut ? model.frame({ angle: transfer.target }).measurements.shift : 0;
+    const reversed = nut && end / transfer.target < 0;
+    el.setAttribute("aria-valuemin", nut ? Math.min(0, end) : c.min);
+    el.setAttribute("aria-valuemax", nut ? Math.max(0, end) : c.max);
     el.setAttribute("aria-label", "拖动" + name + "调节" + c.label);
     el.title = "拖动" + name + " · " + c.label;
     el.onkeydown = (e) => {
@@ -275,15 +307,12 @@ export function dynamicScene(lab) {
       e.preventDefault();
       e.stopPropagation();
       stop();
-      const v =
-        e.key === "Home"
-          ? axis.min
-          : e.key === "End"
-            ? axis.max
-            : state[axis.key] +
-              (axis.step ?? (axis.max - axis.min) / 100) *
-                (["ArrowRight", "ArrowUp"].includes(e.key) ? 1 : -1);
-      set({ [axis.key]: onGrid(axis, v) });
+      const increasing = ["ArrowRight", "ArrowUp", "End"].includes(e.key) !== reversed;
+      if (e.key === "Home" || e.key === "End") set({ [axis.key]: increasing ? axis.max : axis.min });
+      else {
+        const step = axis.step ?? (axis.max - axis.min) / 100;
+        set({ [axis.key]: onGrid(axis, state[axis.key] + (increasing ? step : -step)) });
+      }
     };
     handles.push({ el, p });
   }
@@ -392,8 +421,8 @@ export function dynamicScene(lab) {
       plot?.(shot);
       const index = match();
       buttons.forEach((b, i) => b.setAttribute("aria-pressed", String(i === index)));
-      back.disabled = state[driver.key] <= driver.min;
-      next.disabled = state[driver.key] >= driver.max;
+      back.disabled = (state[driver.key] - from) * sign <= 0;
+      next.disabled = (state[driver.key] - until) * sign >= 0;
       measureButton.setAttribute("aria-pressed", String(ruler));
       canvas.classList.toggle("ruler", ruler);
       if (regionButton) {
@@ -411,7 +440,7 @@ export function dynamicScene(lab) {
             format(Math.hypot(P[0].x - P[1].x, P[0].y - P[1].y)) +
             (input.unit ? " " + input.unit : "") +
             "。再点一次可重新测量。"
-        : input.stops[index]?.note ||
+        : input.stops[index]?.note || (transfer && transmissionStatus(input, shot)) ||
           (input.flight && shot.vars.h === 0
             ? "出口贴地，没有空中飞行段。"
             : input.flight && shot.measurements.head === 0
@@ -441,8 +470,9 @@ export function dynamicScene(lab) {
   };
 }
 
-function discreteClock({ button, state, set }, c) {
+function discreteClock({ button, state, set }, c, from, until) {
   let timer;
+  const sign = Math.sign(until - from);
   const reset = () => {
     clearInterval(timer);
     timer = null;
@@ -455,12 +485,12 @@ function discreteClock({ button, state, set }, c) {
         reset();
         return;
       }
-      if (state[c.key] >= c.max) set({ [c.key]: c.min });
+      if ((state[c.key] - until) * sign >= 0 || (state[c.key] - from) * sign < 0) set({ [c.key]: from });
       play.textContent = "暂停";
       timer = setInterval(() => {
-        const next = onGrid(c, state[c.key] + c.step);
+        const next = stepValue(c, state[c.key], 1, from, until);
         set({ [c.key]: next });
-        if (next >= c.max) reset();
+        if ((next - until) * sign >= 0) reset();
       }, 480);
     },
     true,

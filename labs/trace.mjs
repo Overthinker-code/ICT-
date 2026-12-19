@@ -1,54 +1,7 @@
 import { traceModel, labels, showNumber as fmt } from "./trace-model.mjs";
 
-const element = (parent, tag, cls, text) => {
-  const el = document.createElement(tag);
-  el.className = cls;
-  if (text != null) el.textContent = text;
-  parent.append(el);
-  return el;
-};
-const block = (owner, name, text) => element(owner, "div", name, text);
-function note(owner, name, info = "") {
-  const line = block(owner, "tr-heading");
-  element(line, "strong", "", name);
-  if (info) element(line, "span", "", info);
-}
-function cells(owner, values, { cols, active = [], select, focus, tag, number = false, flag } = {}) {
-  const row = block(owner, "tr-cells");
-  if (!values.length) {
-    block(row, "tr-none", "空");
-    return;
-  }
-  const digits = Math.max(0, ...values.map((v) => (typeof v === "number" ? String(fmt(v)).length : 0)));
-  const wide = values.some((x) => typeof x === "string" && x.length > 5);
-  const perRow = wide ? 5 : values.length > 10 ? Math.ceil(values.length / 2) : 10;
-  row.style.setProperty("--tr-cols", cols ?? Math.min(values.length, perRow));
-  const positions = new Set(active);
-  for (const [i, item] of values.entries()) {
-    const value = fmt(item);
-    const el = element(row, select ? "button" : "div", "tr-cell");
-    if (select) {
-      el.type = "button";
-      el.onclick = () => select(i);
-      el.dataset.focus = focus + "-" + i;
-      el.setAttribute("aria-pressed", String(positions.has(i)));
-      el.setAttribute("aria-label", (tag ? tag(i) : "第 " + (i + 1) + " 项") + "，" + value);
-    }
-    if (positions.has(i)) el.dataset.active = "true";
-    if (flag) el.dataset.mark = flag(i);
-    if (number) element(el, "small", "", i + 1);
-    const rendered = element(el, "span", "tr-value", value);
-    if (String(value).length > 5) el.classList.add("tr-many");
-    if (typeof item === "number") {
-      el.title = String(item);
-      if (select) el.setAttribute("aria-label", (tag ? tag(i) : "第 " + (i + 1) + " 项") + "，" + item);
-      if (digits > 4) {
-        rendered.classList.add("tr-digit");
-        rendered.style.setProperty("--tr-digits", digits);
-      }
-    }
-  }
-}
+import { element, block, note, cells } from "./trace-dom.mjs";
+import { distribution, observations } from "./trace-data-view.mjs";
 function tiles(panel, frame, source, cursor, view, go) {
   const { values, active, rows, cols, read } = frame;
   const dual = source.kind === "scan";
@@ -232,6 +185,37 @@ function sequence(panel, frame, s, cursor, view, go, total) {
         : "直接放入右侧空位。";
   }
   const { op, a, b, focus } = frame;
+  if (s.target) {
+    const { swaps, minimum, remaining } = read;
+    const index = after.map((d) => d.value);
+    note(panel, "目标序列", "只交换相邻两项");
+    cells(panel, s.target, { number: true });
+    if (swaps) {
+      note(panel, "交换前", "从左到右数，第 " + a + "、" + b + " 位");
+      cells(
+        panel,
+        before.map((d) => (view ? "#" + d.id : d.value)),
+        { number: true, active: [a - 1, b - 1] },
+      );
+      block(panel, "tr-equation", fmt(before[a - 1].value) + "   ⇄   " + fmt(before[b - 1].value));
+    }
+    note(panel, swaps ? "交换后" : "初始序列", view ? "编号随元素移动" : "已交换 " + swaps + " 次");
+    cells(panel, view ? after.map((d) => "#" + d.id) : index, {
+      number: true,
+      active: swaps ? [a - 1, b - 1] : [],
+    });
+    const marks = block(panel, "tr-inversions");
+    const track = element(marks, "progress", "tr-distance");
+    track.max = minimum || 1;
+    track.value = minimum ? swaps : 1;
+    track.setAttribute("aria-label", "已消去的逆序对占比");
+    block(marks, "tr-stat", "逆序对 " + minimum + " → " + remaining);
+    return remaining
+      ? "按目标顺序看，仍有 " + remaining + " 对元素的先后颠倒。只交换相邻两项，最多能消掉其中一对。"
+      : swaps
+        ? "这 " + minimum + " 次交换每次都恰好消掉一对逆序，已经达到最少次数。"
+        : "初始顺序已经是目标顺序，不需要交换。";
+  }
   const stepLabel = {
     swap: "交换位置 " + a + " 与 " + b,
     move: "将第 " + a + " 项移到位置 " + b,
@@ -306,13 +290,19 @@ export function traceScene(lab) {
       if (key === stamp) return lastFrame.read;
       const frame = model.frame(state);
       const focused = panel.contains(document.activeElement) ? document.activeElement?.dataset.focus : null;
-      count.textContent = "第 " + cursor + " / " + total + " 步";
+      count.textContent =
+        source.kind === "arrange" && source.target
+          ? "交换 " + (cursor - 1) + " / " + (total - 1) + " 次"
+          : "第 " + cursor + " / " + total + " 步";
       if (back) back.disabled = cursor === 1;
       if (next) next.disabled = cursor === total;
       panel.replaceChildren();
-      lab.status.textContent = frame.rows
-        ? tiles(panel, frame, source, cursor, view, go)
-        : sequence(panel, frame, source, cursor, view, go, total);
+      const special = { normalize: distribution, series: observations }[source.kind];
+      lab.status.textContent = special
+        ? special(panel, frame, source, cursor, view, go)
+        : frame.rows
+          ? tiles(panel, frame, source, cursor, view, go)
+          : sequence(panel, frame, source, cursor, view, go, total);
       if (focused) panel.querySelector('[data-focus="' + focused + '"]')?.focus({ preventScroll: true });
       lastFrame = frame;
       stamp = key;
