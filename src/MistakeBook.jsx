@@ -142,6 +142,7 @@ function RecallSheet({ items, close, repeat }) {
   const [revealed, setRevealed] = useState(false);
   // These are private self-assessments for this dialog, never exercise attempts.
   const [marks, setMarks] = useState(() => new Map());
+  const [drafts, setDrafts] = useState(() => new Map());
   const [round, setRound] = useState(null);
   const [summary, setSummary] = useState(false);
   const anchor = React.useRef(null);
@@ -169,6 +170,7 @@ function RecallSheet({ items, close, repeat }) {
     }
   }, [revealed]);
   function move(next, list = round) {
+    if (summary || list !== round) setDrafts(new Map());
     setSummary(false);
     setRound(list);
     setRevealed(false);
@@ -176,7 +178,8 @@ function RecallSheet({ items, close, repeat }) {
   }
   // Keep the current list stable even when a learner revises their choice.
   function startRound(list, title) {
-    if (list.length) move(0, { ids: new Set(list.map(row => row.id)), title });
+    if (!list.length) return;
+    move(0, { ids: new Set(list.map(row => row.id)), title });
   }
   function mark(choice) {
     setMarks(current => {
@@ -196,7 +199,7 @@ function RecallSheet({ items, close, repeat }) {
         e.preventDefault();
         move(next);
       }}>
-        <small className="recall-hint">自评不影响判分和复习安排，关闭后清空。</small>
+        <small className="recall-hint">先独立回想，再核对答案。草稿与自评仅在这里可见，关闭即清空。</small>
         {summary ? (
           <section className="recall-result" ref={anchor} tabIndex={-1} aria-label="本次自评">
             <h3>本次自评</h3>
@@ -230,8 +233,12 @@ function RecallSheet({ items, close, repeat }) {
           </div>
           {revealed ? (
             <section className="recall-solution" aria-label="答案与笔记" tabIndex={-1} ref={answers}>
+              {drafts.get(item.id)?.trim() && <div className="recall-draft">
+                <small>这次的思路</small>
+                <p>{drafts.get(item.id)}</p>
+              </div>}
               <div className="study-answer-pair">
-                <div><small>我的作答</small><Answer text={item.submitted} /></div>
+                <div><small>上次作答</small><Answer text={item.submitted} /></div>
                 <div><small>参考答案</small><Answer text={String(item.reference)} /></div>
               </div>
               {item.note && <p>错因笔记 · {item.note}</p>}
@@ -245,9 +252,25 @@ function RecallSheet({ items, close, repeat }) {
               </div>
             </section>
           ) : (
-            <button type="button" className="recall-reveal" onClick={() => setRevealed(true)}>
-              <Eye size={16} /> 核对答案
-            </button>
+            <div className="recall-write">
+              <textarea key={item.id} aria-label="回想草稿" placeholder="写下答案或解题的第一步，也可以直接心算…"
+                value={drafts.get(item.id) ?? ""} rows={3} maxLength={1600}
+                autoComplete="off" spellCheck={false}
+                onChange={e => {
+                  const next = e.target.value;
+                  setDrafts(current => new Map(current).set(item.id, next));
+                }}
+                onKeyDown={e => {
+                  if ((e.metaKey || e.ctrlKey) && e.key === "Enter" && !e.nativeEvent.isComposing) {
+                    e.preventDefault();
+                    setRevealed(true);
+                  }
+                }} />
+              <button type="button" className="recall-reveal" onClick={() => setRevealed(true)}
+                aria-keyshortcuts="Control+Enter Meta+Enter" title="核对答案（⌘ 或 Ctrl + Enter）">
+                <Eye size={16} /> 核对答案
+              </button>
+            </div>
           )}
           <div className="recall-count">
             <span role="status">本页已自评 {marks.size} / {items.length} 题 · 再练 {retry.length} 题</span>

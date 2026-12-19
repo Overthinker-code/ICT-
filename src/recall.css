@@ -7,9 +7,31 @@
   font-variant-numeric: tabular-nums;
 }
 
+/* A previous answer or note may still be open under the modal. The
+   backdrop must be opaque even in browsers without backdrop filtering. */
+dialog.sheet:has(.recall-session)::backdrop {
+  background: #edf4f1 radial-gradient(ellipse at 50% 18%, #f8fbfa 0%, #edf4f1 65%, #e2ede9 100%);
+  opacity: 1;
+}
+.recall-session .recall-write textarea {
+  display: block; resize: vertical; width: 100%; min-height: 76px;
+  max-height: 30dvh; padding: 12px 14px; margin: 12px 0 4px;
+  border: 1px solid #cfded9; color: inherit; font: inherit; line-height: 1.7;
+  background: #fbfdfc; border-radius: 12px;
+}
+.recall-session .recall-write textarea:focus-visible {
+  outline: 2px solid #19776d; outline-offset: 2px;
+}
+.recall-session .recall-draft {
+  padding: 12px 14px; border-left: 3px solid #308274;
+  background: #f2f8f5; border-radius: 3px 12px 12px 3px; margin: 12px 0;
+}
+.recall-session .recall-draft p {
+  white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.65; margin: 4px 0;
+}
 .sheet:has(.recall-session) {
   --recall-inset: clamp(15px, 3vw, 24px);
-  width: min(525px, 94vw);
+  width: min(600px, 94vw);
   padding: var(--recall-inset);
   border-color: var(--hair, #dfebe7);
   border-radius: 20px;
