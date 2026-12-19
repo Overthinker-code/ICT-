@@ -41,6 +41,8 @@
 !server/scene-audit.mjs
 !server/stage-handles.mjs
 !server/stage-origin.mjs
+!server/trace-topo.mjs
+!server/trace-topo-audit.mjs
 !server/trace-sparse.mjs
 !server/trace-sparse-audit.mjs
 !server/stage-layers.mjs
@@ -103,6 +105,7 @@
 !labs/models.mjs
 !labs/scene-audit.mjs
 !labs/stage-model.mjs
+!labs/trace-topo-model.mjs
 !labs/trace-sparse-model.mjs
 !labs/stage-layers-model.mjs
 !labs/mixture-model.mjs

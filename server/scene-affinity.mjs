@@ -9,6 +9,10 @@ const contracts = [
    /透明度|半透明|alpha|opacity/i,
    /底色|黑底|白底|背景|覆盖|叠加|图层|layer|composit/i,
    /RGB|颜色通道|通道值|重叠|source.over|混色/i],
+  ["trace:topo",
+   /先修|依赖图|依赖关系|前置任务|拓扑(?:排?序|排列)|有向无环图|\bdag\b|topological|prerequisite/i,
+   /学期|几轮|几天|分层|顺序|拓扑|排程|先后|并行|有环|成环|order|layers?|semesters?/i,
+   /先修|依赖|前置|节点|顶点|有向边|(?:[→←]|->)|depends|prerequisite|edges?/i],
   ["trace:sparse",
    /稀疏|有序下标|非零项|sparse|nonzero|非零元素/i,
    /点积|内积|交集|dot product|inner product|intersection/i,
@@ -352,6 +356,7 @@ const incompatible = {
   accumulation:/二次|三次|抛物|正弦|平方|根号|椭圆|跳跃|断点|不连续|空心|(?:x|t)\s*\^|sin|cos|exp\s*\(|discontinuous/i,
   imaging:/凹透镜|厚透镜|组合透镜|两个?透镜|透镜组|色散|像差|非近轴|凹面镜|移动(?:物体|光屏)|concave|thick lens|two lenses/i,
   layers:/伽马校正|光谱|滤光片|正片叠底|滤色模式|非线性空间|sRGB.{0,6}(直接|编码)|multiply mode|screen mode/i,
+  "trace:topo": /加权|带权|最短路|路径数|路径条数|工期分别|学分上限|(?:每学期|每轮|每天|同时)(?:最多|至多|只能|限|不超过)(?:选修|修|选|学|做|完成|执行|开)?\s*(?:[2-9]\d*|1\d+|[两二三四五六七八九十])|weighted|different durations|capacity limit/i,
   "trace:sparse":/逆序|降序|无序|重复下标|复向量|complex vector|descending|unsorted/i,
   "trace:binary": /旋转数组|无序|浮点二分|二分图|rotated|unsorted/i,
   "trace:knapsack": /分数背包|必须装满|恰好装满|可分割|多维背包|写.{0,3}(?:代码|程序)|fractional/i,
@@ -443,6 +448,7 @@ export function stagePrompt(focus) {
     return "用 compose_scene 的 projections，按视线方向列出每一列的最大高度。俯视图只传占位。俯视图行顺序 rowOrder 与侧视高度顺序 rightOrder 分开判断；按从前到后逐排给高度时 rightOrder=frontFirst。";
   if (field === "layers")
     return "用 compose_scene 的 layers。在不透明底色上按从下到上排列色层，名称短，alpha是不透明度，0全透、1不透。输入线性 RGB 原数值，不预乘。";
+  if(focus.kind==="topo")return "用 compose_scene 的 trace，kind=topo。nodes 列出所有节点含孤立项，edges 每条一律按 [先修项,后续项] 输入，例如 Y 依赖 X 则给 [X,Y]。每项等时长，unit 填 学期、轮 或 天。题中有待核验的顺序才传 candidate 数组。不要自行计算顺序、计数或层数。";
   if(focus.kind==="sparse")return "用 compose_scene 的 trace，kind=sparse。每个向量只录入给出的非零项 [下标,值]，保留单位下标、顺序及正负号。点积 op=dot，公共下标 op=intersection，没给维度就省略 size。";
   if (field === "quotient")
     return "用 compose_scene 的 quotient，分子依次为二次项、一次项和常数项，分母依次为一次项、常数项。务必填写约分前的原式，不得将已约去的点补回。";
@@ -518,6 +524,13 @@ export function focusedDefinitions(focus, definitions, functions) {
     properties.layers={...properties.layers,required:["background","layers"],additionalProperties:false,
       properties:{background:rgb,layers:{type:"array",minItems:2,maxItems:4,items:{type:"object",
         required:["label","rgb","alpha"],additionalProperties:false,properties:{label:{type:"string"},rgb,alpha:unit}}}}};
+  }
+  if(protocol==="trace"&&focus.kind==="topo"){
+    const node={type:"string",minLength:1,maxLength:16};
+    properties.trace={type:"object",required:["kind","nodes","edges"],additionalProperties:false,properties:{
+      kind:{type:"string",enum:["topo"]},nodes:{type:"array",items:node,minItems:1,maxItems:18},
+      edges:{type:"array",items:{type:"array",items:node,minItems:2,maxItems:2},maxItems:324},
+      unit:{type:"string",enum:["学期","轮","天"]},candidate:{type:"array",items:node,maxItems:36}}};
   }
   if(protocol==="trace"&&focus.kind==="sparse"){
     const vector={type:"array",maxItems:32,items:{type:"array",minItems:2,maxItems:2,items:{type:"number"}}};

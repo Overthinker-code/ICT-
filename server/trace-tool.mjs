@@ -4,9 +4,11 @@ import { buildConceptArtifact } from "./concept-artifact.mjs";
 import { activeRouteSource, composeRoute, resolveRoute, reviseRoute, routeGuide } from "./trace-route.mjs";
 import { isStepTrace } from "../labs/trace-steps-model.mjs";
 import { composeSteps, resolveSteps, stepsGuide, updateSteps } from "./trace-steps.mjs";
+import { activeTopoSource, composeTopo, resolveTopo, topoGuide, updateTopo } from "./trace-topo.mjs";
 import { composeSparse, resolveSparse, sparseGuide, updateSparse } from "./trace-sparse.mjs";
 
 export const traceGuide =
+  topoGuide +
   sparseGuide +
   stepsGuide +
   routeGuide +
@@ -168,6 +170,8 @@ function summaryOf(f, s) {
   return { read: f.read };
 }
 export function composeTrace(title, source, question = "", previous) {
+  const topo = resolveTopo(source, question);
+  if (topo) return composeTopo(title, topo, question);
   const route = resolveRoute(source, question, previous);
   if (route) return composeRoute(title, route, question);
   const sparse = resolveSparse(source, question);
@@ -258,6 +262,7 @@ export function composeTrace(title, source, question = "", previous) {
 // A subsequent prompt should not silently restore the archived obstacle set.
 export function activeTraceSource(prior) {
   const source = prior.input.source;
+  if (source.kind === "topo") return activeTopoSource(prior);
   if (source.kind === "dijkstra") return activeRouteSource(prior);
   if (source.kind !== "paths") return source;
   const { blocked } = traceModel(source).frame(prior.state ?? prior.defaults ?? {});
@@ -265,6 +270,9 @@ export function activeTraceSource(prior) {
 }
 
 export function updateTrace(prior, change, question = "") {
+  if (prior.input.source.kind === "topo" &&
+      Object.keys(change).every(k => ["version", "title", "trace"].includes(k)))
+    return updateTopo(prior, change.trace, question);
   if (prior.input.source.kind === "sparse" &&
       Object.keys(change).every(k => ["version", "title", "trace"].includes(k)))
     return updateSparse(prior, change.trace, question);

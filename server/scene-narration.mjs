@@ -77,6 +77,7 @@ export function narrationGuide(verified, guide = coreGuide) {
     guide +
     "观察位置 cursor 从 1 开始，它和时刻、输入编号、行列序号可能不同。以 evidence 的顺序和读数为准。" +
     ({
+      topo:"以 evidence.answer 为准，分开解释并行分层 layers 与串行顺序数 orderCount。按 partition.prefix 后可选的下一项分支累加。只引用 orders 中已经回代的合法顺序，allListed 为假只称示例，不自行补写排列。每条先修边的起点必须严格先于终点。candidate 是待检序列，若有 violations 要指出违反的边。出现 cycle 则无完整安排。",
       sparse:"只比较指针所指的下标。小的一端前进，相同则两端一起前进。对照每一步的匹配、乘积或交集结果，不把稀疏项序号当成坐标。",
       binary:"明确下标从几开始、搜索区间开闭和比较规则，按本轮 observations 的边界更新解释每次排除的候选。区分插入位置与命中元素。",
       roundrobin:"按实际出队、运行、入队顺序解释。提前完成的任务交还 CPU，下一任务重新获得完整时间片。区分等待、响应、周转时间。",
