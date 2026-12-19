@@ -1,6 +1,8 @@
 // Exercise the same solvers as a drag on the canvas; verify their outputs
 // independently before serialising the interactive scene.
+import { discreteModel } from "../labs/discrete-model.mjs";
 import { affineModel } from "../labs/affine-model.mjs";
+import { auditDiscrete } from "./discrete-audit.mjs";
 import { auditAffine } from "./affine-audit.mjs";
 import { stageCompiler,stageReadings } from "../labs/stage-model.mjs";
 import { auditStage } from "./stage-audit.mjs";
@@ -28,6 +30,7 @@ import { verifyExperiment, hasPhysicsCheck } from "./experiment-verification.mjs
 
 export function liveConcept(kind, input, p) {
   switch (kind) {
+    case "discreteScene": return {measurements:discreteModel(input.source).frame(p).read};
     case "affineScene": return {measurements:affineModel(input.source).frame(p).read};
     case "traceScene": return {measurements:traceModel(input.source).frame(p).read};
     case "dynamicScene": return {measurements:stageReadings(input,stageCompiler(input).frame(p).measurements)};
@@ -167,6 +170,7 @@ function probes(kind, p, input) {
 }
 
 export function verifyConcept({ kind, defaults, input }) {
+  if(kind==="discreteScene")return auditDiscrete(input,defaults);
   if(kind==="affineScene")return auditAffine(input,defaults);
   if(kind==="traceScene")return auditTrace(input,defaults);
   if(kind==="dynamicScene")return auditStage(input,defaults);

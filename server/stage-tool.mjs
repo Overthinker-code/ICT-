@@ -1,3 +1,4 @@
+import { composeDiscrete, discreteGuide } from "./discrete-tool.mjs";
 import { composeAffine, affineGuide } from "./affine-tool.mjs";
 import { composeTrace, traceGuide } from "./trace-tool.mjs";
 import { stageEvidence, stageOpening } from "./stage-evidence.mjs";
@@ -34,6 +35,7 @@ export const stageTool = {
           "平面反射镜光路必用。两面镜子只比较夹角时，只需传 title 和 optics:{angles:[初始度数,其它度数,...]}。否则另给 controls + points；optics:{surfaces:[{edge:[镜面端点名,端点名],hit:反射点名},...],span?:首尾光段长度}。按路径排列。单镜另填source:光源点名。两面镜只给面及两个反射点（可取各自中点），程序按光路可逆性计算入射和出射方向。自动画镜面、光线与角度读数。省略 objects 和 readings 亦可。",
       },
       linkage: { type: "object", description: linkageGuide },
+      discrete: { type: "object", description: discreteGuide },
       affine: { type: "object", description: affineGuide },
       span: { type: "object", description: spanGuide },
       transmission: { type: "object", description: transmissionGuide },
@@ -284,6 +286,14 @@ export function stageLab(args, previous, question = "") {
 export function composeStage(args, previous, question = "") {
   let lab;
   try {
+    if (args?.discrete) {
+      if (
+        JSON.stringify(args).length > 12000 ||
+        Object.keys(args).some((k) => !["title", "discrete", "unit"].includes(k))
+      )
+        throw Error("离散结构只传题名和 discrete。");
+      return composeDiscrete(text(args.title, 52, "观察结构"), args.discrete, question);
+    }
     if (args?.affine) {
       if (
         JSON.stringify(args).length > 4500 ||

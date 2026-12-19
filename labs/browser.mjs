@@ -57,7 +57,7 @@ export function mountLab(maker) {
     for(const [key,value] of Object.entries(changes)){
       if(!Object.hasOwn(state,key)||!Number.isFinite(value))continue;
       const bounds=ranges[key];
-      const next=scene.kind==="traceScene"?Math.round(value):value;
+      const next=scene.kind==="traceScene"||scene.kind==="discreteScene"?Math.round(value):value;
       state[key]=bounds?clamp(next,...bounds):next;
     }
     inputRefresh.forEach(update=>update());

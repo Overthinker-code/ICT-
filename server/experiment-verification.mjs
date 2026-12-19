@@ -1,5 +1,6 @@
 // Keep independent reference checks separate from the rendering solvers.
 // Rules identify what was checked; a skipped model is never a verified result.
+import { checkDiscreteFrame } from "./discrete-audit.mjs";
 import { checkAffineFrame } from "./affine-audit.mjs";
 import { checkTraceFrame } from "./trace-audit.mjs";
 import { checkStageFrame } from "./stage-audit.mjs";
@@ -854,6 +855,7 @@ function verifyModel(kind, p, m, input, section, signedRegions) {
       return division(p, m, input);
     case "transformer":
       return transformer(p, m, input);
+    case "discreteScene":return checkDiscreteFrame(input,p,m);
     case "affineScene":return checkAffineFrame(input,p,m);
     case "traceScene":return checkTraceFrame(input,p,m);
     case "dynamicScene":

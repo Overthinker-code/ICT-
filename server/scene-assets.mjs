@@ -25,6 +25,7 @@ const renderers = {
   dice: ["widget-dice", "drawDice"],
   diceLesson: ["dice-lesson", "diceLesson"],
   diffusion: ["diffusion", "diffusion"],
+  discreteScene: ["discrete", "discreteScene"],
   dissection: ["dissection", "dissection"],
   division: ["division", "division"],
   doppler: ["doppler", "doppler"],
@@ -92,7 +93,7 @@ const renderers = {
 };
 const styles = {
   network: "architecture", transformer: "architecture", workshop: "workshop",
-  dynamicScene: "stage", affineScene: "affine", traceScene: "trace",
+  dynamicScene: "stage", discreteScene: "discrete", affineScene: "affine", traceScene: "trace",
 };
 const labs = new URL("../labs/", import.meta.url);
 const css = name => readFileSync(new URL(name + ".css", labs), "utf8");

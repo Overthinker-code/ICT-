@@ -1,0 +1,82 @@
+[data-panel="discrete"] {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 13px;
+  padding: 15px clamp(10px, 2.6vw, 24px);
+  background: linear-gradient(130deg, #fbfdfc, #f4f9f7);
+  border-color: #dce8e4;
+  font-variant-numeric: tabular-nums;
+  color: #183d3f;
+}
+.ds-heading,
+.ds-events {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.ds-heading {
+  justify-content: space-between;
+  line-height: 1.5;
+  font-size: 14px;
+}
+.ds-title {
+  font-weight: 610;
+}
+.ds-tag {
+  color: #066e64;
+  font-weight: 600;
+  background: #e3f2eb;
+  border-radius: 7px;
+  padding: 4px 9px;
+}
+.ds-diagram {
+  display: grid;
+  place-items: center;
+  min-width: 0;
+}
+.ds-figure {
+  display: block;
+  width: 100%;
+  height: auto;
+  max-width: 900px;
+  overflow: visible;
+  font-family: inherit;
+  user-select: none;
+}
+.ds-figure [role="button"],
+.ds-hit {
+  cursor: pointer;
+  touch-action: manipulation;
+}
+.ds-figure [role="button"]:focus-visible {
+  outline: 2px solid #167a73;
+  outline-offset: 2px;
+}
+.ds-figure [role="button"]:hover rect,
+.ds-hit:hover rect {
+  stroke: #24867c;
+  stroke-width: 1.5;
+}
+.ds-figure [role="button"]:hover line {
+  stroke-width: 4;
+}
+.ds-events button {
+  background: white;
+  border: 1px solid #d4e5de;
+  min-height: 32px;
+  font-size: 13px;
+  color: #2b5456;
+}
+.ds-events button[aria-pressed="true"] {
+  background: #e1f2eb;
+  color: #086b61;
+  border-color: #9ccbbb;
+}
+.ds-hint {
+  font-size: 12px;
+  line-height: 1.4;
+  color: #55716e;
+  margin-left: auto;
+}

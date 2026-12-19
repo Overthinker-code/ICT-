@@ -16,6 +16,15 @@ const guide = [
 
 export function narrationGuide(verified) {
   if (!verified?.verification?.checked) return "";
+  if (verified.type === "discreteScene") {
+    const advice = {
+      index: "先按边界约定说明选哪个孩子，再下到叶页核对。若 example 为真，下层和命中情况只适用于示例，原题只能确定有依据的分支。",
+      merge: "按每次合并的两个最小权值解释路径加长的代价。同权可能有多种合法编码，核对总成本和带权路径长度。",
+      portion: "先列各组分子和分母，再同时说明数量与占比变化。区分百分点与相对变化，讨论样本代表性。",
+      dial: "区分步数、转过的总角度和最终相对方位。只知道整步结果时不要假设步内匀速。"
+    };
+    return guide + (advice[verified.evidence?.source?.kind] ?? "");
+  }
   if (verified.type === "dynamicScene")
     return (
       guide +

@@ -1,6 +1,7 @@
 import { stageCompiler } from "../labs/stage-model.mjs";
 import { isProgramKind } from "./scene-kinds.mjs";
 import { reviseTransmission } from "./stage-transmission.mjs";
+import { updateDiscrete } from "./discrete-tool.mjs";
 import { updateAffine } from "./affine-tool.mjs";
 import { updateTrace } from "./trace-tool.mjs";
 import { composeStage, stageTool } from "./stage-tool.mjs";
@@ -20,6 +21,7 @@ export const editStageTool = {
       version: { type: "string" },
       title: schema.title,
       balance: schema.balance,
+      discrete: schema.discrete,
       affine: schema.affine,
       span: schema.span,
       chain: schema.chain,
@@ -68,6 +70,7 @@ export function editGuide(prior) {
   const { version, title, input, state } = prior;
   const { balance, driver, controls, points, objects, values, unit, checks, readings } = input;
   function source() {
+    if (prior.kind === "discreteScene") return { discrete: input.source };
     if (prior.kind === "affineScene") return { affine: input.source };
     if (prior.kind === "traceScene") return { trace: input.source };
     for (const key of ["transmission", "span", "flight", "profile", "motion"])
@@ -148,6 +151,9 @@ export function reviseStage(prior, change, question) {
   const { input, state } = prior;
   const title = change.title ?? prior.title;
   try {
+    if (prior.kind === "discreteScene")
+      return composeStage({ title, discrete: updateDiscrete(prior, change) }, prior, question);
+    if (change.discrete) return invalid("这种结构需要另建场景。");
     if (prior.kind === "affineScene")
       return composeStage({ title, affine: updateAffine(prior, change) }, prior, question);
     if (change.affine) return invalid("一次关系族需要另建场景。");

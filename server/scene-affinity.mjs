@@ -1,8 +1,30 @@
 import { declaredChain, interceptTriangle } from "./affine-input.mjs";
+import { discretePrompt, discreteSchema } from "./discrete-schema.mjs";
 // A hint narrows *how to describe the first tool call*. Values, boundaries,
 // equations and steps are extracted by the model and checked by the solver.
 // Uncertain or competing fits retain the normal menu. A retry always reopens it.
 const contracts = [
+  ["discrete:index", /B\s*(?:\+|plus)\s*(?:树|tree)/i, /查找|查询|搜索|检索|路由|路径|search|lookup/i, /\d/],
+  [
+    "discrete:merge",
+    /哈夫曼|赫夫曼|霍夫曼|最优合并|Huffman|optimal merge/i,
+    /\d/,
+    /权重?|频率|频次|代价|码长|编码|合并|weight|cost|codes?/i,
+  ],
+  [
+    "discrete:portion",
+    /占比|比例|百分比|百分数|份额|proportions?|percentages?/i,
+    /份数|张数|例数|人数|件数|次数|数量|absolute count/i,
+    /\d+\D+\d+\D+\d+\D+\d+/,
+  ],
+  [
+    "discrete:dial",
+    /间歇|分度|转盘|圆盘|等分轮|indexing|turntable|rotary|wheel/i,
+    /等分|等份|格|齿|divisions?|sectors?/i,
+    /每|步|推进|each|every/i,
+    /角|方位|位置|圈|position|angle/i,
+    /\d/,
+  ],
   [
     "trace:paths",
     /网格|点阵|格点|棋盘|方格|格子|grid|lattice/i,
@@ -165,6 +187,11 @@ const structured =
 const partialChange =
   /改[为成到]|换[为成]|改一下|重画|调[高低到成]|翻倍|减半|反向|逆序|继续画|再(?:把|加|试)|如果把|其余.{0,5}不[变动]|反过来|叠加|重复上一|保持.{0,16}其[他余]/;
 const incompatible = {
+  "discrete:index":
+    /插入|删除|分裂|重平衡|区间查询|范围查询|范围搜索|四阶|四层|insert|delete|range (?:scan|search)/i,
+  "discrete:merge": /三叉|多叉|自适应|三元|动态编码|adaptive|ternary/i,
+  "discrete:portion": /三组|三批|三个地区|置信|检验|复合增长|标准差|回归|合计|概率|贝叶斯/,
+  "discrete:dial": /速度|速比|接触|传动比|凸轮|停歇角|加速|齿轮组|rpm|velocity/i,
   affine:
     /最高限价|价格上限|限价上限|价格下限|最低限价|二次|平方|圆|椭圆|抛物线|反比例|分段|切线|对数|三角函数|指数|二阶|双曲线|\^|²|sin\(|cos\(|1\s*\/\s*x|x\s*\*?\s*x|quadratic/i,
   span: /四杆|四连杆|对角线|动力学|受力|外接圆|内切圆|周长固定|铰链力|滑轮|三棱锥/,
@@ -226,6 +253,7 @@ export function stagePrompt(focus) {
     return "用 compose_scene 的 affine.pipeline 逐层表示题设函数，按从内到外的实际运算次序，同一函数每用一次占一项。只传 title、affine.pipeline，自动求不动点。";
   if (focus.kind === "triangle")
     return "用 compose_scene 的 affine 直线族及 triangle:true。保留原斜率、截距与参数初值。可自由改变的截距未给范围时，演示区间包含零与初值的相反数。";
+  if (field === "discrete") return discretePrompt(focus.kind);
   if (field === "chain")
     return "用 compose_scene 的 chain 表示两个转动关节，lengths 按从基点到目标的次序。若目标受直线导轨约束必须给 rail 的两个端点，不可换成二维自由拖动；names 依次是固定点、中间铰点、目标点。";
   if (focus.kind === "paths")
@@ -275,6 +303,7 @@ export function focusedDefinitions(focus, definitions, functions) {
   const properties = Object.fromEntries(
     ["title", "unit", protocol].filter((k) => schema.properties[k]).map((k) => [k, schema.properties[k]]),
   );
+  if (protocol === "discrete") properties.discrete = discreteSchema(focus.kind);
   if (focus.kind === "pipeline") {
     properties.affine = {
       type: "object",
