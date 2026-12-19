@@ -238,3 +238,132 @@ test("初筛间隙中的分段突变必须在当前点复核，不把等长约�
   assert.equal(prepareRigging(both, []), undefined);
   assert.equal(both.rigging, undefined);
 });
+
+function sharedBoard(reversed = false) {
+  const gaps = reversed ? [1.4, 0] : [0, 1.4];
+  return {
+    title: "不同支点", unit: "mm", driver: "z",
+    controls: [{key:"z",label:"行程",unit:"mm",min:0,max:5,step:.1,value:0}],
+    points: [
+      { id:"ref", x:11, y:-5 }, { id:"hub", x:11, y:"7-z", drag:"z" },
+      { id:"u", x:8, y:7-gaps[0] }, { id:"v", x:14, y:7-gaps[1] },
+    ],
+    objects: [
+      {type:"spring",from:"hub",to:"v",label:"右簧 k=1.5 N/mm"},
+      {type:"line",from:"ref",to:"ref",label:"底座"},
+      {type:"block",at:"hub",w:10,h:1,label:"承台"},
+      {type:"spring",from:"u",to:"hub",label:"左簧 k=2500 N/m"},
+    ],
+    values: [{key:"f",expr:"2.5*max(0,z-"+gaps[0]+")"},{key:"g",expr:"1.5*max(0,z-"+gaps[1]+")"}],
+    readings: [
+      {key:"total",expr:"f+g",label:"总弹力",unit:"N"},
+      {key:"left",expr:"f",label:"左簧弹力",unit:"N"},
+      {key:"right",expr:"g",label:"右簧弹力",unit:"N"},
+    ],
+    stops: [
+      {title:"刚接触",set:{z:0},note:"已有一根弹簧受力。"},
+      {title:"维持 8.5 N",set:{z:2.1},note:"下压 2.1 mm 时总弹力恰为 8.5 N"},
+    ],
+  };
+}
+
+test("共享中心的弹簧按各自力律接到底座，左右互换、单位换算和力值停点均按原始条件核对",()=>{
+  for (const mirror of [false,true]) {
+    const raw=sharedBoard(mirror), copy=structuredClone(raw);
+    const {input}=stageLab(raw,null,"求总弹力达到 8.5 N 时的位移。");
+    assert.deepEqual(raw,copy);
+    const target=mirror?3:2.65;
+    assert.deepEqual(input.stops.map(s=>s.set.z),[0,1.4,target]);
+    assert.match(input.stops[0].note,/尚未压缩/);
+    assert.doesNotMatch(input.stops[2].note,/2\.1/);
+    assert.equal(input.rigging.handle,"hub");
+    for (const z of [0,.4,1.4,1.4001,target,5,.33,0]) {
+      const f=at(input,z), bottom=f.points.hub.y-.5;
+      const left=2.5*Math.max(0,z-(mirror?1.4:0)),right=1.5*Math.max(0,z-(mirror?0:1.4));
+      close(f.measurements.total,left+right);
+      for(const spring of kind(f,"spring")) {
+        const [foot,cap]=spring.nodes;
+        close(foot.x,cap.x);
+        close(foot.y,-5);
+        close(bottom-cap.y,Math.max(0,((foot.x<11)===mirror?1.4:0)-z));
+      }
+      const [tail,tip]=kind(f,"arrow")[0].nodes;
+      close(tail.y,bottom+1);
+      close(tail.x*(left+right),8*left+14*right);
+      if(z>0)assert.ok(tip.y>tail.y);
+      assert.ok(checkStageFrame(input,{z},f.measurements).checked);
+    }
+    close(at(input,target).measurements.total,8.5);
+  }
+});
+
+test("预设按各段刚度反推，仅改明确的合力目标，不擅自改比较注记或独立读数",()=>{
+  const src=press();
+  src.stops=[
+    {title:"总弹力 1 N",set:{p:.98},note:"总弹力为 1 N。"},
+    {title:"总弹力 2.4 N",set:{p:.2}},
+    {title:"第二处折点",set:{p:1.3},note:"当总弹力达到 3 N 时，哪根弹簧受力？"},
+    {title:"左簧 8 N",set:{p:2},note:"对照单簧。"},
+  ];
+  const {input}=stageLab(src);
+  assert.deepEqual(input.stops.map(s=>s.set.p),[.25,.6,1.3,2]);
+  assert.equal(input.stops[2].note,src.stops[2].note);
+  assert.equal(input.stops[3].note,"对照单簧。");
+  for(const patch of [
+    s=>s.set.p=.3,
+    s=>s.note="下压 0.37 mm，总弹力为 1 N。",
+    s=>s.note="总弹力恰为 4 N。",
+    s=>s.title="总弹力 9 N",
+  ]){
+    const bad=structuredClone(input);
+    patch(bad.stops[0]);
+    assert.throws(()=>checkStageFrame(bad,{p:1},at(input,1).measurements),/预设/);
+  }
+  src.stops[0].title="总弹力 100 N";
+  assert.throws(()=>stageLab(src),/行程内无法/);
+});
+
+function simpleHoist(left,right){
+  const raw=suspended(left,right);
+  raw.points=raw.points.filter(p=>!["flagA","tipB"].includes(p.id));
+  raw.objects=raw.objects.filter(o=>o.type!=="arrow");
+  for(const rope of raw.objects.filter(o=>o.type==="rope"))Object.assign(rope,{type:"line",label:"轻绳"});
+  return raw;
+}
+
+test("没有箭头的绳段仍按张力、加速度和严格的自由释放关系判定升降",()=>{
+  for(const [left,right] of [[1.5,4.5],[4.5,1.5]]) {
+    const raw=simpleHoist(left,right), side=left>right?-1:1;
+    raw.readings.push({key:"eastDist",label:right>left?"右盘下降距离":"右盘上升距离",expr:"drop/100",unit:"m"});
+    const {input}=stageLab(raw), initial=at(input,0);
+    for(const t of [0,.13,.25,.4,.1]){
+      const f=at(input,t);
+      close(f.points.west.y-initial.points.west.y,side*f.measurements.drop);
+      close(f.points.east.y-initial.points.east.y,-side*f.measurements.drop);
+      assert.equal(kind(f,"rope").length,2);
+      assert.equal(kind(f,"arrow").length,2);
+      assert.ok(checkStageFrame(input,{time:t},f.measurements).checked);
+    }
+    raw.readings.at(-1).label=right>left?"右盘上升距离":"右盘下降距离";
+    assert.throws(()=>stageLab(raw),/升降读数/);
+  }
+});
+
+test("无法复算的穿透装配退回修正，不能把普通辐条、斜拉绳或非弹性测量改成装置",()=>{
+  const loose=simpleHoist(1.5,4.5);
+  loose.readings[2].expr=1;
+  assert.throws(()=>stageLab(loose),/轮心/);
+  loose.objects.filter(o=>o.type==="line").forEach(o=>o.label="辐条");
+  assert.equal(prepareRigging(loose,[]),undefined);
+  const plate=sharedBoard();
+  plate.stops=[];
+  plate.values[0].expr="2.5*z*z";
+  assert.throws(()=>stageLab(plate),/穿入板内/);
+  plate.readings[0].label="驱动力";
+  assert.equal(prepareRigging(plate,[]),undefined);
+  const crossed=sharedBoard();
+  crossed.stops=[];
+  [crossed.readings[1].label,crossed.readings[2].label]=["右簧弹力","左簧弹力"];
+  assert.throws(()=>stageLab(crossed),/穿入板内/);
+  assert.throws(()=>stageLab(sharedBoard(),null,"已知弹簧原长 20 mm。"),/题设指定/);
+});
