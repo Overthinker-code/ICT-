@@ -113,6 +113,17 @@ async function readDocument(name, buffer) {
   const subtype=meta.format==="heif" ? (meta.compression==="av1"?"avif":"heic") : meta.format;
   return {mime:"image/"+subtype,pages:[""]};
 }
+// Small, coloured symbols and open endpoints disappear with chroma
+// subsampling. Keep the larger copy only within the model's packet budget.
+async function questionPreview(data) {
+  const jpeg = await sharp(Buffer.from(data), { limitInputPixels: 70e6 })
+    .rotate()
+    .resize({width:1600,height:1600,fit:"inside",withoutEnlargement:true})
+    .flatten({background:"white"})
+    .jpeg({quality:90,chromaSubsampling:"4:4:4"})
+    .toBuffer();
+  return jpeg.length <= 420000 ? jpeg : imagePreview(data);
+}
 function imagePreview(data) {
   return sharp(Buffer.from(data), { limitInputPixels: 70e6 })
     .rotate()
@@ -601,7 +612,7 @@ export async function selectEvidence({
   for (const { score, ...c } of ranked) {
     if (c.visual) {
       if (images.length >= 5) continue;
-      const jpeg = await imagePreview(material(user, c.id, true).original);
+      const jpeg = await (selected.length===1 ? questionPreview : imagePreview)(material(user, c.id, true).original);
       images.push("data:image/jpeg;base64," + jpeg.toString("base64"));
       c.imageIndex = images.length;
     }

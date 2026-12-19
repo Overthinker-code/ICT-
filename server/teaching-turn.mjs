@@ -54,6 +54,7 @@ import { createTurn, provider, supportsEffort } from "./model.mjs";
 import { editStageTool, stageCandidate, editGuide, reviseStage } from "./stage-revision.mjs";
 import { sceneAffinity, stagePrompt } from "./scene-affinity.mjs";
 import { composeStage, stageTool } from "./stage-tool.mjs";
+import { diagramSource, singleSheetQuestion, solveDiagram, transcribeDiagram } from "./question-vision.mjs";
 import { subjectMenu } from "./subject-menu.mjs";
 import { plotLesson } from "./plot-lesson.mjs";
 import { reciprocalLesson } from "./reciprocal-lesson.mjs";
@@ -577,6 +578,17 @@ export async function writeAnswer(context, entry, { signal, emit, checkpoint }, 
         if (observed.code !== "inapplicable") photoSpringReview = observed;
       }
       const photoSpring = photoSpringReview?.plan;
+      let transcript = null;
+      if (photo && !image && !photoSpringReview && evidence.images.length===1 && evidence.refs.length===1 &&
+          !evidence.overview && !confirmed.length && !history.length && !continued && !tailText && !hasPriorWork &&
+          !studentTest && !experiment && !lookup && context.mode==="explain" && effort==="max" && provider==="maas" &&
+          singleSheetQuestion(q)) {
+        emit({type:"phase",phase:"sourceReview"});
+        const read=await transcribeDiagram(createTurn,{images:evidence.images,sessionId:id,signal});
+        emit({type:"turn-timing",...read.timing});
+        if(read.usage)lessons.push(Promise.resolve(read.usage));
+        transcript=diagramSource(photo,read.reading);
+      }
       const firstCall = directLesson ? { id:"verified-calculus",server:"math",name:"math_build",arguments:directLesson.args }
         : circle?.render ? { id:"unit-circle",server:"math",name:"math_build",arguments:{type:"unit_circle",output:"canvas",parameters:{angle:circle.value}} }
         : directPlane ? { id:"verified-plane",server:"math",name:"math_build",arguments:directPlane.args }
@@ -608,8 +620,9 @@ export async function writeAnswer(context, entry, { signal, emit, checkpoint }, 
         standaloneText: servers.length < enabled.length && !clients.menu.length,
         resuming: hasPriorWork,
         image,
-        images: evidence.images,
-        sources: evidence.scoped ? evidence.refs : null,
+        images: transcript ? [] : evidence.images,
+        sources: transcript ? [transcript] : evidence.scoped ? evidence.refs : null,
+        ...(transcript && {lessonGuide:solveDiagram}),
         reading: evidence.overview,
         verifiedPapers: papers.slice(),
         sourceMenu: evidence.selected.map(({ id, name, pages }) => ({
@@ -641,6 +654,7 @@ export async function writeAnswer(context, entry, { signal, emit, checkpoint }, 
             : context.labDisplay === "canvas" ? "学习者要自己操作。题意明确时，用已启用的学科工具生成 canvas；关键条件模糊时先确认。能由运动方向、相切或相似等已知约束推出的量属于建模结果。把等比演示单位写入 scaleNote，不把推得的方向、位置或演示比例列为 uncertainties。" : "",
           context.labDisplay === "canvas" && clients.menu.some((tool) => tool.server === "math" || tool.server === "physics") ?
             "比较题目所问与工具实际返回的对象、条件、单位和关键读数。选错类型时改用匹配的工具，或说明还需核对什么。图形必须来自本轮 has_view=true 的工具结果；未取得时不要承诺已绘图或指向右侧。" : "",
+          transcript && context.labDisplay==="canvas" ? "只依据本轮转写中的图文条件建模。将题干与图中的已知条件填入 source.originalText。" :
           photo && context.labDisplay === "canvas" ?
             "把本轮原图读到的题干和各小问写入工具的 source.originalText。建模前对照原图逐字符复读各小问中的点、棱与平面，A 和 A₁ 等不同点不可混淆。保留图上的坐标、方向、正负号。物理速度图按曲线标的物块读取各自初末速度，把第一次交点的横、纵坐标分别记为共速时刻和共速速度，禁止把终点当交点。保留图上符号单位，原图确实看不清时才列入 uncertainties。" : "",
           !previousStage && sceneContext.length ? "若本轮明确要求继续改已有实验，使用 revise 仅改变化的条件。新输入题目或上传题图请用 build。最近版本：" + JSON.stringify(sceneContext) : "",
@@ -686,8 +700,9 @@ export async function writeAnswer(context, entry, { signal, emit, checkpoint }, 
           ...(previousStage?[editStageTool]:[]),
           ...(allowStage ? [stageTool] : []),
           ...subjectMenu(clients.menu, {
-            query: q, scenes: previousStage?[]:sceneContext, focusPhysics, workflow: provider === "agentarts",
-            source: !!(photo || image || evidence.selected.length || evidence.images?.length),
+            query: transcript ? [q,transcript.excerpt,...transcript.observations].join("\n") : q,
+            scenes: previousStage?[]:sceneContext, focusPhysics, workflow: provider === "agentarts",
+            source: !transcript && !!(photo || image || evidence.selected.length || evidence.images?.length),
           }),
           ...(evidence.selected.length && !(photo && evidence.selected.length === 1 && !confirmed.length) ? libraryTools : []),
           ...(lookup ? [literatureTool] : []),
