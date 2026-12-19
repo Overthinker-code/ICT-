@@ -442,15 +442,45 @@ test("点选正、右视图能在同高遮挡格间轮换，俯视图自下向�
 });
 
 test("核对上下限的说明同时保留两份可达见证与逐排总数", async () => {
-  const {stageEvidence} = await import("./stage-evidence.mjs");
-  for (const spec of [core, {front:[2],right:[2]}]) {
+  const { stageEvidence } = await import("./stage-evidence.mjs");
+  for (const spec of [core, { front: [2], right: [2] }]) {
     const lab = solve(spec);
-    const {minimum,maximum,witnesses} = stageEvidence(lab).projections;
-    assert.equal(witnesses.length,minimum === maximum ? 1 : 2);
-    for (const {kind,heights,rowTotals} of witnesses) {
-      assert.equal(rowTotals.reduce((a,b)=>a+b), kind==="minimum" ? minimum : maximum);
-      assert.deepEqual(orthographic(heights).front,spec.front);
-      assert.deepEqual(orthographic(heights).right,spec.right);
+    const { minimum, maximum, witnesses } = stageEvidence(lab).projections;
+    assert.equal(witnesses.length, minimum === maximum ? 1 : 2);
+    for (const { kind, heights, rowTotals } of witnesses) {
+      assert.equal(
+        rowTotals.reduce((a, b) => a + b),
+        kind === "minimum" ? minimum : maximum,
+      );
+      assert.deepEqual(orthographic(heights).front, spec.front);
+      assert.deepEqual(orthographic(heights).right, spec.right);
     }
   }
+});
+
+test("小型歧义投影给出每种搭法，画布、首句和交给讲解器的证据相同", async () => {
+  const { compactArrangements, totalBlocks } = await import("../labs/stage-projections-model.mjs");
+  const source = {
+    front: [2, 3, 3],
+    right: [2, 3],
+    top: [
+      [1, 0, 1],
+      [1, 1, 1],
+    ],
+  };
+  const { verified, summary } = composeStage({ title: "投影计数", projections: source });
+  const { arrangements, ways, minimumWays } = verified.evidence.projections;
+  assert.equal(ways, "5");
+  assert.equal(minimumWays, "1");
+  assert.ok(summary.includes("共 5 种搭法"));
+  assert.deepEqual(
+    arrangements.map((a) => a.count),
+    [10, 11, 11, 11, 12],
+  );
+  assert.equal(new Set(arrangements.map((a) => JSON.stringify(a.heights))).size, 5);
+  for (const { heights, count } of arrangements) {
+    assert.deepEqual(orthographic(heights), { ...source, count });
+    assert.equal(totalBlocks(heights), count);
+  }
+  assert.equal(compactArrangements(solveProjections({ front: [8, 8, 8], right: [8, 8, 8] })), undefined);
 });

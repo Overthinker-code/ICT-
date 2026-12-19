@@ -298,7 +298,15 @@ export function projectionOpening(p, shot) {
   const { count } = projectionEvidence(p, shot);
   const bounds = p.unique
     ? "只有一种搭法，共 " + p.minimum + " 块。"
-    : "最少 " + p.minimum + " 块，最多 " + p.maximum + " 块。图中当前有 " + count + " 块。";
+    : "固定前后和左右方向，共 " +
+      p.ways +
+      " 种搭法。最少 " +
+      p.minimum +
+      " 块，最多 " +
+      p.maximum +
+      " 块。图中当前有 " +
+      count +
+      " 块。";
   const orientation = "俯视图下方是前排，右视图从左到右对应前排到后排。";
   if (p.unique) return bounds + orientation + "旋转立体图，逐列核对最高点。";
   const lower = p.top
@@ -308,5 +316,15 @@ export function projectionOpening(p, shot) {
       (p.minimum - p.footprint) +
       " 块。"
     : "未给俯视占位，可以留空。若同一格能同时满足一排和一列的最高点，就能少用积木。";
-  return bounds + lower + "每个允许占用的格都搭到本排与本列限高中的较小值，就得到最多搭法。" + orientation;
+  const cardinality =
+    p.minimumWays === "1"
+      ? "最少块数的搭法只有一种。"
+      : "恰好用 " + p.minimum + " 块的有 " + p.minimumWays + " 种。";
+  return (
+    bounds +
+    cardinality +
+    lower +
+    "每个允许占用的格都搭到本排与本列限高中的较小值，就得到最多搭法。" +
+    orientation
+  );
 }

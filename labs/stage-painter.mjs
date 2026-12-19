@@ -315,6 +315,17 @@ export function paintStage(ctx, view, shot, { input, paths, cache, measure, sele
     segment(z, { x: r * 0.86, y: 0 }, c, 2.5);
     dot({ x: r * 0.86, y: 0 }, Math.min(r * 0.13, 4.6), c, "white", 1.5);
     ctx.restore();
+    if (input.rigging?.kind === "pulley" && input.rigging.wheel === o.index) {
+      // The upper semicircle joins the two vertical rope ends tangentially.
+      // Draw in screen space after restoring the rotating wheel transform.
+      ctx.save();
+      ctx.beginPath();
+      ctx.arc(p.x, p.y, r, Math.PI, 2 * Math.PI);
+      ctx.lineWidth = 2.7;
+      ctx.strokeStyle = tones.ink[0];
+      ctx.stroke();
+      ctx.restore();
+    }
     holes.push([p, c]);
   }
   function drawSolid(o, p, c, tint) {

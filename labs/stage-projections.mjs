@@ -3,6 +3,7 @@ import { stageCompiler } from "./stage-model.mjs";
 import {
   cellLimits,
   changeStack,
+  compactArrangements,
   encodeProjection,
   projectionEncoding,
   projectionGrid,
@@ -221,6 +222,35 @@ export function projectionsScene(lab) {
   const nav = element("div"),
     strip = element("div", undefined, "stage-stops");
   const proof = countExplanation(p, (cell) => apply({ ...input.stops[0].set, cell }));
+  const arrangements = compactArrangements(p);
+  const boards = [];
+  if (arrangements?.length > 1) {
+    const panel = element("div");
+    const heading = element("strong", "逐个看这 " + arrangements.length + " 种搭法");
+    panel.append(heading, element("div", "数字是每格的层数，下方是前排。点选一张高度表，比较上面的立体图。"));
+    const deck = element("div");
+    deck.style.cssText = "display:flex;gap:7px;flex-wrap:wrap;margin:8px 0 12px";
+    for (const [index, item] of arrangements.entries()) {
+      const el = button("", () => apply(encodeProjection(codec, item.heights)), false, deck);
+      el.setAttribute("aria-label", "搭法 " + (index + 1) + "，共 " + item.count + " 块");
+      el.style.cssText =
+        "display:grid;justify-items:center;gap:5px;padding:7px 9px;border-radius:9px;font-size:12px;line-height:1.2";
+      const tiles = element("span");
+      tiles.style.cssText = "display:grid;grid-template-columns:repeat(" + cols + ",17px);gap:2px";
+      for (const row of item.heights.slice().reverse())
+        for (const h of row) {
+          const tile = element("span", h ? String(h) : "");
+          tile.style.cssText =
+            "display:grid;place-content:center;height:17px;border-radius:3px;font-size:11px;font-variant-numeric:tabular-nums;color:#153d44;background:" +
+            (h ? "hsl(170 44% " + (95 - (h / Math.max(...p.front)) * 28) + "%)" : "#eff2f3");
+          tiles.append(tile);
+        }
+      el.append(tiles, element("span", item.count + " 块"));
+      boards.push({ el, heights: item.heights });
+    }
+    panel.append(deck);
+    proof.prepend(panel);
+  }
   Object.assign(nav.style, {
     display: "flex",
     alignItems: "center",
@@ -419,6 +449,11 @@ export function projectionsScene(lab) {
       }
       through.disabled = false;
       grid = projectionGrid(p, shot);
+      for (const { el, heights } of boards) {
+        const active = heights.every((row, y) => row.every((v, x) => grid[y][x] === v));
+        el.setAttribute("aria-pressed", String(active));
+        el.style.boxShadow = active ? "inset 0 0 0 2px #068070" : "inset 0 0 0 1px #d1e0de";
+      }
       const active = shot.vars.cell,
         pick = cellLimits(p, grid, active);
       const minHeight = canvas.clientWidth < 565 ? Math.max(424, 310 + 14 * Math.max(...p.front)) : 356;

@@ -84,3 +84,43 @@ export function occlusion(grid, index) {
   const right = Math.max(0, ...grid[y].slice(x + 1));
   return { front: Math.min(h, front), right: Math.min(h, right) };
 }
+
+// Small problems can show every arrangement, not just one witness for
+// each extreme. Larger boards retain exact counts from the solver, without
+// constructing an exponential list or relying on rounding a BigInt.
+export function compactArrangements(protocol) {
+  if (!/^(?:[1-9]|1[0-2])$/.test(protocol.ways)) return;
+  const { low, high } = projectionEncoding(protocol);
+  const cells = [];
+  let search = 1;
+  for (const [y, row] of low.entries())
+    for (const [x, min] of row.entries()) {
+      const max = high[y][x];
+      if (max === min) continue;
+      search *= max - min + 1;
+      if (search > 4096) return;
+      cells.push({ x, y, min, max });
+    }
+  const out = [];
+  function visit(k) {
+    if (k === cells.length) {
+      const { front, right, count } = orthographic(low);
+      if (front.every((n, x) => n === protocol.front[x]) && right.every((n, y) => n === protocol.right[y]))
+        out.push({ count, heights: low.map((row) => [...row]) });
+      return;
+    }
+    const { x, y, min, max } = cells[k];
+    for (let j = min; j <= max; j++) {
+      low[y][x] = j;
+      visit(k + 1);
+    }
+  }
+  visit(0);
+  // Never label a partial enumeration as exhaustive.
+  if (
+    String(out.length) !== protocol.ways ||
+    String(out.filter((r) => r.count === protocol.minimum).length) !== protocol.minimumWays
+  )
+    return;
+  return out.sort((a, b) => a.count - b.count);
+}

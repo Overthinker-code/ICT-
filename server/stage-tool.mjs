@@ -1,4 +1,6 @@
+import { compileImaging, imagingGuide } from "./stage-imaging.mjs";
 import { compileQuotient, quotientGuide } from "./stage-quotient.mjs";
+import { prepareRigging } from "./stage-rigging.mjs";
 import { compileLevels,levelsGuide } from "./stage-levels.mjs";
 import { composeDiscrete, discreteGuide } from "./discrete-tool.mjs";
 import { composeAffine, affineGuide } from "./affine-tool.mjs";
@@ -44,6 +46,7 @@ export const stageTool = {
       linkage: { type: "object", description: linkageGuide },
       discrete: { type: "object", description: discreteGuide },
       affine: { type: "object", description: affineGuide },
+      imaging: {type:"object",description:imagingGuide},
       quotient: {type:"object",description:quotientGuide},
       levels: {type:"object",description:levelsGuide},
       intersections: { type:"object",description:intersectionsGuide },
@@ -120,6 +123,7 @@ function spatialUnit(raw) {
 // Short protocols expand into the same bounded scene as a free construction.
 // Only metadata returned by our compiler may assert a verified physical law.
 const specializations = {
+  imaging: compileImaging,
   quotient: compileQuotient,
   levels: compileLevels,
   intersections: compileIntersections,
@@ -138,6 +142,7 @@ const specializations = {
   balance: (args, unit, previous) => compileBalance(args, previous?.input?.balance?.current),
 };
 const protocolFields = [
+  "imaging",
   "quotient",
   "levels",
   "intersections",
@@ -171,6 +176,7 @@ function describeProtocol(input) {
       stops,
       interaction: "镜面与反射点随控件变化，角度从实际光段测得。入射角以法线为基准。",
     };
+  if(input.imaging) return {imaging:input.imaging.source,unit,stops};
   if(input.quotient) return {quotient:input.quotient.source,stops};
   if(input.levels) return {levels:input.levels.source,stops};
   if(input.intersections) return {intersections:input.intersections.source,stops};
@@ -268,6 +274,10 @@ export function stageLab(args, previous, question = "") {
     if (!r.distance && formulas.has(r.key) && normalized(r.expr) === formulas.get(r.key)) r.expr = r.key;
     if (r.expr === r.key && controls.some((c) => c.key === r.key)) r.key = "read" + r.key;
   }
+  if (!protocol && !args.optics) {
+    const stops = prepareRigging(input, series(args, "stops", "title set note"), previous, question);
+    if (stops) args = { ...args, stops };
+  }
   compileRayPath(input, args.optics, question);
   if (input.optics && raw.optics?.angles) input.optics.angles = [...new Set(raw.optics.angles)];
   const linkage = prepareLinkage(input, question);
@@ -345,7 +355,7 @@ export function composeStage(args, previous, question = "") {
         Object.keys(args).some((k) => !["trace", "title", "unit"].includes(k))
       )
         throw Error("离散过程只传题名和 trace，不混用几何物件。");
-      return composeTrace(text(args.title, 52, "逐步观察"), args.trace, question);
+      return composeTrace(text(args.title, 52, "逐步观察"), args.trace, question, previous);
     }
     lab = stageLab(args, previous, question);
   } catch (e) {
@@ -378,6 +388,7 @@ export function composeStage(args, previous, question = "") {
   artifact.displaySummary =
     input.projections ? (input.projections.source.top ? "三视图联动" : "正视与右视联动")+" · 最少 "+input.projections.minimum+" 块 · 最多 "+input.projections.maximum+" 块" :
     input.trends ? input.trends.source.series.length+" 组 · "+input.trends.x.length+" 项观测 · "+(input.trends.source.patience ? (input.trends.stop ? "第 "+input.trends.stop+" 项首次停止" : "未触发早停") : "逐项同步对照") :
+    input.imaging ? "薄透镜成像 · 已复核光心与边缘射线在屏上的交点" :
     input.quotient ? "分母零点 · "+(input.quotient.cancelled?"可去间断点":"竖直渐近线")+" · 已核对轴截点" :
     input.levels ? input.levels.edges.length+" 条线段 · "+input.levels.heights.length+" 个分界高度 · 已逐段核对交点" :
     input.intersections ? "核对交点坐标、根数与方程退化条件" :

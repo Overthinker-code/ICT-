@@ -33,13 +33,15 @@ export function narrationGuide(verified, guide = coreGuide) {
     return guide + (advice[verified.evidence?.source?.kind] ?? "");
   }
   if (verified.type === "dynamicScene" && verified.evidence?.rail)
-    return guide+"按实际轨道区间与可达区间的交集说明解数。轨道的端点只有在两杆拉直或折叠时才会使两支合一。两支关于基点与目标的连线对称，杆相对这条连线的夹角和相对坐标轴的方位角需区分。";
+    return guide+"按实际轨道区间与可达区间的交集说明解数。轨道的端点只有在两杆拉直或折叠时才会使两支合一。两支关于基点与目标的连线对称，两个铰点的中点是这条连线上的垂足 midpointOnAxis，一般不与目标重合。杆相对这条连线的夹角和相对坐标轴的方位角需区分。";
+  if (verified.type === "dynamicScene" && verified.evidence?.imaging)
+    return guide+"在光屏清晰位置，代入物距 u 和镜屏距 w，求 f = uw / (u+w)。一般位置 w 并不是像距 v。按 imaging.sharp 列出全部清晰位置与有向放大率 β=−v/u。物在焦面上时不报有限的像距或放大率。";
   if (verified.type === "dynamicScene" && verified.evidence?.quotient)
     return guide+"先用原分母列出被排除的横坐标。除法得到 m x + b + residue/(x−excluded)。余项为零时 limit 是缺失点纵坐标。roots 只列定义域内的零点，allZero 为真时整个定义域都取零。yIntercept 为空表示不交纵轴。";
   if (verified.type === "dynamicScene" && verified.evidence?.levels)
     return guide+"从首个探针和横线出发逐段说明交点，按 levels 中的边界与开区间逐一核对。筛选指定根数时先保留 count 等于目标的每一项，合并相邻范围时不能填入被排除的点。重合段有无穷多个解，空心点本身不取值。";
   if (verified.type === "dynamicScene" && verified.evidence?.projections)
-    return guide+"核对正面各列和侧面各排的最大值。heights 每行按从左到右写，第一行是前排。按 projections.witnesses 逐排给出堆高，核对总和与两向轮廓。同一格兼顾等高的行和列时只能计一次，解释为什么不能再少。";
+    return guide+"核对正面各列和侧面各排的最大值。heights 每行按从左到右写，第一行是前排。ways 为全部搭法数，minimumWays 为用积木最少的搭法数。若问几种，按 arrangements 逐排列出全部高度表或解释逐排计数。明确区分搭法总数、各块数的搭法数与块数种类。witnesses 只列极值例子。核对总和与两向轮廓。同一格兼顾等高的行和列时只能计一次，解释为什么不能再少。";
   if (verified.type === "dynamicScene")
     return (
       guide +
@@ -68,6 +70,9 @@ export function narrationGuide(verified, guide = coreGuide) {
     guide +
     "观察位置 cursor 从 1 开始，它和时刻、输入编号、行列序号可能不同。以 evidence 的顺序和读数为准。" +
     ({
+      binary:"明确下标从几开始、搜索区间开闭和比较规则，按本轮 observations 的边界更新解释每次排除的候选。区分插入位置与命中元素。",
+      roundrobin:"按实际出队、运行、入队顺序解释。提前完成的任务交还 CPU，下一任务重新获得完整时间片。区分等待、响应、周转时间。",
+      dijkstra:"解释本轮的暂定距离和前驱。终点首次得到数值不代表定案；从未确定点中选最小者时才确定。严格变小才更换前驱，等长备选与程序选中的路线分别说明。以本轮 final 的选路和 history 为准。",
       cache:
         "从左向右是旧到新。LRU 左端最久未被访问，右端最近刚访问。FIFO 左端最早入队，右端最近入队。说明淘汰时只对照访问前的左端和新插入的右端。",
       scan: "输出按从左到右、从上到下存放。对应相乘是一张中间矩阵，求和后才是标量，二者不能用等号相连。若题目没给输入数值，明确演示数据可替换。",

@@ -107,6 +107,31 @@ const contracts = [
     /\d/,
   ],
   [
+    "imaging",
+    /凸透镜|会聚透镜|正透镜|converging lens|convex lens/i,
+    /屏|屏幕|承接|screen/i,
+    /焦距|物距|物屏|成像|清晰|看清|对焦|焦点|共轭|focus|image|focal/i,
+    /\d/,
+  ],
+  [
+    "trace:binary",
+    /二分(?:查找|搜索)?|lower[_ ]bound|upper[_ ]bound|binary search/i,
+    /数组|下标|索引|左闭|右开|边界|第一个(?:不小于|大于)|首个|sorted|index|array/i,
+    /\d/,
+  ],
+  [
+    "trace:roundrobin",
+    /时间片|round.?robin|轮转调度|\bRR\b/i,
+    /进程|任务|调度|轮流|就绪|单核|CPU|process|jobs?/i,
+    /\d/,
+  ],
+  [
+    "trace:dijkstra",
+    /dijkstra|迪杰斯特拉|迪克斯特拉|戴克斯特拉|最短(?:路径|路)|shortest path/i,
+    /(?:有向|无向|权重|带权|边权|→|->|weighted|edges?\b)/i,
+    /\d/,
+  ],
+  [
     "trace:paths",
     /网格|点阵|格点|棋盘|方格|格子|grid|lattice/i,
     /右|right/i,
@@ -296,6 +321,10 @@ const incompatible = {
   trends:/预测未来|多项式拟合|非线性回归|残差图|置信区间|最小二乘|方差分析|插值多项式/,
   slider:/摩擦|动力学|受力|弹力|碰撞|角速度|加速度|速度|质量|斜墙|斜地|多级|双层|多层|转动惯量|转矩|滑轮|伸缩|套筒|friction|speed|acceleration/i,
   span: /四杆|四连杆|对角线|动力学|受力|外接圆|内切圆|周长固定|铰链力|滑轮|三棱锥/,
+  imaging:/凹透镜|厚透镜|组合透镜|两个?透镜|透镜组|色散|像差|非近轴|凹面镜|移动(?:物体|光屏)|concave|thick lens|two lenses/i,
+  "trace:binary": /降序|递减|旋转数组|无序|浮点二分|二分图|descending|rotated/i,
+  "trace:roundrobin":/多核|双核|优先级|多级反馈|阻塞|上下文切换(?:需要|耗时)|priority|multi.?core/i,
+  "trace:dijkstra":/负权边|负环|有负边|含负权|bellman|floyd|negative edge|negative cycle|有向无环图计数/i,
   "trace:paths": /斜走|向上走|对角线|向左走|加权|传送门|骑士|环绕|diagonal|weighted/i,
   "trace:lcs": /连续子串|编辑距离|最长公共子串|三条|三个序列|substring|edit distance/i,
   "trace:series": /概率|百分比|复利|累计求和|加权/,
@@ -351,7 +380,7 @@ export function sceneAffinity(query, { editing = false, priorQuery = "" } = {}) 
 export function sheetAffinity(question, source) {
   if (source?.sourceType!=="diagram_transcript" || stop.test(question))return null;
   const plan=sceneAffinity([source.excerpt,...source.observations].join("\n"));
-  return ["levels","projections","intersections","quotient"].includes(plan?.protocol) || plan?.protocol==="discrete"&&plan.kind==="draws" ? plan : null;
+  return ["levels","projections","intersections","quotient","imaging"].includes(plan?.protocol) || plan?.protocol==="discrete"&&plan.kind==="draws" ? plan : null;
 }
 export function stagePrompt(focus) {
   if (!focus?.method) return "";
@@ -362,6 +391,8 @@ export function stagePrompt(focus) {
     return "用 compose_scene 的 affine.pipeline 逐层表示题设函数，按从内到外的实际运算次序，同一函数每用一次占一项。只传 title、affine.pipeline，自动求不动点。";
   if (focus.kind === "triangle")
     return "用 compose_scene 的 affine 直线族及 triangle:true。保留原斜率、截距与参数初值。可自由改变的截距未给范围时，演示区间包含零与初值的相反数。";
+  if (field === "imaging")
+    return "用 compose_scene 的 imaging 录入物与屏的固定坐标，长度单位给外层 unit。给的是清晰位置就传 positions 数组，由它们反求焦距。不要把尝试位置当作清晰位置。";
   if (field === "projections")
     return "用 compose_scene 的 projections，按视线方向列出每一列的最大高度。俯视图只传占位，说明前后排次序。";
   if (field === "quotient")
@@ -383,6 +414,9 @@ export function stagePrompt(focus) {
     return "用 compose_scene 的 chain 表示两个转动关节，lengths 按从基点到目标的次序。若目标受直线导轨约束必须给 rail 的两个端点，不可换成二维自由拖动；names 依次是固定点、中间铰点、目标点。";
   if (focus.kind === "paths")
     return "使用 trace 的 paths，shape 是格点的行列数；题中若按方格计数则两维各加一。从左上到右下，不传计数结果。";
+  if(focus.kind==="binary")return "用 compose_scene 的 trace，kind=binary。原顺序输入升序数组 items、目标值 target。op=lower 是首个不小于，upper 是首个大于，equal 是相等即停。interval=halfOpen 为左闭右开，closed 为闭区间。base 是下标起点。";
+  if(focus.kind==="roundrobin")return "用 compose_scene 的 trace，kind=roundrobin。jobs 每项按原队列写 [名称,运行时长] 或 [名称,运行时长,到达时间]。quantum 是完整时间片长度，unit 给出时间单位。由调度器逐步出队。";
+  if(focus.kind==="dijkstra")return "用 compose_scene 的 trace，kind=dijkstra。把原图所有边按原顺序录成三元组 [起点,终点,数值权重]，指定起点 source、终点 target 和有向与否。不要编写最短路或距离序列。";
   if (focus.kind === "lcs") return "使用 trace 的 lcs，a、b 按题目顺序原样传入，不传递推表或结果。";
   return (
     "本题适合在 compose_scene 中使用 " +
@@ -428,6 +462,19 @@ export function focusedDefinitions(focus, definitions, functions) {
   const properties = Object.fromEntries(
     ["title", "unit", protocol].filter((k) => schema.properties[k]).map((k) => [k, schema.properties[k]]),
   );
+  if(protocol==="imaging"){
+    const length={type:"number"};
+    properties.imaging={...properties.imaging,required:["object","screen"],additionalProperties:false,
+      properties:{object:length,screen:length,lens:length,focal:length,positions:{type:"array",items:length,minItems:1,maxItems:2}}};
+  }
+  if(protocol==="trace" && ["binary","roundrobin"].includes(focus.kind)){
+    const binary=focus.kind==="binary",num={type:"number"};
+    properties.trace={type:"object",required:binary?["kind","items","target"]:["kind","jobs","quantum"],additionalProperties:false,properties:{
+      kind:{type:"string",enum:[focus.kind]},
+      ...(binary?{items:{type:"array",items:num},target:num,op:{type:"string",enum:["lower","upper","equal"]},base:{type:"integer",enum:[0,1]},interval:{type:"string",enum:["halfOpen","closed"]}}:
+        {jobs:{type:"array",items:{type:"array",items:{},minItems:2,maxItems:3}},quantum:num,unit:{type:"string"}})
+    }};
+  }
   if(protocol==="slider")properties.slider={...properties.slider,required:["length"],properties:{
     length:{type:"number"},crossed:{type:"boolean"},from:{type:"string",enum:["floor","wall"],description:"测距起点。floor 为触地点，wall 为靠墙端。"},
     distance:{type:"number"},widths:{type:"array",items:{type:"number"},maxItems:6},initial:{type:"number"}
@@ -479,6 +526,14 @@ export function focusedDefinitions(focus, definitions, functions) {
           },
         },
       },
+    };
+  }
+  if(protocol==="trace" && focus.kind==="dijkstra") {
+    const name={type:"string"};
+    properties.trace={type:"object",required:["kind","source","target","edges"],additionalProperties:false,
+      properties:{kind:{type:"string",enum:["dijkstra"]},source:name,target:name,directed:{type:"boolean"},
+        nodes:{type:"array",items:name},edges:{type:"array",items:{type:"array",items:{},minItems:3,maxItems:3},
+          description:"每项 [起点,终点,非负权重]，保留原始节点名称与全部边"}}
     };
   }
   if (protocol === "trace" && ["paths", "lcs"].includes(focus.kind)) {

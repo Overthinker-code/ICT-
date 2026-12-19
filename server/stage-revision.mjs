@@ -26,6 +26,7 @@ export const editStageTool = {
       balance: schema.balance,
       discrete: schema.discrete,
       affine: schema.affine,
+      imaging:schema.imaging,
       quotient:schema.quotient,
       levels: schema.levels,
       intersections: schema.intersections,
@@ -83,9 +84,13 @@ export function editGuide(prior) {
     if (prior.kind === "discreteScene") return { discrete: input.source };
     if (prior.kind === "affineScene") return { affine: input.source };
     if (prior.kind === "traceScene") return { trace: activeTraceSource(prior) };
-    for (const key of ["transmission", "trends", "slider", "span", "quotient", "levels", "intersections", "projections", "field", "flight", "profile", "motion"])
+    for (const key of ["transmission", "trends", "slider", "span", "imaging", "quotient", "levels", "intersections", "projections", "field", "flight", "profile", "motion"])
       if (input[key]) return { [key]: input[key].source, unit };
     if (input.optics?.angles) return { optics: { angles: input.optics.angles } };
+    if(input.rigging?.source){
+      const source=input.rigging.source;
+      return {...source,objects:source.objects.map((o,index)=>({...o,index}))};
+    }
     if (input.rollingSource) return { ...input.rollingSource, unit };
     if (input.assembly) return { linkage: assemblyDefinition(input.assembly), unit };
     if (input.chain) return { chain: input.chain, unit };
@@ -166,12 +171,12 @@ export function reviseStage(prior, change, question) {
       return composeStage({ title, affine: updateAffine(prior, change) }, prior, question);
     if (change.affine) return invalid("一次关系族需要另建场景。");
     if (prior.kind === "traceScene")
-      return composeStage({ title, trace: updateTrace(prior, change) }, prior, question);
+      return composeStage({ title, trace: updateTrace(prior, change, question) }, prior, question);
     if (change.trace) return invalid("离散过程需要另建场景。");
     if (input.optics?.angles && change.optics?.angles) {
       return composeStage({ title, optics: { angles: change.optics.angles } }, prior, question);
     }
-    for(const k of ["levels","intersections","projections","quotient"]){
+    for(const k of ["levels","intersections","projections","quotient","imaging"]){
       if(!input[k]){
         if(change[k])return invalid("当前场景不支持这种修改，请另建新的实验。");
         continue;
@@ -179,6 +184,12 @@ export function reviseStage(prior, change, question) {
       const patch=change[k];
       if(!patch || typeof patch!=="object" || Array.isArray(patch) || !Object.keys(patch).length ||
          Object.keys(change).some(key=>!["version","title",k].includes(key)))return invalid("只提供需要修改的 "+k+" 条件。");
+      if(k==="imaging"){
+        const {object,screen,focal}=input.imaging;
+        const next={object,screen,...(!patch.positions&&{focal}),...patch};
+        if(!Object.hasOwn(patch,"lens")&&state?.lens>next.object&&state.lens<next.screen)next.lens=state.lens;
+        return composeStage({title,imaging:next,unit:input.unit},prior,question);
+      }
       if(k==="quotient"){
         const source=input.quotient.source;
         return composeStage({title,quotient:{...source,probe:state?.probe??source.probe,...patch}},prior,question);
@@ -330,7 +341,7 @@ export function reviseStage(prior, change, question) {
       ].some((k) => change[k] != null)
     )
       return invalid("还没有提供新条件。");
-    const base = input.rollingSource ? { ...input.rollingSource, unit: input.unit } : { ...input };
+    const base = input.rollingSource ? { ...input.rollingSource, unit: input.unit } : { ...(input.rigging?.source ?? input) };
     // Compiled metadata refers to the previous configuration. Every edit
     // must rebuild the constraint graph, never trust old verification flags.
     delete base.linkage;

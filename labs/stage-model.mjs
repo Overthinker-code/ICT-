@@ -1,3 +1,4 @@
+import {imagingKeys,imagingTerms,imagingReadings} from "./stage-imaging-model.mjs";
 import {quotientKeys,quotientTerms,quotientReadings} from "./stage-quotient-model.mjs";
 import {trendsKeys,trendsTerms} from "./stage-trends-model.mjs";
 import {levelKeys,levelTerms,levelReadings} from "./stage-levels.mjs";
@@ -108,7 +109,7 @@ export function stageCompiler(input) {
   const keys = new Set(controls.map((k) => k.key));
   test(keys.has(input.driver), "driver 须引用一个控件。");
   const driver = controls.find((c) => c.key === input.driver);
-  for(const [family,termsFor,keys] of [[input.quotient,quotientTerms,quotientKeys],[input.trends,trendsTerms,trendsKeys],[input.levels,levelTerms,levelKeys],[input.intersections,intersectionTerms,intersectionKeys]]){
+  for(const [family,termsFor,keys] of [[input.imaging,imagingTerms,imagingKeys],[input.quotient,quotientTerms,quotientKeys],[input.trends,trendsTerms,trendsKeys],[input.levels,levelTerms,levelKeys],[input.intersections,intersectionTerms,intersectionKeys]]){
     if(!family)continue;
     for (const key of keys){safeName(key);names[key]=true;}
     operations.push(s=>{
@@ -336,6 +337,7 @@ export function stageCompiler(input) {
 // has no height, area or foot: do not forward placeholder zeroes to the tutor.
 export function stageReadings(input, readings){
   if(input.slider && readings.gap>0)return {width:readings.width,gap:readings.gap};
+  if(input.imaging)return imagingReadings(readings);
   if(input.quotient)return quotientReadings(readings);
   if(input.levels)return levelReadings(readings);
   if(input.intersections)return intersectionReadings(input.intersections,readings);

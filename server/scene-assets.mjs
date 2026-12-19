@@ -97,6 +97,7 @@ const renderers = {
 const stageWidgets = {
   projections: ["stage-projections", "projectionsScene"],
   trends: ["stage-trends", "trendsScene"],
+  imaging: ["stage-imaging", "imagingScene"],
   quotient: ["stage-quotient", "quotientScene"],
   common: ["stage", "mechanicalScene"],
 };

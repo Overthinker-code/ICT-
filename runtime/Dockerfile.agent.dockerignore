@@ -39,6 +39,10 @@
 !server/experiment-verification.mjs
 !server/extra-verification.mjs
 !server/scene-audit.mjs
+!server/trace-route.mjs
+!server/trace-route-audit.mjs
+!server/stage-rigging.mjs
+!server/stage-imaging.mjs
 !server/stage-bindings.mjs
 !server/quantity-audit.mjs
 !server/draws-audit.mjs
@@ -89,6 +93,8 @@
 !labs/models.mjs
 !labs/scene-audit.mjs
 !labs/stage-model.mjs
+!labs/trace-route-model.mjs
+!labs/stage-imaging-model.mjs
 !labs/stage-trends-model.mjs
 !labs/stage-levels.mjs
 !labs/stage-quotient-model.mjs

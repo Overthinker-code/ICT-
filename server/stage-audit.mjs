@@ -1,3 +1,4 @@
+import { verifyImaging } from "./stage-imaging.mjs";
 import { verifyQuotient } from "./stage-quotient.mjs";
 import { verifyLevelFrame } from "./stage-levels.mjs";
 import { verifyIntersectionsFrame } from "./stage-intersections.mjs";
@@ -76,6 +77,7 @@ function inspectFrame(model, p) {
     );
   }
   inspectGeometry(model, shot);
+  if(model.input.imaging) verifyImaging(model.input.imaging,shot);
   if(model.input.quotient) verifyQuotient(model.input.quotient,shot);
   if(model.input.levels) verifyLevelFrame(model.input.levels,shot);
   if(model.input.intersections) verifyIntersectionsFrame(model.input.intersections,shot,model.input);
@@ -114,6 +116,8 @@ export function checkStageFrame(input, p, m) {
   if(input.trends && (Object.keys(m).length!==Object.keys(visible).length||
     Object.keys(visible).some(k=>m[k]!==visible[k])))fail("trends","提交的观测序号、原始读数或对应的差值与时序不一致。");
   if(input.slider && Object.keys(m).some(k=>!Object.hasOwn(visible,k)))fail("slider","越界状态不能报告高度或标记坐标。");
+  if(input.imaging && Object.keys(m).some(k=>!Object.hasOwn(visible,k)))
+    fail("imaging","物在焦面时没有有限的像距或放大率。");
   if(input.quotient && Object.keys(m).some(k=>!Object.hasOwn(visible,k)))
     fail("quotient","定义域外或超过读数量程时不能提交函数值。");
   if(input.levels && Object.keys(m).some(k=>!Object.hasOwn(visible,k)))
@@ -330,6 +334,7 @@ export function scanStage(input, defaults) {
   const rules = [
     "控件边界与组合",
     "运动与读数联动",
+    ...(input.imaging ? ["光心射线、平行入射光与物像共轭"] : []),
     ...(input.quotient ? ["原分母定义域、截距及交叉相乘"] : []),
     ...(input.levels ? ["横线交点、孤立值与开闭端点"] : []),
     ...(input.intersections ? ["实根个数、交点坐标与退化方程"] : []),

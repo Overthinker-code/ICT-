@@ -1,5 +1,6 @@
 import { stageReadings } from "../labs/stage-model.mjs";
 import { fail } from "./experiment-rules.mjs";
+import { riggingVerifier } from "./stage-rigging.mjs";
 
 // The expression for a reading and the expressions for the drawing are
 // independent inputs. A moving background can mask a stationary marker.
@@ -261,6 +262,7 @@ function checkLength(input, shot, o) {
 }
 
 export function stageBindings(input) {
+  const rigging = riggingVerifier(input);
   const { refs, standardFrame } = anchorIndex(input);
   const fields = [...input.controls, ...input.readings];
   const probes = [], links = [], rules = new Set();
@@ -345,6 +347,10 @@ export function stageBindings(input) {
   return {
     rules,
     inspect(shot) {
+      if (rigging) {
+        rigging.inspect(shot);
+        rules.add(rigging.rule);
+      }
       if (!probes.length && !links.length) return;
       const shown = new Map(shot.objects.map(o => [o.index, o]));
       for (const { index, rule, field, check } of links) {

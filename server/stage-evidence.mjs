@@ -1,4 +1,5 @@
 import { levelStatus, sliceGraph } from "../labs/stage-levels.mjs";
+import { compactArrangements } from "../labs/stage-projections-model.mjs";
 import { projectionEvidence, projectionOpening } from "./stage-projections.mjs";
 import { stageCompiler, stageReadings } from "../labs/stage-model.mjs";
 import { trendsOpening,trendsEvidence } from "./stage-trends.mjs";
@@ -12,6 +13,7 @@ function vector(pt) {
   return [rounded(pt.x), rounded(pt.y)];
 }
 function conclusions(input) {
+  if (input.imaging) return input.imaging.law;
   if (input.quotient) return input.quotient.law;
   if (input.levels) return input.levels.law;
   if (input.intersections) return input.intersections.law;
@@ -99,7 +101,8 @@ export function stageEvidence(lab) {
       return {
         read, assembly, goal: vector(points.T), tip: vector(points.P),
         ...(vars.reachable && !vars.singular && { elbow: vector(points.J) }),
-        ...(vars.bipose && { mirror: vector(points.K) }),
+        ...(vars.bipose && { mirror: vector(points.K),
+          midpointOnAxis: vector({x:(points.J.x+points.K.x)/2,y:(points.J.y+points.K.y)/2}) }),
       };
     }
     if (input.chain) {
@@ -117,6 +120,10 @@ export function stageEvidence(lab) {
   const move = input.points.filter((p) => p.drag).map(({ id, drag, dragY }) => ({ id, drag, dragY }));
   const evidence = { law: conclusions(input), initial: snapshot(defaults), observations, dragHandles: move };
   if(input.slider) evidence.slider=input.slider;
+  if(input.imaging){
+    const {object,screen,sharp,unit,focal}=input.imaging;
+    evidence.imaging={object,screen,sharp,unit,focal};
+  }
   if(input.quotient) {
     const {excluded,limit,roots,allZero,yIntercept,cancelled,m,b,residue}=input.quotient;
     evidence.quotient={excluded,cancelled,limit,roots,allZero,yIntercept,m,b,residue};
@@ -130,7 +137,10 @@ export function stageEvidence(lab) {
     const witnesses = plans.filter(p => p.kind !== "variant").map(({ kind, heights }) => ({
       kind, heights, rowTotals: heights.map(row => row.reduce((a, b) => a + b, 0)),
     }));
-    evidence.projections={minimum,maximum,unique,witnesses};
+    const {ways,minimumWays}=input.projections;
+    const arrangements=compactArrangements(input.projections);
+    evidence.projections={minimum,maximum,unique,ways,minimumWays,witnesses,
+      ...(arrangements?.length>1&&{arrangements})};
   }
   if (input.field) {
     const { roots, axisY, complete } = input.field;
@@ -156,6 +166,7 @@ const clean = (x) =>
 const fmt = (x) => (Math.abs(x) < 1e-11 ? 0 : Number(x.toPrecision(6)));
 const pair = (xy) => "(" + xy.map(fmt).join(", ") + ")";
 export function stageOpening(input, evidence) {
+  if(input.imaging) return input.imaging.law+"平移蓝色透镜，观察从同一个物点发出的光能否在屏上重合。";
   if(input.quotient) return input.quotient.law+"拖动蓝色探针，直接对照原分母与函数值。";
   if (input.levels) return levelStatus(input.levels,stageCompiler(input).frame())+"沿纵向拖动横线，在空心点和折点处分别观察交点数的变化。";
   if (input.intersections) return input.intersections.opening;

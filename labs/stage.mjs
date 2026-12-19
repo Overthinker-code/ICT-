@@ -1,3 +1,4 @@
+import { imagingScene } from "./stage-imaging.mjs";
 import { quotientScene } from "./stage-quotient.mjs";
 import { levelStatus } from "./stage-levels.mjs";
 import { projectionsScene } from "./stage-projections.mjs";
@@ -148,6 +149,7 @@ function pathsFor(model, input, state) {
 }
 
 export function dynamicScene(lab) {
+  if (lab.scene.input.imaging)return imagingScene(lab);
   if (lab.scene.input.quotient)return quotientScene(lab);
   if (lab.scene.input.trends) return trendsScene(lab);
   if (lab.scene.input.projections) return projectionsScene(lab);

@@ -17,7 +17,7 @@ export function mountLab(maker) {
   status.setAttribute("aria-live","polite");
   main.append(stage,status,metrics,toolbar,settings);
   const state={...scene.defaults}, inputRefresh=[], ranges={};
-  const derived=Object.entries(scene.quantities).filter(([key])=>!(scene.input?.quotient&&key==="bounded"));
+  const derived=Object.entries(scene.quantities).filter(([key])=>!(scene.input?.quotient&&key==="bounded"||scene.input?.imaging&&key==="finite"));
   let lastChapter=-1;
   const metricViews=derived.map(([key,{label,unit}])=>{
     const block=element("div",undefined,"measure"), value=element("strong","—");
@@ -39,6 +39,8 @@ export function mountLab(maker) {
       const result=scene.input?.motion && Math.abs(exact)<1e-12 ? 0 : exact;
       if(scene.kind==="freeSurface"&&(key==="period"||key==="elapsed"))text.parentElement.hidden=!state.slosh;
       let output=Number.isFinite(result)?(scene.kind==="statistics"?displayNumber(result):unit==="元"?result.toFixed(2):Number(result.toPrecision(5)))+ (unit?" "+unit:""):"—";
+      if(scene.input?.imaging&&key==="focused")output=result?"是":"否";
+      if(scene.input?.imaging&&key==="v"&&!Number.isFinite(result))output="无穷远";
       if(scene.input?.quotient&&key==="x"&&!readings.defined)output=scene.input.quotient.display.excluded;
       if(scene.input?.quotient&&key==="defined")output=result?"是":"否";
       if(scene.input?.quotient&&key==="fx"&&!Number.isFinite(result))output=readings.defined?"超量程":"未定义";
@@ -66,7 +68,9 @@ export function mountLab(maker) {
     for(const [key,value] of Object.entries(changes)){
       if(!Object.hasOwn(state,key)||!Number.isFinite(value))continue;
       const bounds=ranges[key];
-      const next=scene.kind==="traceScene"||scene.kind==="discreteScene"?Math.round(value):value;
+      const edgeWeight=scene.input?.source?.kind==="dijkstra" && /^weight\d+$/.test(key);
+      const integerControl=scene.kind==="discreteScene" || (scene.kind==="traceScene"&&!edgeWeight);
+      const next=integerControl?Math.round(value):value;
       state[key]=bounds?clamp(next,...bounds):next;
     }
     inputRefresh.forEach(update=>update());
