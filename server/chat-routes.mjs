@@ -14,7 +14,11 @@ function submissionKey(value) {
   return value;
 }
 
-function acceptRun(user, body) {
+// An open editor can outlive its login in another tab. The optional guard
+// belongs to the session, not the generation options or idempotency key.
+function acceptRun(user, { accountKey, ...body }) {
+  if (accountKey !== undefined && accountKey !== user.id)
+    throw bad(409, "账号已经切换，请回到原账号再发送。");
   submissionKey(body.requestId);
   const signature = createHash("sha256")
     .update(JSON.stringify(body))

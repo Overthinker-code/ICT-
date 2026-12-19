@@ -978,6 +978,10 @@ function App() {
     const seq = epoch.current,
       who = identity.current;
     item = protectReviewRetry(item, initialState, useMemory);
+    // Bind new chats (including pending drafts from older clients) before
+    // saving for retry. Existing chats and continuations have an owner.
+    if (!item.lookupOnly && !item.request.chat && !item.request.resume && item.request.accountKey === undefined)
+      item = { ...item, request: { ...item.request, accountKey: account } };
     const { request } = item,
       tag = request.requestId;
     const inView = () => epoch.current === seq && identity.current === who;

@@ -478,12 +478,14 @@ function AccountProfile({
     if (!dirty || writing) return;
     setWriting(true);
     try {
-      if (await mutate("instructions", "PUT", { text })) {
+      let failure = "保存没有完成。";
+      const data = { text, accountKey: state.accountKey };
+      if (await mutate("instructions", "PUT", data, undefined, (message) => { failure = message; })) {
         if (instructionDraft?.current?.account === state.accountKey && instructionDraft.current.text === text)
           instructionDraft.current = null;
         setDraft(null);
         setFeedback("已保存学习指令");
-      } else setFeedback("保存没有完成，草稿仍在。请重试。");
+      } else setFeedback(failure + "草稿仍在。");
     } catch {
       setFeedback("保存没有完成，草稿仍在。请重试。");
     } finally {

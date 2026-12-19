@@ -51,7 +51,9 @@ export function accountRoutes(app) {
     res.json(dashboard(req.user.id));
   });
   app.put("/api/instructions", (req, res) => {
-    const { text } = req.body;
+    const { text, accountKey } = req.body ?? {};
+    if (accountKey !== undefined && accountKey !== req.user.id)
+      throw bad(409, "账号已经切换，请回到原账号再保存学习指令。");
     if (typeof text !== "string" || text.length > 2000)
       throw bad(400, "学习指令最多 2000 字");
     run("UPDATE users SET instructions=? WHERE id=?", text.trim(), req.user.id);
