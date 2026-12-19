@@ -2,6 +2,7 @@ import {ExperimentHistory} from "./LabCheck.jsx";
 import React, { useEffect, useRef, useState } from "react";
 import {
   BookOpenText,
+  CalendarDays,
   Brain,
   Check,
   FileText,
@@ -20,6 +21,7 @@ import {
 } from "lucide-react";
 import MistakeBook from "./MistakeBook.jsx";
 import MemorySpace from "./MemorySpace.jsx";
+import LearningPath from "./LearningPath.jsx";
 import StudyHome from "./StudyHome.jsx";
 import Answer from "./AnswerView.jsx";
 import "./study-experience.css";
@@ -27,6 +29,7 @@ import "./profile-dashboard.css";
 
 const tabs = [
   [3, "学习概览", LayoutDashboard],
+  [4, "学习计划", CalendarDays],
   [1, "个人错题本", BookOpenText],
   [0, "学习记忆", Brain],
   [2, "学习指令", SlidersHorizontal],
@@ -81,7 +84,8 @@ function AccountHeader({ user, projects, auth, logout, openSettings, personalize
 function ProfileNavigation({ tab, select, memories, pending, unsaved }) {
   function move(e) {
     const index = tabs.findIndex(([i]) => i === tab);
-    const next = { ArrowLeft: (index + 3) % 4, ArrowRight: (index + 1) % 4, Home: 0, End: 3 }[e.key];
+    const n = tabs.length;
+    const next = { ArrowLeft: (index + n - 1) % n, ArrowRight: (index + 1) % n, Home: 0, End: n - 1 }[e.key];
     if (typeof next !== "number") return;
     e.preventDefault();
     e.currentTarget.children[next].focus();
@@ -412,6 +416,7 @@ function AccountProfile({
   review,
   resume,
   initialTab = 3,
+  onTabChange,
   openStudyPrompt,
   openFigure,
   openGoal,
@@ -444,13 +449,18 @@ function AccountProfile({
   const pane = useRef(null);
   function select(index, openRecall = false, category = "全部") {
     setTab(index);
+    if (index !== tab) onTabChange?.(index);
     setRecall(openRecall);
     setFilter(category);
     if (index !== 2) setBackground(false);
     const container = pane.current?.closest(".content");
     if (container && index !== tab) container.scrollTop = 0;
   }
-  useEffect(() => select(initialTab), [initialTab]);
+  useEffect(() => {
+    // External navigation can change the page. A local change already carries
+    // its own recall/category selection, so do not reset that selection twice.
+    if (initialTab !== tab) select(initialTab);
+  }, [initialTab]);
   const activeProjects = state.projects.filter((p) => !p.archived && !p.deleted);
   const active = new Set(activeProjects.map((p) => p.id));
   const goals = state.memories.filter(
@@ -515,6 +525,10 @@ function AccountProfile({
           manageGoals={() => select(0, false, "学习目标")}
           {...{ goal, latest, resume, openStudyPrompt, openGoal, openFigure, openLibrary, notify }}
         />
+      ) : tab === 4 ? (
+        <section className="study-plan-page" aria-label="学习计划和进展">
+          <LearningPath key={state.accountKey} {...{state, goal, actions:studyActions, openFigure, notify}} />
+        </section>
       ) : tab === 0 ? (
         <MemorySpace
           {...{ state, mutate, notify, resume, openGoal, studyActions, focusMemory }}
