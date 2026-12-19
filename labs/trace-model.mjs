@@ -1,3 +1,4 @@
+import { dpModel } from "./trace-dp.mjs";
 import { probabilities, series } from "./trace-data.mjs";
 // Bounded discrete experiments. The model supplies the input, never the
 // snapshots or lesson values. Replay can seek to any step in either direction.
@@ -360,6 +361,8 @@ function cycle(s) {
   );
 }
 const variants = {
+  paths: dpModel,
+  lcs: dpModel,
   normalize: (s) => probabilities(s, frameOf),
   series: (s) => series(s, frameOf),
   grid,
@@ -370,6 +373,8 @@ const variants = {
   cycle,
 };
 const keys = {
+  paths: ["shape", "blocked"],
+  lcs: ["a", "b"],
   normalize: ["size", "cells", "equal", "temperature", "causal"],
   series: ["items", "unit", "label", "view"],
   grid: ["shape", "order", "base"],
@@ -386,14 +391,14 @@ export function traceModel(source) {
       !Array.isArray(source) &&
       typeof source.kind === "string" &&
       Object.hasOwn(variants, source.kind),
-    "请选择 grid、scan、window、cache、arrange、cycle、series 或 normalize。",
+    "请选择 paths、lcs、grid、scan、window、cache、arrange、cycle、series 或 normalize。",
   );
   const allowed = ["kind", "at", ...keys[source.kind]];
   ok(
     Object.keys(source).every((k) => allowed.includes(k)),
     "当前操作仅允许 " + allowed.join("、") + "。",
   );
-  if (!["grid", "scan", "normalize"].includes(source.kind)) {
+  if (!["grid", "scan", "normalize", "paths", "lcs"].includes(source.kind)) {
     ok(
       Array.isArray(source.items) &&
         int(source.items.length, source.kind === "arrange" ? 0 : 1, 24) &&

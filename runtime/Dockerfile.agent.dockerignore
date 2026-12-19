@@ -40,6 +40,7 @@
 !server/extra-verification.mjs
 !server/scene-audit.mjs
 !server/discrete-schema.mjs
+!server/trace-dp-audit.mjs
 !server/discrete-audit.mjs
 !server/affine-input.mjs
 !server/linear-input.mjs
@@ -74,6 +75,8 @@
 !labs/stage-model.mjs
 !labs/discrete-model.mjs
 !labs/trace-model.mjs
+!labs/trace-dp.mjs
+!labs/trace-dp-view.mjs
 !labs/affine-model.mjs
 !labs/affine-chain.mjs
 !labs/trace-data.mjs

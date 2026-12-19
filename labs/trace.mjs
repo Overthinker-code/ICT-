@@ -1,3 +1,4 @@
+import { dpScene } from "./trace-dp-view.mjs";
 import { traceModel, labels, showNumber as fmt } from "./trace-model.mjs";
 
 import { element, block, note, cells } from "./trace-dom.mjs";
@@ -250,6 +251,7 @@ export function traceScene(lab) {
   const { scene, stage, state, set, button, choice, control, animate } = lab;
   const model = traceModel(scene.input.source);
   const { total, lenses, source } = model;
+  if (source.kind === "paths" || source.kind === "lcs") return dpScene(lab, model);
   stage.dataset.panel = "trace";
   const top = block(stage, "tr-top");
   const count = block(top, "tr-count");

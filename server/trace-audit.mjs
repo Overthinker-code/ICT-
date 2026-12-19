@@ -1,3 +1,4 @@
+import { tableCheck, tableSamples } from "./trace-dp-audit.mjs";
 import { traceModel } from "../labs/trace-model.mjs";
 import { fail, same, result } from "./experiment-rules.mjs";
 
@@ -204,10 +205,14 @@ function independent(s, p, f) {
   }
   fail("discrete", "未知的离散过程。");
 }
-function check(model, p, m) {
+const tableAudit = (s) => (s.kind === "paths" || s.kind === "lcs") ? tableCheck(s) : null;
+function check(model, p, m, audit = tableAudit(model.source)) {
   const frame = model.frame(p);
-  for (const [key, v] of Object.entries(independent(model.source, p, frame))) same(key, frame.read[key], v);
-  for (const [key, v] of Object.entries(frame.read)) same(key, m[key], v);
+  for (const [key, v] of Object.entries(audit ? audit(p, frame) : independent(model.source, p, frame))) same(key, frame.read[key], v);
+  for (const [key, v] of Object.entries(frame.read)) {
+    if (audit && v !== m[key]) fail("table", "递推读数必须与整数表格完全一致。");
+    same(key, m[key], v);
+  }
 }
 export function checkTraceFrame(input, p, m) {
   check(traceModel(input.source), p, m);
@@ -222,6 +227,11 @@ export function auditTrace(input, defaults) {
     match(input.landmarks, traceLandmarks(model));
     for (const [k, v] of Object.entries(expected)) same(k, defaults[k], v);
     let samples = 0;
+    const audit = tableAudit(input.source);
+    if (audit) {
+      match(Object.keys(defaults).sort(), Object.keys(expected).sort());
+      model.frame(defaults);
+    }
     if (input.source.kind === "arrange" && input.source.target) {
       let previous;
       for (let cursor = 1; cursor <= model.total; cursor++) {
@@ -236,11 +246,16 @@ export function auditTrace(input, defaults) {
     }
     for (let cursor = 1; cursor <= model.total; cursor++)
       for (const view of model.lenses ? [0, 1] : [undefined]) {
-        const p = { cursor, ...(view !== undefined && { view }) };
-        check(model, p, model.frame(p).read);
+        const p = { ...expected, cursor, ...(view !== undefined && { view }) };
+        check(model, p, model.frame(p).read, audit);
         samples++;
       }
-    return { ...report, ok: true, checked: true, samples, rules, scope: "离散过程 · " + samples + " 组状态" };
+    if (audit) for (const p of tableSamples(model, expected)) {
+      check(model, p, model.frame(p).read, audit);
+      samples++;
+    }
+    const verifiedRules = audit ? rules.concat(input.source.kind === "paths" ? "首个障碍分类计数与路径核对" : "子序列枚举、去重与回溯") : rules;
+    return { ...report, ok: true, checked: true, samples, rules: verifiedRules, scope: "离散过程 · " + samples + " 组状态" };
   } catch (e) {
     return { ...report, issues: [{ code: e.rule || "trace", message: e.message }] };
   }
