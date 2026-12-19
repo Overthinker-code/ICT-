@@ -11,7 +11,7 @@ import { canvasGuideFromTargets } from "./canvas-lesson.mjs";
 import { conceptSource, refreshConceptView } from "./concept-lab.mjs";
 import { mountFigureLibrary } from "./figure-library.mjs";
 import { bad, ownedChat, str } from "./http-input.mjs";
-import { canVerify, currentObservation, experimentValues } from "./lab-replay.mjs";
+import { canVerify, currentObservation, experimentValues, withSampleControls } from "./lab-replay.mjs";
 import { sceneDetails } from "./scene-history.mjs";
 import { atomic, remember, row, rows, run } from "./store.mjs";
 
@@ -23,6 +23,7 @@ export function artifact(uid, id) {
   );
   if (!a) throw bad(404, "实验不存在");
   ownedChat(uid, a.chat);
+  if (a.server === "math") return withSampleControls(a);
   if (a.server==="physics" && a.scene && a.html) {
     const scene=JSON.parse(a.scene);
     if (isLight(scene.type)) {

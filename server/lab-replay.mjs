@@ -26,6 +26,7 @@ const kinds = new Set([
   "lamps",
   "progression",
   "routeMotion",
+  "sample_statistics",
   "constructed_plot",
   "ellipse_foci",
   "vector_complex",
@@ -49,6 +50,32 @@ const kinds = new Set([
   "transformer",
   "opticalBench",
 ]);
+// Older domain canvases only exposed the selected row and bin count. The
+// view is rendered by today's module, so derive its controls from the same
+// original observations without amending archived evidence or preferences.
+export function withSampleControls(record) {
+  if (record.server !== "math" || !record.scene || !record.html) return record;
+  const scene = JSON.parse(record.scene);
+  if (scene?.type !== "sample_statistics" || !Array.isArray(scene.inputs?.values)) return record;
+  const defaults = JSON.parse(record.defaults || "{}");
+  if (Object.hasOwn(defaults, "value") && JSON.parse(record.parameter_keys || "[]").includes("value"))
+    return record;
+  try {
+    const live = evaluateDomain(scene.type, { ...scene.parameters, ...defaults }, scene.inputs);
+    return {
+      ...record,
+      defaults: JSON.stringify(live.defaults),
+      parameter_keys: JSON.stringify(live.parameterKeys),
+      quantities: JSON.stringify(live.quantities),
+      measurement_keys: JSON.stringify(Object.keys(live.measurements)),
+      measurements: JSON.stringify(live.measurements),
+    };
+  } catch {
+    // A historical format that cannot be re-evaluated keeps its original controls.
+    return record;
+  }
+}
+
 export function canVerify(item) {
   const kind = item.server === "visual" ? item.tool : JSON.parse(item.scene || "null")?.type;
   return kinds.has(kind) || (item.server === "physics" && hasPhysicsCheck(kind));
@@ -58,6 +85,11 @@ export function labState(item, values) {
   const scene = JSON.parse(item.scene || "null");
   let kind = lab?.kind ?? scene?.type;
   const p = { ...scene?.parameters, ...JSON.parse(item.defaults), ...values };
+  // A pre-drag client may send only the selected index. In that case the
+  // value must come from that row, never from an earlier selection.
+  if (kind === "sample_statistics" && Array.isArray(scene?.inputs?.values) &&
+      values?.item !== undefined && values.item !== scene.parameters?.item && values.value === undefined)
+    p.value = scene.inputs.values[p.item - 1];
   if (isLight(kind)) {
     kind = p.panel === 2 ? "photoelectric" : "double_slit";
     Object.assign(p, opticalState(scene, values));
@@ -86,7 +118,7 @@ function recompute(item, snapshot) {
     section = result.section;
     snapshot.measurements = result.measurements;
   }
-  if (["constructed_plot", "ellipse_foci", "vector_complex", "calculus"].includes(kind)) {
+  if (["constructed_plot", "ellipse_foci", "vector_complex", "calculus", "sample_statistics"].includes(kind)) {
     const model = evaluateDomain(kind, p, input);
     snapshot.measurements = model.measurements;
     signedRegions = model.signedRegions;
