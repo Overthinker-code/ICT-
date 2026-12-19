@@ -610,3 +610,22 @@ test("短答补写若中断，保留已经计量的请求和流中断原因", as
   }}),e=>e.code==="MODEL_STREAM_INTERRUPTED"&&e.turnUsage.output===64);
   assert.equal(n,2);
 });
+
+test("拒绝的绘图输入只供修复，最终正文保留题目、引用和原档位",async()=>{
+ const requests=[];
+ const next=maasTurn({...context,effort:"max",sources:[{key:"S1",excerpt:"两面夹角为 36°"}]},async(_,r)=>{
+   requests.push(JSON.parse(r.body));return packet({role:"assistant",content:"反射方向见下。"});
+ });
+ const obs=[{callId:"q",server:"visual",error:true,tool:"compose_scene",summary:"INVALID_RADIUS xyz"}];
+ await next(obs,{final:true,note:"terminal"});
+ const req=requests[0];assert.equal(req.reasoning_effort,"max");
+ assert.ok(JSON.stringify(req).includes("两面夹角"));assert.ok(JSON.stringify(req).includes(context.query));
+ assert.ok(!JSON.stringify(req).includes("INVALID_RADIUS"));assert.ok(!req.tools);
+ assert.equal(obs[0].summary,"INVALID_RADIUS xyz");
+});
+test("资料查找失败时保留证据不足的提示，不能当作绘图报错处理",async()=>{
+ let received;
+ const next=maasTurn(context,async(_,r)=>{received=JSON.parse(r.body);return packet({role:"assistant",content:"需要补图。"});});
+ await next([{callId:"q",server:"whatif.library",error:true,summary:"MISSING_PAGE_3"}],{final:true,note:"terminal"});
+ assert.ok(JSON.stringify(received).includes("MISSING_PAGE_3"));
+});
