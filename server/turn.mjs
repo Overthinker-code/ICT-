@@ -192,7 +192,7 @@ export async function runTurn({
         try {
           recovered = await next(observations, {
             final:true,synthesize:true,
-            note:"请按原题要求直接给出结论和关键推导。只使用已明确的题设与资料。没有生成画布，请用正文中的具体数字、公式、分组比较或示意辅助理解，不要提及打开实验或调用工具。",
+            note:"从题设列式并逐步计算，最后再给统一结论。先把结果代回约束核对并检查量纲，避免在推导前猜报数值。只使用已明确的题设与资料。没有生成画布，请用正文中的具体数字、公式、分组比较或示意辅助理解，不要提及打开实验或调用工具。",
           });
           metering(recovered);
           if (!recovered.calls.length && recovered.text?.trim()) {

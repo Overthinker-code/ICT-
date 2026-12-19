@@ -101,6 +101,12 @@ export function translationRequest(text) {
   // input to the explanation, without changing explicit translation requests.
   const directive=/(?:^|[。；，,;:：\n])\s*(?:请|帮我|请帮我|直接|只需|只要|只)?\s*(?:翻译(?:一下|这|下|成|为|以下|[：:「“"《])|译成|译为|英译中|中译英|translate\b)|(?:翻译|译|翻)(?:为|成)(?:中|英|德|日|法|韩|西班牙)|(?:将|把).{0,50}(?:译成|译为|翻译一下|翻译出来)/i;
   if (directive.test(text)) return true;
+  // A process clause describes what a system is doing, even when the
+  // teaching question follows it. Explicit output-language directives win.
+  if (/(?:翻译|译出)[^。！？\n]{0,22}(?:时|的过程中|的时候|是怎么|是如何)/.test(text) &&
+      /编码器|解码器|机器翻译|注意力|transformers?|神经网络|模型/i.test(text) &&
+      /架构|流程|原理|如何|怎么|为什么|机制|讲解|图解|解释/.test(text) &&
+      !/(?:帮我|请你?|麻烦|需要你|为我|给我)(?:把.{0,24})?翻译|翻译[：:「“"]/.test(text)) return false;
   const example=/(?:机器|神经|文本|句子|自动|中英|英汉|语言)?翻译\s*(?:的)?(?:举例|例子|示例|案例|任务|场景|过程|问题|流程|步骤|模型|为例)|(?:用|以|拿|通过).{0,14}翻译.{0,12}(?:来讲|为例|演示|说明)/;
   if (example.test(text) && /讲|原理|如何|怎么|为什么|过程|结构|演示|示意|展示|解释|说明|可视化|理解|图解/.test(text)) return false;
   return /(?:翻译|译成|译为|翻成|翻为|译文|中译英|英译中|用(?:英语|英文)怎么说)(?!软件|器|系统|工具|模型|原理|技术)|\btranslate\b/i.test(text)

@@ -51,11 +51,13 @@ test("文字追问保留原题条件；资料、历史和混合排除始终优�
 import { conceptLab } from "./concept-lab.mjs";
 test("an example survives the whole routing chain, while commands stay text-only", () => {
   for (const q of [
+    "Transformer 翻译一个句子时，编码器与解码器怎么传递信息？",
+    "我想弄懂 Transformer 翻译一句话时，编码器和解码器是怎么配合的？能给我完整的架构，逐词看看注意力怎么变吗？",
     "用一个翻译案例解释 Transformer 里面的交叉注意力，给我看看架构图",
     "用机器翻译举例说明 Transformer 的自注意力和交叉注意力，有图可拖。",
     "用法语和中文的翻译过程来讲编码器和解码器，画个 Transformer。",
   ]) assert.equal(conceptLab(q)?.kind, "transformer", q);
-  for (const q of ["帮我翻译这个 Transformer 架构图", "把这段 Transformer 的论文翻译成中文", "Translate this Transformer caption"]) {
+  for (const q of ["请翻译这段介绍 Transformer 翻译过程时解释架构的中文", "帮我翻译这个 Transformer 架构图", "把这段 Transformer 的论文翻译成中文", "Translate this Transformer caption"]) {
     assert.equal(conceptLab(q), null, q);
   }
 });
