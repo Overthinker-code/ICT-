@@ -2,7 +2,7 @@ import { scalarCompiler } from "../math-mcp/scalar-expression.mjs";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { auditPlot } from "./constructed-audit.mjs";
-import { axisSamples, jointSamples } from "./plot-domain.mjs";
+import { axisSamples, criticalStates, jointSamples } from "./plot-domain.mjs";
 
 const control = { min: 0, max: 1, step: 0.01 };
 function audit(y, field = control, extra = {}) {
@@ -91,4 +91,25 @@ test("平方根边界只吸收相消的舍入噪声，保留微小负数和分�
   assert(Number.isNaN(compile("sqrt(-1e-18)")({})));
   assert(Number.isNaN(compile("sqrt(1e-18-2e-18)")({})));
   assert(Number.isNaN(compile("sqrt(-1/0-1)")({})));
+});
+
+test("二次型在两控件网格之外的极点、负根区和边角切触需要独立检查", () => {
+  const controls = { a: { min: 0, max: 1, step: .125 }, b: { min: 0, max: 1, step: .2 } };
+  const inspect = (y) => auditPlot(
+    { a: 0, b: 0 }, {}, { controls, points: [{ label: "P", x: "a+b", y }] }, true,
+  );
+  for (const [a, b] of [[.376157, .58873], [.96831, .194161], [.0025, .95137]]) {
+    const q = "(a-" + a + ")^2+(b-" + b + ")^2";
+    const rotated = q + "+(a-" + a + ")*(b-" + b + ")";
+    for (const source of ["1/(" + q + ")", "ln(" + rotated + ")", "sqrt(" + rotated + "-1e-8)", "acos(1.0000001-(" + q + "))"]) {
+      assert.throws(() => inspect(source), (e) => e.rule === "domain" && e.message.includes("联调"), source);
+    }
+    assert.equal(inspect("sqrt(" + rotated + ")").checked, true);
+    assert.equal(inspect("ln(1+" + rotated + ")").checked, true);
+  }
+  assert.throws(() => inspect("sqrt((a-0.38991)^2+(1-b)-1e-7)"), /联调.*b=1/);
+  assert.throws(() => inspect("ln((3*a-1)^2+(7*b-5)^2)"), /真数/);
+  assert.throws(() => audit("ln((7*u-3)^2)"), /真数/);
+  const points = criticalStates(["a*b*(a-b)"], Object.entries(controls), { a: 0, b: 0 });
+  assert.deepEqual(points, []);
 });

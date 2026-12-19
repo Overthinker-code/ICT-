@@ -30,6 +30,8 @@
 !shared/instrument-scenes.mjs
 !server/plot-physics.mjs
 !server/plot-domain.mjs
+!server/plot-trajectory.mjs
+!server/plot-geometry.mjs
 !server/constructed-audit.mjs
 !server/experiment-rules.mjs
 !server/experiment-subjects.mjs

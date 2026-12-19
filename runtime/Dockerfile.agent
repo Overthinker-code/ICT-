@@ -6,7 +6,7 @@ RUN npm ci --omit=dev
 
 COPY server/agent-envelope.mjs server/section-lesson.mjs server/agentarts-iam.mjs server/agent.mjs server/calculus-answer.mjs server/calculus-arithmetic.mjs server/grading.mjs server/methods.mjs server/model.mjs server/steps.mjs server/stream.mjs server/subject-tools.mjs server/tools.mjs server/turn.mjs server/visual-answer.mjs server/plot-interaction.mjs server/
 COPY shared/scene-playback.mjs shared/canvas-lesson.mjs shared/instrument-scenes.mjs shared/
-COPY server/plot-physics.mjs server/plot-domain.mjs server/constructed-audit.mjs server/experiment-rules.mjs server/experiment-subjects.mjs server/experiment-verification.mjs server/extra-verification.mjs server/scene-audit.mjs server/workshop-assembly.mjs server/workshop-clearance.mjs server/
+COPY server/plot-physics.mjs server/plot-domain.mjs server/plot-trajectory.mjs server/plot-geometry.mjs server/constructed-audit.mjs server/experiment-rules.mjs server/experiment-subjects.mjs server/experiment-verification.mjs server/extra-verification.mjs server/scene-audit.mjs server/workshop-assembly.mjs server/workshop-clearance.mjs server/
 COPY server/workshop-cascade.mjs server/workshop-parallel.mjs server/workshop-relations.mjs server/workshop-rope.mjs server/workshop-travel.mjs server/
 COPY labs/workshop.mjs labs/joints.mjs labs/workshop-motion.mjs labs/models.mjs labs/scene-audit.mjs labs/
 COPY chord-studio.mjs conic-hit.mjs ./

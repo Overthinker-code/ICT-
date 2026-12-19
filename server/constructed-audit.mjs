@@ -1,4 +1,6 @@
-import { auditOperands, axisSamples, jointSamples, sweepValues } from "./plot-domain.mjs";
+import { auditOperands, axisSamples, criticalStates, jointSamples, tokensOf } from "./plot-domain.mjs";
+import { boundParameter, closeUp, plotGeometryRules, prepareGeometry } from "./plot-geometry.mjs";
+import { prepareTrajectory, trajectoryRules } from "./plot-trajectory.mjs";
 export { sweepValues } from "./plot-domain.mjs";
 import { polynomialTools } from "../math-mcp/domains/polynomial.mjs";
 import { domainUtilities } from "../math-mcp/domains/shared.mjs";
@@ -45,6 +47,9 @@ function locus(curve, points, controls) {
   );
   if (matches.length !== 1) return;
   const point = matches[0];
+  if (point.curve !== undefined || point.at !== undefined) return;
+  const at = boundParameter(curve, point);
+  if (at !== undefined) return { point, at };
   const tokens = (point.x + " " + point.y).match(names) ?? [];
   const keys = Object.keys(controls).filter((k) => tokens.includes(k));
   if (keys.length !== 1) return;
@@ -256,7 +261,7 @@ export function preparePlot(args) {
     }
     for (const o of [...values(spec.readings), ...values(spec.points)]) {
       if (!record(o)) return args;
-      for (const prop of ["expression", "x", "y", "dragX", "dragY"])
+      for (const prop of ["expression", "x", "y", "at", "dragX", "dragY"])
         if (typeof o[prop] === "string") o[prop] = o[prop].replace(names, (s) => (s === key ? alias : s));
     }
   }
@@ -330,12 +335,8 @@ export function preparePlot(args) {
   for (const r of values(spec.readings)) r.expression = expand(r.expression);
   for (const pt of values(spec.points)) {
     if (!record(pt)) return args;
-    for (const axis of ["x", "y"]) {
-      const drag = "drag" + axis.toUpperCase();
-      pt[axis] = expand(pt[axis]);
-      if (typeof pt[axis] === "string" && Object.hasOwn(controls, pt[axis])) pt[drag] = pt[axis];
-      else if (pt[drag] !== undefined) delete pt[drag];
-    }
+    if (pt.at !== undefined) pt.at = expand(pt.at);
+    for (const axis of ["x", "y"]) if (pt[axis] !== undefined) pt[axis] = expand(pt[axis]);
   }
   for (const curve of values(spec.curves)) {
     if (!record(curve)) return args;
@@ -344,7 +345,7 @@ export function preparePlot(args) {
   }
   for (const curve of values(spec.curves)) {
     const match = locus(curve, values(spec.points), controls);
-    if (match) Object.assign(curve, match.path);
+    if (match?.path) Object.assign(curve, match.path);
     // A curve of the form (u, f(u)) with u tied to a slider evaluates
     // to one repeated pixel. Reparameterize only on the exact same domain.
     const key = curve.x,
@@ -359,6 +360,14 @@ export function preparePlot(args) {
   }
   if (spec.window === undefined && values(spec.points).length) spec.window = [-8, 8, -6, 6];
   if (Array.isArray(spec.window)) spec.window = spec.window.map((v) => bound(expand(v)));
+  prepareGeometry(spec, p);
+  for (const pt of values(spec.points)) {
+    for (const axis of ["x", "y"]) {
+      const drag = "drag" + axis.toUpperCase();
+      if (typeof pt[axis] === "string" && Object.hasOwn(controls, pt[axis])) pt[drag] = pt[axis];
+      else if (pt[drag] !== undefined) delete pt[drag];
+    }
+  }
   if (Array.isArray(spec.segments)) {
     const edges = new Set();
     spec.segments = spec.segments
@@ -389,29 +398,40 @@ export function preparePlot(args) {
         Object.values(controls)[0].step = "any";
     } catch {}
   }
-  // Include the complete travel of every marker in a stable viewport.
+  prepareTrajectory(spec,p);
+  // Fit the keyboard grid, continuous drag samples and the critical points
+  // of supported polynomials into a single stable viewport.
   // Large excursions need a new model rather than an unreadably tiny drawing.
   if (
-    values(spec.points).length &&
+    values(spec.points).length && !closeUp(spec) &&
     Array.isArray(spec.window) &&
     spec.window.length === 4 &&
     spec.window.every(finite)
   ) {
     const compile = scalarCompiler(controls);
+    const expressions = spec.points.flatMap((pt) => [pt.x, pt.y]);
+    const tokens = new Set(expressions.flatMap(tokensOf));
+    const entries = Object.entries(controls).filter(([k]) => tokens.has(k));
     const states = [
       p,
-      ...Object.entries(controls).flatMap(([key, f]) => sweepValues(f).map((v) => ({ ...p, [key]: v }))),
+      ...entries.flatMap(([key, f]) => [...axisSamples(f, entries.length)].map((v) => ({ ...p, [key]: v }))),
+      ...jointSamples(entries, p).states.map((state) => ({ ...p, ...state })),
+      ...criticalStates(expressions, entries, p),
     ];
     for (const [j, axis] of ["x", "y"].entries()) {
       const coords = spec.points.map((pt) => compile(pt[axis]));
-      const data = states.flatMap((s) => coords.map((fn) => fn(s))).filter(finite);
+      let min = Infinity, max = -Infinity;
+      for (const state of states) for (const fn of coords) {
+        const value = fn(state);
+        if (!finite(value)) continue;
+        min = Math.min(min, value);
+        max = Math.max(max, value);
+      }
       const k = j * 2,
         lo = spec.window[k],
         hi = spec.window[k + 1],
         span = hi - lo;
-      if (span <= 0 || !data.length) continue;
-      const min = Math.min(...data),
-        max = Math.max(...data);
+      if (span <= 0 || !finite(min)) continue;
       if (min < lo - span * 3 || max > hi + span * 3)
         throw Error("端点离开视野过远，请检查 " + axis + " 的单位、范围与分母。");
       if (min < lo) spec.window[k] = min - 0.06 * span;
@@ -567,7 +587,8 @@ export function auditPlot(params, measurements, input, sweep = false) {
     : undefined);
   if (Object.keys(controls).length > 10 || points.length > 16 || curves.length > 12 || readings.length > 12)
     fail("size", "构造规模超限。");
-  const markers = points.map((pt) => [compile(pt.x), compile(pt.y), pt.label]);
+  const markers = points.map((pt) => [compile(pt.x), compile(pt.y), pt.label,
+    !closeUp(input) && (pt.dragX || pt.dragY || /当前点|实时位置|动点/.test(pt.label))]);
   const paths = curves.map((c) => [
     compile(c.x ?? "t", true),
     compile(c.y, true),
@@ -576,7 +597,7 @@ export function auditPlot(params, measurements, input, sweep = false) {
   ]);
   const loci = curves.flatMap((c, i) => {
     const match = locus(c, points, controls);
-    return match ? [{ ...match, compiled: paths[i] }] : [];
+    return match ? [{ ...match, sample: compile(match.at ?? match.key), compiled: paths[i] }] : [];
   });
   for (const c of curves) {
     const tokens = (String(c.x ?? "t") + " " + c.y).match(names) ?? [];
@@ -588,20 +609,22 @@ export function auditPlot(params, measurements, input, sweep = false) {
   const group = additiveGroup(readings);
   const area = areaConstraint(input),
     balance = verticalBalance(input),
-    geometry = geometryRules(input);
+    geometry = [...geometryRules(input), ...plotGeometryRules(input, compile), ...trajectoryRules(input)];
   const checkpoints = [];
   const probe = (p, where) => {
     const coords = new Map(),
       readingsAtPoint = Object.create(null);
     let visible = 0;
     const samples = [];
-    for (const [x, y, label] of markers) {
+    for (const [x, y, label, tracked] of markers) {
       const a = x(p),
         b = y(p);
       if (!finite(a) || !finite(b) || Math.max(Math.abs(a), Math.abs(b)) > 1e6)
         fail("point", where + "的点 " + label + " 坐标无效，请检查根号和分母。");
       coords.set(label, [a, b]);
       if (inside(a, b)) visible++;
+      else if (tracked && (a < w[0]-1e-9 || a > w[1]+1e-9 || b < w[2]-1e-9 || b > w[3]+1e-9))
+        fail("window", where + "的动点 " + label + " 离开画面，请调整 window 覆盖完整行程。");
       samples.push(a, b);
     }
     for (const [x, y, a, b] of paths) {
@@ -624,11 +647,11 @@ export function auditPlot(params, measurements, input, sweep = false) {
       samples.push(v);
     }
     for (const {
-      key,
+      sample,
       point,
       compiled: [x, y, a, b],
     } of loci) {
-      const t = p[key],
+      const t = sample(p),
         [u, v] = coords.get(point.label);
       if (t < a || t > b) fail("locus", "轨迹没有覆盖动点的范围。");
       same("轨迹横坐标", x(p, t), u);
@@ -673,7 +696,10 @@ export function auditPlot(params, measurements, input, sweep = false) {
     for (const [key, f] of entries) {
       let changed = false,
         moved = false;
-      for (const v of axisSamples(f, entries.length)) {
+      const tests=axisSamples(f,entries.length);
+      for(const rule of geometry)for(const point of rule.critical??[])
+        if(point.key===key&&point.value>=f.min&&point.value<=f.max)tests.add(point.value);
+      for (const v of tests) {
         if (v === params[key]) continue;
         const s = probe({ ...params, [key]: v }, key + "=" + v);
         count++;
@@ -693,6 +719,23 @@ export function auditPlot(params, measurements, input, sweep = false) {
         !group
       )
         fail("frozen", "只有读数在变。请将 " + key + " 写进轮廓顶点或动点坐标，拖动时同步改变图形。");
+      // At a zero initial amplitude a second control can be masked, e.g.
+      // a*b with a=0. Compare two settings of this key while freezing all
+      // the other controls at exactly the same alternate values.
+      if (!changed && entries.length > 1) {
+        for (const fraction of [1, .5, 0, .375]) {
+          const state = Object.fromEntries(entries.map(([k, field]) =>
+            [k, fraction === 1 ? field.max : field.min + fraction * (field.max - field.min)]));
+          const at = (v) => {
+            count++;
+            return probe({ ...state, [key]: v }, "联调 " + key + "=" + v);
+          };
+          const anchor = at(f.min);
+          changed = [f.max, (f.min + f.max) / 2, f.min + (f.max - f.min) / 4].some((v) =>
+            at(v).some((x, i) => !Object.is(x, anchor[i])));
+          if (changed) break;
+        }
+      }
       if (!changed) fail("inactive", "调节 " + key + " 不影响图形或读数，请绑定公式或删除空控件。");
     }
   if (extrema)
@@ -704,6 +747,13 @@ export function auditPlot(params, measurements, input, sweep = false) {
   for (const state of combinations?.states ?? []) {
     probe(state, "联调 " + entries.map(([k]) => k + "=" + Number(state[k].toPrecision(7))).join("、"));
     count++;
+  }
+  if (sweep) {
+    const expressions = points.flatMap((pt) => [pt.x, pt.y]);
+    for (const state of criticalStates(expressions, entries, params)) {
+      probe(state, "坐标极值检查");
+      count++;
+    }
   }
   return {
     ...result(

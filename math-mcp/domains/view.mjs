@@ -39,7 +39,7 @@ export function mountDomain(config,family,h,mountRuler) {
   }
   function updateControl(k) {
     const {num,range}=controls.get(k);
-    num.value=String(p[k]);
+    num.value=String(model.fields[k].choices?Math.round(p[k]):p[k]);
     if(range){
       const [lo,hi]=fitRange(model.fields[k],p[k],k);
       if((config.type==="polynomial_monotonicity"&&k==="probe")||(config.type==="stopping_distance"&&k==="time")||(config.type==="parabola_line"&&k==="b")||p[k]<Number(range.min)||p[k]>Number(range.max)||range.min===""){
@@ -128,11 +128,31 @@ export function mountDomain(config,family,h,mountRuler) {
   // so points approaching each other can still be grabbed via their separate labels.
   function markPoints(ctx, markers, frame, paths) {
     const { left, right, top, bottom } = frame;
+    // Work in CSS pixels after the final camera transform. Keep coincident
+    // points at their exact coordinates, reserve concentric rings, and let
+    // their labels choose different sides. The original handle order and
+    // the hit boxes remain tied to the original marker objects.
+    const constructed=config.type==="constructed_plot";
+    const priority=m=>m.handle?2:m.pt.dynamic?1:0;
+    const paint=constructed?[...markers].sort((a,b)=>priority(b)-priority(a)):markers;
+    if(constructed){
+      const grouped=new Set();
+      for(const mark of paint){
+        if(grouped.has(mark))continue;
+        const group=paint.filter(m=>!grouped.has(m)&&Math.hypot(m.x-mark.x,m.y-mark.y)<.6);
+        group.forEach((m,i)=>{
+          grouped.add(m);
+          if(group.length<2)return;
+          m.stack=i;
+          m.r=3.2+Math.min(3,group.length-1-i)*3.1;
+        });
+      }
+    }
     const occupied = markers.map(({x,y,r,handle}) => {
-      const radius=handle?9:r;
+      const radius=handle?Math.max(9,r):r;
       return {left:x-radius, right:x+radius, top:y-radius, bottom:y+radius};
     });
-    for (const {x,y,pt,handle,r} of markers) {
+    for (const {x,y,pt,handle,r} of paint) {
       if (handle) {
         ctx.beginPath(); ctx.arc(x,y,9,0,Math.PI*2);
         ctx.fillStyle=color(pt.color)+"28"; ctx.fill();
@@ -145,7 +165,7 @@ export function mountDomain(config,family,h,mountRuler) {
         ctx.strokeStyle=color(pt.color);ctx.stroke();
       }
     }
-    for (const marker of markers) {
+    for (const marker of paint) {
       const {x,y,pt} = marker;
       if (!pt.label) continue;
       ctx.font = /^[A-Za-z][0-9′’]*$/.test(pt.label) ? "italic bold 15px Georgia" : "600 13px system-ui";
@@ -155,19 +175,30 @@ export function mountDomain(config,family,h,mountRuler) {
       const lowerEndpoint = pt.dragX === "a" && p.a <= p.b || pt.dragX === "b" && p.b < p.a;
       // Labels may move vertically to avoid a curve. For nearby points in
       // the same row keep their horizontal order and lead back to the owner.
-      const neighbours=markers.filter(m=>m!==marker && Math.abs(m.y-y)<height && Math.abs(m.x-x)<width+22 && m.x!==x);
+      const nearby=constructed?2*width+12:width+22;
+      const neighbours=markers.filter(m=>m!==marker && Math.abs(m.y-y)<height && Math.abs(m.x-x)<nearby && Math.abs(m.x-x)>.6);
+      const column=constructed?markers.filter(m=>m!==marker&&Math.abs(m.x-x)<12&&Math.abs(m.y-y)>.6&&Math.abs(m.y-y)<height*3):[];
       const before=neighbours.filter(m=>m.x<x), after=neighbours.filter(m=>m.x>x);
-      const side = pt.labelSide === "left" || lowerEndpoint || (after.length && !before.length) ? -1 : 1;
+      const stacked=marker.stack!==undefined;
+      const preferred=pt.labelSide === "left" || lowerEndpoint || (after.length && !before.length) ? -1 : 1;
+      const side = stacked && marker.stack%2 ? -preferred : preferred;
+      const vertical=stacked&&marker.stack%2?1:-1;
       let box, best = Infinity;
-      for (const dy of [-1, 1, 0, -2, 2]) {
-        for (const dx of [side, -side, 0]) {
+      const rows=constructed?[vertical,-vertical,0,-2,2,-3,3,-4,4,-5,5,-6,6]:[-1,1,0,-2,2];
+      for (const dy of rows) {
+        if(constructed && Math.abs(dy)>4 && box)break;
+        const positions=constructed&&Math.abs(dy)<2?[side,-side,0,2*side,-2*side]:[side,-side,0];
+        for (const dx of positions) {
           const l = Math.max(left, Math.min(right-width, x + dx*(width/2+12) - width/2));
           const t = Math.max(top, Math.min(bottom-height, y + dy*(height/2+12) - height/2));
           if (l+width>right || t+height>bottom || occupied.some(b=>
             l<b.right+2 && l+width>b.left-2 && t<b.bottom+2 && t+height>b.top-2)) continue;
           const crosses = paths.some(path => crossesLabel(path,l,t,width,height));
           const swaps=neighbours.some(m=>m.x<x ? l+width/2<(x+m.x)/2 : l+width/2>(x+m.x)/2);
-          const score = (swaps ? 20 : 0) + (crosses ? 3 : 0) + (Math.abs(dy)===2 ? 5 : 0) + (dx===0 ? 1 : 0);
+          const swapsY=column.some(m=>m.y<y?t+height/2<(y+m.y)/2:t+height/2>(y+m.y)/2);
+          const crossingCost = constructed ? 16 : 3;
+          const score = (swaps || swapsY ? 20 : 0) + (crosses ? crossingCost : 0) +
+            Math.max(0,Math.abs(dy)-1)*(constructed?3:5) + (dx===0 ? 1 : Math.abs(dx)>1 ? 7 : 0);
           if (score>=best) continue;
           best=score;
           box={left:l, right:l+width, top:t, bottom:t+height};
@@ -179,7 +210,11 @@ export function mountDomain(config,family,h,mountRuler) {
       occupied.push(box);
       const edgeX = Math.max(box.left,Math.min(box.right,x));
       const edgeY = Math.max(box.top,Math.min(box.bottom,y));
-      if (Math.hypot(edgeX-x,edgeY-y)>(neighbours.length?9:20)) stroke(ctx,[[x,y],[edgeX,edgeY]],pt.color,1,[2,3]);
+      const gap=Math.hypot(edgeX-x,edgeY-y);
+      if(gap>(neighbours.length||stacked?9:20)){
+        const inner=constructed?Math.min(1,(marker.r+1)/gap):0;
+        stroke(ctx,[[x+(edgeX-x)*inner,y+(edgeY-y)*inner],[edgeX,edgeY]],pt.color,1,[2,3]);
+      }
       const baseline = (box.top+box.bottom+size.actualBoundingBoxAscent-size.actualBoundingBoxDescent)/2;
       ctx.lineWidth=3; ctx.strokeStyle=color("paper"); ctx.lineJoin="round";
       ctx.strokeText(pt.label,box.left+2,baseline);

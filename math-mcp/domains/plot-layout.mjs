@@ -1,7 +1,33 @@
 // Compiled once for both the MCP and the browser. Use geometry or the
 // topology of the data, not the natural-language question, to select axes.
-export function constructionFrame(h, inputs, bounds, curves, fields, metric) {
+export function constructionFrame(h, inputs, bounds, curves, fields, geometry, { loops = [], compiledPoints } = {}) {
   const { points = [], segments = [] } = inputs;
+  // A closed outline can illustrate a time graph in the same coordinate
+  // system. Only relax its aspect ratio when a moving graph point has a
+  // time abscissa, a matching ordinate reading, and a curve following it.
+  // Explicit metric constructions and periodic paths keep equal scales.
+  function measuredTimeAxis() {
+    const normalized = (source) => String(source).replace(/\s+/g, "");
+    const same = (a, b) => Number.isFinite(a) && Number.isFinite(b) &&
+      Math.abs(a - b) <= 1e-8 * Math.max(1, Math.abs(a), Math.abs(b));
+    const mid = Object.fromEntries(Object.entries(fields).map(([k, f]) => [k, (f.min + f.max) / 2]));
+    for (const { x, y, label } of points) {
+      if (!Object.hasOwn(fields, x) || !/时刻|时间|分钟|小时|\btime\b/i.test(fields[x].label)) continue;
+      if (!(inputs.readings ?? []).some((r) => normalized(r.expression) === normalized(y))) continue;
+      if (!(String(y).match(/[A-Za-z][A-Za-z0-9_]*/g) ?? []).includes(x)) continue;
+      const { min, max } = fields[x];
+      const read = compiledPoints.get(label).y;
+      const agrees = (curve, at) =>
+        [min, mid[x], max].every((v) => {
+          const p = { ...mid, [x]: v };
+          const t = at(v);
+          return t >= curve.min && t <= curve.max && same(curve.x(p, t), v) && same(curve.y(p, t), read(p));
+        });
+      if (curves.some((c) => agrees(c, (t) => t) || agrees(c, () => c.max) || agrees(c, () => c.min))) return true;
+    }
+    return false;
+  }
+  const metric = geometry || (loops.length && (!curves.length || !measuredTimeAxis()));
   const next = new Map(points.map((pt) => [pt.label, []]));
   for (const { from, to } of segments) {
     next.get(from)?.push(to);

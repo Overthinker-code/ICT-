@@ -22,6 +22,13 @@ export function constructionDomain(h, inputs, lessonTargets) {
         (step !== "any" && (!Number.isFinite(step) || step <= 0 || step > max - min)))
       throw Error("请核对可调参数 " + key + " 的标识、范围和步长。");
     fields[key] = h.field(label, min, max, step);
+    // A named two-state selector has no intermediate positions. Retain a
+    // numeric slider for ordinary measurements, including integer steps.
+    if (Number.isInteger(min) && max===min+1 && step===1) {
+      const options=[...label.normalize("NFKC").matchAll(/(?:^|[^\d.])(-?\d+)\s*(?:=|:|表示|代表)\s*([^,;，；、()]+)/g)];
+      const names=[min,max].map(n=>options.find(m=>Number(m[1])===n)?.[2].trim());
+      if(options.length===2&&names.every(Boolean)&&names[0]!==names[1])fields[key].choices=names;
+    }
   }
 
   if (inputs.translation !== undefined) {
@@ -46,7 +53,9 @@ export function constructionDomain(h, inputs, lessonTargets) {
     const { label = "曲线 " + (i+1), x = "t", y, min = bounds[0], max = bounds[1] } = c;
     if (!text(label,60) || !bounded(min) || !bounded(max) || max <= min)
       throw Error("请核对曲线名称与起止参数。");
-    return { label, min, max, x: compile(x,true), y: compile(y,true), color: colors[i%colors.length] };
+    const graph=["t","x"].includes(String(x).trim());
+    const stepped=/\b(?:floor|ceil)\s*\(/.test(x+" "+y);
+    return { label, min, max, x:compile(x,true), y:compile(y,true), graph, stepped, color:colors[i%colors.length] };
   });
   const points = new Map();
   for (const point of list("points", 16)) {
@@ -56,7 +65,9 @@ export function constructionDomain(h, inputs, lessonTargets) {
         (dragX !== undefined && (dragX !== x || !Object.hasOwn(fields,dragX))) ||
         (dragY !== undefined && (dragY !== y || !Object.hasOwn(fields,dragY))))
       throw Error("请使用不同的点名，拖动轴需要直接对应一个可调参数。");
-    points.set(label,{ x:compile(x), y:compile(y), dragX, dragY });
+    const tokens=(String(x)+" "+String(y)).match(/[A-Za-z][A-Za-z0-9_]*/g)??[];
+    const dynamic=tokens.some(key=>Object.hasOwn(fields,key));
+    points.set(label,{ x:compile(x), y:compile(y), dragX, dragY, dynamic });
   }
   const segments = list("segments", 28).map(segment => {
     h.assertKeys(segment, ["from","to"]);
@@ -102,30 +113,88 @@ export function constructionDomain(h, inputs, lessonTargets) {
         tracks.push(h.line(path,i?"amber":"mint",{dash:true,width:2.4,arrow:true}));
     }
   }
-  const frame=constructionFrame(h, inputs, bounds, curves, fields, tracks.length || namedTriangle || metricPlane || fibre || liquid || loops.length);
+  const frame=constructionFrame(h, inputs, bounds, curves, fields,
+    tracks.length || namedTriangle || metricPlane || fibre || liquid, {loops, compiledPoints:points});
+
+  // Keep the original grid and place exact vertices at graph abscissas
+  // and direct curve parameters. Refine by chord error in display units.
+  // Breadth-first subdivision prevents a pole at one end from consuming
+  // all the samples. Bound the extra evaluations across the entire plot.
+  function drawCurve(curve,p,coordinates,series) {
+    const {min,max}=curve;
+    const [x0,x1,y0,y1]=frame.bounds, dx=x1-x0,dy=y1-y0;
+    const evaluate=t=>{
+      const x=curve.x(p,t),y=curve.y(p,t);
+      return {t,x,y,valid:bounded(x)&&bounded(y)};
+    };
+    const knots=new Set([min,max]);
+    for(let i=1;i<440;i++)knots.add(min+(max-min)*i/440);
+    const include=t=>{if(t>min&&t<max)knots.add(t);};
+    if(curve.graph)for(const [x] of coordinates.values())include(x);
+    for(const value of Object.values(p))include(value);
+    const nodes=[...knots].sort((a,b)=>a-b).map(evaluate);
+    let pending=nodes.slice(1).map((b,i)=>[nodes[i],b]);
+    let budget=Math.min(3600,Math.floor(6144/curves.length));
+    for(let depth=0;pending.length && depth<10 && budget;depth++){
+      const next=[];
+      // A non-midpoint first probe reveals oscillations whose zeros
+      // coincide with every point and midpoint of the uniform grid.
+      const f=depth===0?0.3819660112501051:.5;
+      for(const [a,b] of pending){
+        if(!budget)break;
+        const t=a.t+f*(b.t-a.t);
+        if(!(a.t<t && t<b.t))continue;
+        const m=evaluate(t);
+        budget--;
+        if(!a.valid&&!m.valid&&!b.valid)continue;
+        if(a.valid&&m.valid&&b.valid){
+          const ex=Math.abs(m.x-(a.x+f*(b.x-a.x)))/dx;
+          const ey=Math.abs(m.y-(a.y+f*(b.y-a.y)))/dy;
+          if(ex*900<=.25 && ey*600<=.25){b.smooth=true;continue;}
+          if(Math.max(a.x,m.x,b.x)<x0 || Math.min(a.x,m.x,b.x)>x1 ||
+             Math.max(a.y,m.y,b.y)<y0 || Math.min(a.y,m.y,b.y)>y1)continue;
+        }
+        nodes.push(m);
+        next.push([a,m],[m,b]);
+      }
+      pending=next;
+    }
+    let run=[];
+    const flush=()=>{if(run.length>1)series.push(h.line(run,curve.color));run=[];};
+    for(const {x,y,valid,smooth} of nodes.sort((a,b)=>a.t-b.t)){
+      if(!valid){flush();continue;}
+      const previous=run.at(-1);
+      if(previous&&!smooth){
+        const [u,v]=previous;
+        // Split unresolved poles on either axis, while retaining a steep
+        // but straight crossing that passed the chord check.
+        if((Math.abs(u-x)>2*dx && (u-x0)*(x-x0)<0) ||
+           (Math.abs(v-y)>2*dy && (v-y0)*(y-y0)<0) ||
+           (curve.stepped && (Math.abs(v-y)/dy>.005 || Math.abs(u-x)/dx>.005)))flush();
+      }
+      run.push([x,y]);
+    }
+    flush();
+  }
+
   return { title, fields, lessonTargets, solve(p) {
     const series = [], markers = [], coordinates = new Map();
-    for (const curve of curves) {
-      let run = [];
-      const flush = () => { if (run.length > 1) series.push(h.line(run,curve.color)); run = []; };
-      const ySpan = bounds[3] - bounds[2];
-      for (let i = 0; i <= 440; i++) {
-        const t = curve.min + (curve.max-curve.min)*i/440;
-        const x = curve.x(p,t), y = curve.y(p,t);
-        if (!bounded(x) || !bounded(y)) { flush(); continue; }
-        const previous = run.at(-1);
-        if (previous && Math.abs(previous[1]-y)>2*ySpan &&
-            (previous[1]-bounds[2])*(y-bounds[2])<0) flush();
-        run.push([x,y]);
-      }
-      flush();
-    }
     for (const [label,point] of points) {
       const x = point.x(p), y = point.y(p);
       if (!bounded(x) || !bounded(y)) throw Error("点 " + label + " 在当前参数下没有有效坐标。");
       coordinates.set(label,[x,y]);
-      markers.push(h.marker(x,y,label,{color:point.dragX||point.dragY?"amber":"ink",dragX:point.dragX,dragY:point.dragY}));
+      // A derived point may be controlled by an expression rather than
+      // by its own drag handle. Keep both distinct from static references.
+      const {dragX,dragY,dynamic}=point;
+      let color=dragX||dragY?"amber":dynamic?"rose":"ink";
+      if(dynamic){
+        const matches=curves.filter(c=>c.graph&&c.label.length>=2&&label.startsWith(c.label.slice(0,2))&&
+          x>=c.min&&x<=c.max&&Math.abs(y-c.y(p,x))<1e-7*Math.max(1,Math.abs(y)));
+        if(matches.length)color=matches.at(-1).color;
+      }
+      markers.push(h.marker(x,y,label,{color,dragX,dragY,dynamic}));
     }
+    for(const curve of curves)drawCurve(curve,p,coordinates,series);
     const fills=loops.map(loop=>({points:loop.map(k=>coordinates.get(k)),color:"mint",alpha:"32"}));
     const closed=loops.flat();
     for (const {from,to} of segments) {
