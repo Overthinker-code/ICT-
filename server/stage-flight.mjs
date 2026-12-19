@@ -36,11 +36,13 @@ function plan(raw, unit) {
   const knob = supply ? "H" : "h";
   const driver = heights.some(x => x > 0 && x < H) ? "p" : knob;
   const protocol = { source, unit, outlet: h, example: raw.outlet === undefined, driver };
-  return { protocol, heights, canFly, knob, low, high, supply, jet: kind === "jet", scale: lengthScale[unit] };
+  // Reserve the remaining point budget for a height-driven parabola.
+  const sections = driver === "p" || heights.length === 1 ? 14 : 8;
+  return { protocol, heights, canFly, knob, low, high, supply, sections, jet: kind === "jet", scale: lengthScale[unit] };
 }
 
 function build(config) {
-  const { protocol: flight, heights, canFly, knob, low, high, supply, jet, scale } = config;
+  const { protocol: flight, heights, canFly, knob, low, high, supply, sections, jet, scale } = config;
   const { source: { source: H, gravity: g }, driver, unit, outlet: h } = flight;
   const controls = [{ key: knob, label: supply ? jet ? "水面高度 H" : "释放高度 H" : "出口离地高度 h",
     min: supply ? low : 0, max: high, step: (high - (supply ? low : 0)) / 200, value: supply ? H : h, unit }];
@@ -109,9 +111,9 @@ function build(config) {
       // Finish with a short horizontal lip. The two slides illustrate
       // alternative trials from the same release level.
       let last = "S";
-      for (let j = 1; j <= 8; j++) {
+      for (let j = 1; j <= sections; j++) {
         const name = ramp + j;
-        mark(name, -width * (1 - .88 * j / 8), level + "+head" + s + "*" + (1 - j / 8) ** 2);
+        mark(name, -width * (1 - .88 * j / sections), level + "+head" + s + "*" + (1 - j / sections) ** 2);
         link("line", last, name, tone, undefined, distinct);
         last = name;
       }
@@ -145,7 +147,7 @@ function build(config) {
     draw("point", landing, tone, s ? "对照落点" : "落点", paired ? visible + "*(1-shared)" : visible);
   }
   if (paired) draw("point", "L", "rose", "共同落点", "shared");
-  link("dimension", "B", "L", "jade", undefined, "visible");
+  link("dimension", "L", "B", "jade", undefined, "visible");
   return { driver, unit, flight, controls, values, points, objects, readings, checks };
 }
 
@@ -199,7 +201,7 @@ export function compileFlight(raw, unit = "") {
 export function verifyFlightFrame(protocol, shot) {
   if (protocol == null) return;
   if (!plans.has(protocol)) plans.set(protocol, plan(protocol.source, protocol.unit));
-  const { protocol: expected, heights, canFly, low, high, jet, scale, supply } = plans.get(protocol);
+  const { protocol: expected, heights, canFly, low, high, jet, scale, sections, supply } = plans.get(protocol);
   need(Object.keys(protocol).length === Object.keys(expected).length &&
     ["unit", "outlet", "example", "driver"].every(k => expected[k] === protocol[k]) &&
     Object.keys(protocol.source).length === Object.keys(expected.source).length &&
@@ -256,7 +258,7 @@ export function verifyFlightFrame(protocol, shot) {
   same("共同计时", m.elapsed, elapsed);
   const shared = cases.length === 2 && cases.every(c => c.T > 0 && c.distinct) &&
     Math.abs(cases[0].R - cases[1].R) <= high * 1e-10;
-  drawn("dimension", "B,L", cases[0].T > 0);
+  drawn("dimension", "L,B", cases[0].T > 0);
   for (const [i, { y, head, T, R, distinct }] of cases.entries()) {
     const { suffix, moving, landing, outlet, path, ramp } = arms[i];
     const time = Math.min(T, elapsed), u = T ? time / T : 0;
@@ -290,11 +292,11 @@ export function verifyFlightFrame(protocol, shot) {
       }
     }
     if (!jet) {
-      for (let j = 1; j <= 8; j++) {
-        point(ramp + j, -width * (1 - .88 * j / 8), y + head * (1 - j / 8) ** 2);
+      for (let j = 1; j <= sections; j++) {
+        point(ramp + j, -width * (1 - .88 * j / sections), y + head * (1 - j / sections) ** 2);
         drawn("line", (j === 1 ? "S" : ramp + (j - 1)) + "," + ramp + j, distinct);
       }
-      drawn("line", ramp + "8," + outlet, distinct);
+      drawn("line", ramp + sections + "," + outlet, distinct);
     }
   }
   need(!shown.size, "出现未由装配关系确定的额外轨迹。");
