@@ -21,7 +21,7 @@ export const stageTool = {
   name: "compose_scene",
   title: "搭建并核验动态场景",
   description:
-    "用有尺寸的实物、连接和约束组合交互实验。适合专用求解器未覆盖的机械、光路、几何构造、流量和多阶段运动。按同一比例建模，x向右 y向上，角为弧度，所有长度用同一单位。按 controls → values → points → readings 的顺序定义，禁用代码，自定义名用英文字母数字或下划线。表达式可用 + - * / ^、pi、sin cos tan asin acos atan abs sqrt exp ln floor、min(a,b) max(a,b) clamp(x,lo,hi) hypot(x,y) atan2(y,x) mod(a,b) select(x,非负分支,负分支) 或 select(x<y,真分支,假分支)，各分支须有定义。后续表达式可引用先定义点的 A_x A_y。只绘制 objects 中的对象，标题、标注简短中文。",
+    "用有尺寸的实物、连接和约束组合交互实验。适合专用求解器未覆盖的机械、光路、几何构造、流量和多阶段运动。按同一比例建模，x向右 y向上，角为弧度，所有长度用同一单位。按 controls → values → points → readings 的顺序定义，禁用代码，自定义名以字母开头，不能用常量 e、pi。要显示已有中间量的读数时，expr 直接写中间量名。表达式可用 + - * / ^、pi、sin cos tan asin acos atan abs sqrt exp ln floor、min(a,b) max(a,b) clamp(x,lo,hi) hypot(x,y) atan2(y,x) mod(a,b) select(x,非负分支,负分支) 或 select(x<y,真分支,假分支)，各分支须有定义。后续表达式可引用先定义点的 A_x A_y。只绘制 objects 中的对象，标题、标注简短中文。",
   inputSchema: {
     type: "object",
     required: ["title"],
@@ -219,9 +219,14 @@ export function stageLab(args, previous, question = "") {
   }
   // A repeated formula is a reference, not a second declaration. Do not
   // silently accept another expression for an existing variable.
-  const formulas = new Map(input.values.map((v) => [v.key, v.expr]));
+  // Whitespace around an operator is insignificant, but stripping all
+  // whitespace would fuse tokens ("a b" -> "ab") and hide syntax errors.
+  const normalized = (v) => typeof v === "string"
+    ? v.trim().replace(/\s*([+*/^(),-])\s*/g, "$1")
+    : v;
+  const formulas = new Map(input.values.map((v) => [v.key, normalized(v.expr)]));
   for (const r of input.readings) {
-    if (!r.distance && formulas.has(r.key) && r.expr === formulas.get(r.key)) r.expr = r.key;
+    if (!r.distance && formulas.has(r.key) && normalized(r.expr) === formulas.get(r.key)) r.expr = r.key;
     if (r.expr === r.key && controls.some((c) => c.key === r.key)) r.key = "read" + r.key;
   }
   compileRayPath(input, args.optics, question);

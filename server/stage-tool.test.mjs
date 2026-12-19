@@ -633,3 +633,27 @@ test("允许可见条件使用关系运算，拒绝程序和属性表达式", ()
     assert.throws(() => stageLab(base));
   }
 });
+
+test("同名量和函数按词法分离，核对步序、临界值和等价读数", () => {
+  const scene = {
+    title:"步进与信号",
+    driver:"step",
+    controls:[{key:"step",min:0,max:4,value:1,step:1,discrete:true,label:"时刻"}],
+    values:[{key:"ceil",expr:"ceil(step / 2)"},{key:"max",expr:"max(0, 2 - step)"}],
+    points:[{id:"A",x:"step",y:"ceil",drag:"step"},{id:"B",x:0,y:"-max"}],
+    objects:[{type:"point",at:"A"},{type:"line",from:"A",to:"B"}],
+    readings:[{key:"ceil",expr:"ceil( step/2 )"},{key:"switched",expr:"step(step-2)"},{key:"max",expr:"max"}],
+    stops:[{title:"阈值",set:{step:2}}]
+  };
+  const lab=stageLab(scene);
+  assert.deepEqual(lab.defaults,{step:1});
+  const sim = stageCompiler(lab.input);
+  for(let step=0;step<=4;step++) {
+    const frame=sim.frame({step});
+    assert.deepEqual(frame.measurements,{ceil:Math.ceil(step/2),switched:Number(step>=2),max:Math.max(2-step,0)});
+  }
+  for(const bad of ["step(1,2)","max.apply(1,2)","2 step","step.constructor","step(step)(1)","unbound(1)"]) {
+    assert.throws(()=>stageLab({...scene,readings:[{key:"q",expr:bad}]}),bad);
+  }
+  assert.throws(()=>stageLab({...scene,readings:[{key:"max",expr:"max(2,step)"}]}),/重复/);
+});

@@ -13,29 +13,9 @@ const math = {
   // switch on a threshold, including equality on the upper branch
   select: (x, ge, lt) => (x >= 0 ? ge : lt),
 };
-const reserved = new Set([
-  ...Object.keys(math),
-  "pi",
-  "e",
-  "NaN",
-  "Infinity",
-  "constructor",
-  "prototype",
-  "sqrt",
-  "cbrt",
-  "abs",
-  "sin",
-  "cos",
-  "tan",
-  "asin",
-  "acos",
-  "atan",
-  "exp",
-  "ln",
-  "log",
-  "floor",
-  "ceil",
-]);
+// Constants and object internals cannot be bound. Ordinary host functions
+// occupy the call namespace only, so e.g. a slider "step" is unambiguous.
+const reserved = new Set(["pi", "e", "NaN", "Infinity", "constructor", "prototype"]);
 const limit = 1e12;
 const test = (condition, message) => {
   if (!condition) throw new RangeError(message);

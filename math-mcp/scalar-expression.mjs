@@ -27,7 +27,11 @@ export function scalarCompiler(variables, limit = 1e6, onDomain, functions = {})
       if (token && /^(?:\d|\.)/.test(token) && bounded(Number(token))) return () => Number(token);
       if (token === "pi" || token === "e") return () => token === "pi" ? Math.PI : Math.E;
       if (parameter && (token === "t" || token === "x")) return (_p,t) => t;
-      if (Object.hasOwn(variables, token)) return p => p[token];
+      // A bound scalar may be called "step" or "max". The following
+      // parenthesis resolves only to a host-supplied numeric primitive.
+      // A scalar value itself can never become a call target.
+      const primitive = tokens[i] === "(" && (Object.hasOwn(functions, token) || Object.hasOwn(math, token));
+      if (!primitive && Object.hasOwn(variables, token)) return p => p[token];
       // Only the host may supply functions. Never infer a property or call
       // target from a parameter, dotted path or arbitrary model content.
       if (Object.hasOwn(functions, token)) {
