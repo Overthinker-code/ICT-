@@ -1,14 +1,11 @@
 import { isProgramKind } from "./scene-kinds.mjs";
-import { buildSync } from "esbuild";
-import { readFileSync } from "node:fs";
-import { fileURLToPath } from "node:url";
+import { assetsFor } from "./scene-assets.mjs";
 import { createHash } from "node:crypto";
 import { verifyConcept } from "./experiment-probes.mjs";
 import { canvasCue } from "../shared/canvas-lesson.mjs";
 
 const metric = (label, unit = "") => ({ label, unit });
 
-let assets;
 // New native scenes need only their data. Old self-contained documents use
 // the same script tag, so both versions reopen through the same renderer.
 export function conceptSource(html) {
@@ -115,11 +112,7 @@ export function buildConceptArtifact(lab) {
     throw Object.assign(Error("图解未通过独立复核。"+verification.issues[0].message),
       {code:"SCENE_VERIFICATION_FAILED",verification});
   }
-  assets??={
-    css:["canvas","architecture","workshop","stage","trace","affine"].map(name=>readFileSync(new URL("../labs/"+name+".css",import.meta.url),"utf8")).join("\n"),
-    js:buildSync({entryPoints:[fileURLToPath(new URL("../labs/browser.mjs",import.meta.url))],
-      format:"iife",bundle:true,write:false,target:"es2022",minify:true}).outputFiles[0].text,
-  };
+  const assets = assetsFor(lab.kind);
   const {kind,title,defaults,quantities,input}=lab;
   const data=JSON.stringify({kind,title,defaults,quantities,input}).replaceAll("<","\\u003c");
   const main= ["binary","recursion","signal","sorting","journey","workshop"].includes(kind)||isProgramKind(kind) ? "<main data-interactive-timeline>" : "<main>";
