@@ -556,6 +556,7 @@ export default function FigureLibrary({
   const [undo, setUndo] = useState(null);
   const [selected, setSelected] = useState(null);
   const start = useRef(null),
+    manageButton = useRef(null),
     mounted = useRef(false),
     locked = useRef(false),
     generation = useRef(0);
@@ -727,8 +728,18 @@ export default function FigureLibrary({
       aria-label="我的图解"
       aria-busy={pending}
       ref={start}
+      onClick={(event) => {
+        // WebKit may leave focus on the document after a pointer click.
+        // Keep subsequent Escape local to this library, without scrolling.
+        if (modal || document.activeElement !== document.body) return;
+        const control = event.target.closest("button, input[type=checkbox]");
+        if (control && (manage || control === manageButton.current)) control.focus({ preventScroll: true });
+      }}
       onKeyDown={(event) => {
-        if (manage && event.key === "Escape" && !modal) setSelected(null);
+        if (manage && event.key === "Escape" && !modal) {
+          setSelected(null);
+          manageButton.current?.focus({ preventScroll: true });
+        }
       }}
     >
       {compact ? (
@@ -772,6 +783,7 @@ export default function FigureLibrary({
             <div className="fig-tools">
               <button
                 type="button"
+                ref={manageButton}
                 aria-pressed={manage}
                 onClick={() => setSelected(manage ? null : new Set())}
               >
