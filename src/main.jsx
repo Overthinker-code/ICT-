@@ -10,14 +10,10 @@ import { createRoot } from "react-dom/client";
 import {
   Library,
   Paperclip,
-  PanelsTopLeft,
-  Blocks,
   UserRound,
   PanelLeftClose,
   PanelLeftOpen,
-  SquarePen,
   Settings,
-  Plus,
   Folder,
   ArrowUp,
   ArrowDown,
@@ -43,6 +39,7 @@ import { LessonLinks } from "./CanvasLesson.jsx";
 import { useNarrationFollow } from "./useNarrationFollow.js";
 import { Dialog } from "./Dialogs.jsx";
 import { useDraft, forgetDraft } from "./drafts.js";
+import { practiceSuggestion, protectReviewRetry, withoutSuggestion } from "./review-prompt.mjs";
 import WorkspaceNav from "./WorkspaceNav.jsx";
 import { SettingsPage, ToolCenter, Profile } from "./DeferredPage.jsx";
 import { diagramPrompts } from "./DiagramCatalog.jsx";
@@ -68,6 +65,8 @@ import JumpTo from "./JumpTo.jsx";
 import { Search, GalleryVerticalEnd } from "lucide-react";
 import "./learning-space.css";
 import "./personal-space.css";
+import { StudyActivity, StudyLinks, WelcomeTitle, sidebarShortcut, settingsShortcut } from "./StudySidebar.jsx";
+import "./study-shell.css";
 
 const sections = {
   settings: "设置",
@@ -348,6 +347,8 @@ function App() {
   const [returnToReview, setReturnToReview] = useState(false);
   const threadViewport = useRef(null);
   const draftNow = useRef(null);
+  const currentLearning = useRef(null);
+  currentLearning.current = { state, useMemory };
   const epoch = useRef(0),
     identity = useRef(0),
     instructionDraft = useRef(null),
@@ -514,6 +515,20 @@ function App() {
     ? state.accountKey + "/" + (chat || (diagramDraft ? "diagram:" + diagramDraft.id : "new:" + (project || "home")))
     : null;
   draftNow.current = { text: query, items: queue.items, experiment };
+  const standaloneQuery = withoutSuggestion(query, reviewOrigin?.practicePrompt);
+  useLayoutEffect(() => {
+    if (reviewOrigin?.practicePrompt && !practiceSuggestion(reviewOrigin, state, useMemory)) {
+      setQuery(standaloneQuery);
+      setReviewOrigin({ ...reviewOrigin, practicePrompt:"" });
+    }
+  }, [state, useMemory, reviewOrigin, standaloneQuery]);
+  useLayoutEffect(() => {
+    if (!state || !submissionError) return;
+    const item = protectReviewRetry(submissionError.item, state, useMemory);
+    if (item === submissionError.item) return;
+    pendingWrite(state.accountKey, item.request.requestId, item);
+    setSubmissionError({ item, message:"已移除个性化提示。请先查询上次发送是否成功。" });
+  }, [state, useMemory, submissionError]);
   const draftPolicy = JSON.stringify({
     exclude,
     saving,
@@ -527,7 +542,7 @@ function App() {
   useDraft(
     draftKey,
     // The original example is a seed. Let a learner's saved edits take precedence.
-    !chat && diagramDraft?.sample === query && !queue.items.length && !experiment ? "" : query,
+    !chat && diagramDraft?.sample === query && !queue.items.length && !experiment ? "" : standaloneQuery,
     queue,
     setQuery,
     notify,
@@ -632,7 +647,7 @@ function App() {
             setChat(selected.id);
             setProject(selected.project);
           }
-          void postSubmission(pending, s.accountKey);
+          void postSubmission(pending, s.accountKey, [], s);
         } else if (selected) void history(selected, null, s.supportsEffort, null, s.accountKey);
         else {
           // An example is an editable prompt, never a stored answer or an
@@ -831,15 +846,30 @@ function App() {
     setMobile(window.innerWidth <= 740);
     setTrashVisit({ bucket });
   }
+  const sidebarToggle = useRef(null), sidebarReveal = useRef(null);
+  function showSidebar(show) {
+    const small = window.innerWidth <= 740;
+    setCollapsed(!show && !small);
+    setMobile(show && small);
+    requestAnimationFrame(() => (show ? sidebarToggle : sidebarReveal).current?.focus({ preventScroll:true }));
+  }
   useEffect(() => {
     function shortcut(e) {
-      if (e.isComposing || document.querySelector("dialog[open]")) return;
+      if (!state || e.defaultPrevented || e.isComposing || e.keyCode === 229 || document.querySelector("dialog[open]")) return;
       if ((e.metaKey||e.ctrlKey) && e.key.toLowerCase()==="k" && !e.altKey && !e.shiftKey) {
         e.preventDefault();
         setJump(true);
+      } else if ((e.metaKey || e.ctrlKey) && e.shiftKey && !e.altKey && e.key.toLowerCase() === "o") {
+        e.preventDefault();
+        if (!e.repeat) openDraft();
+      } else if ((e.metaKey || e.ctrlKey) && !e.shiftKey && !e.altKey && e.key === "\\") {
+        e.preventDefault();
+        if (!e.repeat) showSidebar(window.innerWidth <= 740 ? !mobile : collapsed);
       } else if ((e.metaKey || e.ctrlKey) && e.key === ",") {
         e.preventDefault();
         navigate("settings");
+      } else if (mobile && e.key === "Escape") {
+        showSidebar(false);
       } else if (
         view === "settings" &&
         e.key === "Escape" &&
@@ -850,7 +880,7 @@ function App() {
     }
     window.addEventListener("keydown", shortcut);
     return () => window.removeEventListener("keydown", shortcut);
-  }, [view,profileTab]);
+  }, [view,profileTab,state,chat,project,diagramDraft,reviewOrigin,mobile,collapsed]);
   function navigate(v,personalTab=3,tab="all",record=null) {
     if(v==="profile")focusMemory.current=record;
     if(v!=="home")setNextQuestion(null);
@@ -943,10 +973,11 @@ function App() {
     requestAnimationFrame(() => input.current?.focus({ preventScroll: true }));
   }
 
-  async function postSubmission(item, account, previous = []) {
+  async function postSubmission(item, account, previous = [], initialState = state) {
     if (submission.current) return;
     const seq = epoch.current,
       who = identity.current;
+    item = protectReviewRetry(item, initialState, useMemory);
     const { request } = item,
       tag = request.requestId;
     const inView = () => epoch.current === seq && identity.current === who;
@@ -958,7 +989,7 @@ function App() {
     setReadingLesson(null);
     setLessonFocus(null);
     setRequestedStep(null);
-    if (submitted)
+    if (submitted && !item.lookupOnly)
       setMessages([
         ...previous,
         {
@@ -971,16 +1002,30 @@ function App() {
       ]);
     pendingWrite(account, tag, item);
     routeChat(request.chat, tag);
+    function submitOrCheck() {
+      // Preferences can change while the connection is down. A lookup sends
+      // the request ID alone and cannot start another generation.
+      const current = currentLearning.current;
+      item = protectReviewRetry(item, current.state ?? initialState, current.useMemory);
+      if (item.lookupOnly) {
+        pendingWrite(account, tag, item);
+        return api("chat/runs/by-request/" + encodeURIComponent(tag));
+      }
+      return api("chat/runs", "POST", item.request);
+    }
     try {
       await scopeSave.current;
+      if (who !== identity.current) return;
       let result;
       try {
-        result = await api("chat/runs", "POST", request);
+        result = await submitOrCheck();
       } catch (error) {
-        if (error.status >= 400 && error.status < 500) throw error;
+        if (who !== identity.current || item.lookupOnly || (error.status >= 400 && error.status < 500)) throw error;
         // The server may have committed the first request before the connection broke.
-        result = await api("chat/runs", "POST", request);
+        result = await submitOrCheck();
       }
+      if (item.lookupOnly && result === null)
+        throw Object.assign(new Error("未查到可用的发送记录。已移除个性化提示，请核对草稿后手动发送。"), { notSubmitted:true });
       pendingWrite(account, tag, null);
       if (!inView()) {
         if (identity.current === who)
@@ -1006,12 +1051,14 @@ function App() {
       void refreshLibrary();
     } catch (error) {
       if (!inView()) return;
-      const rejected = error.status >= 400 && error.status < 500;
+      const rejected = item.lookupOnly ? error.notSubmitted === true : error.status >= 400 && error.status < 500;
       const message = rejected
         ? error.message
-        : "暂时无法确认是否发送成功，可以安全重试";
+        : item.lookupOnly
+          ? "暂时无法确认发送状态，已暂停重发。请稍后再查询。"
+          : "暂时无法确认是否发送成功，可以安全重试";
       setMessages(previous);
-      setSubmissionError({ item, message });
+      setSubmissionError({ item, message, notSubmitted:error.notSubmitted });
       if (rejected) {
         pendingWrite(account, tag, null);
         routeChat(request.chat);
@@ -1025,8 +1072,8 @@ function App() {
           queue.restore(item.draft.items);
           setSaving(item.draft.saving);
           setExclude(item.draft.exclude);
-          setUseMemory(request.useMemory);
-          setStudyMode(request.studyMode ?? "explain");
+          setUseMemory(item.request.useMemory);
+          setStudyMode(item.request.studyMode ?? "explain");
           setReviewOrigin(item.draft.reviewOrigin);
           setExperiment(item.draft.experiment ?? null);
           setSubmissionError(null);
@@ -1204,13 +1251,19 @@ function App() {
   );
   for (const doc of docs) sources.set(doc.id, doc);
   function review(a, kind = "variant") {
+    const practicePrompt = practiceSuggestion(a, state, useMemory);
     reset("home", a.recycled ? null : a.project || null);
-    setReviewOrigin({ ...a, kind });
+    setReviewOrigin({
+      id:a.id, chat:a.chat, project:a.project, topic:a.topic, source:a.source,
+      note:!!a.note, kind, practicePrompt,
+    });
+    if (!useMemory) setUseMemory(false);
     setStudyMode("practice");
     setQuery(
-      kind === "transfer"
+      (kind === "transfer"
         ? "换个情境，验证我对「" + a.topic + "」的理解。"
-        : "围绕「" + a.topic + "」出一道条件不同的变式，等我作答。",
+        : "围绕「" + a.topic + "」出一道条件不同的变式，等我作答。") +
+        (practicePrompt ? " " + practicePrompt : ""),
     );
     requestAnimationFrame(() => input.current?.focus());
   }
@@ -1228,7 +1281,9 @@ function App() {
       item.unfinished
         ? openOriginal(item.unfinished)
         : review(item, item.action),
-    later: (item) => mutate("mistakes/" + item.id + "/later", "POST", {}),
+    later: (item) => mutate("mistakes/" + item.id + "/later", "POST", {
+      tz:Intl.DateTimeFormat().resolvedOptions().timeZone,
+    }),
     source: openOriginal,
   };
   function studyQuestion(doc,selection,intent) {
@@ -1273,9 +1328,9 @@ function App() {
             postSubmission(submissionError.item, state.accountKey, messages)
           }
         >
-          重试本次发送
+          {submissionError.item.lookupOnly ? "查询发送状态" : "重试本次发送"}
         </button>
-        {submissionError.item.draft && (
+        {submissionError.item.draft && (!submissionError.item.lookupOnly || submissionError.notSubmitted) && (
           <button
             type="button"
             onClick={() => restoreSubmission(submissionError.item)}
@@ -1370,7 +1425,10 @@ function App() {
           <button
             type="button"
             aria-label="取消关联原题"
-            onClick={() => setReviewOrigin(null)}
+            onClick={() => {
+              setQuery(standaloneQuery);
+              setReviewOrigin(null);
+            }}
           >
             ×
           </button>
@@ -1563,23 +1621,7 @@ function App() {
         >
           <Mark />
         </button>
-        <div className="railitems">
-          {[
-            ["home", PanelsTopLeft],
-            ["tools", Blocks],
-            ["profile", UserRound],
-          ].map(([v, I]) => (
-            <button
-              key={v}
-              className={view === v ? "on" : ""}
-              aria-label={sections[v]}
-              title={sections[v]}
-              onClick={() => navigate(v)}
-            >
-              <I size={19} />
-            </button>
-          ))}
-        </div>
+        <StudyLinks compact {...{state,view,profileTab,navigate,openDraft}} draft={!chat && !project}/>
         <button
           className="rail-config"
           aria-label="设置"
@@ -1604,7 +1646,7 @@ function App() {
           onClick={() => setMobile(false)}
         />
       )}
-      <aside className="sidebar">
+      <aside className="sidebar" id="learning-sidebar" aria-label="学习侧栏">
         <div className="brandrow">
           <button
             className="brand"
@@ -1615,29 +1657,20 @@ function App() {
             {brand}
           </button>
           <button
+            ref={sidebarToggle}
             className="icon collapse"
             aria-label="收起侧栏"
-            onClick={() => {
-              setCollapsed(true);
-              setMobile(false);
-            }}
+            title={"收起侧栏 · " + sidebarShortcut}
+            aria-keyshortcuts={"Meta+\\ Control+\\"}
+            onClick={() => showSidebar(false)}
           >
             <PanelLeftClose />
           </button>
         </div>
-        <button className="newchat" onClick={() => openDraft()}>
-          <SquarePen size={16} />
-          新对话
-          <Plus size={14} />
-        </button>
-        <button
-          className={"side-tool" + (view === "tools" ? " selected" : "")}
-          onClick={() => navigate("tools")}
-        >
-          <Blocks size={16} />
-          工具中心
-        </button>
+        <StudyActivity key={state.accountKey} state={state} navigate={navigate}/>
+        <StudyLinks {...{state,view,profileTab,navigate,openDraft}} draft={!chat && !project}/>
         <WorkspaceNav
+          key={"history-" + state.accountKey}
           {...{
             state,
             project,
@@ -1650,13 +1683,13 @@ function App() {
             view,
             trashVisit,
           }}
-          update={setState}
           dialog={setDialog}
         />
         <div className="sidefoot">
           <button
             className="side-account"
             aria-label="个人主页"
+            aria-current={view === "profile" && profileTab === 3 ? "page" : undefined}
             onClick={() => navigate("profile")}
           >
             <span className="avatar">
@@ -1672,7 +1705,9 @@ function App() {
           <button
             className="icon side-settings"
             aria-label="设置"
-            title="设置"
+            aria-current={view === "settings" ? "page" : undefined}
+            title={"设置 · " + settingsShortcut}
+            aria-keyshortcuts="Meta+, Control+,"
             onClick={() => navigate("settings")}
           >
             <Settings size={16} />
@@ -1683,12 +1718,14 @@ function App() {
         <header className="top">
           <div>
             <button
+              ref={sidebarReveal}
               aria-label="打开侧栏"
+              aria-controls="learning-sidebar"
+              aria-expanded={mobile || !collapsed && window.innerWidth > 740}
+              aria-keyshortcuts={"Meta+\\ Control+\\"}
+              title={"打开侧栏 · " + sidebarShortcut}
               className="icon reveal"
-              onClick={() => {
-                setCollapsed(false);
-                setMobile(window.innerWidth <= 740);
-              }}
+              onClick={() => showSidebar(true)}
             >
               <PanelLeftOpen />
             </button>
@@ -2003,9 +2040,7 @@ function App() {
                         <h1>{current.name}</h1>
                       </>
                     ) : (
-                      <>
-                        <h1>有什么想弄懂的？</h1>
-                      </>
+                      <WelcomeTitle state={state} history={history} writing={!!query || !!queue.items.length}/>
                     )}
                     {submissionNotice}
                     {composer}
@@ -2159,6 +2194,7 @@ function App() {
                 key={state.accountKey}
                 state={state}
                 initialTab={profileTab}
+                onTabChange={setProfileTab}
                 openSettings={(tab)=>{setProfileTab(tab);navigate("settings")}}
                 instructionDraft={instructionDraft}
                 focusMemory={focusMemory.current}

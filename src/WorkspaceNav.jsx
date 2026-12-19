@@ -62,6 +62,7 @@ function NavRow({
   const [value, setValue] = useState(""),
     [menu, setMenu] = useState(null),
     anchor = useRef(null),
+    label = useRef(null),
     popup = useRef(null),
     singleClick = useRef(null);
   useEffect(() => () => clearTimeout(singleClick.current), []);
@@ -71,6 +72,12 @@ function NavRow({
     setMenu(null);
     setValue(name);
     setEditing(item.id);
+  }
+  function finishEdit() {
+    setEditing(current => current === item.id ? null : current);
+    requestAnimationFrame(() => {
+      if (document.activeElement === document.body) label.current?.focus({ preventScroll:true });
+    });
   }
   function show(x, y) {
     clearTimeout(singleClick.current);
@@ -84,10 +91,10 @@ function NavRow({
       Math.max(6, Math.min(menu.left, innerWidth - r.width - 6)) + "px";
     el.style.top =
       Math.max(6, Math.min(menu.top, innerHeight - r.height - 6)) + "px";
+    el.querySelector("button")?.focus({ preventScroll:true });
   }, [menu]);
   useEffect(() => {
     if (!menu) return;
-    popup.current?.querySelector("button")?.focus();
     function outside(e) {
       if (
         !popup.current?.contains(e.target) &&
@@ -97,6 +104,7 @@ function NavRow({
     }
     function key(e) {
       if (e.key === "Escape") {
+        e.preventDefault();
         setMenu(null);
         anchor.current?.focus();
       }
@@ -139,6 +147,7 @@ function NavRow({
         <button
           className="tree-toggle"
           aria-label={(expanded ? "收起 " : "展开 ") + name}
+          aria-expanded={!!expanded}
           onClick={toggle}
         >
           {expanded ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
@@ -150,9 +159,9 @@ function NavRow({
             e.preventDefault();
             if (
               value.trim() &&
-              (await onAction("rename", item, kind, value.trim()))
+              (value.trim() === name || await onAction("rename", item, kind, value.trim()))
             )
-              setEditing(null);
+              finishEdit();
           }}
         >
           <input
@@ -163,13 +172,20 @@ function NavRow({
             value={value}
             onChange={(e) => setValue(e.target.value)}
             onKeyDown={(e) => {
-              if (e.key === "Escape") setEditing(null);
+              if (e.key === "Escape" && !e.nativeEvent.isComposing) {
+                e.preventDefault();
+                finishEdit();
+              }
             }}
           />
         </form>
       ) : (
         <button
+          ref={label}
           className="nav-name"
+          data-item={item.id}
+          aria-current={active ? "page" : undefined}
+          aria-keyshortcuts={item.deleted ? "Shift+F10" : "F2 Shift+F10"}
           title={name}
           onClick={(e) => {
             if (e.detail === 0 || e.nativeEvent.pointerType === "touch") {
@@ -212,6 +228,7 @@ function NavRow({
         ref={anchor}
         className="nav-more"
         aria-label={name + " 的操作"}
+        aria-haspopup="menu"
         aria-expanded={!!menu}
         onClick={(e) => {
           const r = e.currentTarget.getBoundingClientRect();
@@ -230,15 +247,17 @@ function NavRow({
             ref={popup}
             style={menu}
             onKeyDown={(e) => {
-              if (!["ArrowDown", "ArrowUp"].includes(e.key)) return;
+              if (e.key === "Tab") {
+                setMenu(null);
+                anchor.current?.focus();
+                return;
+              }
+              if (!["ArrowDown", "ArrowUp", "Home", "End"].includes(e.key)) return;
               e.preventDefault();
               const b = [...popup.current.querySelectorAll("button")];
-              b[
-                (b.indexOf(document.activeElement) +
-                  b.length +
-                  (e.key === "ArrowDown" ? 1 : -1)) %
-                  b.length
-              ]?.focus();
+              const offset = e.key === "ArrowDown" ? 1 : -1;
+              const next = (b.indexOf(document.activeElement) + b.length + offset) % b.length;
+              b[e.key === "Home" ? 0 : e.key === "End" ? b.length - 1 : next]?.focus();
             }}
           >
             {actions.map(([key, label]) => {
@@ -257,10 +276,10 @@ function NavRow({
                   role="menuitem"
                   key={key}
                   className={["trash", "purge"].includes(key) ? "danger" : ""}
-                  onClick={() => {
+                  onClick={e => {
                     setMenu(null);
                     if (key === "rename") startEdit();
-                    else onAction(key, item, kind);
+                    else onAction(key, item, kind, undefined, e.detail === 0);
                   }}
                 >
                   <Icon size={14} />
@@ -274,6 +293,61 @@ function NavRow({
     </div>
   );
 }
+
+// Keep one reversible sidebar edit. Preserve native undo in every text field.
+function UndoNotice({ notice, change, mutate, returnFocus }) {
+  const [busy, setBusy] = useState(false);
+  const [focused, setFocused] = useState(false);
+  const [hovered, setHovered] = useState(false);
+  const button = useRef(null);
+  useLayoutEffect(() => {
+    if (notice.keyboard) button.current?.focus();
+  }, [notice]);
+  function dismiss() {
+    change(current => current === notice ? null : current);
+  }
+  useEffect(() => {
+    if (focused || hovered || busy) return;
+    const timer = setTimeout(dismiss, 12000);
+    return () => clearTimeout(timer);
+  }, [notice, focused, hovered, busy]);
+  useEffect(() => {
+    const sidebar = button.current?.closest("aside");
+    function undoShortcut(e) {
+      if (e.defaultPrevented || e.isComposing || e.repeat || e.altKey || e.shiftKey ||
+          !(e.metaKey || e.ctrlKey) || e.key.toLowerCase() !== "z" ||
+          e.target.closest("input,textarea,select,[contenteditable],dialog")) return;
+      e.preventDefault();
+      button.current?.click();
+    }
+    sidebar?.addEventListener("keydown",undoShortcut);
+    return () => sidebar?.removeEventListener("keydown",undoShortcut);
+  }, []);
+  return <div className="sidebar-undo" onPointerEnter={() => setHovered(true)} onPointerLeave={() => setHovered(false)}
+    onFocus={() => setFocused(true)} onBlur={() => setFocused(false)}
+    onKeyDown={e => {
+      if (!busy && e.key === "Escape") { e.preventDefault(); dismiss(); returnFocus(); }
+    }}>
+    <span role="status" id="workspace-action-status">{busy ? "正在撤销…" : notice.message}</span>
+    <button type="button" ref={button} aria-describedby="workspace-action-status" aria-keyshortcuts="Meta+z Control+z" disabled={busy}
+      onClick={async e => {
+        const keyboard = e.detail === 0;
+        setBusy(true);
+        if (await mutate(notice.url, notice.method, notice.data)) {
+          dismiss();
+          if (keyboard) returnFocus();
+        }
+        setBusy(false);
+      }}>
+      <Undo2 size={14}/>撤销
+    </button>
+    <button type="button" aria-label="关闭撤销提示" onClick={e => {
+      dismiss();
+      if (e.detail === 0) returnFocus();
+    }} disabled={busy}><X size={13}/></button>
+  </div>;
+}
+
 export default function WorkspaceNav({
   state,
   project,
@@ -284,15 +358,15 @@ export default function WorkspaceNav({
   dialog,
   mutate,
   notify,
-  update,
   view,
   trashVisit,
 }) {
-  const searchInput=useRef(null);
+  const searchInput=useRef(null), list=useRef(null);
   const [bucket, setBucket] = useState("active"),
     [search, setSearch] = useState(""),
     [expanded, setExpanded] = useState({}),
     [editing, setEditing] = useState(null),
+    [undo, setUndo] = useState(null),
     [confirm, setConfirm] = useState(null),
     [mode, setMode] = useState(""),
     [saving, setSaving] = useState(false);
@@ -302,44 +376,54 @@ export default function WorkspaceNav({
       setBucket(trashVisit.bucket ?? "trash");
     }
   }, [trashVisit]);
+  // A newer edit, deletion or account switch must invalidate the old action.
+  const current = undo && state[undo.kind].find(item => item.id === undo.id);
+  const canUndo = current && current[undo.field] === undo.expected && current.deleted === undo.deleted;
+  useEffect(() => {
+    if (undo && !canUndo) setUndo(null);
+  }, [undo,canUndo]);
   const projects = new Map(state.projects.map((p) => [p.id, p]));
-  async function life(kind, item, action, choice) {
-    try {
-      const result = await api(kind + "/" + item.id + "/lifecycle", "POST", {
-        action,
-        mode: choice,
-        confirm: action === "purge",
-      });
-      update(result);
+  function remember(result, { kind, item, field, ...action }) {
+    const saved = result[kind].find(entry => entry.id === item.id);
+    if (!saved || saved[field] === item[field]) return;
+    setUndo({ kind, id:item.id, field, expected:saved[field], deleted:saved.deleted, ...action });
+  }
+  function life(kind, item, action, choice, keyboard) {
+    const url = kind + "/" + item.id + "/lifecycle";
+    return mutate(url, "POST", { action, mode:choice, confirm:action === "purge" }, result => {
+      if (action === "trash" && choice !== "keep") {
+        remember(result, { kind, item, field:"deleted", message:"已移入回收站", url, method:"POST", data:{ action:"restore" }, keyboard });
+      } else {
+        // "keep" detaches all children. Restoring the project alone cannot reverse it.
+        setUndo(null);
+        notify(action === "restore" ? "已恢复" : action === "purge" ? "已永久删除" : "课题已移入回收站，对话已保留");
+      }
       if ((item.id === chat || item.id === project) && action !== "restore")
         reset();
       setConfirm(null);
-      return true;
-    } catch (e) {
-      notify(e.message);
-      return false;
-    }
+    });
   }
-  async function act(action, item, kind, value) {
+  async function act(action, item, kind, value, keyboard) {
     const url = kind + "/" + item.id;
+    function patch(field, next, message) {
+      const previous = typeof next === "boolean" ? !!item[field] : item[field];
+      return mutate(url, "PATCH", { [field]:next }, result =>
+        remember(result, { kind, item, field, message, url, method:"PATCH", data:{ [field]:previous }, keyboard }));
+    }
     if (action === "new") {
       openDraft(item.id);
       return;
     }
     if (action === "rename")
-      return mutate(
-        url,
-        "PATCH",
-        kind === "projects" ? { name: value } : { title: value },
-      );
+      return patch(kind === "projects" ? "name" : "title", value, "已重命名");
     if (action === "move") {
       dialog({ type: "move", id: item.id, project: item.project });
       return;
     }
-    if (action === "pin") return mutate(url, "PATCH", { pinned: !item.pinned });
+    if (action === "pin") return patch("pinned", !item.pinned, item.pinned ? "已取消置顶" : "已置顶对话");
     if (action === "archive") {
       if (
-        (await mutate(url, "PATCH", { archived: !item.archived })) &&
+        (await patch("archived", !item.archived, item.archived ? "已取消归档" : "已归档")) &&
         (item.id === chat || item.id === project)
       )
         reset();
@@ -406,7 +490,14 @@ export default function WorkspaceNav({
             value={search}
             onChange={(e) => setSearch(e.target.value)}
             onKeyDown={e=>{
-              if(e.key==="Escape"&&!e.nativeEvent.isComposing)setSearch("");
+              if(e.nativeEvent.isComposing)return;
+              if(e.key==="Escape" && search) {
+                e.preventDefault();
+                setSearch("");
+              } else if(e.key==="ArrowDown") {
+                e.preventDefault();
+                list.current?.querySelector(".nav-name")?.focus();
+              }
             }}
           />
           {search && <button type="button" aria-label="清空搜索" onClick={()=>{
@@ -433,7 +524,15 @@ export default function WorkspaceNav({
           </select>
         </label>
       </div>}
-      <div className={"history"+(!hasHistory&&browsing?" history-empty":"")}>
+      <div ref={list} className={"history"+(!hasHistory&&browsing?" history-empty":"")}
+        onKeyDown={e=>{
+          if(e.defaultPrevented || !e.target.matches(".nav-name") || !["ArrowUp","ArrowDown","Home","End"].includes(e.key))return;
+          e.preventDefault();
+          const names=[...list.current.querySelectorAll(".nav-name")];
+          const step=names.indexOf(e.target)+(e.key==="ArrowDown"?1:-1);
+          const index=e.key==="Home"?0:e.key==="End"?names.length-1:step;
+          (index<0?searchInput.current:names[index])?.focus();
+        }}>
         {view==="home" && !project && !chat && state.chats.length>0 &&
           <RecentDiagram key={state.accountKey} state={state} history={history} hidden={!browsing}/>}
         {bucket !== "active" && (
@@ -485,9 +584,16 @@ export default function WorkspaceNav({
         {standalone.length>0 && <div className="sidelabel">对话</div>}
         {standalone.map(c=>row(c,"chats"))}
         {!cs.length&&!ps.length&&!browsing && (
-          <small>{search ? "没有匹配的课题或对话" : bucket==="archive" ? "还没有归档内容" : "回收站为空"}</small>
+          <small role="status">{search ? "没有匹配的课题或对话" : bucket==="archive" ? "还没有归档内容" : "回收站为空"}</small>
         )}
       </div>
+      {canUndo && <UndoNotice notice={undo} change={setUndo} mutate={mutate}
+        returnFocus={() => requestAnimationFrame(() => {
+          // A new keystroke may already have opened another menu or editor.
+          if (document.activeElement !== document.body || document.querySelector(".nav-menu,dialog[open]")) return;
+          const item = Array.from(list.current?.querySelectorAll(".nav-name") ?? []).find(el => el.dataset.item === undo.id);
+          (item ?? searchInput.current)?.focus();
+        })}/>}
       {confirm && (
         <Sheet
           title={confirm.action === "purge" ? "永久删除" : "移入回收站"}
@@ -501,7 +607,7 @@ export default function WorkspaceNav({
           {confirm.action === "trash" && confirm.kind === "projects" ? (
             <fieldset>
               {[
-                ["keep", "保留对话", "移回独立对话，原有引用和错题仍可打开。"],
+                ["keep", "保留对话", "对话将独立保留，原有引用和错题仍可打开。恢复课题时不会自动移回。"],
                 ["group", "整组移入回收站", "恢复课题时，一起恢复其中的对话。"],
               ].map(([v, l, h]) => (
                 <label key={v}>
@@ -537,9 +643,9 @@ export default function WorkspaceNav({
                   confirm.kind === "projects" &&
                   !mode)
               }
-              onClick={async () => {
+              onClick={async e => {
                 setSaving(true);
-                await life(confirm.kind, confirm.item, confirm.action, mode);
+                await life(confirm.kind, confirm.item, confirm.action, mode, e.detail === 0);
                 setSaving(false);
               }}
             >

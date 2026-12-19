@@ -11,7 +11,8 @@ import { mountLearningRecords } from "./learning-records.mjs";
 import { materialRoutes } from "./materials.mjs";
 import { practiceRoutes } from "./practice-routes.mjs";
 import { reviewRoutes } from "./review-routes.mjs";
-import { dashboard, guest, session } from "./store.mjs";
+import { mountSidebarActivity } from "./sidebar-activity.mjs";
+import { dashboard, guest, rows, session } from "./store.mjs";
 import { workspaceRoutes } from "./workspace.mjs";
 
 const app = express();
@@ -47,6 +48,7 @@ accountRoutes(app);
 conversationRoutes(app);
 artifactRoutes(app);
 reviewRoutes(app);
+mountSidebarActivity(app, rows);
 practiceRoutes(app);
 chatRoutes(app);
 

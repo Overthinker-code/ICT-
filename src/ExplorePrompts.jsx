@@ -233,11 +233,13 @@ function Starter({id,title,verb,choose}) {
   });
   const drawing=React.useMemo(()=>sketch(id,phase,uid),[id,phase,uid]);
   const example=examples.get(id);
-  return <button ref={ref} type="button" aria-label={title} aria-description={verb+"。左右方向键预览，选中后填入输入框。"}
+  return <button ref={ref} type="button" aria-label={title} aria-description={verb+"。左右方向键预览，按 Esc 复位，回车填入提问框。"}
+    aria-keyshortcuts="ArrowLeft ArrowRight Escape"
     onClick={()=>choose(example)}>
     <svg viewBox="0 0 232 92" aria-hidden="true" className="mini-scene">
       {drawing}
     </svg>
+    <span className="preview-playhead" aria-hidden="true" style={{transform:"scaleX("+phase+")"}}/>
     <span className="starter-copy"><strong>{title}</strong><small>{verb}</small></span>
     <ArrowUpLeft size={15} className="starter-arrow"/>
   </button>;
@@ -268,7 +270,7 @@ export default function ExplorePrompts({choose,hidden,browse,seedId,replaceSeed,
     <div className="starter-strip" aria-hidden={hidden} inert={hidden}>
       <div className="explore-head">
         <button type="button" onClick={browse}>探索图解<ChevronRight size={15}/></button>
-        <small><span className="preview-hint">悬停预览 · </span>点击填入后可修改</small>
+        <small><span className="preview-hint">悬停或按 ← → 预览 · </span>点击填入后可修改</small>
         <button type="button" onClick={()=>show((group+1)%Math.ceil(available.length/3))}><Shuffle size={14}/>换一组</button>
       </div>
       <div className="explore-prompts" aria-live="polite">

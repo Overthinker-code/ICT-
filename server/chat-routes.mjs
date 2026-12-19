@@ -8,12 +8,14 @@ import { chatRun, launchRun, newRun, publicRun, runForRequest, stopRun, watchRun
 import { atomic, dashboard, row, run } from "./store.mjs";
 import { prepareTurn } from "./turn-input.mjs";
 
-function acceptRun(user, body) {
-  if (
-    typeof body.requestId !== "string" ||
-    !/^[\w-]{16,100}$/.test(body.requestId)
-  )
+function submissionKey(value) {
+  if (typeof value !== "string" || !/^[\w-]{16,100}$/.test(value))
     throw bad(400, "缺少有效的提交编号");
+  return value;
+}
+
+function acceptRun(user, body) {
+  submissionKey(body.requestId);
   const signature = createHash("sha256")
     .update(JSON.stringify(body))
     .digest("hex");
@@ -143,14 +145,32 @@ function writeFrame(res, event) {
     res.write(JSON.stringify(event) + "\n");
 }
 
+function submissionResult(entry) {
+  return {
+    run: publicRun(entry),
+    messages: conversation(entry.chat),
+    state: dashboard(entry.owner),
+  };
+}
+
 export function chatRoutes(app) {
   app.post("/api/chat/runs", (req, res) => {
-    const entry = acceptRun(req.user, req.body ?? {});
-    res.status(202).json({
-      run: publicRun(entry),
-      messages: conversation(entry.chat),
-      state: dashboard(req.user.id),
-    });
+    res.status(202).json(submissionResult(acceptRun(req.user, req.body ?? {})));
+  });
+  // A disconnected client may no longer be allowed to replay the original
+  // request. Look up a committed submission without ever starting a new run.
+  app.get("/api/chat/runs/by-request/:requestId", (req, res) => {
+    res.set("Cache-Control", "private, no-store");
+    const owner = req.user.id;
+    const entry = runForRequest(owner, submissionKey(req.params.requestId));
+    if (!entry) return res.status(204).end();
+    try {
+      ownedChat(owner, entry.chat);
+    } catch (error) {
+      if (error.status === 404) return res.status(204).end();
+      throw error;
+    }
+    res.json(submissionResult(entry));
   });
   app.get("/api/chat/runs/:id/events", async (req, res) => {
     const entry = ownedRun(req.user.id, req.params.id);
