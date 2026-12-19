@@ -1,5 +1,6 @@
 // Exercise the same solvers as a drag on the canvas; verify their outputs
 // independently before serialising the interactive scene.
+import { statisticsReadings } from "../labs/statistics.mjs";
 import { discreteModel } from "../labs/discrete-model.mjs";
 import { affineModel } from "../labs/affine-model.mjs";
 import { auditDiscrete } from "./discrete-audit.mjs";
@@ -30,6 +31,7 @@ import { verifyExperiment, hasPhysicsCheck } from "./experiment-verification.mjs
 
 export function liveConcept(kind, input, p) {
   switch (kind) {
+    case "statistics": return {measurements:statisticsReadings(p,input)};
     case "discreteScene": return {measurements:discreteModel(input.source).frame(p).read};
     case "affineScene": return {measurements:affineModel(input.source).frame(p).read};
     case "traceScene": return {measurements:traceModel(input.source).frame(p).read};
@@ -89,6 +91,12 @@ export function liveConcept(kind, input, p) {
 
 function controls(kind, p, input) {
   switch (kind) {
+    case "statistics": {
+      // Re-select by input position. Repeated values are distinct observations.
+      const {values}=input;
+      const take=(index,value=values[index])=>({...p,index,value});
+      return [p, take(0), take(values.length-1), take(p.index,Math.min(...values)),take(p.index, Math.max(...values))];
+    }
     case "trianglePair":
       return [p, ...[-40, 0, 140].map((apexRatio) => ({ ...p, apexRatio, joining: 100 }))];
     case "fourierSquare":

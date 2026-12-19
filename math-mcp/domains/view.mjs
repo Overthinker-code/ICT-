@@ -1,8 +1,14 @@
-export function mountDomain(config,family,h,mountRuler) {
+export function mountDomain(config,family,h,mountRuler,sampleChart) {
   const model={...family[config.type],lessonTargets:config.targets??[]};
   const get=id=>document.getElementById(id);
   const primary=get("plot"), secondary=get("secondary"), controls=new Map();
   const p={...config.initial};
+  const sampleModel=config.type==="sample_statistics";
+  function selectSample(k){
+    if(!sampleChart||k!=="item")return;
+    p.value=config.inputs.values[p.item-1];
+    updateControl("value");
+  }
   const constrained=model.relations?.bounded;
   let scaleProbe, inspected=null; // a transient comparison, never part of a saved experiment
   const camera={scale:1,x:0,y:0};
@@ -18,6 +24,10 @@ export function mountDomain(config,family,h,mountRuler) {
   get("title").textContent=model.title;
   if(parent!==window)document.documentElement.dataset.embedded="true";
   function fitRange(spec,val,key) {
+    if(sampleChart&&key==="value"){
+      const {lo,hi}=sampleChart.range(val);
+      return [Math.max(lo,spec.min),Math.min(hi,spec.max)];
+    }
     if(cuboid&&["side","length","width","height"].includes(key))return [0,Math.min(spec.max,Math.max(val,config.initial[key])*3)];
     if(config.type==="polynomial_monotonicity"&&key==="probe"){
       const [left,right]=current?.exact.window??config.inputs.domain??[-Math.max(5,Math.abs(val)),Math.max(5,Math.abs(val))];
@@ -49,6 +59,10 @@ export function mountDomain(config,family,h,mountRuler) {
         range.disabled=lo===hi;
         range.title="可调范围 "+lo+" 至 "+hi+"，随其他条件联动";
       }
+      if(sampleModel){
+        range.min=lo;range.max=hi;
+        num.disabled=range.disabled=lo===hi;
+      }
       if(constrained||(config.type==="polynomial_monotonicity"&&k==="probe")||(config.type==="stopping_distance"&&k==="time")||(config.type==="parabola_line"&&k==="b")||p[k]<Number(range.min)||p[k]>Number(range.max)||range.min===""){
         range.min=lo;range.max=hi;
       }
@@ -72,17 +86,19 @@ export function mountDomain(config,family,h,mountRuler) {
       range.oninput=()=>{
         stopPlayback();
         const value=Number(range.value);
-        p[key]=current?.diagram?.detail&&Number.isFinite(s.step)&&value!==s.max
+        p[key]=sampleChart&&key==="value"?sampleChart.snap(value,sampleChart.range(p.value).step):
+          current?.diagram?.detail&&Number.isFinite(s.step)&&value!==s.max
           ? Math.min(s.max,Number((s.min+Math.round((value-s.min)/s.step)*s.step).toPrecision(13)))
           : value;
-        updateControl(key);schedule(true);
+        selectSample(key);updateControl(key);schedule(true);
       };
       if(!s.integer)range.onkeydown=event=>{
         const keys={ArrowLeft:-1,ArrowDown:-1,ArrowRight:1,ArrowUp:1,PageDown:-10,PageUp:10};
         if(!Object.hasOwn(keys,event.key) && event.key!=="Home" && event.key!=="End")return;
         event.preventDefault();stopPlayback();
         const low=Number(range.min),high=Number(range.max);
-        const step=cuboid&&["side","length","width","height"].includes(key)?(high-low)/180:Number.isFinite(s.step)?s.step:(high-low)/100;
+        const step=sampleChart&&key==="value"?sampleChart.range(p.value).step:
+          cuboid&&["side","length","width","height"].includes(key)?(high-low)/180:Number.isFinite(s.step)?s.step:(high-low)/100;
         const next=event.key==="Home"?low:event.key==="End"?high:p[key]+keys[event.key]*step;
         p[key]=Math.max(low,Math.min(high,event.key==="End"||event.key==="Home"?next:Number(next.toPrecision(13))));updateControl(key);schedule(true);
       };
@@ -97,10 +113,23 @@ export function mountDomain(config,family,h,mountRuler) {
       if(!Number.isFinite(v)||v<s.min||v>s.max||(s.integer&&!Number.isInteger(v))){
         num.setCustomValidity("请输入"+s.min+" 到 "+s.max+" 之间的"+(s.integer?"整数":"数值"));num.reportValidity();return;
       }
-      num.setCustomValidity("");p[key]=v;updateControl(key);schedule(true);
+      num.setCustomValidity("");p[key]=v;selectSample(key);updateControl(key);schedule(true);
     };
     if(!s.choices)num.oninput=()=>num.setCustomValidity("");
     row.append(num);if(range)row.append(range);controls.set(key,{num,range,row});updateControl(key);get("controls").append(row);
+  }
+  if(sampleChart){
+    primary.style.minHeight="380px";
+    controls.get("value").num.style.width="98px";
+    get("metrics").before(get("controls"));
+    sampleChart.bind(primary,({index,value},send)=>{
+      p.item=index+1;p.value=value;
+      updateControl("item");updateControl("value");schedule(send);
+    });
+    const restore=document.createElement("button");
+    restore.type="button";restore.textContent="还原该点";
+    restore.onclick=()=>{selectSample("item");schedule(true)};
+    animate.before(restore);
   }
   const light={ink:"#17232d",mint:"#15736d",amber:"#95580a",blue:"#245fc1",rose:"#b33150",dim:"#495961",grid:"#e7ecee",paper:"#ffffff"};
   const dark={...h.palette,ink:"#edf5f8",paper:"#152129"};
@@ -671,6 +700,7 @@ export function mountDomain(config,family,h,mountRuler) {
     if(config.type==="parabola_line")updateControl("b");
     if(signTable){updateControl("probe");updateSigns(d.signChips);}
     for(const [key,{row}] of controls)row.hidden=current.controls?!current.controls.includes(key):false;
+    if(sampleModel&&!sampleChart)controls.get("bins").row.hidden=true;
     get("secondary-panel").hidden=!current.secondary;
     get("secondary-label").textContent=current.secondary?.caption??"";
     get("plots").classList.toggle("pair",!!current.secondary);
@@ -678,7 +708,11 @@ export function mountDomain(config,family,h,mountRuler) {
       primary.setAttribute("aria-label",d.detail?"振幅总览，拖动竖条或按左右方向键查看局部波形":"数学交互图，拖动平移，滚动缩放");
       primary.style.cursor=d.detail?"ew-resize":"";
     }
-    if(d.kind==="plot" && !d.ruler)drawPlot(primary,d);else if(d.kind==="bars")drawBars(d);
+    if(d.kind==="statistics"){
+      primary.style.minHeight=sampleChart.minHeight(d.frame,primary.clientWidth)+"px";
+      const s=surface(primary);
+      if(s)sampleChart.paint(s.ctx,s.w,s.hh,d.frame,get("theme").value==="ink");
+    }else if(d.kind==="plot" && !d.ruler)drawPlot(primary,d);else if(d.kind==="bars")drawBars(d);
     else if(d.kind==="cuboid")foldHit=model.paint(primary,d,foldYaw,foldPitch,camera.scale,get("theme").value==="ink");else if(!d.ruler)drawTiles(d);
     if(current.secondary)drawPlot(secondary,current.secondary);
     get("plots").classList.toggle("samples",!!d.ordinate);
@@ -705,7 +739,7 @@ export function mountDomain(config,family,h,mountRuler) {
       const div=document.createElement("div"),small=document.createElement("small"),b=document.createElement("b");
       div.dataset.reading=r.key;
       if(mainReading.includes(r.key))div.dataset.featured="";
-      small.textContent=r.label;b.textContent=h.format(r.value)+(r.unit?" "+r.unit:"");
+      small.textContent=r.label;b.textContent=(sampleChart?sampleChart.number(r.value):h.format(r.value))+(r.unit?" "+r.unit:"");
       div.append(small,b);
       const parts=current.parts;
       if(parts?.includes(r)){
@@ -884,7 +918,10 @@ export function mountDomain(config,family,h,mountRuler) {
         if(cuboid&&Number.isFinite(saved.foldYaw)&&Number.isFinite(saved.foldPitch)){foldYaw=saved.foldYaw;foldPitch=saved.foldPitch;}
         focus=model.lessonTargets?.some(item=>item.action.key===saved.focus)?saved.focus:null;
       }
-      for(const [k,f] of Object.entries(model.fields))if(Number.isFinite(v[k])&&v[k]>=f.min&&v[k]<=f.max&&(!f.integer||Number.isInteger(v[k])))set(k,v[k]);
+      for(const [k,f] of Object.entries(model.fields))if(Number.isFinite(v[k])&&v[k]>=f.min&&v[k]<=f.max&&(!f.integer||Number.isInteger(v[k]))){
+        if(sampleChart&&k==="value"){p.value=v[k];updateControl(k);}
+        else {set(k,v[k]);selectSample(k)}
+      }
       setTheme(data.theme);schedule(true);
       return;
     }

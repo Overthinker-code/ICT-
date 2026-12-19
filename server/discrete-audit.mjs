@@ -1,7 +1,18 @@
+import { checkSwitches } from "./switch-audit.mjs";
+import { verifyDraws } from "./draws-audit.mjs";
+import { auditMemory } from "./memory-audit.mjs";
+import { auditQuantity } from "./quantity-audit.mjs";
 import { discreteModel } from "../labs/discrete-model.mjs";
 import { same, fail, result } from "./experiment-rules.mjs";
 
 const rules = {
+  switches: ["采样边界与方向", "保持区状态", "接通与断开次数"],
+  draws: ["互斥分支求和", "组合计数独立核对", "全概率与条件概率"],
+  deque: ["读写下标", "逻辑顺序与物理槽位", "空满与拒绝操作"],
+  forest: ["集合成员关系", "父指针与压缩路径", "逐次合并深度"],
+  heap: ["顺序表复核根节点", "父子交换", "操作结束时堆序"],
+  parts: ["用量守恒", "分取基准与原量占比", "各分段端点与累计量"],
+  marks: ["合并等值数", "相邻点间距", "同轴等比例"],
   index: ["叶键严格递增", "分隔键与叶页边界", "逐页路径与有序表独立比对"],
   merge: ["有序双队列复算合并", "前缀无冲突", "带权路径与合并代价"],
   portion: ["分母有效", "样本数与标准化比率", "数量差与百分点分别核对"],
@@ -69,6 +80,21 @@ function check(model, source, p, m) {
   if (!m || Object.keys(m).some((k) => !Object.hasOwn(model.quantities, k)))
     fail("metric", "出现未定义的读数。");
   switch (source.kind) {
+    case "switches":
+      checkSwitches(source, p, m);
+      break;
+    case "draws":
+      verifyDraws(source, p, m, model);
+      break;
+    case "deque":
+    case "forest":
+    case "heap":
+      auditMemory(source, p, m, model);
+      break;
+    case "parts":
+    case "marks":
+      auditQuantity(source, p, m, model);
+      break;
     case "index":
       checkIndex(model, p, m);
       break;

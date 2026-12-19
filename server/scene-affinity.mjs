@@ -5,6 +5,12 @@ import { discretePrompt, discreteSchema } from "./discrete-schema.mjs";
 // Uncertain or competing fits retain the normal menu. A retry always reopens it.
 const contracts = [
   [
+    "quotient",
+    /(?:x\s*(?:\^\s*[2²]|²|\*\s*x)|[（(].*x.*[)）]|\\frac[^{}]*\{[^}]*x)/i,
+    /(?:\/|÷|\\frac|分母|分式)/i,
+    /约分|约去|约掉|消去|空心|缺口|间断|渐近|擦掉|零点|截距|定义域|去心|缺失|removable|asymptote|cancel|hole/i
+  ],
+  [
     "levels",
     /折线|折点|分段直线|空心点|分段线性|piecewise.linear|open (?:circles?|dots?)/i,
     /函数|f\s*\(x\)|方程|实根|水平线|function|horizontal line/i,
@@ -35,6 +41,49 @@ const contracts = [
     /直导线|直电流|直通电导线|straight (?:current[- ]carrying )?wire/i,
     /纸面|纸内|纸外|纸里|纸向|垂直屏幕|出纸|入纸|⊙|⊗|\b(?:screen|page)\b/i,
     /磁感应强度|磁场|magnetic field/i,
+  ],
+  [
+    "discrete:switches", /继电器|开关|保持|迟滞|滞回|回差|点亮|亮灭|熄灭|就亮|启停|报警|接通|hysteresis|relay|switch/i,
+    /采样|传感器|阈值|依次|顺序|序列|读数|温度|测到|依序|samples?|sequence|readings?/i,
+    /\d[\d.]*[,、，\s]+[-−]?\d/i,
+  ],
+  [
+    "trends", /训练.{0,38}验证|验证.{0,38}训练|两(?:条|组|列|套).{0,6}(?:曲线|折线|序列|读数|走势)|多(?:条|组).{0,5}(?:折线|序列|曲线)|时序对照|train(?:ing)?[\s\S]{0,90}validation/i,
+    /曲线|折线|趋势|对照|早停|恢复|最佳|阈值|变化|第.{0,3}轮|patience|epoch/i,
+    /\d\s*[,，、\s]\s*[-+]?\d/
+  ],
+  [
+    "slider", /杆|棒|梯子|直尺|梯长|剪叉|scissor|ladder|rod/i,
+    /墙|剪叉|正交|垂直.{0,8}导轨|wall|scissor/i,
+    /竖直|端点|两端|贴地|墙脚|滑动|下滑|底端|矩形|滑块|轨迹|slide|floor|width/i,/\d/
+  ],
+  [
+    "discrete:draws",/抽|摸|取|draw|sample/i,/两[颗个次只枚张球件]|二[颗个次只枚张球件]|2\s*[颗个次只枚张球件]|twice|two draws/i,
+    /放回|返回袋|再放进|放回去|replacement/i,/球|棋子|珠子?|硬币|卡片|小棒|纸条|瓶盖|签|筹码|marbles?|balls?|counters?/i,
+    /概率|可能|容易|分支|机率|随机|probability|chance/i
+  ],
+  [
+    "discrete:deque",/循环队列|环形队列|环形缓冲|双端队列|循环缓冲|环形数组|ring buffer|circular queue|\bdeque\b/i,
+    /容量|下标|读|取|写|入队|出队|位置|空|满|push|pop|enqueue|dequeue/i,/\d/
+  ],
+  [
+    "discrete:forest",/并查集|不相交集|union[- ]find|disjoint sets?/i,/合并|压缩|父指针|union|compress/i,/\d/
+  ],
+  [
+    "discrete:heap",/小根堆|最小堆|小顶堆|大根堆|最大堆|大顶堆|(?:min|max)\s*heap|(?:min|max)-heap/i,
+    /删除|删掉|取出|移除|插入|出堆|入堆|弹出|extract|pop|insert/i,/\d/
+  ],
+  [
+    "discrete:parts",
+    /分数|分走|取走|用掉|分掉|吃掉|剩下|还剩|再取|每.{0,7}一[段份]|等长|按.{0,8}(?:重量|质量|权重|比例)|fraction|of the rest/i,
+    /分之|一半|\/\d|%|百分|质量|比重|\d+\.\d+|fraction/i,
+    /带|长条|等分|分段|分给|分一分|画|图解|演示|可视|分成|strip|tape|diagram/i,
+  ],
+  [
+    "discrete:marks",
+    /数轴|一条线|一条直线|同一条.*?轴|number line/i,
+    /(?:[-+]?\d+(?:[./]\d+)?)[、，,\s和与至]{1,4}[-+]?\d/,
+    /小数|分数|排|大小|比|标出|标到|放在|指出|谁大|谁小|compare|order|mark/i,
   ],
   ["discrete:index", /B\s*(?:\+|plus)\s*(?:树|tree)/i, /查找|查询|搜索|检索|路由|路径|search|lookup/i, /\d/],
   [
@@ -210,21 +259,33 @@ const contracts = [
   ],
 ];
 const stop =
-  /别画|(?:不要|不做|不用|不需|无需).{0,5}(?:图|画|交互|演示)|只(?:给|列|输出|要)(?:结论|答案|步骤|表格|公式|代码)|不要(?:画|图|演示|可视化|直接)|不用(?:画|图|动画|实验)|缺什么|缺哪些|给提示|是否(?:充分|足够)|能否确定|请(?:编写|写出)(?:代码|程序)|伪代码|复杂度|text.only|no (?:plot|chart|graph)/i;
+  /别画|不画图|不出图|只(?:用|要|需)?(?:纯)?文字|(?:不要|不做|不用|不需|无需).{0,5}(?:图|画|交互|演示)|只(?:给|列|输出|要)(?:结论|答案|步骤|表格|公式|代码)|不要(?:画|图|演示|可视化|直接)|不用(?:画|图|动画|实验)|缺什么|缺哪些|给提示|是否(?:充分|足够)|能否确定|请(?:编写|写出)(?:代码|程序)|伪代码|复杂度|text.only|no (?:plot|chart|graph)/i;
 const gesture =
   /拖动|拖到|拖一|拖拽|手动|滑块|滑动|拉到|把.{0,15}改[为到成]|换成|调[成到低高]|能调|可调|可交互|交互式|联动|逐(?:个|帧|次|拍|步|秒|格|段)|一步[步一]|点亮|动画|演示|回放|播放|滑给|移动|带着变|切换|[Ss]tep.by.step|animate|interactive|slider|drag/i;
+// Explicit user gestures (e.g. "a button to reverse the order") are a
+// stronger signal than whether the request contains a named physical unit.
+const directControl = /(?:要|给|加|放|设|留|操作|做|用|可|能|想|让我|允许|试|演示|显示).{0,19}(?:滑块|按钮|开关|调节|拖动|单步|切一下|切换|回放|下一步|逐[个帧步]|一步一步|步进|动画)|(?:画出|圈出|标出|画清|画一下|画一画|画到|叠在).{0,26}(?:曲线|图像|结构|位置|节点|交点|方块|过程|轨迹|变化|路径|形状|箭头|向量|树|平面|连线|漏|图上)|(?:两条曲线|坐标轴|路径|交点|两种情况|过程|位置|变化).{0,16}(?:画清|画出|标出|显示|演示|画一下|标到|标出来)|(?:调整|调节|调到|推到|收至|拉至|收到|移动|减至).{0,15}(?:厘米|米|秒|cm|mm|[°%]).{0,32}(?:输入|试输|再试|拖|调|观察|看看)|(?:switch|step through|adjust|drag|scrub|slider)\b/i;
 const quantified = /[\d０-９]/;
 const structured =
   /长[为是]|高[为是]|底[为边]|坐标|角度|半径|方向|速度|[A-Za-z]\s*=|[\d一二两三四五六七八九十]\s*(?:[°%]|米|秒|分|排|列|行|天|组|个|次|圈|格|厘米|毫米|千克|克|升|牛|焦|帕|元|km|cm|mm|ms|m\b|s\b|g\b|N\b|Hz|kg)|\d\s*[,，、×→]\s*\d/i;
 const partialChange =
   /改[为成到]|换[为成]|改一下|重画|调[高低到成]|翻倍|减半|反向|逆序|继续画|再(?:把|加|试)|如果把|其余.{0,5}不[变动]|反过来|叠加|重复上一|保持.{0,16}其[他余]/;
 const incompatible = {
+  quotient:/根号|√|对数|sin|cos|ln\s*\(|x\s*\^\s*[3-9]|x³|分段函数|参数.*取值范围|阶导|积分|行列式/i,
   levels: /二次|曲线|圆弧|抛物线|三角函数|倒数|电压|合力|integral|parabola|quadratic/i,
   projections: /(?:左视|(?:允许|可以|可)悬空|空心|打孔|截面|截去|圆柱|棱锥|透视|perspective|overhang)/i,
   intersections:
-    /三次|椭圆|双曲线|圆心|抛物运动|运动轨迹|根号|对数|三角函数|导数|定积分|阴影|切线方程|面积|分段|绝对值|反比例|\^[3-9]|[³⁴⁵]|[±√|]|\/\s*x|sin|cos|ln\(|log\(|piecewise|derivative|integral|area/i,
+    /约掉|约分|分母|分式|有理函数|缺口|间断|空心|去心|除去|不可取|\/\s*\([^)]*x|\\(?:d|t)?frac\{.*\}\{[^}]*x|三次|椭圆|双曲线|圆心|抛物运动|运动轨迹|根号|对数|三角函数|导数|定积分|阴影|切线方程|面积|分段|绝对值|反比例|\^[3-9]|[³⁴⁵]|[±√|]|\/\s*x|sin|cos|ln\(|log\(|piecewise|derivative|integral|area/i,
   field:
     /电势|功率|作功|运动轨迹|加速度|电场力|洛伦兹|库仑力|安培力|电磁感应|带电粒子|导体棒|电场做功|有限长|螺线管|随时间|电流变化|交流电|电偶极矩|介质|电荷密度|线圈|potential|acceleration|force|trajectory|time.dependent|\bfinite\b/i,
+  "trace:arrange":/循环队列|环形队列|环形缓冲|双端队列|循环缓冲|环形数组|优先队列|ring buffer|circular queue|\bdeque\b/i,
+  "discrete:switches":/延时|计时器|防抖|连续.{0,5}次|连续.{0,5}秒|冷却时间|脉宽|采样周期内|三态|随机|三档|debounce|delay|consecutive/i,
+  "discrete:draws":/第三次|取三|抽三|三种颜色|三色|有偏|三类|多次抽|至少抽|每次加|两次都抽取两|三颗不同|每次取两|每次取2|conditional replacement/i,
+  "discrete:deque":/强制覆盖|覆盖最早|覆盖最旧|淘汰最早|覆盖队头|无锁|多线程|原子操作|覆盖式|overwrite|atomic/i,
+  "discrete:heap":/二项堆|斐波那契|可并堆|合并堆|左偏|底向上|建堆|堆排序|binomial|fibonacci|heapify|heap sort/i,
+  "discrete:forest":/路径减半|路径分裂|带权|可撤销|回滚|持久化|删除|rollback|weighted/i,
+  "discrete:marks": /函数|解集|不等|实根|坐标系|直线方程|场强|电荷|运动|轨迹|斜率|区间端点|绝对值|幂|对数|温度变化/,
+  "discrete:parts": /合做|工程队|补充|又加|增加|翻倍|概率|随机|利率|浓度|水箱|等比数列|切成.{0,9}(?:三角形|圆形|方形)|轨迹|分段函数|细胞|血|遗传/,
   "discrete:index":
     /插入|删除|分裂|重平衡|区间查询|范围查询|范围搜索|四阶|四层|insert|delete|range (?:scan|search)/i,
   "discrete:merge": /三叉|多叉|自适应|三元|动态编码|adaptive|ternary/i,
@@ -232,6 +293,8 @@ const incompatible = {
   "discrete:dial": /速度|速比|接触|传动比|凸轮|停歇角|加速|齿轮组|rpm|velocity/i,
   affine:
     /最高限价|价格上限|限价上限|价格下限|最低限价|二次|平方|圆|椭圆|抛物线|反比例|分段|切线|对数|三角函数|指数|二阶|双曲线|\^|²|sin\(|cos\(|1\s*\/\s*x|x\s*\*?\s*x|quadratic/i,
+  trends:/预测未来|多项式拟合|非线性回归|残差图|置信区间|最小二乘|方差分析|插值多项式/,
+  slider:/摩擦|动力学|受力|弹力|碰撞|角速度|加速度|速度|质量|斜墙|斜地|多级|双层|多层|转动惯量|转矩|滑轮|伸缩|套筒|friction|speed|acceleration/i,
   span: /四杆|四连杆|对角线|动力学|受力|外接圆|内切圆|周长固定|铰链力|滑轮|三棱锥/,
   "trace:paths": /斜走|向上走|对角线|向左走|加权|传送门|骑士|环绕|diagonal|weighted/i,
   "trace:lcs": /连续子串|编辑距离|最长公共子串|三条|三个序列|substring|edit distance/i,
@@ -263,7 +326,7 @@ export function sceneAffinity(query, { editing = false, priorQuery = "" } = {}) 
     interceptTriangle(priorQuery);
   if (interceptTriangle(q) || (follow && !editing))
     return { method: "compose_scene", protocol: "affine", kind: "triangle" };
-  if (editing && (partialChange.test(q) || follow || /更新刚才|封住|设为障碍|去掉障碍/.test(q)))
+  if (editing && (partialChange.test(q) || follow || /更新刚才|封住|设为障碍|去掉障碍|沿用.{0,10}(?:状态|步骤|刚才|原来|队列|数组|上次|实验|堆)|接着.{0,5}(?:上步|上次|上一|刚才)|保留.{0,8}按钮|追加操作/.test(q)))
     return { method: "revise_scene" };
   const hits = new Set(
     contracts.flatMap(([method, ...tests]) =>
@@ -279,7 +342,8 @@ export function sceneAffinity(query, { editing = false, priorQuery = "" } = {}) 
   }
   // For an open request let the planner choose the discipline and tool.
   // Do not force a visual for the mere presence of one number or a unit.
-  if (gesture.test(q) && quantified.test(q) && structured.test(q)) return { interactive: true };
+  if (quantified.test(q) && (gesture.test(q) && structured.test(q) || directControl.test(q)))
+    return { interactive: true };
   return null;
 }
 // A transcript may narrow a pure local calculation, never opt in to
@@ -287,12 +351,12 @@ export function sceneAffinity(query, { editing = false, priorQuery = "" } = {}) 
 export function sheetAffinity(question, source) {
   if (source?.sourceType!=="diagram_transcript" || stop.test(question))return null;
   const plan=sceneAffinity([source.excerpt,...source.observations].join("\n"));
-  return ["levels","projections","intersections"].includes(plan?.protocol) ? plan : null;
+  return ["levels","projections","intersections","quotient"].includes(plan?.protocol) || plan?.protocol==="discrete"&&plan.kind==="draws" ? plan : null;
 }
 export function stagePrompt(focus) {
   if (!focus?.method) return "";
   if (focus.method === "revise_scene")
-    return "这次修改刚才的实验。请沿用 version 和原输入，只发变化项，按用户选中的状态继续。";
+    return "这次修改刚才的实验。请沿用 version 和原输入，只发变化项，按用户选中的状态继续。若沿用离散过程追加操作，discrete.append 只含新增的操作数组，禁止截断原操作。";
   const field = focus.protocol;
   if (focus.kind === "pipeline")
     return "用 compose_scene 的 affine.pipeline 逐层表示题设函数，按从内到外的实际运算次序，同一函数每用一次占一项。只传 title、affine.pipeline，自动求不动点。";
@@ -300,6 +364,8 @@ export function stagePrompt(focus) {
     return "用 compose_scene 的 affine 直线族及 triangle:true。保留原斜率、截距与参数初值。可自由改变的截距未给范围时，演示区间包含零与初值的相反数。";
   if (field === "projections")
     return "用 compose_scene 的 projections，按视线方向列出每一列的最大高度。俯视图只传占位，说明前后排次序。";
+  if (field === "quotient")
+    return "用 compose_scene 的 quotient，分子依次为二次项、一次项和常数项，分母依次为一次项、常数项。务必填写约分前的原式，不得将已约去的点补回。";
   if (field === "levels")
     return "用 compose_scene 的 levels。完整保留折点、空心端点、孤立实心点和横线初值。程序按全部分界区间和分界点分别给出交点数，依此判断根数。";
   if (field === "intersections")
@@ -311,6 +377,8 @@ export function stagePrompt(focus) {
       "。按题设逐一填入场源坐标与带符号强度，不要用探测点代替场源。长度只用一套单位。没有具体强度时用相对值并注明。"
     );
   if (field === "discrete") return discretePrompt(focus.kind);
+  if(field==="trends")return "用 compose_scene 的 trends，仅填原始观测序列与说明。要复盘早停，指定 direction、monitor(从1开始) 和 patience，保留全部实测输入，严禁先减掉后续数据。";
+  if(field==="slider")return "仅给 title、unit 和 slider。length 是每根杆长，剪叉给 crossed:true，有记号时按题设的量距起点填写 from 与 distance，切勿对调。两端的距离不同时不是圆。widths 列全部已知水平宽度和试探值。";
   if (field === "chain")
     return "用 compose_scene 的 chain 表示两个转动关节，lengths 按从基点到目标的次序。若目标受直线导轨约束必须给 rail 的两个端点，不可换成二维自由拖动；names 依次是固定点、中间铰点、目标点。";
   if (focus.kind === "paths")
@@ -360,6 +428,10 @@ export function focusedDefinitions(focus, definitions, functions) {
   const properties = Object.fromEntries(
     ["title", "unit", protocol].filter((k) => schema.properties[k]).map((k) => [k, schema.properties[k]]),
   );
+  if(protocol==="slider")properties.slider={...properties.slider,required:["length"],properties:{
+    length:{type:"number"},crossed:{type:"boolean"},from:{type:"string",enum:["floor","wall"],description:"测距起点。floor 为触地点，wall 为靠墙端。"},
+    distance:{type:"number"},widths:{type:"array",items:{type:"number"},maxItems:6},initial:{type:"number"}
+  }};
   if (protocol === "field") {
     const wires = focus.kind === "wires";
     const strength = wires ? "current" : "q";

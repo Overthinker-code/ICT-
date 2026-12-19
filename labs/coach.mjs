@@ -1,6 +1,6 @@
 // Both the sandbox and the server reconstruct the question and verdict.
 // The only user claims are the previous controls and which option was picked.
-import { sampleExtent, summarizeSample, displayNumber } from "./statistics.mjs";
+import { summarizeSample, displayNumber } from "./statistics.mjs";
 import { relativeAmplitude } from "./strings.mjs";
 import { levelStatus, sliceGraph } from "./stage-levels.mjs";
 import { prediction } from "./prediction.mjs";
@@ -30,9 +30,9 @@ function matches(scene, s) {
       return !!scene.input.levels && scene.input.controls.every(c=>inRange(s[c.key],c.min,c.max));
     case "statistics": {
       const {values} = scene.input;
-      const {lo,hi,step}=sampleExtent([...values,d.value]);
       return Number.isInteger(s.index) && inRange(s.index,0,values.length-1) &&
-        inRange(s.value,lo,hi) && Math.abs(s.value-Math.round(s.value/step)*step)<=step*1e-5;
+        inRange(s.value,-1e6,1e6) && Math.abs(s.value-Math.round(s.value*10000)/10000)<=1e-9 &&
+        (s.bins===undefined || (Number.isInteger(s.bins) && inRange(s.bins,1,20)));
     }
     case "strings":
       return scene.input.specified && Number.isInteger(s.harmonic) && [0,1].includes(s.parts) &&

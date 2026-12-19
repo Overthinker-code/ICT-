@@ -2,6 +2,8 @@ import { readFileSync } from "node:fs";
 import { domainUtilities } from "./shared.mjs";
 import { functionDomains } from "./functions.mjs";
 import { probabilityDomains } from "./probability.mjs";
+import { statisticsMath, sampleExtent, displayNumber } from "./statistics-core.mjs";
+import { statisticsChart } from "./statistics-plot.mjs";
 import { discreteDomains } from "./discrete.mjs";
 import { planeDomains } from "./plane.mjs";
 import { explorationDomains } from "./explorations.mjs";
@@ -39,7 +41,7 @@ const specs={
   log_criteria:"对 ln[x/(L−x)]+ax+b(x−L/2)³ 反求参数。当 f(x)>h 当且仅当 L/2<x<L 时，必填 target=h，width=L 默认为2。返回必需 a 及 b 范围，也给出 b=0 时 f′≥0 的最小 a。不必猜未知 a、b。",
   log_ratio:"f=ln[x/(L−x)]+ax+b(x−L/2)³，0<x<L。必填 a,b；width 表示 L（默认2）。",
   piecewise_linear:"inputs.pieces 为1–8段，每段 {slope,intercept,min?,max?,includeMin?,includeMax?}；公共端点须有唯一归属。",
-  sample_statistics:"给出 inputs.values（单变量直方图）或 inputs.points（[x,y] 数组，散点与最小二乘回归）中的一项。bins 为组数、item 为从1计的观察编号。最多256个观测。",
+  sample_statistics:"给 inputs.values（原始样本，直方图、箱线图与点列联动）或 inputs.points（[x,y] 数组，散点与最小二乘回归）的一项。1至256项。parameters.item 为从1计的原编号，bins 为1至20组。仅 values 可用 parameters.value 改所选一项。inputs.quartiles 默认 excludeMedian（奇数分半去中项），也可 includeMedian 或 linear。",
   sine_wave:"f=A sin(ωx+φ)+d 的曲线、周期、切线与相邻极值。参数 omega（必填或由读图恢复），amplitude、phase（弧度）、offset、probe 可选。由图反求：inputs.extrema=opposite_extrema（相邻峰谷） / same_extrema / consecutive_zeros；间距 gap 或 gapPi:[分子,分母] 及题给的 omegaSign=1/-1。对照两条由题给的正弦曲线时，在 inputs.reference 放固定参照的 {amplitude,omega,phase（弧度）,offset}，主曲线参数用 phasePi（初相/π）控制。",
   circle_line_distance:"点或圆心到原直线 ax+by+c=0 的距离、垂足、圆线交点。直线 a,b,c 必填，点用 cx,cy（若为圆可给 radius），或 inputs.circleEquation=[D,E,F] 表示原圆 x²+y²+Dx+Ey+F=0，自动配方。勿用额外三角形替代原圆和原直线。",
   circle_intersections:"两圆圆心、半径 x1,y1,r1,x2,y2,r2，计算相交/内外切/内含/重合与公共弦。",
@@ -53,9 +55,14 @@ const specs={
   constructed_plot:"当专用求解器无法完整表达任意函数、组合曲线或平面几何时，按本题构造。parameters 保存原题初值；inputs={title,window:[xmin,xmax,ymin,ymax],controls:{参数名:{label,min,max,step?}},curves:[{label,x?,y,min?,max?}],points:[{label,x,y,dragX?,dragY?}],segments:[{from,to}],readings:[{key,label,expression}]}。坐标和读数可写数字或表达式，显式乘号，支持 + - * / ^、sqrt、abs、ln、exp、sin、cos、tan、pi 等。曲线用 t（或 x）为自变量，省略 x 时横坐标=t；min/max 是该曲线 t 的区间。点的拖动轴必须引用同名参数，例如 x:'u',dragX:'u'；可省略任何用不到的数组。先从原题推导对象与读数，不凭图形近似猜精确等式。",
 };
 export const domainDescriptions=domainTypes.map(k=>k+" "+specs[k]).join("\n")+"\n四个函数类型均允许 level（水平线，默认0）、probe（探针横坐标）、inputs.relation=eq/gt/ge/lt/le、inputs.domain={min?,max?,includeMin?,includeMax?}。概率工具可指定 trials 和固定 seed。";
+function suppliedModel(type,inputs,targets) {
+  if(type==="sample_statistics")
+    return probabilityDomains(helpers,inputs,{...statisticsMath(),number:displayNumber}).sample_statistics;
+  return configurable[type]?.(helpers,inputs,targets)??(type==="sine_wave"?planeDomains(helpers,inputs).sine_wave:domains[type]);
+}
 export function evaluateDomain(type,parameters={},inputs={}) {
   if(!domainTypes.includes(type))throw Error("请确认所需的数学构造类型。");
-  const model=configurable[type]?.(helpers,inputs,lessonTargets({type,inputs}))??(type==="sine_wave"?planeDomains(helpers,inputs).sine_wave:domains[type]);
+  const model=suppliedModel(type,inputs,lessonTargets({type,inputs}));
   const defaults=helpers.readParams(model.fields,model.prepare?model.prepare(parameters,inputs):parameters);
   const state=model.solve(defaults,inputs,type==="calculus"?{verifiedRegions:true}:undefined);
   const readings=state.readings.filter(r=>Number.isFinite(r.value));
@@ -72,20 +79,36 @@ export function renderDomain(type,parameters,inputs={},result) {
   if(!domainTypes.includes(type))throw Error("未知的数学画布。");
   const factory=configurable[type];
   const targets=lessonTargets({type,inputs});
-  const model=factory?.(helpers,inputs,targets)??(type==="sine_wave"?planeDomains(helpers,inputs).sine_wave:domains[type]);
-  const initial=result?.defaults??helpers.readParams(model.fields,model.prepare?model.prepare(parameters,inputs):parameters);
+  const model=suppliedModel(type,inputs,targets);
+  const samples=type==="sample_statistics";
+  const hydrate=samples&&result?.defaults?result.defaults:parameters;
+  const initial=!samples&&result?.defaults?result.defaults:helpers.readParams(model.fields,model.prepare?model.prepare(hydrate??{},inputs):hydrate??{});
   const config=JSON.stringify({type,initial,inputs,targets}).replaceAll("<","\\u003c");
   const browserFamily=factory
     ? "{[config.type]:("+factory+")(utilities,config.inputs,config.targets)}"
-    : "("+factoryByType[type]+")(utilities"+(type==="sine_wave"?",config.inputs":"")+")";
+    : "("+factoryByType[type]+")(utilities"+(samples?",config.inputs,sampleTools":type==="sine_wave"?",config.inputs":"")+")";
+  const sampleSupport=samples?"const sampleTools={...("+statisticsMath+")(),number:"+displayNumber+",extent:"+sampleExtent+"};":"";
+  const sampleView=samples&&inputs.values?"("+statisticsChart+")(sampleTools,config.inputs.values,config.initial.value)":"null";
   style??=readFileSync(new URL("./view.css",import.meta.url),"utf8");
-  return `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><style>${style}</style></head><body><main><section class="instrument"><div class="caption"><h1 id="title"></h1><div class="view-options"><button type="button" id="reset">恢复题设</button><details><summary aria-label="画布外观" title="画布外观">外观</summary><label>配色 <select id="theme" aria-label="画布配色"><option value="paper">试卷白</option><option value="ink">深色</option></select></label></details></div></div><div class="formula" id="formula"></div><div id="plots"><canvas id="plot" tabindex="0" aria-label="数学交互图，拖动平移，滚动缩放"></canvas><div id="secondary-panel" hidden><p id="secondary-label"></p><canvas id="secondary" aria-label="联动图"></canvas></div></div><div class="tools"><div id="legend"></div><div class="actions"><button type="button" aria-pressed="false" id="animate" hidden></button><div id="zoom" hidden><button aria-label="缩小视野" id="out">−</button><button id="fit" title="恢复适配视野" aria-label="适配视野"><output id="scale"></output></button><button aria-label="放大视野" id="in">＋</button></div></div></div></section><p id="problem" role="status"></p><div id="metrics"></div><section id="controls"></section><details id="notes"><summary>计算依据</summary><div id="basis"></div></details></main><script>const utilities=(${domainUtilities})();const config=${config};${(type==="polynomial_monotonicity"||type==="velocity_integral")?polynomialTools:factory?scalarCompiler:""};${type==="constructed_plot"?constructionFrame+";"+plotRelations:""};const family=${browserFamily};(${mountDomain})(config,family,utilities,${type==="constructed_plot"?mountMeasureRuler:"null"});</script></body></html>`;
+  return `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><style>${style}</style></head><body><main><section class="instrument"><div class="caption"><h1 id="title"></h1><div class="view-options"><button type="button" id="reset">恢复题设</button><details><summary aria-label="画布外观" title="画布外观">外观</summary><label>配色 <select id="theme" aria-label="画布配色"><option value="paper">试卷白</option><option value="ink">深色</option></select></label></details></div></div><div class="formula" id="formula"></div><div id="plots"><canvas id="plot" tabindex="0" aria-label="数学交互图，拖动平移，滚动缩放"></canvas><div id="secondary-panel" hidden><p id="secondary-label"></p><canvas id="secondary" aria-label="联动图"></canvas></div></div><div class="tools"><div id="legend"></div><div class="actions"><button type="button" aria-pressed="false" id="animate" hidden></button><div id="zoom" hidden><button aria-label="缩小视野" id="out">−</button><button id="fit" title="恢复适配视野" aria-label="适配视野"><output id="scale"></output></button><button aria-label="放大视野" id="in">＋</button></div></div></div></section><p id="problem" role="status"></p><div id="metrics"></div><section id="controls"></section><details id="notes"><summary>计算依据</summary><div id="basis"></div></details></main><script>const utilities=(${domainUtilities})();const config=${config};${(type==="polynomial_monotonicity"||type==="velocity_integral")?polynomialTools:factory?scalarCompiler:""};${type==="constructed_plot"?constructionFrame+";"+plotRelations:""};${sampleSupport}const family=${browserFamily};(${mountDomain})(config,family,utilities,${type==="constructed_plot"?mountMeasureRuler:"null"},${sampleView});</script></body></html>`;
 }
 
 // Return both canonical fields and constraints when the learner changes a dependent quantity.
 // The caller keeps the unmodified original snapshot for reset.
 export function reviseDomain(type,base,changes={},inputChanges) {
   const parameters={...base.parameters,...changes},inputs={...base.inputs,...inputChanges};
+  if(type==="sample_statistics"){
+    const replaced=inputChanges&&("values" in inputChanges||"points" in inputChanges);
+    if(replaced){
+      if(!("values" in inputChanges)){delete inputs.values;if(!("quartiles" in inputChanges))delete inputs.quartiles}
+      if(!("points" in inputChanges))delete inputs.points;
+      if(!("item" in changes)&&parameters.item>(inputs.values??inputs.points)?.length)parameters.item=1;
+    }
+    // A new selection reads its own observation. Never apply a previously
+    // edited value to a different original index or a replacement sample.
+    const moved="item" in changes&&changes.item!==(base.parameters.item??1);
+    if((replaced||moved)&&!("value" in changes))delete parameters.value;
+  }
   if(type==="sine_wave"){
     if(inputs.reference!==undefined){
       if("phase" in changes && !("phasePi" in changes))delete parameters.phasePi;

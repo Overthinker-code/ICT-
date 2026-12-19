@@ -50,7 +50,7 @@ const ranks = {
   ray: 4,
 };
 
-export function paintStage(ctx, view, shot, { input, paths, cache, measure, selected, dragging, locus }) {
+export function paintStage(ctx, view, shot, { input, paths, cache, measure, selected, dragging, locus, midpoint: showMidpoint }) {
   if(input.levels)return paintLevels(ctx,view,shot,{input,dragging});
   if(input.intersections)return paintIntersections(ctx,view,shot,{input,measure,cache,dragging});
   if (input.field) return paintField(ctx, view, shot, { input, measure, cache, dragging });
@@ -58,7 +58,7 @@ export function paintStage(ctx, view, shot, { input, paths, cache, measure, sele
   const rail = input.chain?.rail && railMotion(input.chain);
   const sliderColor = rail && !shot.vars.reachable ? "#ab4867" : "#0c7770";
   const annotations = [],
-    objects = [{ x: w - (input.balance ? 96 : 166), y: 0, w: input.balance ? 96 : 166, h: 43, weight: 70 }],
+    objects = [{ x: w - (input.balance ? 96 : input.slider ? 246 : 166), y: 0, w: input.balance ? 96 : input.slider ? 246 : 166, h: 43, weight: 70 }],
     holes = [];
   function line(nodes, c, width = 1, dash = [], closed = false) {
     if (!nodes.length) return;
@@ -725,6 +725,20 @@ export function paintStage(ctx, view, shot, { input, paths, cache, measure, sele
     ctx.fillText(s, b.x + b.w / 2, b.y + 14, length + 8);
     ctx.restore();
   }
+  // Uniform angular steps keep the last sample near a vertical tangent
+  // as accurate as the middle of the curve, including at a horizontal bar.
+  function sliderArc(rx,ry,c,dash) {
+    const points=Array.from({length:97},(_,k)=>{
+      const theta=k*Math.PI/192;
+      return screen({x:rx*Math.cos(theta),y:ry*Math.sin(theta)});
+    });
+    line(points,c,1.8,dash);
+  }
+  if (showMidpoint && input.slider){
+    const r=input.slider.source.length/2;
+    sliderArc(r,r,"#32699bbc",[7,4]);
+    if(!shot.measurements.gap)segment(screen(shot.points.O),screen({x:shot.points.B.x/2,y:shot.points.A.y/2}),"#32699b8c",1.6,[2,3]);
+  }
   if (input.transmission) drawTransmission(input.transmission);
   const visible = input.transmission ? [] : shot.objects.slice();
   for (const o of visible.sort((a, b) => (ranks[a.type] ?? 0) - (ranks[b.type] ?? 0))) {
@@ -733,6 +747,10 @@ export function paintStage(ctx, view, shot, { input, paths, cache, measure, sele
     if (input.balance?.previous && o.type === "guide" && o.tone === "rose") continue;
     const [c, tint] = tones[o.tone ?? defaults[o.type] ?? "jade"];
     if (o.type === "trail") {
+      if(input.slider && o.refs[0]==="P"){
+        sliderArc(input.slider.source.length-input.slider.offset,input.slider.offset,c+"c4",[4,4]);
+        continue;
+      }
       const path = paths[o.refs[0]] ?? [];
       for (const part of path) line(part.map(screen), c + "b0", 1.7, [4, 4]);
       if (path.length) label(o.index, o.label, screen(path.at(-1).at(-1)), c, 4);
@@ -937,6 +955,11 @@ export function paintStage(ctx, view, shot, { input, paths, cache, measure, sele
         0,
       );
     }
+  }
+  if(showMidpoint && input.slider && !shot.measurements.gap) {
+    const p=screen({x:shot.points.B.x/2,y:shot.points.A.y/2});
+    dot(p,5,"#32699b","white",1.8);
+    label("middle","中点 M",p,"#32699b",7,4);
   }
   const labels = arrange(
     annotations.sort((a, b) => b.priority - a.priority),

@@ -39,6 +39,12 @@
 !server/experiment-verification.mjs
 !server/extra-verification.mjs
 !server/scene-audit.mjs
+!server/stage-bindings.mjs
+!server/quantity-audit.mjs
+!server/draws-audit.mjs
+!server/switch-audit.mjs
+!server/memory-audit.mjs
+!server/statistics-audit.mjs
 !server/execution-log.mjs
 !server/discrete-schema.mjs
 !server/trace-dp-audit.mjs
@@ -53,8 +59,11 @@
 !server/stage-flight.mjs
 !server/stage-transmission.mjs
 !server/stage-span.mjs
+!server/stage-slider.mjs
+!server/stage-trends.mjs
 !server/stage-field.mjs
 !server/stage-levels.mjs
+!server/stage-quotient.mjs
 !server/stage-projections.mjs
 !server/stage-projections-solver.mjs
 !server/stage-intersections.mjs
@@ -80,7 +89,9 @@
 !labs/models.mjs
 !labs/scene-audit.mjs
 !labs/stage-model.mjs
+!labs/stage-trends-model.mjs
 !labs/stage-levels.mjs
+!labs/stage-quotient-model.mjs
 !labs/stage-projections-model.mjs
 !labs/stage-intersections-painter.mjs
 !labs/stage-intersections-solver.mjs
@@ -88,6 +99,10 @@
 !labs/stage-captions.mjs
 !labs/stage-chain.mjs
 !labs/discrete-model.mjs
+!labs/parts-model.mjs
+!labs/memory-trace.mjs
+!labs/draws-model.mjs
+!labs/switch-sequence.mjs
 !labs/trace-model.mjs
 !labs/trace-dp.mjs
 !labs/trace-dp-view.mjs

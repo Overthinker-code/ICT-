@@ -1,3 +1,4 @@
+import { detectDiscs } from "./sheet-discs.mjs";
 import sharp from "sharp";
 import { solveProjections } from "./stage-projections-solver.mjs";
 
@@ -116,6 +117,9 @@ function lattice(part) {
 }
 
 export async function detectPanels(image) {
+  return (await readGeometry(image))?.panels ?? null;
+}
+export async function readGeometry(image) {
   if (typeof image !== "string" || image.length > 1100000 || !/^data:image\/(?:jpeg|png);base64,/.test(image))
     return null;
   try {
@@ -127,25 +131,30 @@ export async function detectPanels(image) {
       .greyscale()
       .raw()
       .toBuffer({ resolveWithObject: true });
-    const parts = groups(cells(data, width, height));
-    if (parts.length !== 3) return null;
-    const all = parts.map(lattice);
-    if (
-      all.some((p) => !p) ||
-      all.some((p) => Math.abs(p.size - all[0].size) > Math.max(2, 0.12 * all[0].size))
-    )
-      return null;
-    return all
-      .sort((a, b) => a.x - b.x || a.y - b.y)
-      .map((p, i) => ({
-        id: i + 1,
-        x: Math.round((100 * p.x) / width),
-        y: Math.round((100 * p.y) / height),
-        cells: p.table,
-      }));
+    const panels = measurePanels(data, width, height);
+    return { panels, discGuide: panels ? "" : detectDiscs(data, width, height) };
   } catch {
     return null;
   }
+}
+
+function measurePanels(data, width, height) {
+  const parts = groups(cells(data, width, height));
+  if (parts.length !== 3) return null;
+  const all = parts.map(lattice);
+  if (
+    all.some((p) => !p) ||
+    all.some((p) => Math.abs(p.size - all[0].size) > Math.max(2, 0.12 * all[0].size))
+  )
+    return null;
+  return all
+    .sort((a, b) => a.x - b.x || a.y - b.y)
+    .map((p, i) => ({
+      id: i + 1,
+      x: Math.round((100 * p.x) / width),
+      y: Math.round((100 * p.y) / height),
+      cells: p.table,
+    }));
 }
 
 export function panelGuide(panels) {

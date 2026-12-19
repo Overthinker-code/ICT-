@@ -91,6 +91,15 @@ const renderers = {
   windowLab: ["window", "windowLab"],
   workshop: ["workshop", "workshop"],
 };
+// Subtypes are compiled from a closed registry too. Supplying the normalized
+// stage lets the bundler drop the unrelated camera and painting code. The
+// public generic renderer stays available for old offline consumers.
+const stageWidgets = {
+  projections: ["stage-projections", "projectionsScene"],
+  trends: ["stage-trends", "trendsScene"],
+  quotient: ["stage-quotient", "quotientScene"],
+  common: ["stage", "mechanicalScene"],
+};
 const styles = {
   network: "architecture", transformer: "architecture", workshop: "workshop",
   dynamicScene: "stage", discreteScene: "discrete", affineScene: "affine", traceScene: "trace",
@@ -104,13 +113,16 @@ export const rendererKinds = Object.freeze(Object.keys(renderers));
 
 // Cache immutable code, never a question, answer, user's data or rendered state.
 // Standalone saved experiments must still work offline inside a sandbox iframe.
-export function assetsFor(kind) {
+export function assetsFor(kind, input) {
   if (typeof kind !== "string" || !Object.hasOwn(renderers, kind)) {
     throw Object.assign(Error("此图解类型暂不支持打开。"), { code: "UNKNOWN_SCENE_RENDERER" });
   }
-  if (compiled.has(kind)) return compiled.get(kind);
-
-  const [path, name] = renderers[kind];
+  const variant = kind === "dynamicScene" && input && typeof input === "object"
+    ? Object.keys(stageWidgets).find(key=> Object.hasOwn(input,key) && input[key]) ?? "common"
+    : null;
+  const cacheKey = variant ? kind + "/" + variant : kind;
+  if (compiled.has(cacheKey)) return compiled.get(cacheKey);
+  const [path, name] = variant ? stageWidgets[variant] : renderers[kind];
   const result = buildSync({
     stdin: {
       contents: `import { mountLab } from "./browser.mjs";
@@ -128,6 +140,6 @@ export function assetsFor(kind) {
     css: Object.hasOwn(styles, kind) ? shared + "\n" + css(styles[kind]) : shared,
     js: result.outputFiles[0].text,
   });
-  compiled.set(kind, assets);
+  compiled.set(cacheKey, assets);
   return assets;
 }

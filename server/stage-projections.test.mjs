@@ -440,3 +440,17 @@ test("点选正、右视图能在同高遮挡格间轮换，俯视图自下向�
     assert.deepEqual([bounds.min, bounds.max], [0, 2]);
   }
 });
+
+test("核对上下限的说明同时保留两份可达见证与逐排总数", async () => {
+  const {stageEvidence} = await import("./stage-evidence.mjs");
+  for (const spec of [core, {front:[2],right:[2]}]) {
+    const lab = solve(spec);
+    const {minimum,maximum,witnesses} = stageEvidence(lab).projections;
+    assert.equal(witnesses.length,minimum === maximum ? 1 : 2);
+    for (const {kind,heights,rowTotals} of witnesses) {
+      assert.equal(rowTotals.reduce((a,b)=>a+b), kind==="minimum" ? minimum : maximum);
+      assert.deepEqual(orthographic(heights).front,spec.front);
+      assert.deepEqual(orthographic(heights).right,spec.right);
+    }
+  }
+});

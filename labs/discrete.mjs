@@ -7,7 +7,18 @@ function block(parent, name) {
   parent.append(item);
   return item;
 }
+const memoryCaption = (m, f) => [m.heading, "第 " + f.cursor + " 步 · " + f.action];
 const captions = {
+  deque: memoryCaption,
+  forest: memoryCaption,
+  heap: memoryCaption,
+  switches: (m, f) => ["输入与开关状态", "第 " + f.cursor + " 次  /  " + m.samples.length + "  次"],
+  draws: (m, f) => ["条件概率 · 两次抽取", f.label + "   " + f.rate],
+  parts: (m, f) => [
+    m.mix ? "按原始权重分配" : m.repeat ? "按同一长度分段" : "分量与整体",
+    f.cursor + " / " + m.segments.length + (m.mix ? "  组" : "  份"),
+  ],
+  marks: (m, f) => ["从小到大 · 同一刻度", "选中 " + m.ordered[f.cursor].labels.join(" = ")],
   index: (model, f) => [
     model.example ? "三级索引 · 下层为示例" : "三级索引 · 叶键升序",
     "第 " + f.read.route + " 支  →  第 " + f.read.leaf + " 页",
@@ -51,9 +62,45 @@ export function discreteScene(lab) {
   if (kind === "index") block(row, "hint").textContent = "点击叶页中的键试查";
   const back = button("上一步", () => go(state[key] - 1)),
     next = button("下一步", () => go(state[key] + 1));
-  control(key, label, min, max, 1, unit);
+  if (kind === "draws") {
+    row.hidden = true;
+    row.style.display = "none";
+    back.hidden = next.hidden = true;
+    back.style.display = next.style.display = "none";
+  } else control(key, label, min, max, 1, unit);
   const cues = Object.fromEntries(steps.map(({ set }, i) => ["stop" + i, () => ({ ...set })]));
   let prev, frame;
+  if (kind === "parts" || kind === "marks" || kind === "switches") {
+    const choose = (event) => {
+      const figure = diagram.querySelector("svg");
+      const box = figure?.getScreenCTM();
+      if (!box) return;
+      const { x } = new DOMPoint(event.clientX, event.clientY).matrixTransform(box.inverse());
+      if (kind === "switches") return go(Math.ceil(((x - 142) * model.samples.length) / 520));
+      const u = (x - 44) / 612;
+      const values =
+        kind === "marks" ? model.ordered.map((g) => g.u) : [0, ...model.segments.map((s) => s.right)];
+      go(values.reduce((best, v, i) => (Math.abs(v - u) < Math.abs(values[best] - u) ? i : best), 0));
+    };
+    diagram.style.touchAction = "pan-y";
+    let origin;
+    diagram.addEventListener("pointerdown", (e) => {
+      if (!e.isPrimary || e.button !== 0) return;
+      const target = e.target.closest("[data-target]");
+      // Capture on the stable container before updating the SVG. A tap on a
+      // label selects it precisely, a horizontal drag scrubs the whole scale.
+      diagram.setPointerCapture(e.pointerId);
+      origin = target ? e.clientX : undefined;
+      if (target) go(Number(target.dataset.target));
+      else choose(e);
+    });
+    diagram.addEventListener("pointermove", (e) => {
+      if (!diagram.hasPointerCapture(e.pointerId)) return;
+      if (origin !== undefined && Math.abs(e.clientX - origin) < 4) return;
+      origin = undefined;
+      choose(e);
+    });
+  }
   return {
     stop: play,
     cues,

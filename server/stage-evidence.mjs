@@ -1,6 +1,7 @@
 import { levelStatus, sliceGraph } from "../labs/stage-levels.mjs";
 import { projectionEvidence, projectionOpening } from "./stage-projections.mjs";
 import { stageCompiler, stageReadings } from "../labs/stage-model.mjs";
+import { trendsOpening,trendsEvidence } from "./stage-trends.mjs";
 import { railMotion } from "../labs/stage-chain.mjs";
 
 // The tutor and the student must be looking at the same state. A direction
@@ -11,12 +12,19 @@ function vector(pt) {
   return [rounded(pt.x), rounded(pt.y)];
 }
 function conclusions(input) {
+  if (input.quotient) return input.quotient.law;
   if (input.levels) return input.levels.law;
   if (input.intersections) return input.intersections.law;
+  if (input.trends) return "所有序列只使用同一时刻的实测值。"+(input.trends.source.patience?"逐项比较，记录首次停止及应恢复的最优轮次。早停后的假想观测不影响之前的决定。":"按给定横坐标读数，差值为第二组减第一组。");
   if (input.projections) return "每条视线上的最高堆叠决定对应轮廓，俯视由底层占位决定。保留全部约束，逐行核对堆高。";
   if (input.field) return input.field.law;
   if (input.chain?.rail)
     return "滑块只能在导轨两端之间移动。支点距离介于两杆长度差的绝对值和长度和之间时可闭合，严格在两界之间有两种镜像装配。两端重合且杆长相等时有无穷多解。不可达时，tip 只表示离滑块最近的杆端示例。可达区间按控制量计，斜轨从起点沿轨量距离。";
+  if (input.slider) {
+    const {offset:d,source:{length:L,crossed},unit}=input.slider;
+    return "横向开度 w，竖直高度 h 满足 w²+h²="+L+"²。宽度超过杆长无解。"+
+      (crossed?"两杆中点是共同铰点。":"")+(d===null?"":"P 从水平轨道上的底端 B 量 "+d+unit+"，从上端 A 量 "+(L-d)+unit+"。P=("+fmt(1-d/L)+"w, "+fmt(d/L)+"h)，轨迹两半轴 "+fmt(L-d)+" 和 "+fmt(d)+"，相等时才是圆弧。");
+  }
   if (input.span)
     return "两支点距离 d，杆长 a,b。|a−b|≤d≤a+b 时可接合，只有严格不等时形成非退化三角形。d=0 且 a=b 时接点有无穷多种。支点不同且可接合时才读垂足、高和面积。底边有向坐标从左端起算。";
   if (input.transmission) {
@@ -65,6 +73,7 @@ export function stageEvidence(lab) {
       const {hits, intervals,probe}=sliceGraph(input.levels,vars.height,vars.abscissa);
       return {read,hits,intervals,probe};
     }
+    if(input.trends)return {read,trends:trendsEvidence(input.trends,shot)};
     if(input.projections)return {read,projected:projectionEvidence(input.projections,shot)};
     if (input.span) {
       const contact = read.reachable && read.base ? { joint: vector(points.J), foot: vector(points.H) } : {};
@@ -107,11 +116,21 @@ export function stageEvidence(lab) {
   }));
   const move = input.points.filter((p) => p.drag).map(({ id, drag, dragY }) => ({ id, drag, dragY }));
   const evidence = { law: conclusions(input), initial: snapshot(defaults), observations, dragHandles: move };
+  if(input.slider) evidence.slider=input.slider;
+  if(input.quotient) {
+    const {excluded,limit,roots,allZero,yIntercept,cancelled,m,b,residue}=input.quotient;
+    evidence.quotient={excluded,cancelled,limit,roots,allZero,yIntercept,m,b,residue};
+  }
   if(input.levels) evidence.levels=input.levels.events.map(({range,count})=>({range,count}));
   if(input.intersections) evidence.intersections={events:input.intersections.events,initial:input.intersections.initialSummary};
   if(input.projections){
-    const {minimum,maximum,unique}=input.projections;
-    evidence.projections={minimum,maximum,unique};
+    const { minimum, maximum, unique, plans } = input.projections;
+    // A user can reopen a variant first. Always supply both extremal
+    // constructions and their row totals independently of the camera stops.
+    const witnesses = plans.filter(p => p.kind !== "variant").map(({ kind, heights }) => ({
+      kind, heights, rowTotals: heights.map(row => row.reduce((a, b) => a + b, 0)),
+    }));
+    evidence.projections={minimum,maximum,unique,witnesses};
   }
   if (input.field) {
     const { roots, axisY, complete } = input.field;
@@ -137,14 +156,21 @@ const clean = (x) =>
 const fmt = (x) => (Math.abs(x) < 1e-11 ? 0 : Number(x.toPrecision(6)));
 const pair = (xy) => "(" + xy.map(fmt).join(", ") + ")";
 export function stageOpening(input, evidence) {
+  if(input.quotient) return input.quotient.law+"拖动蓝色探针，直接对照原分母与函数值。";
   if (input.levels) return levelStatus(input.levels,stageCompiler(input).frame())+"沿纵向拖动横线，在空心点和折点处分别观察交点数的变化。";
   if (input.intersections) return input.intersections.opening;
+  if(input.trends)return trendsOpening(input.trends,stageCompiler(input).frame());
   if (input.projections) return projectionOpening(input.projections,stageCompiler(input).frame());
   if (input.field) return input.field.opening;
   const { initial } = evidence,
     { read } = initial;
   const c = input.controls.find((k) => k.key === input.driver);
   const unit = clean(input.unit);
+  if(input.slider){
+    if(read.gap>0)return "水平开度超出杆长 "+fmt(read.gap)+unit+"，缩小开度后观察两端的运动。";
+    return "水平开度 "+fmt(read.width)+unit+"，竖直高度 "+fmt(read.height)+unit+"。"+
+      (input.slider.offset==null?"拖动 B，观察两条直角边的变化。":"沿水平导轨拖动 B，观察 P 的轨迹和到原点的距离。");
+  }
   if (input.span) {
     const { lower, upper } = input.span;
     const interval = "两支点相距 " + fmt(lower) + " 到 " + fmt(upper) + unit + " 时，两杆能接上。";

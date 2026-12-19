@@ -1,7 +1,10 @@
+import { verifyQuotient } from "./stage-quotient.mjs";
 import { verifyLevelFrame } from "./stage-levels.mjs";
 import { verifyIntersectionsFrame } from "./stage-intersections.mjs";
 import { verifyProjectionsFrame } from "./stage-projections.mjs";
 import { verifyFieldFrame } from "./stage-field.mjs";
+import { verifyTrendsFrame } from "./stage-trends.mjs";
+import { verifySliderFrame } from "./stage-slider.mjs";
 import { verifySpanFrame } from "./stage-span.mjs";
 import { stageCompiler, onGrid, stageReadings } from "../labs/stage-model.mjs";
 import { axisSamples, jointSamples, auditOperands } from "./plot-domain.mjs";
@@ -15,7 +18,12 @@ import { verifyFlightFrame } from "./stage-flight.mjs";
 import { verifyProfileFrame } from "./stage-profile.mjs";
 import { verifyMotionFrame } from "./stage-motion.mjs";
 import { verifyBalance } from "./stage-balance.mjs";
+import { stageBindings } from "./stage-bindings.mjs";
 import { fail, result, same } from "./experiment-rules.mjs";
+
+function auditModel(input) {
+  return { ...stageCompiler(input), bindings: stageBindings(input) };
+}
 
 // Back-substitute constraints in Cartesian coordinates independently of how
 // the model finds the points. Squared lengths alone lose the elbow branch.
@@ -68,10 +76,13 @@ function inspectFrame(model, p) {
     );
   }
   inspectGeometry(model, shot);
+  if(model.input.quotient) verifyQuotient(model.input.quotient,shot);
   if(model.input.levels) verifyLevelFrame(model.input.levels,shot);
   if(model.input.intersections) verifyIntersectionsFrame(model.input.intersections,shot,model.input);
   if(model.input.projections) verifyProjectionsFrame(model.input.projections,shot,model.input);
   verifyFieldFrame(model.input.field, shot, model.input);
+  if(model.input.trends) verifyTrendsFrame(model.input.trends,shot,model.input);
+  verifySliderFrame(model.input.slider,shot);
   verifySpanFrame(model.input.span, shot);
   verifyTransmissionFrame(model.input.transmission, shot);
   verifyFlightFrame(model.input.flight, shot);
@@ -82,6 +93,7 @@ function inspectFrame(model, p) {
   verifyChainFrame(model.input.chain, shot, model.input);
   verifyRayPath(model.input, shot);
   verifyLinkageFrame(model.input, shot);
+  model.bindings.inspect(shot);
   if (
     !shot.objects.some(
       (o) =>
@@ -96,9 +108,14 @@ function inspectFrame(model, p) {
 }
 
 export function checkStageFrame(input, p, m) {
-  const model = stageCompiler(input);
+  const model = auditModel(input);
   const shot = inspectFrame(model, p);
   const visible = stageReadings(input, shot.measurements);
+  if(input.trends && (Object.keys(m).length!==Object.keys(visible).length||
+    Object.keys(visible).some(k=>m[k]!==visible[k])))fail("trends","提交的观测序号、原始读数或对应的差值与时序不一致。");
+  if(input.slider && Object.keys(m).some(k=>!Object.hasOwn(visible,k)))fail("slider","越界状态不能报告高度或标记坐标。");
+  if(input.quotient && Object.keys(m).some(k=>!Object.hasOwn(visible,k)))
+    fail("quotient","定义域外或超过读数量程时不能提交函数值。");
   if(input.levels && Object.keys(m).some(k=>!Object.hasOwn(visible,k)))
     fail("levels","不能在没有函数值时提交探针读数。");
   if(input.intersections && Number.isFinite(visible.delta) && Number.isFinite(m.delta) &&
@@ -118,6 +135,7 @@ export function checkStageFrame(input, p, m) {
     "控件范围",
     "读数复算",
     ...(model.geometric.length ? ["几何约束回代"] : []),
+    ...model.bindings.rules,
     ...model.checks.map((c) => c.label),
   );
 }
@@ -220,7 +238,7 @@ function different(a, b) {
 // Compute one camera envelope. Re-fitting on every tick would make expanding
 // bodies look stationary. Replays still verify every incoming frame.
 export function scanStage(input, defaults) {
-  const model = stageCompiler(input);
+  const model = auditModel(input);
   if (defaults) for (const c of model.controls) same(c.key, defaults[c.key], c.value);
   const domainChecks = auditOperands(
     model.operands,
@@ -312,10 +330,13 @@ export function scanStage(input, defaults) {
   const rules = [
     "控件边界与组合",
     "运动与读数联动",
+    ...(input.quotient ? ["原分母定义域、截距及交叉相乘"] : []),
     ...(input.levels ? ["横线交点、孤立值与开闭端点"] : []),
     ...(input.intersections ? ["实根个数、交点坐标与退化方程"] : []),
     ...(input.projections ? ["投影轮廓、占位和堆叠数量边界"] : []),
     ...(input.field ? ["逐源方向、场强叠加与奇点"] : []),
+    ...(input.trends?["多序列对齐、同一时刻的差值及阈值"]:[]),
+    ...(input.slider?["端点与滑轨约束","实测杆长、分点与可达区间"]:[]),
     ...(input.span ? ["三角不等式、接点、垂足与面积复核"] : []),
     ...(input.transmission ? ["传动方向、节线长度与线角位移复核"] : []),
     ...(input.flight ? ["能量、飞行时间和水平位移回代"] : []),
@@ -329,6 +350,7 @@ export function scanStage(input, defaults) {
     ...(input.balance ? ["分段收支与容量回代"] : []),
     ...(domainChecks ? ["表达式定义域"] : []),
     ...(model.geometric.length ? ["几何约束回代"] : []),
+    ...model.bindings.rules,
     ...model.checks.map((c) => c.label),
   ];
   return {

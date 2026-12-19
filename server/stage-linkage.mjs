@@ -256,7 +256,7 @@ function bindOrder(input, q, model, initial, edges) {
 }
 
 export function prepareLinkage(input, question = "") {
-  if (!input?.objects || input.chain || input.span || input.balance || input.rolling) return;
+  if (!input?.objects || input.chain || input.slider || input.span || input.balance || input.rolling) return;
   const q = text(question);
   const driver = input.controls?.find(c => c.key === input.driver);
   const sequence = orderedLengths(q, input.unit);

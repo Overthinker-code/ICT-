@@ -1,68 +1,23 @@
 import { neat } from "./discrete-model.mjs";
-const width = 700;
-const ink = "#123b43",
-  sea = "#00786d",
-  light = "#def3ea",
-  muted = "#536e73",
-  blue = "#386b9a",
-  gold = "#9a5015",
-  line = "#c7d9d7";
-function el(parent, name, attrs = {}, content) {
-  const item = document.createElementNS("http://www.w3.org/2000/svg", name);
-  for (const [k, v] of Object.entries(attrs)) item.setAttribute(k, String(v));
-  if (content != null) item.textContent = content;
-  parent.append(item);
-  return item;
-}
-function text(parent, x, y, value, fill = ink, size = 16, weight = 550, anchor = "middle", len = Infinity) {
-  const props = {
-    x,
-    y,
-    fill,
-    "font-size": size,
-    "font-weight": weight,
-    "text-anchor": anchor,
-    "dominant-baseline": "central",
-  };
-  const units = Array.from(String(value)).reduce(
-    (n, c) => n + (c.codePointAt(0) < 128 || c === "−" ? 0.61 : 1),
-    0,
-  );
-  if (units * size > len) {
-    props.textLength = len;
-    props.lengthAdjust = "spacingAndGlyphs";
-  }
-  return el(parent, "text", props, value);
-}
-function stroke(parent, x1, y1, x2, y2, color = line, w = 1.5) {
-  return el(parent, "line", { x1, y1, x2, y2, stroke: color, "stroke-linecap": "round", "stroke-width": w });
-}
-function pill(parent, x, y, w, h, fill, stroke = "none", rx = 7) {
-  return el(parent, "rect", { x, y, width: w, height: h, rx, fill, stroke });
-}
-function svg(host, height, label) {
-  const box = el(host, "svg", {
-    viewBox: "0 0 " + width + " " + height,
-    "aria-label": label,
-    role: "group",
-    class: "ds-figure",
-  });
-  el(box, "title", {}, label);
-  return box;
-}
-function action(g, value, fn, label) {
-  g.setAttribute("aria-label", label);
-  g.setAttribute("tabindex", 0);
-  g.setAttribute("role", "button");
-  g.dataset.target = value;
-  g.addEventListener("click", () => fn(value));
-  g.addEventListener("keydown", (ev) => {
-    if (ev.key === " " || ev.key === "Enter") {
-      ev.preventDefault();
-      fn(value);
-    }
-  });
-}
+import {
+  el,
+  text,
+  stroke,
+  pill,
+  svg,
+  action,
+  width,
+  ink,
+  sea,
+  light,
+  muted,
+  blue,
+  gold,
+  line,
+} from "./figure.mjs";
+import { drawSwitches } from "./switch-view.mjs";
+import { drawDraws } from "./draws-view.mjs";
+import { drawMemory } from "./memory-view.mjs";
 const centered = (k, count) => (width * (k + 0.5)) / count;
 function edge(box, x1, y1, x2, y2, on) {
   const m = (y2 + y1) / 2;
@@ -362,4 +317,200 @@ function drawDial(host, model, f, set) {
   const full = Math.floor(f.shift / n);
   text(box, 338, 231, neat(full) + " × 360° + " + neat(f.read.phase) + "°", ink, 19, 550, "start", 330);
 }
-export const views = { index: drawPages, merge: drawMerge, portion: drawPortion, dial: drawDial };
+export const views = {
+  deque: drawMemory,
+  forest: drawMemory,
+  heap: drawMemory,
+  switches: drawSwitches,
+  draws: drawDraws,
+  parts: drawParts,
+  marks: drawMarks,
+  index: drawPages,
+  merge: drawMerge,
+  portion: drawPortion,
+  dial: drawDial,
+};
+
+// A common baseline stays fixed. Only the highlighted interval and its
+// magnified subdivision change; neither area nor piece length is padded.
+function drawParts(host, m, f, go) {
+  const { cursor } = f,
+    selected = m.segments[cursor - 1],
+    unit = m.unit;
+  const x = (u) => 44 + 612 * u;
+  const colors = ["#2e7684", "#bd6732", "#327655", "#6a6895", "#a04964", "#1e776b", "#977134", "#525c91"];
+  const view = svg(host, 322, "占原量的比例和本次分取的范围，可沿长条拖动");
+  const hue = (i) => (m.mix ? colors[i] : i + 1 === cursor ? "#bd6732" : i % 2 ? "#82bdb2" : "#519991");
+  const cut = selected?.right ?? 0;
+  text(view, 44, 24, "整条  " + m.original + " " + unit, ink, 17, 650, "start", 290);
+  text(
+    view,
+    656,
+    24,
+    m.ticks ? m.ticks + " 小格  ×  " + m.grid + " " + unit : "按实际比例",
+    muted,
+    15,
+    520,
+    "end",
+    290,
+  );
+  pill(view, 44, 70, 612, 52, "#e4eeeb", "none", 4);
+  for (const [i, r] of m.segments.entries()) {
+    const x0 = x(r.left),
+      w = (r.right - r.left) * 612;
+    const band = el(view, "g");
+    if (i < cursor || m.mix) {
+      const bar = pill(band, x0, 70, w, 52, hue(i), "none", 0);
+      if (m.mix && cursor !== i + 1 && cursor) bar.setAttribute("opacity", 0.67);
+    } else {
+      pill(band, x0, 70, w, 52, "transparent", "none", 0);
+    }
+    if (i > 0) stroke(band, x0, 70, x0, 122, "#fff", 1.6);
+    if (w > 42)
+      text(
+        band,
+        x0 + w / 2,
+        96,
+        m.mix ? r.name : String(i + 1),
+        i < cursor || m.mix ? "#fff" : muted,
+        16,
+        650,
+        "middle",
+        w - 12,
+      );
+    action(band, i + 1, go, "选择" + r.name + "，" + r.amount + unit);
+  }
+  for (let j = 0; j <= m.ticks && m.ticks; j++) {
+    const pos = x(j / m.ticks);
+    const end = j === 0 || j === m.ticks;
+    stroke(view, pos, 67, pos, end ? 48 : 57, muted, end ? 1.7 : 1);
+  }
+  const cx = x(cut);
+  stroke(view, cx, 60, cx, 133, ink, 2);
+  el(view, "path", { d: "M" + (cx - 7) + " 49 h14 l-7 11Z", fill: ink });
+  if (m.mix) {
+    const col = Math.ceil(m.segments.length / 2);
+    m.segments.forEach((r, i) => {
+      const left = i < col ? 40 : 365,
+        top = 144 + 40 * (i % col);
+      const row = el(view, "g");
+      pill(row, left, top, 298, 36, i + 1 === cursor ? "#e6f1ee" : "transparent", "none", 6);
+      pill(row, left + 10, top + 12, 12, 12, hue(i), "none", 3);
+      text(row, left + 30, top + 18, r.name, ink, 16, 630, "start", 105);
+      text(row, left + 194, top + 18, r.amount, muted, 15, 550, "end", 55);
+      text(row, left + 286, top + 18, neat((100 * r.raw) / m.total) + "%", ink, 16, 650, "end", 86);
+      action(row, i + 1, go, "查看" + r.name + "的占比");
+    });
+    return;
+  }
+  const prev = selected?.left ?? 0;
+  const a = x(prev),
+    b = x(cut);
+  text(view, 44, 149, "已分 " + (selected?.used ?? 0) + unit, sea, 16, 620, "start", 275);
+  text(view, 656, 149, "剩余 " + (selected?.after ?? m.original) + unit, ink, 16, 620, "end", 275);
+  stroke(view, 44, 179, 656, 179, line, 1);
+  text(
+    view,
+    44,
+    207,
+    selected ? selected.name + " · " + selected.rule : "从原量开始",
+    ink,
+    17,
+    670,
+    "start",
+    294,
+  );
+  text(
+    view,
+    656,
+    207,
+    selected ? "本次占原量 " + selected.share : "原量 " + m.original + unit,
+    gold,
+    16,
+    630,
+    "end",
+    285,
+  );
+  // The second strip isolates just the material available before this cut.
+  const width = (612 * (cut - prev)) / (1 - prev);
+  const share = selected?.rule.startsWith("余量") ? selected.rule.slice(4) : null;
+  const denom = share && Number(share.split("/")[1]);
+  pill(view, 44, 230, 612, 32, "#d7eae5", "none", 2);
+  if (width > 0) pill(view, 44, 230, width, 32, "#bd6732", "none", 2);
+  if (denom > 1 && denom <= 48)
+    for (let i = 1; i < denom; i++) {
+      const gx = x(i / denom);
+      stroke(view, gx, 230, gx, 262, "#fff", 1.5);
+    }
+  stroke(view, 44, 274, 656, 274, line, 1.5);
+  for (const edge of [44, 656]) stroke(view, edge, 269, edge, 278, line);
+  text(
+    view,
+    350,
+    296,
+    "分取前 " +
+      (selected?.before ?? m.original) +
+      unit +
+      (selected ? "   −   本次 " + selected.amount + unit + "   =   余下 " + selected.after + unit : ""),
+    muted,
+    16,
+    580,
+    "middle",
+    594,
+  );
+}
+function drawMarks(host, m, f, go) {
+  const view = svg(host, 316, "同一数轴上的数，点击标签或沿轴拖动查看相邻差");
+  const points = m.ordered,
+    selected = points[f.cursor],
+    before = points[f.cursor - 1];
+  const x = (u) => 44 + 612 * u;
+  const w = 612 / points.length;
+  const places = points.map((p, i) => ({ x: x(p.u), label: 44 + w * (i + 0.5), text: p.labels.join(" = ") }));
+  // Fixed label lanes with monotone leaders. A second scale is explicitly
+  // marked as a zoom, never substituting a schematic for true distance.
+  stroke(view, 25, 116, 677, 116, ink, 1.7);
+  el(view, "path", { d: "M667 110l12 6 -12 6Z", fill: ink });
+  if (before) stroke(view, x(before.u), 116, x(selected.u), 116, gold, 4);
+  for (const [i, p] of places.entries()) {
+    const on = i === f.cursor,
+      c = on ? sea : muted;
+    const g = el(view, "g");
+    el(g, "path", {
+      d: "M" + p.label + " 58 L" + p.x + " 109",
+      stroke: on ? sea : "#a5c2bc",
+      "stroke-width": on ? 1.7 : 1.1,
+      fill: "none",
+    });
+    pill(g, p.label - w / 2 + 3, 16, w - 6, 40, on ? sea : "transparent", on ? "none" : "#dce8e4", 8);
+    text(g, p.label, 36, p.text, on ? "#fff" : ink, 18, 640, "middle", w - 17);
+    stroke(g, p.x, 110, p.x, 123, c, 1.5);
+    el(g, "circle", { cx: p.x, cy: 116, r: on ? 5 : 2.4, fill: c });
+    action(g, i, go, "定位 " + p.text);
+  }
+  const lo = before || selected,
+    hi = before ? selected : points[1];
+  const d = hi.u - lo.u;
+  el(view, "path", {
+    d: "M" + x(lo.u) + " 128 L" + x(hi.u) + " 128 L620 218 L80 218Z",
+    fill: "#137463",
+    opacity: 0.075,
+  });
+  for (const [u, x1] of [
+    [lo.u, 80],
+    [hi.u, 620],
+  ])
+    el(view, "line", { x1, y1: 218, x2: x(u), y2: 128, stroke: "#92b2ad", "stroke-dasharray": "4 5" });
+  text(view, 350, 170, "相邻区间 · 单独展开", muted, 15, 600);
+  stroke(view, 80, 221, 620, 221, sea, 2);
+  for (let i = 0; i <= 10; i++) stroke(view, 80 + 54 * i, 221, 80 + 54 * i, i % 5 ? 228 : 236, sea);
+  for (const [v, X] of [
+    [lo, 80],
+    [hi, 620],
+  ]) {
+    el(view, "circle", { cx: X, cy: 221, r: 5, fill: sea });
+    text(view, X, 258, v.labels[0], ink, 16, 640, "middle", 140);
+  }
+  text(view, 350, 259, "相差 " + hi.gap + m.unit, gold, 18, 690, "middle", 335);
+  text(view, 350, 295, "在上轴占全长 " + neat(100 * d) + "%", muted, 15, 540);
+}

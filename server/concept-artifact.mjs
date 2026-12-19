@@ -112,7 +112,7 @@ export function buildConceptArtifact(lab) {
     throw Object.assign(Error("图解未通过独立复核。"+verification.issues[0].message),
       {code:"SCENE_VERIFICATION_FAILED",verification});
   }
-  const assets = assetsFor(lab.kind);
+  const assets = assetsFor(lab.kind, lab.input);
   const {kind,title,defaults,quantities,input}=lab;
   const data=JSON.stringify({kind,title,defaults,quantities,input}).replaceAll("<","\\u003c");
   const main= ["binary","recursion","signal","sorting","journey","workshop"].includes(kind)||isProgramKind(kind) ? "<main data-interactive-timeline>" : "<main>";

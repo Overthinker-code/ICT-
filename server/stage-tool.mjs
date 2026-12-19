@@ -1,3 +1,4 @@
+import { compileQuotient, quotientGuide } from "./stage-quotient.mjs";
 import { compileLevels,levelsGuide } from "./stage-levels.mjs";
 import { composeDiscrete, discreteGuide } from "./discrete-tool.mjs";
 import { composeAffine, affineGuide } from "./affine-tool.mjs";
@@ -6,6 +7,8 @@ import { stageEvidence, stageOpening } from "./stage-evidence.mjs";
 import { compileIntersections, intersectionsGuide } from "./stage-intersections.mjs";
 import { compileProjections, projectionsGuide } from "./stage-projections.mjs";
 import { compileField, fieldGuide } from "./stage-field.mjs";
+import { compileTrends,trendsGuide } from "./stage-trends.mjs";
+import {compileSlider,sliderGuide,checkAnchor} from "./stage-slider.mjs";
 import { compileSpan, spanGuide } from "./stage-span.mjs";
 import { stageCompiler, stageReadings } from "../labs/stage-model.mjs";
 import { compileRolling, rollingGuide } from "./stage-rolling.mjs";
@@ -41,10 +44,13 @@ export const stageTool = {
       linkage: { type: "object", description: linkageGuide },
       discrete: { type: "object", description: discreteGuide },
       affine: { type: "object", description: affineGuide },
+      quotient: {type:"object",description:quotientGuide},
       levels: {type:"object",description:levelsGuide},
       intersections: { type:"object",description:intersectionsGuide },
       projections: { type:"object",description:projectionsGuide },
       field: { type: "object", description: fieldGuide },
+      trends: {type:"object",description:trendsGuide},
+      slider: { type:"object",description:sliderGuide },
       span: { type: "object", description: spanGuide },
       transmission: { type: "object", description: transmissionGuide },
       flight: { type: "object", description: flightGuide },
@@ -71,7 +77,7 @@ export const stageTool = {
         "锚点 {id,x,y,drag?}。x,y 取数或表达式。也可将 x,y 换成 {center:点名,radius,angle} 或 {between:[点名,点名],ratio} 或两圆交点 {meet:[点名,点名],radii:[杆长,杆长],side:1或-1}。drag 填改变这个点位置的控件 key。",
       ),
       objects: rows(
-        "每项 {type,label?,tone?,readout?}。标注动态量时 label 只给名称，readout 给控件或读数的 key，点坐标给 @xy。不要把初值写死在标签中。加以下定位与尺寸字段。tone 可选 jade blue amber rose ink mist。point pin ball source 用 at:点名；circle wheel gear 用 at,r,angle?,teeth?；block tank lens 用 at 为中心,w,h,angle?。只有 tank 与 block 可填 fill 表达式，0–1 分别表示液面占高与不透明度。图片淡入淡出用 block,texture:'landscape',fill 逐帧联动；line guide rod rope spring arrow ray track dimension band 用 from,to 两个点名；rack 为齿条，需 from,to,r,teeth，后两项取自配对齿轮；area 用 points 点名数组；trail 用 at 示运动轨迹。show? 表达式>0才显示。",
+        "每项 {type,label?,tone?,readout?}。标注动态量时 label 只给名称，readout 给控件或读数的 key，点坐标给 @xy。不要把初值写死在标签中。加以下定位与尺寸字段。tone 可选 jade blue amber rose ink mist。point pin ball source 用 at:点名；circle wheel gear 用 at,r,angle?,teeth?；block tank lens 用 at 为中心,w,h,angle?。只有 tank 与 block 可填 fill 表达式，0–1 分别表示液面占高与不透明度。图片淡入淡出用 block,texture:'landscape',fill 逐帧联动；line guide rod rope spring arrow ray track dimension band 用 from,to 两个点名。arrow 须有独立终点，坐标用起点加矢量分量。直滑道和杆的端点距离须等于标称长度。时间轴须覆盖目标事件，到达终点后位置和速度按同一阶段处理；rack 为齿条，需 from,to,r,teeth，后两项取自配对齿轮；area 用 points 点名数组；trail 用 at 示运动轨迹。show? 表达式>0才显示。",
       ),
       readings: rows(
         "1–9 个 {key,label,unit,expr} 或 {key,label,unit,distance:[点名,点名]}，由同一组状态得出。",
@@ -114,10 +120,13 @@ function spatialUnit(raw) {
 // Short protocols expand into the same bounded scene as a free construction.
 // Only metadata returned by our compiler may assert a verified physical law.
 const specializations = {
+  quotient: compileQuotient,
   levels: compileLevels,
   intersections: compileIntersections,
   projections: compileProjections,
   field: compileField,
+  trends: compileTrends,
+  slider: compileSlider,
   span: compileSpan,
   transmission: (args, unit) =>
     compileTransmission(args?.kind === "belt" ? { ...args, compare: true } : args, unit),
@@ -129,10 +138,13 @@ const specializations = {
   balance: (args, unit, previous) => compileBalance(args, previous?.input?.balance?.current),
 };
 const protocolFields = [
+  "quotient",
   "levels",
   "intersections",
   "projections",
   "field",
+  "trends",
+  "slider",
   "span",
   "transmission",
   "flight",
@@ -148,7 +160,7 @@ function resolveProtocol(raw, previous, question) {
   if (types.length > 1) throw Error("请只选一种装配约束。");
   const [type] = types;
   if (type && Object.hasOwn(specializations, type))
-    return specializations[type](raw[type], spatialUnit(raw.unit), previous);
+    return specializations[type](raw[type], type==="trends"? text(raw.unit,12):spatialUnit(raw.unit), previous);
   return raw.optics?.angles ? hingedMirrors(raw.optics) : compileRolling(raw, question);
 }
 function describeProtocol(input) {
@@ -159,8 +171,10 @@ function describeProtocol(input) {
       stops,
       interaction: "镜面与反射点随控件变化，角度从实际光段测得。入射角以法线为基准。",
     };
+  if(input.quotient) return {quotient:input.quotient.source,stops};
   if(input.levels) return {levels:input.levels.source,stops};
   if(input.intersections) return {intersections:input.intersections.source,stops};
+  if(input.trends)return {trends:input.trends.source,stops};
   if(input.projections) return {projections:input.projections.source,stops};
   if (input.field) return { field: input.field.source, unit, stops };
   if (input.chain)
@@ -180,6 +194,7 @@ export function stageLab(args, previous, question = "") {
   const title = text(args.title, 52, "动态实验");
   const raw = args;
   args = resolveProtocol(raw, previous, question);
+  if (raw.slider) checkAnchor(question,raw.slider,spatialUnit(raw.unit));
   const protocol = args !== raw ? protocolFields.find((k) => args[k]) : null;
   const controls = series(args, "controls", "key label unit min max step value discrete").map((c) => ({
     ...c,
@@ -362,6 +377,8 @@ export function composeStage(args, previous, question = "") {
   }));
   artifact.displaySummary =
     input.projections ? (input.projections.source.top ? "三视图联动" : "正视与右视联动")+" · 最少 "+input.projections.minimum+" 块 · 最多 "+input.projections.maximum+" 块" :
+    input.trends ? input.trends.source.series.length+" 组 · "+input.trends.x.length+" 项观测 · "+(input.trends.source.patience ? (input.trends.stop ? "第 "+input.trends.stop+" 项首次停止" : "未触发早停") : "逐项同步对照") :
+    input.quotient ? "分母零点 · "+(input.quotient.cancelled?"可去间断点":"竖直渐近线")+" · 已核对轴截点" :
     input.levels ? input.levels.edges.length+" 条线段 · "+input.levels.heights.length+" 个分界高度 · 已逐段核对交点" :
     input.intersections ? "核对交点坐标、根数与方程退化条件" :
     input.objects.length +

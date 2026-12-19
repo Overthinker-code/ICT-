@@ -7,6 +7,7 @@ import { domainUtilities } from "../math-mcp/domains/shared.mjs";
 import { areaConstraint, verticalBalance } from "./plot-physics.mjs";
 import { bindPlotRelations, normalizeLabels } from "./plot-relations.mjs";
 import { plotRelations } from "../math-mcp/domains/relations.mjs";
+import { plotCoordinateRules } from "./stage-bindings.mjs";
 import { scalarCompiler } from "../math-mcp/scalar-expression.mjs";
 import { fail, finite, result, same } from "./experiment-rules.mjs";
 
@@ -95,7 +96,7 @@ export function separation(input) {
 function geometryRules(input) {
   const { points = [], segments = [], readings = [] } = input;
   const labels = new Set(points.map((p) => p.label));
-  const rules = [];
+  const rules = plotCoordinateRules(input);
   const pair = separation(input);
   if (pair)
     rules.push({

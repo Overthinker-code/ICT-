@@ -1,3 +1,4 @@
+import { quotientScene } from "./stage-quotient.mjs";
 import { levelStatus } from "./stage-levels.mjs";
 import { projectionsScene } from "./stage-projections.mjs";
 import { intersectionsStatus } from "./stage-intersections.mjs";
@@ -6,6 +7,7 @@ import { stageCompiler, stageReadings, onGrid } from "./stage-model.mjs";
 import { camera, invertPath } from "./stage-layout.mjs";
 import { profileChart } from "./stage-profile.mjs";
 import { paintStage } from "./stage-painter.mjs";
+import { trendsScene } from "./stage-trends.mjs";
 import { railMotion, railLocus } from "./stage-chain.mjs";
 
 const format = (x) => (Math.abs(x) < 1e-11 ? 0 : Number(x.toPrecision(5)));
@@ -32,6 +34,15 @@ function transmissionStatus(input, { vars: { angle }, measurements: m }) {
   return rate + "从" + (s.view === "right" ? "右" : "左") + "端看，" + (s.hand === "right" ? "右旋" : "左旋") +
     "丝杠" + rotation(angle) + "，螺母" + (!m.shift ? "处于起点" :
       "相对起点向" + (m.shift < 0 ? "左" : "右") + " " + format(Math.abs(m.shift)) + " " + input.unit) + "。";
+}
+function sliderStatus(input,{measurements:m}) {
+  const {unit,offset,source}=input.slider;
+  const n=v=>Number(v.toPrecision(5));
+  if(m.gap>0)return "宽度超出杆长 "+n(m.gap)+unit+"。图中平放是极限位置，红色间隙无法接合。";
+  const dh=m.height-Math.sqrt(Math.max(0,source.length**2-source.initial**2));
+  const height="高度 "+n(m.height)+unit;
+  const delta=source.initial<=source.length&&Math.abs(dh)>1e-8*source.length?"，较初始"+(dh>0?"升高 ":"降低 ")+n(Math.abs(dh))+unit:"";
+  return height+delta+"。"+(offset===null?"拖动底端 B，杆长保持不变。":"P = ("+n(m.px)+", "+n(m.py)+")，距底端 B 始终为 "+n(offset)+unit+"。");
 }
 function spanStatus(input, { measurements: m, vars }) {
   const unit = input.unit ? " " + input.unit : "";
@@ -137,7 +148,13 @@ function pathsFor(model, input, state) {
 }
 
 export function dynamicScene(lab) {
+  if (lab.scene.input.quotient)return quotientScene(lab);
+  if (lab.scene.input.trends) return trendsScene(lab);
   if (lab.scene.input.projections) return projectionsScene(lab);
+  return mechanicalScene(lab);
+}
+
+export function mechanicalScene(lab) {
   const { stage, state, set, button, scene, control } = lab;
   const { input } = scene,
     model = stageCompiler(input),
@@ -222,6 +239,10 @@ export function dynamicScene(lab) {
     tools,
   );
   measureButton.hidden = !!(input.balance || input.levels);
+  let midpoint = false;
+  const s = input.slider;
+  const compareMid = s && s.offset !== null && Math.abs(2*s.offset-s.source.length)>1e-8*s.source.length &&
+    button("对照中点",()=>{midpoint=!midpoint;cache.clear();set({})},false,tools);
   let overview = false;
   const regionButton =
     input.chain || input.assembly
@@ -279,6 +300,7 @@ export function dynamicScene(lab) {
       cache,
       paths,
       selected,
+      midpoint,
       locus: overview && locus,
       dragging: drag?.id,
       measure: measure.map((p) => shot.points[p.id] ?? p),
@@ -420,6 +442,8 @@ export function dynamicScene(lab) {
     if (e.button !== 0 || !view || !shot || e.target.closest("button") || drag) return;
     const livePoints = ruler && input.intersections ?
       input.points.filter(p=>["A","B","L","R","H"].includes(p.id) && shot.objects.some(o=>o.refs.includes(p.id))) :
+      ruler && input.slider ? input.points.filter(p=>["O","A","B","C","D","P"].includes(p.id)&&
+        (!shot.measurements.gap||p.id!=="P")) :
       ruler && (input.span || input.field || rail) ?
       input.points.filter(p => shot.objects.some(o => o.refs.includes(p.id))) : input.points;
     let P = pointAt(e, ruler ? livePoints : movable);
@@ -497,6 +521,7 @@ export function dynamicScene(lab) {
     reset() {
       measure = [];
       ruler = false;
+      midpoint = false;
       overview = false;
       zoom = 1;
       selected = focus = undefined;
@@ -539,6 +564,7 @@ export function dynamicScene(lab) {
       next.disabled = (state[driver.key] - until) * sign >= 0;
       measureButton.setAttribute("aria-pressed", String(ruler));
       canvas.classList.toggle("ruler", ruler);
+      if(compareMid)compareMid.setAttribute("aria-pressed",String(midpoint));
       if (regionButton) {
         regionButton.textContent = overview ? "聚焦机构" : input.chain ? "可达区域" : "两圆全景";
         regionButton.setAttribute("aria-pressed", String(overview));
@@ -554,7 +580,7 @@ export function dynamicScene(lab) {
             format(Math.hypot(P[0].x - P[1].x, P[0].y - P[1].y)) +
             (input.unit ? " " + input.unit : "") +
             "。再点一次可重新测量。"
-        : (input.levels && levelStatus(input.levels,shot)) || (input.intersections && intersectionsStatus(input.intersections,shot)) || (input.field && fieldStatus(input.field, shot)) || (rail && railStatus(input, shot)) || (input.span && spanStatus(input, shot)) || input.stops[index]?.note || (transfer && transmissionStatus(input, shot)) ||
+        : (input.levels && levelStatus(input.levels,shot)) || (input.intersections && intersectionsStatus(input.intersections,shot)) || (input.field && fieldStatus(input.field, shot)) || (rail && railStatus(input, shot)) || (input.slider && sliderStatus(input,shot)+(midpoint?" 对照中点 M 到原点的距离恒为 "+format(input.slider.source.length/2)+input.unit+"。":"")) || (input.span && spanStatus(input, shot)) || input.stops[index]?.note || (transfer && transmissionStatus(input, shot)) ||
           (input.flight && shot.vars.h === 0
             ? "出口贴地，没有空中飞行段。"
             : input.flight && shot.measurements.head === 0

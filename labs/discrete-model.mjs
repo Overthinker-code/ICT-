@@ -1,3 +1,7 @@
+import { switchPlan } from "./switch-sequence.mjs";
+import { drawsPlan } from "./draws-model.mjs";
+import { memoryTypes, memoryPlan } from "./memory-trace.mjs";
+import { partsPlan, marksPlan } from "./parts-model.mjs";
 // Pure builders: only original inputs travel over the wire. Neither tree
 // geometry nor an answer supplied by a language model is executed here.
 const check = (pass, note) => {
@@ -292,15 +296,26 @@ function dial(source) {
 }
 
 export function discreteModel(source) {
-  const builders = { index, merge, portion, dial };
+  if (memoryTypes.includes(source?.kind)) return memoryPlan(source, plan);
+  const builders = {
+    index,
+    merge,
+    portion,
+    dial,
+    switches: (s) => switchPlan(s, plan),
+    draws: (s) => drawsPlan(s, plan),
+    parts: (s) => partsPlan(s, plan),
+    marks: (s) => marksPlan(s, plan),
+  };
   check(
     typeof source?.kind === "string" && Object.hasOwn(builders, source.kind),
-    "请选择有序查找、加权合并、分组比例或等分转盘。",
+    "请选择支持的离散结构或数量关系。",
   );
   return builders[source.kind](source);
 }
 
 export function explainFrame(kind, model, f) {
+  if (f.detail) return f.detail;
   if (kind === "index") {
     const { query, found, leaf, read } = f;
     const routed = (read.route === 1 ? "左" : read.route === model.pages.length ? "右" : "中") + "支";
@@ -314,7 +329,10 @@ export function explainFrame(kind, model, f) {
       " 个叶页 [" +
       leaf.map(neat).join(", ") +
       "]。" +
-      (found ? "页中有这个键。" : "页中没有这个键。")
+      (model.separators.includes(query)
+        ? "这是题给的分隔键，也是" + (model.right ? "右侧最小键" : "左侧最大键") + "，在叶页中必有此键。"
+        : (found ? "页中有这个键。" : "页中没有这个键。") +
+          (model.example ? "这次查找的命中情况只适用于示例页。" : ""))
     );
   }
   if (kind === "merge") {

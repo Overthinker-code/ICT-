@@ -22,6 +22,7 @@ import {
   domainDescriptions,
   evaluateDomain,
   renderDomain,
+  reviseDomain,
 } from "./domains/index.mjs";
 
 const solverVersion = "1.0.0";
@@ -343,11 +344,12 @@ export function evaluateMath(args) {
       )
         throw Error("场景版本与参数不一致，请传回上次工具返回的完整 scene。");
       const base = args.reset ? original : previous;
-      const p = { ...base.parameters, ...args.changes };
-      let nextInputs =
-        args.inputs === undefined
-          ? base.inputs
-          : { ...base.inputs, ...args.inputs };
+      const sample = base.type === "sample_statistics"
+        ? reviseDomain(base.type, base, args.changes, args.inputs)
+        : undefined;
+      const p = sample?.parameters ?? { ...base.parameters, ...args.changes };
+      let nextInputs = sample?.inputs ??
+        (args.inputs === undefined ? base.inputs : { ...base.inputs, ...args.inputs });
       if (
         base.type === "pyramid_dihedral" &&
         Object.hasOwn(args.changes || {}, "sinTarget") &&

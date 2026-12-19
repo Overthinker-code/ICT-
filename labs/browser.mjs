@@ -1,3 +1,4 @@
+import { displayNumber } from "./statistics.mjs";
 import { sendWidgetAction } from "./actions.mjs";
 import { rangeGrid } from "./range-grid.mjs";
 import { challengeFor } from "./challenges.mjs";
@@ -16,7 +17,7 @@ export function mountLab(maker) {
   status.setAttribute("aria-live","polite");
   main.append(stage,status,metrics,toolbar,settings);
   const state={...scene.defaults}, inputRefresh=[], ranges={};
-  const derived=Object.entries(scene.quantities);
+  const derived=Object.entries(scene.quantities).filter(([key])=>!(scene.input?.quotient&&key==="bounded"));
   let lastChapter=-1;
   const metricViews=derived.map(([key,{label,unit}])=>{
     const block=element("div",undefined,"measure"), value=element("strong","—");
@@ -37,7 +38,10 @@ export function mountLab(maker) {
       const exact=readings[key];
       const result=scene.input?.motion && Math.abs(exact)<1e-12 ? 0 : exact;
       if(scene.kind==="freeSurface"&&(key==="period"||key==="elapsed"))text.parentElement.hidden=!state.slosh;
-      let output=Number.isFinite(result)?(unit==="元"?result.toFixed(2):Number(result.toPrecision(5)))+ (unit?" "+unit:""):"—";
+      let output=Number.isFinite(result)?(scene.kind==="statistics"?displayNumber(result):unit==="元"?result.toFixed(2):Number(result.toPrecision(5)))+ (unit?" "+unit:""):"—";
+      if(scene.input?.quotient&&key==="x"&&!readings.defined)output=scene.input.quotient.display.excluded;
+      if(scene.input?.quotient&&key==="defined")output=result?"是":"否";
+      if(scene.input?.quotient&&key==="fx"&&!Number.isFinite(result))output=readings.defined?"超量程":"未定义";
       if(scene.input?.levels&&key==="defined")output=result?"是":"否";
       if(scene.input?.levels&&key==="fvalue"&&!readings.defined)output="未定义";
       if((scene.input?.levels||scene.input?.intersections)&&key==="count"&&result===-1)output="无穷多";

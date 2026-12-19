@@ -218,10 +218,10 @@ export function maasTurn(
     measurements: experiment.measurements,
     ...(experiment.readings && {readings:experiment.readings}),...(experiment.quantities && {quantities:experiment.quantities}),
   };
-  const prompt =
+  const buildPrompt = (directives) =>
     memory.length ||
     project ||
-    instructions ||
+    directives ||
     sources ||
     verifiedPapers.length ||
     experiment
@@ -238,9 +238,10 @@ export function maasTurn(
             ...(reading && { document_coverage: reading }),
           }),
           ...(verifiedPapers.length && { verified_papers: verifiedPapers }),
-          instructions,
+          instructions: directives,
         })
       : query;
+  const prompt = buildPrompt(instructions);
   messages.push({
     role: "user",
     content:
@@ -306,10 +307,17 @@ export function maasTurn(
         ];
       }
       if (synthesize || canvasAnswer) {
-        const tutor = activeViews.length===1 && !lessonGuide && !image && !images.length && !sources
-          ? narrationGuide(activeViews[0].verified) : "";
+        const sheet = !!lessonGuide && sources?.length === 1 && sources[0]?.sourceType === "diagram_transcript";
+        const tutor = activeViews.length === 1 && !image && !images.length
+          && (sheet || (!lessonGuide && !sources))
+          ? narrationGuide(activeViews[0].verified, sheet ? lessonGuide : undefined) : "";
+        // Keep the question, transcript and learner's own directives, but
+        // retire the planning-only tool request once the figure exists.
+        const lessonMessages = sheet && tutor
+          ? [...initial.slice(1, -1), { role:"user", content: buildPrompt(learnerInstructions) }]
+          : initial.slice(1);
         return [
-          ...(tutor?[{role:"system",content:tutor},...initial.slice(1)]:initial),
+          ...(tutor ? [{role:"system",content:tutor}, ...lessonMessages] : initial),
           {
             role: "user",
             content: JSON.stringify({
@@ -726,8 +734,12 @@ export function maasTurn(
       // text-only inference, but never replay a user-visible stream, an image,
       // an exercise, a previous attempt or a tool that was already executed.
       const focused = planCanvas && sceneFocus;
+      // A validated one-sheet transcript is already text. It can support one
+      // final answer without another image upload, lookup or tool dispatch.
+      const transcribed=sources?.length===1 && sources[0]?.sourceType==="diagram_transcript" &&
+        sources[0].excerpt?.trim() && Array.isArray(sources[0].observations) && !planCanvas && !history.length;
       const salvage = recoverFirstPlan && body.tools?.length && !reading && !practice && !lesson &&
-        !sources && !image && !images.length && !history.some(item => item.image) && !resuming && attempts === 1 && !signal?.aborted &&
+        (!sources || transcribed) && !image && !images.length && !history.some(item => item.image) && !resuming && attempts === 1 && !signal?.aborted &&
         firstTextMs === undefined && !content.trim();
       if ((!focused && !salvage) || !requestable(error) || observations.length || final) throw error;
       return {calls:[], text:"", finish:"invalid-tool",

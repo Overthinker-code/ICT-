@@ -168,7 +168,7 @@ export function conceptLab(question, previous) {
   if(division)return division;
   const biology=leafLesson(q) ?? ecologyLesson(q) ?? cellMapLesson(q);
   if(biology)return biology;
-  if (/均值|平均数|平均值|中位数/.test(q)) return statisticsLesson(q);
+  if (/均值|平均数|平均值|中位数|箱线图|箱形图|四分位|异常值|离群值|直方图|观测值/.test(q)) return statisticsLesson(q);
   const art=perspectiveLesson(q);
   if(art)return art;
   const rainbow=rainbowLesson(q);

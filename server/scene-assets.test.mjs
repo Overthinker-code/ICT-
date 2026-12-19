@@ -20,3 +20,18 @@ test("all registered labs compile in isolation and reuse only immutable assets",
   assert.doesNotMatch(assetsFor("braking").css, /paper-figure/);
   assert.match(assetsFor("transformer").css, /paper-figure/);
 });
+
+test("通用装置、投影还原、双轴时序与分式各自编译，缓存键仅按已知能力划分",()=>{
+  const full=assetsFor("dynamicScene");
+  const parts=["trends","quotient","projections","slider"].map(family=>{
+    const asset=assetsFor("dynamicScene",{[family]:{requestedBy:"guest"}});
+    assert.strictEqual(asset,assetsFor("dynamicScene",{[family]:{requestedBy:"student"}}));
+    assert.equal(asset.css,full.css);
+    assert.ok(asset.js.length<full.js.length);
+    return asset;
+  });
+  assert.equal(new Set(parts).size,4);
+  const unexpected=Object.create({trends:true});
+  unexpected.inject="../unrecognized";
+  assert.strictEqual(assetsFor("dynamicScene",unexpected),parts.at(-1));
+});
