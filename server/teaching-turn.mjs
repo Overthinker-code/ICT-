@@ -52,7 +52,7 @@ import { bindFiles, libraryCall, libraryTools, selectEvidence } from "./material
 import { activityTopic, explicitGuidance, preferredStyle, studyTopic } from "./memory.mjs";
 import { createTurn, provider, supportsEffort } from "./model.mjs";
 import { editStageTool, stageCandidate, editGuide, reviseStage } from "./stage-revision.mjs";
-import { sceneAffinity, stagePrompt } from "./scene-affinity.mjs";
+import { sceneAffinity, sheetAffinity, stagePrompt } from "./scene-affinity.mjs";
 import { composeStage, stageTool } from "./stage-tool.mjs";
 import { diagramSource, singleSheetQuestion, solveDiagram, transcribeDiagram } from "./question-vision.mjs";
 import { subjectMenu } from "./subject-menu.mjs";
@@ -132,7 +132,7 @@ const preparedGuides=new Set([
   "doppler","drive","eclipses","expansion","fluids","flux","freeSurface",
   "hydrogen","journey","lamps","linkage","liquid","machines","neutralization",
   "opticalBench","pivot","pricing","projection","cartPendulum","curveArea","trianglePair","fourierSquare","progression","routeMotion","referenceFrames","river","rollingRace",
-  "sampling","seasons","slice","sorting","sound","stoma","strings",
+  "sampling","seasons","slice","sorting","sound","statistics","stoma","strings",
   "tides","unet","windowLab",
 ]);
 
@@ -588,6 +588,12 @@ export async function writeAnswer(context, entry, { signal, emit, checkpoint }, 
         emit({type:"turn-timing",...read.timing});
         if(read.usage)lessons.push(Promise.resolve(read.usage));
         transcript=diagramSource(photo,read.reading);
+        if(transcript){
+          const {id,name,key,page,observations}=transcript;
+          emit({type:"source-index",items:[{id,name,key,page,observations,
+            ...(transcript.projections && {grid:transcript.projections}),
+            excerpt:photo.excerpt?.slice(0,240)},...papers]});
+        }
       }
       const firstCall = directLesson ? { id:"verified-calculus",server:"math",name:"math_build",arguments:directLesson.args }
         : circle?.render ? { id:"unit-circle",server:"math",name:"math_build",arguments:{type:"unit_circle",output:"canvas",parameters:{angle:circle.value}} }
@@ -601,14 +607,21 @@ export async function writeAnswer(context, entry, { signal, emit, checkpoint }, 
         : lessonMode === "integral"
         ? "本题比较有向积分和流过的总量。直接调用 math_build，type=calculus、output=canvas、inputs.mode=integral。将题目的时间变量写为 x，表达式填 inputs.expression，题设区间端点填 parameters.a 和 parameters.b，未给定的矩形数量和取样位置由工具生成。省略 source，不需要先生成通用函数图。"
         : "";
+      const sheetPlan=transcript && !user.instructions && !context.exclude?.length && !context.origin
+        ? sheetAffinity(q,transcript) : null;
       const allowStage = provider==="maas" && context.mode==="explain" && context.scope===null &&
         context.labDisplay!=="text" && !firstCall && !lookup && !studentTest && !sourcePractice && !continued &&
-        !hasPriorWork && !calculusPlan && !context.instrument && mayCompose(context, evidence) &&
+        !hasPriorWork && !calculusPlan && !context.instrument && (sheetPlan || mayCompose(context, evidence)) &&
         !shortAnswerRequested(q) && independentExplanation(q) && clients.menu.some(t=>t.name==="math_build"||t.name==="physics_build");
       const previousStage=allowStage && !photo && !image && !evidence.selected.length && history.length
         ? stageCandidate(row,user.id,id,q,experiment):null;
-      const requestedPlan=previousStage ? sceneAffinity(q,{editing:true,priorQuery:history.findLast(m=>m.role==="user")?.body}) : context.affinity;
+      const requestedPlan=previousStage ? sceneAffinity(q,{editing:true,priorQuery:history.findLast(m=>m.role==="user")?.body}) : sheetPlan ?? context.affinity;
       const focus=allowStage && (requestedPlan?.method!=="revise_scene"||previousStage) ? requestedPlan : null;
+      const measuredProjection=focus?.protocol==="projections" && sheetPlan && transcript.projections;
+      const plannedCall=measuredProjection
+        ? {id:"measured-silhouettes",server:stageTool.server,name:stageTool.name,
+           arguments:{title:"由三视图还原积木",projections:measuredProjection}}
+        : firstCall;
       const next = localSolver ? async observations=>({
         calls:[],finish:"stop",
         text:observations.find(o=>o.has_view)?.summary || "离线实验未能核对这组条件，问题已保留。连接模型后可以继续讲解。"
@@ -622,7 +635,7 @@ export async function writeAnswer(context, entry, { signal, emit, checkpoint }, 
         image,
         images: transcript ? [] : evidence.images,
         sources: transcript ? [transcript] : evidence.scoped ? evidence.refs : null,
-        ...(transcript && {lessonGuide:solveDiagram}),
+        ...(transcript && {lessonGuide:solveDiagram+(focus && sheetPlan ? stagePrompt(focus)+"按经过核验的结果逐项分析边界。区间和端点分开处理。不得将目标值当作实际可行的解。" : "")}),
         reading: evidence.overview,
         verifiedPapers: papers.slice(),
         sourceMenu: evidence.selected.map(({ id, name, pages }) => ({
@@ -654,6 +667,7 @@ export async function writeAnswer(context, entry, { signal, emit, checkpoint }, 
             : context.labDisplay === "canvas" ? "学习者要自己操作。题意明确时，用已启用的学科工具生成 canvas；关键条件模糊时先确认。能由运动方向、相切或相似等已知约束推出的量属于建模结果。把等比演示单位写入 scaleNote，不把推得的方向、位置或演示比例列为 uncertainties。" : "",
           context.labDisplay === "canvas" && clients.menu.some((tool) => tool.server === "math" || tool.server === "physics") ?
             "比较题目所问与工具实际返回的对象、条件、单位和关键读数。选错类型时改用匹配的工具，或说明还需核对什么。图形必须来自本轮 has_view=true 的工具结果；未取得时不要承诺已绘图或指向右侧。" : "",
+          transcript && sheetPlan && focus ? "只根据图文条件传入本轮指定的结构化场景参数。" :
           transcript && context.labDisplay==="canvas" ? "只依据本轮转写中的图文条件建模。将题干与图中的已知条件填入 source.originalText。" :
           photo && context.labDisplay === "canvas" ?
             "把本轮原图读到的题干和各小问写入工具的 source.originalText。建模前对照原图逐字符复读各小问中的点、棱与平面，A 和 A₁ 等不同点不可混淆。保留图上的坐标、方向、正负号。物理速度图按曲线标的物块读取各自初末速度，把第一次交点的横、纵坐标分别记为共速时刻和共速速度，禁止把终点当交点。保留图上符号单位，原图确实看不清时才列入 uncertainties。" : "",
@@ -724,7 +738,7 @@ export async function writeAnswer(context, entry, { signal, emit, checkpoint }, 
           !/只要答案|只要结论|只给结果|不要讲解|只画图/.test(q)
           ? solved=>liveFigure({solved}) : undefined,
         onTiming: emit,
-        firstCall,
+        firstCall:plannedCall,
         focusedCalculus,
         verifiedExplanation: !!lessonMode,
         requestCanvas: (!!focus || context.labDisplay === "canvas" || !!previousStage && /改|调成|换成|叠加|叠在|重画|演示/.test(q)) && clients.menu.length > 0,
@@ -805,6 +819,11 @@ export async function writeAnswer(context, entry, { signal, emit, checkpoint }, 
           }
           const revising=previousStage && call.name===editStageTool.name;
           if (allowStage && call.server===stageTool.server && (call.name===stageTool.name||revising)) {
+            if(measuredProjection && call!==plannedCall)
+              return {summary:"只使用原图测到的格数核对各个视图。",status:"needs_clarification",error:true};
+            if(sheetPlan && (!call.arguments?.[sheetPlan.protocol] ||
+               Object.keys(call.arguments).some(k=>k!=="title" && k!=="unit" && k!==sheetPlan.protocol)))
+              return {summary:"本题图只支持指定的结构化参数，其他情况请直接依图文内容讲解。",status:"needs_clarification",error:true};
             progress({message:"联动控件与物体，逐组校验运动范围、约束和数值"});
             const result=await timedPreparation(emit,"stage_check",()=>revising
               ? reviseStage(previousStage,call.arguments,q) : composeStage(call.arguments,undefined,q));

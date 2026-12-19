@@ -107,11 +107,18 @@ export function guidedText(steps, emit) {
   };
 }
 
+// During teacher forcing the decoder row reads the shifted prefix and
+// predicts the corresponding *unshifted* target token.
+function shiftGuide(target){
+  const positions=target.slice(0,6).map((token,i)=>[i+1,i?target[i-1]:"<起始>",token]);
+  return "解码器输入右移。按[行号,该行输入,预测目标]核对"+JSON.stringify(positions)+"。掩码保留对角线，预测目标不能作为本行输入。";
+}
+
 function guideFor(lab) {
   if(lab.kind==="transformer"){
     const {source,target,variant}=lab.input;
     const example=variant==="classic"?
-      "以原论文基础模型为准，左边是编码器，右边是解码器。原句「"+source.join(" ")+"」，译文「"+target.join(" ")+"」。两侧各6层，模型512维，8个头，每头64维，残差后归一化。":
+      "以原论文基础模型为准，左边是编码器，右边是解码器。原句「"+source.join(" ")+"」，译文「"+target.join(" ")+"」。两侧各6层，模型512维，8个头，每头64维，残差后归一化。"+shiftGuide(target):
       variant==="decoder"?"仅解码器，例子为「我 想 去 北京 。」，没有独立编码器和交叉注意力。不要把特定模型的层数和归一化方式泛化。":
       "BERT 类双向编码，示例「"+source.join(" ")+"」，没有自回归解码器。";
     return example+" 图中矩阵用四个位置、两个可切换的示例头、每头二维的手工向量，绝非模型的真实权重，不能猜测具体比例。"+
@@ -146,7 +153,7 @@ export async function explainFigure({context,lab,steps=[],solved,signal,emit,mak
     ...(solved.controls && {initial_settings:solved.controls}),
     ...(solved.example && {demonstration:solved.example}),
     ...(solved.variant && {constraints:solved.variant==="classic"?
-      "原版基础模型 d_model=512，每头 d_k=64。图中矩阵是另取的二维示例，不是实测语义对齐。问整体时要结合本次例子解释信息怎样跨模块传递，避免跑题讲梯度。":
+      "原版基础模型 d_model=512，每头 d_k=64。图中矩阵是另取的二维示例，不是实测语义对齐。问整体时要结合本次例子解释信息怎样跨模块传递，避免跑题讲梯度。"+shiftGuide(solved.example?.target??[]):
       "本次只有"+(solved.variant==="decoder"?"因果解码器":"双向编码器")+"，无交叉注意力。"}) };
   if(solved?.demonstration)data.demonstration=solved.demonstration;
   if(solved?.operation)data.checked_operation=solved.operation;

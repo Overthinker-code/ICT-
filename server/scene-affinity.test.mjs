@@ -1,12 +1,15 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { sceneAffinity, focusedDefinitions, stagePrompt } from "./scene-affinity.mjs";
+import { sceneAffinity, sheetAffinity, focusedDefinitions, stagePrompt } from "./scene-affinity.mjs";
 import { stageTool } from "./stage-tool.mjs";
 import { editStageTool } from "./stage-revision.mjs";
 import { maasTurn } from "./model.mjs";
 import { narrationGuide, planningGuide } from "./scene-narration.mjs";
 
 const roles = [
+  ["levels","一条折线函数中有空心点和孤立点，怎么求方程 f(x)=k 的根的个数？"],
+  ["intersections", "怎么拖动参数，让方程 x²=2x+b 从没有实根变为两个？"],
+  ["projections", "占满方格的立方体堆从正面看各列最高是 3、2，从右面看 3、1，共有几块？"],
   ["field", "光滑数轴上两个静止点电荷 +3q 和 -q，x 分别 0 和 8。哪里场强为零？", "charges"],
   ["field", "无限长直导线电流垂直纸面向里，各个位置磁场方向怎么判断？", "wires"],
   ["transmission", "两只带轮半径 3 和 6，皮带不打滑，主动轮转一周，求从动轮转角。"],
@@ -134,4 +137,12 @@ test("静态场的取样不能替代动力学、电势或有限长度的磁场",
     "Calculate force on a parallel wire. Show the magnetic field of a straight wire out of the page.",
   ])
     assert.notEqual(sceneAffinity(q)?.protocol, "field", q);
+});
+test("单张转写仅在题意和输出方式均允许时聚焦纯计算场景", () => {
+  const source={sourceType:"diagram_transcript",excerpt:"分段折线函数 f(x) 与 y=b 有几个交点？",observations:["空心端点 (1,1)，实心点 (1,3)"]};
+  assert.equal(sheetAffinity("解这道题",source).protocol,"levels");
+  assert.equal(sheetAffinity("不要画图",source),null);
+  assert.equal(sheetAffinity("解这道题",{...source,sourceType:"text"}),null);
+  assert.equal(sheetAffinity("解这道题",{...source,excerpt:"三阶 B+ 树的查询路径",observations:["查询 42"]}),null);
+  assert.equal(sheetAffinity("解这道题",{...source,excerpt:"小正方体按以下三视图堆叠，最少要多少个？",observations:["主视图高度 1、2，右视图高度 2、2"]}).protocol,"projections");
 });

@@ -1,3 +1,5 @@
+import { paintLevels } from "./stage-levels-painter.mjs";
+import { paintIntersections } from "./stage-intersections.mjs";
 import { paintSurface } from "./stage-surface.mjs";
 import { paintField } from "./stage-field.mjs";
 import { pitchCurve } from "./stage-profile.mjs";
@@ -49,6 +51,8 @@ const ranks = {
 };
 
 export function paintStage(ctx, view, shot, { input, paths, cache, measure, selected, dragging, locus }) {
+  if(input.levels)return paintLevels(ctx,view,shot,{input,dragging});
+  if(input.intersections)return paintIntersections(ctx,view,shot,{input,measure,cache,dragging});
   if (input.field) return paintField(ctx, view, shot, { input, measure, cache, dragging });
   const { screen, scale, width: w, height: h } = view;
   const rail = input.chain?.rail && railMotion(input.chain);

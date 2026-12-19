@@ -1,5 +1,8 @@
 // Both the sandbox and the server reconstruct the question and verdict.
 // The only user claims are the previous controls and which option was picked.
+import { sampleExtent, summarizeSample, displayNumber } from "./statistics.mjs";
+import { relativeAmplitude } from "./strings.mjs";
+import { levelStatus, sliceGraph } from "./stage-levels.mjs";
 import { prediction } from "./prediction.mjs";
 import { targetFor, checkTarget } from "./target.mjs";
 import { rollingControls, rollingRaceReadings } from "./rolling-race.mjs";
@@ -23,6 +26,18 @@ function matches(scene, s) {
   const inRange = (x, lo, hi) => x >= lo && x <= hi;
   const ranges = (spec) => Object.entries(spec).every(([key, [lo, hi]]) => inRange(s[key], lo, hi));
   switch (scene.kind) {
+    case "dynamicScene":
+      return !!scene.input.levels && scene.input.controls.every(c=>inRange(s[c.key],c.min,c.max));
+    case "statistics": {
+      const {values} = scene.input;
+      const {lo,hi,step}=sampleExtent([...values,d.value]);
+      return Number.isInteger(s.index) && inRange(s.index,0,values.length-1) &&
+        inRange(s.value,lo,hi) && Math.abs(s.value-Math.round(s.value/step)*step)<=step*1e-5;
+    }
+    case "strings":
+      return scene.input.specified && Number.isInteger(s.harmonic) && [0,1].includes(s.parts) &&
+        ranges({span:[10,1000],harmonic:[1,6],probe:[0,100],clock:[0,1]}) &&
+        ("waveSpeed" in d ? inRange(s.waveSpeed,1,2000):ranges({tension:[1,200],lineMass:[.5,15]}));
     case "liquid":
       return (
         s.gravity === d.gravity &&
@@ -87,6 +102,25 @@ function matches(scene, s) {
 export function explainState(scene, s, m) {
   if (!m || !matches(scene, s)) return null;
   switch (scene.kind) {
+    case "dynamicScene": {
+      const {levels}=scene.input;
+      const {count}=sliceGraph(levels,s.height,s.abscissa);
+      if(m.count!==count)return null;
+      return observation(levelStatus(levels,{vars:s}),"把横线贴近一个端点，比较它与上下相邻位置的解数。");
+    }
+    case "strings": {
+      const a=relativeAmplitude(s,scene.input);
+      if(a===null || (m.relative!=null&&!close(a,m.relative)))return null;
+      const reason=a<1e-7?"是波节，整周期保持静止。":a>.99999?"是波腹，振幅最大。":"的振幅是 "+f(a)+" A。";
+      return observation("距左端 "+f(s.span*s.probe/1e4)+" m 处"+reason,"慢放一个周期，再保持探针位置切换振型，对照振幅。");
+    }
+    case "statistics": {
+      const {values,unit=""}=scene.input;
+      const {mean,median}=summarizeSample(values.with(s.index,s.value));
+      if(!close(m.mean,mean)||!close(m.median,median))return null;
+      return observation("第 "+(s.index+1)+" 项为 "+displayNumber(s.value)+unit+"，平均数 "+displayNumber(mean)+unit+"，中位数 "+displayNumber(median)+unit+"。",
+        "先看蓝圈标出的居中位置，再只移动一项，比较中位数与平均数。");
+    }
     case "liquid": {
       if (!finite(m.delta, m.pLeft, m.pRight)) return null;
       if (scene.input.mode !== "oil") {
@@ -322,6 +356,10 @@ function review(scene, before, state) {
       return scene.input.mode === "oil" && before.oilDepth > 0
         ? "把油的密度调回 " + f(before.oilDensity) + " kg/m³，读「油面 − 右水面」，再和水位差比较。"
         : state.next;
+    case "strings":
+      return "保留探针，切回第 "+before.harmonic+" 振型。比较两个振型在这点的最大位移，别只看某一帧。";
+    case "statistics":
+      return "把第 "+(before.index+1)+" 项还原为 "+displayNumber(before.value)+(scene.input.unit??"")+"。对比两次排序的中间位置。";
     case "sampling":
       return "把每组样本量调回 " + before.sampleSize + "，只改重复组数，看看理论标准差变不变。";
     case "pivot":

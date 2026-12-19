@@ -82,7 +82,7 @@ function specifiedString(compact,prior,freeEnd){
   return {kind:"strings",title:freeEnd?"一端自由的弦 · 允许的驻波振型":"两端固定的弦 · 驻波与频率",
     defaults,input,steps,opening:(freeEnd?"**固定端是波节，自由端是波腹。** ":"**两端都是波节。** ")+setup+
       modes.map(describe).join("")+(freeEnd&&modes.includes(2)?"第二个允许振型的频率是基频的三倍。":""),
-    quantities:{pitch:{label:"振动频率",unit:"Hz"},speed:{label:"传播速度",unit:"m/s"},wavelength:{label:"波长",unit:"cm"},nodes:{label:"波节数"},antinodes:{label:"波腹数"}}};
+    quantities:{pitch:{label:"振动频率",unit:"Hz"},speed:{label:"传播速度",unit:"m/s"},wavelength:{label:"波长",unit:"cm"},nodes:{label:"波节数"},antinodes:{label:"波腹数"},relative:{label:"探针振幅 / A"}}};
 }
 
 export function stringsLesson(q,previous) {

@@ -112,7 +112,7 @@ function explain({ source, unit, roots, axisY, complete, local, guard }) {
     (roots.length ? "x≈" + roots.map(fmt).join("、") + scale + "。" : "") +
     (roots.length !== local.length ? "部分零点在画幅或可读范围外。" : "");
   const pair = sources.length === 2 && axisY !== null && charges ?
-    (sources[0].q * sources[1].q < 0 ? "两电荷之间两分场同向，不能抵消。" : "两电荷之间两分场相向。") : "";
+    (sources[0].q * sources[1].q < 0 ? "两电荷之间两分场同向，不能抵消。" : "同号电荷之间两分场方向相反。") : "";
   const singular = sources.some(s => distance(s, x, y) < guard);
   let opening = "拖动 P，比较分场与合" + field + "的方向和大小。";
   if (singular) opening = "初始位置在场源处或过近，移开 P 后才能读数。";

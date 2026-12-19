@@ -14,6 +14,7 @@ import {
   PanelsTopLeft,
   Pause,
   RefreshCw,
+  ScanLine,
   Search,
   Sigma,
   Wrench,
@@ -510,6 +511,55 @@ function FlowMark() {
   </svg>;
 }
 
+function SourceGrid({grid}) {
+  const {front,right,top}=grid;
+  if (![front,right].every(a=>Array.isArray(a)&&a.length>0&&a.length<=6&&a.every(n=>Number.isInteger(n)&&n>=0&&n<=12)) ||
+      !Array.isArray(top)||top.length!==right.length||!top.every(row=>Array.isArray(row)&&row.length===front.length))return null;
+  const view=values=>Array.from({length:Math.max(...values)},(_,i)=>values.map(n=>n>=Math.max(...values)-i));
+  const panels=[["正视图",view(front)],["右视图",view(right)],["俯视图",[...top].reverse()]];
+  const rows=Math.max(...panels.map(([,cells])=>cells.length));
+  return (
+    <div className="source-grid" aria-hidden="true">
+      {panels.map(([name,cells])=>(
+        <div key={name}>
+          <svg viewBox={`0 0 ${Math.max(4,front.length,right.length)*10+2} ${rows*10+2}`} height={Math.min(88, rows*15+5)}>
+            {cells.map((row,i)=>row.map((cell,j)=>cell?
+              <rect key={i+"-"+j} x={1+(Math.max(4,front.length,right.length)-row.length)*5+j*10}
+                y={1+(rows-cells.length+i)*10} width="10" height="10" />:null))}
+          </svg>
+          <span>{name}</span>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+function SourceReading({source,openSource,onCorrect}){
+  const {observations}=source;
+  return (
+    <section className="source-reading" aria-label="读图依据">
+      <details>
+        <summary>
+          <ScanLine size={16} aria-hidden="true" />
+          <strong>读图依据</strong><span>{source.grid?"已逐格核对":observations.length+" 条"}</span>
+          <ChevronRight size={14} aria-hidden="true"/>
+        </summary>
+        {source.grid && <SourceGrid grid={source.grid} />}
+        <ol>
+          {observations.map((fact,i)=>(
+            <li key={i}>
+              <span>{fact}</span>
+              {onCorrect && <button type="button" onClick={()=>onCorrect(source,fact)}
+                aria-label={"更正第 "+(i+1)+" 条读数"}>更正</button>}
+            </li>
+          ))}
+        </ol>
+      </details>
+      <button type="button" className="compare-source" onClick={()=>openSource(source)}>核对原图<ArrowUpRight size={13} aria-hidden="true"/></button>
+    </section>
+  );
+}
+
 export function RunTimeline({
   run,
   turn,
@@ -518,6 +568,7 @@ export function RunTimeline({
   openSource,
   openArtifact,
   currentArtifact,
+  onCorrect,
   onContinue,
   recover,
   reconnecting,
@@ -542,6 +593,8 @@ export function RunTimeline({
   })[stopped];
   return (
     <div className="run-timeline">
+      {turn?.sources?.filter(source=>source.observations?.length).map(source=>
+        <SourceReading key={source.key} source={source} openSource={openSource} onCorrect={onCorrect} />)}
       {turn?.coverage && (
         <div className="turn-coverage">
           <Layers3 size={14} aria-hidden="true" />

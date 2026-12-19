@@ -53,6 +53,10 @@
 !server/stage-transmission.mjs
 !server/stage-span.mjs
 !server/stage-field.mjs
+!server/stage-levels.mjs
+!server/stage-projections.mjs
+!server/stage-projections-solver.mjs
+!server/stage-intersections.mjs
 !server/stage-field-roots.mjs
 !server/stage-profile.mjs
 !server/stage-motion.mjs
@@ -75,6 +79,11 @@
 !labs/models.mjs
 !labs/scene-audit.mjs
 !labs/stage-model.mjs
+!labs/stage-levels.mjs
+!labs/stage-projections-model.mjs
+!labs/stage-intersections-painter.mjs
+!labs/stage-intersections-solver.mjs
+!labs/stage-intersections.mjs
 !labs/stage-captions.mjs
 !labs/stage-chain.mjs
 !labs/discrete-model.mjs

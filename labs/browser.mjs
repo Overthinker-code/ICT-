@@ -38,6 +38,9 @@ export function mountLab(maker) {
       const result=scene.input?.motion && Math.abs(exact)<1e-12 ? 0 : exact;
       if(scene.kind==="freeSurface"&&(key==="period"||key==="elapsed"))text.parentElement.hidden=!state.slosh;
       let output=Number.isFinite(result)?(unit==="元"?result.toFixed(2):Number(result.toPrecision(5)))+ (unit?" "+unit:""):"—";
+      if(scene.input?.levels&&key==="defined")output=result?"是":"否";
+      if(scene.input?.levels&&key==="fvalue"&&!readings.defined)output="未定义";
+      if((scene.input?.levels||scene.input?.intersections)&&key==="count"&&result===-1)output="无穷多";
       if(scene.input?.field&&key==="defined"&&Number.isFinite(result))output=result?"可读":"暂停";
       if(scene.input?.span&&key==="reachable"&&Number.isFinite(result))
         output=!result?"未接合":!readings.base?"无穷多解":!readings.height?"共线":"两种装配";

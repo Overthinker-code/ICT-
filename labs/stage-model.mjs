@@ -1,3 +1,5 @@
+import {levelKeys,levelTerms,levelReadings} from "./stage-levels.mjs";
+import { intersectionKeys,intersectionTerms,intersectionReadings } from "./stage-intersections.mjs";
 import { stageCaptions } from "./stage-captions.mjs";
 import { scalarCompiler } from "../math-mcp/scalar-expression.mjs";
 
@@ -104,6 +106,17 @@ export function stageCompiler(input) {
   const keys = new Set(controls.map((k) => k.key));
   test(keys.has(input.driver), "driver 须引用一个控件。");
   const driver = controls.find((c) => c.key === input.driver);
+  for(const [family,termsFor,keys] of [[input.levels,levelTerms,levelKeys],[input.intersections,intersectionTerms,intersectionKeys]]){
+    if(!family)continue;
+    for (const key of keys){safeName(key);names[key]=true;}
+    operations.push(s=>{
+      const terms=termsFor(family,s);
+      for(const key of keys){
+        test(within(terms[key]),"交点读数超出范围。");
+        s[key]=terms[key];
+      }
+    });
+  }
   for (const { key, expr } of requireList(input.values ?? [], 0, 42, "中间量 values"))
     add(key, compile(expr));
   for (const p of requireList(input.points, 1, 44, "锚点 points")) {
@@ -320,6 +333,8 @@ export function stageCompiler(input) {
 // Keep fixed-width numeric frames for drawing. An impossible construction
 // has no height, area or foot: do not forward placeholder zeroes to the tutor.
 export function stageReadings(input, readings){
+  if(input.levels)return levelReadings(readings);
+  if(input.intersections)return intersectionReadings(input.intersections,readings);
   if (input.field && !readings.defined) return {defined: 0};
   if(input.chain?.rail && (readings.residual>0 || readings.span===0)){
     // The nearby pose is only an illustration. It is not a solution at

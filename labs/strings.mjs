@@ -2,13 +2,19 @@
 // shape is sin(kx). A free end has zero transverse force, hence cos(kL)=0.
 const validMode=n=>Number.isInteger(n)&&n>=1&&n<=6;
 const halfWaves=(n,freeEnd)=>freeEnd?n-.5:n;
-export function stringModes({tension,lineMass,waveSpeed,span,harmonic},input={}){
+export function relativeAmplitude({probe,harmonic},input={}){
+  if(!validMode(harmonic) || !(probe>=0 && probe<=100))return null;
+  const value=Math.abs(Math.sin(halfWaves(harmonic,input.freeEnd)*Math.PI*probe/100));
+  return value<1e-12?0:value;
+}
+export function stringModes({tension,lineMass,waveSpeed,span,harmonic,probe},input={}){
   if(!validMode(harmonic)||!(span>0))return null;
   const speed=waveSpeed??Math.sqrt(tension*1000/lineMass);
   const wavelength=2*span/halfWaves(harmonic,input.freeEnd);
   if(!(speed>0&&Number.isFinite(speed)&&Number.isFinite(wavelength)))return null;
   return {pitch:100*speed/wavelength,speed,wavelength,nodes:input.freeEnd?harmonic:harmonic+1,
-    ...(input.specified?{antinodes:harmonic}:{})};
+    ...(input.specified?{antinodes:harmonic}:{}),
+    ...(Number.isFinite(probe)?{relative:relativeAmplitude({probe,harmonic},input)}:{})};
 }
 
 // Fractions of L, measured from the fixed end. The free end is included
@@ -93,6 +99,9 @@ export function strings({stage,state,scene,set,canvasView,status,button,control,
   const stop=animate("慢放","clock",1,()=>Math.min(2.5,stringModes(state,input).pitch/scale));
   let list;
   const presets=[];
+  // Keep the probe at the same place on the string when comparing modes.
+  // Moving to the new node or antinode is a separate deliberate action.
+  const compare=n=>({harmonic:n,clock:0});
   if(input.specified){
     list=document.createElement("div");
     list.style.cssText="padding:0 15px 10px;display:flex;gap:4px 20px;flex-wrap:wrap;font-size:13px;font-variant-numeric:tabular-nums";
@@ -101,12 +110,12 @@ export function strings({stage,state,scene,set,canvasView,status,button,control,
       const e=document.createElement("div");e.style.color=color;e.dataset.label=title;list.append(e);
     }
     stage.append(list);
-    for(const n of [1,2])presets.push(button("第"+(n===1?"一":"二")+"振型",()=>{stop();set({harmonic:n,parts:0,clock:0,probe:atBelly(n)});}));
+    for(const n of [1,2])presets.push(button("第"+(n===1?"一":"二")+"振型",()=>{stop();set(compare(n));}));
   }
   const toggle=button("拆开两列波",()=>set({parts:1-state.parts}));
   button("探针到波节",()=>set({probe:atNode(state.harmonic)}));
   button("探针到波腹",()=>set({probe:atBelly(state.harmonic)}));
-  control("harmonic",input.specified?"振型序号":"振动阶数",1,6,1,"阶",input.specified?n=>({clock:0,probe:atBelly(n)}):null);
+  control("harmonic",input.specified?"振型序号":"振动阶数",1,6,1,"阶",input.specified?compare:null);
   if(d.waveSpeed!=null)control("waveSpeed","波速",1,2000,.1,"m/s");
   else{
     control("tension","张力",1,200,.1,"N");
@@ -122,7 +131,7 @@ export function strings({stage,state,scene,set,canvasView,status,button,control,
   };
   canvas.onpointerdown=e=>{canvas.setPointerCapture(e.pointerId);probe(e);};
   canvas.onpointermove=e=>{if(canvas.hasPointerCapture(e.pointerId))probe(e);};
-  const modes=Object.fromEntries(Array.from({length:6},(_,i)=>["mode"+(i+1),()=>({...d,harmonic:i+1,clock:0,parts:0,probe:atBelly(i+1)})]));
+  const modes=Object.fromEntries(Array.from({length:6},(_,i)=>["mode"+(i+1),()=>compare(i+1)]));
   let lastMode=d.harmonic,previousLabel;
   return {stop,cues:{
     ...modes,
@@ -145,9 +154,9 @@ export function strings({stage,state,scene,set,canvasView,status,button,control,
         presets[i].setAttribute("aria-pressed",String(s.harmonic===i+1));
       }
     }
-    const v=Math.abs(Math.sin(halfWaves(s.harmonic,free)*Math.PI*s.probe/100));
+    const v=relativeAmplitude(s,input);
     const tip=(v<1e-7?"探针位于波节，任意时刻合位移都为零。":v>.99999?"探针位于波腹，振幅达到最大值 A。":"此处振幅为 "+Number(v.toFixed(4))+" A。")+
-      (input.specified?"位置从左侧固定端量起。慢放显示一个周期内的变化。":" A 表示合波在波腹处的振幅。动画为慢放。");
+      (input.specified?"从左侧固定端量起，切换振型时探针保持在原处。":" A 表示合波在波腹处的振幅。动画为慢放。");
     if(status.textContent!==tip)status.textContent=tip;
     return stringModes(s,input);
   }};

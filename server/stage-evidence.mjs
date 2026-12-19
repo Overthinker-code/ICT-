@@ -1,3 +1,5 @@
+import { levelStatus, sliceGraph } from "../labs/stage-levels.mjs";
+import { projectionEvidence, projectionOpening } from "./stage-projections.mjs";
 import { stageCompiler, stageReadings } from "../labs/stage-model.mjs";
 import { railMotion } from "../labs/stage-chain.mjs";
 
@@ -9,6 +11,9 @@ function vector(pt) {
   return [rounded(pt.x), rounded(pt.y)];
 }
 function conclusions(input) {
+  if (input.levels) return input.levels.law;
+  if (input.intersections) return input.intersections.law;
+  if (input.projections) return "每条视线上的最高堆叠决定对应轮廓，俯视由底层占位决定。保留全部约束，逐行核对堆高。";
   if (input.field) return input.field.law;
   if (input.chain?.rail)
     return "滑块只能在导轨两端之间移动。支点距离介于两杆长度差的绝对值和长度和之间时可闭合，严格在两界之间有两种镜像装配。两端重合且杆长相等时有无穷多解。不可达时，tip 只表示离滑块最近的杆端示例。可达区间按控制量计，斜轨从起点沿轨量距离。";
@@ -51,10 +56,16 @@ export function stageEvidence(lab) {
   const { input, defaults } = lab;
   const model = stageCompiler(input);
   function snapshot(p) {
-    const { measurements, points, vars } = model.frame(p);
+    const shot=model.frame(p);
+    const { measurements, points, vars } = shot;
     const read = Object.fromEntries(
       Object.entries(stageReadings(input, measurements)).map(([k, v]) => [k, rounded(v)]),
     );
+    if(input.levels) {
+      const {hits, intervals,probe}=sliceGraph(input.levels,vars.height,vars.abscissa);
+      return {read,hits,intervals,probe};
+    }
+    if(input.projections)return {read,projected:projectionEvidence(input.projections,shot)};
     if (input.span) {
       const contact = read.reachable && read.base ? { joint: vector(points.J), foot: vector(points.H) } : {};
       return { read, ...contact };
@@ -96,6 +107,12 @@ export function stageEvidence(lab) {
   }));
   const move = input.points.filter((p) => p.drag).map(({ id, drag, dragY }) => ({ id, drag, dragY }));
   const evidence = { law: conclusions(input), initial: snapshot(defaults), observations, dragHandles: move };
+  if(input.levels) evidence.levels=input.levels.events.map(({range,count})=>({range,count}));
+  if(input.intersections) evidence.intersections={events:input.intersections.events,initial:input.intersections.initialSummary};
+  if(input.projections){
+    const {minimum,maximum,unique}=input.projections;
+    evidence.projections={minimum,maximum,unique};
+  }
   if (input.field) {
     const { roots, axisY, complete } = input.field;
     evidence.field = { roots, axisY, complete };
@@ -120,6 +137,9 @@ const clean = (x) =>
 const fmt = (x) => (Math.abs(x) < 1e-11 ? 0 : Number(x.toPrecision(6)));
 const pair = (xy) => "(" + xy.map(fmt).join(", ") + ")";
 export function stageOpening(input, evidence) {
+  if (input.levels) return levelStatus(input.levels,stageCompiler(input).frame())+"沿纵向拖动横线，在空心点和折点处分别观察交点数的变化。";
+  if (input.intersections) return input.intersections.opening;
+  if (input.projections) return projectionOpening(input.projections,stageCompiler(input).frame());
   if (input.field) return input.field.opening;
   const { initial } = evidence,
     { read } = initial;

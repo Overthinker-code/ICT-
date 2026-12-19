@@ -14,7 +14,7 @@ export function displayNumber(value) {
   return String(Number(value.toFixed(6)));
 }
 
-function extent(values) {
+export function sampleExtent(values) {
   const min = Math.min(...values), max = Math.max(...values);
   const digits = Math.max(...values.map(v=>String(v).split(".")[1]?.length||0));
   const step = 10**(-digits);
@@ -32,7 +32,7 @@ export function statistics(lab) {
   const initial = lab.scene.defaults;
   // Reserve a second line on small screens to keep the plot steady during a drag.
   lab.status.style.minHeight="clamp(1.65em,calc(460px - 100vw),3.3em)";
-  const { lo,hi,step } = extent([...values, initial.value]);
+  const { lo,hi,step } = sampleExtent([...values, initial.value]);
   const green="#047469", blue="#3669a4", orange="#c85616", dark="#224342";
   const number = displayNumber;
   const delta = x=>x===0 ? "不变" : (x>0?"增加 ":"减少 ")+number(Math.abs(x))+unit;

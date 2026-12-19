@@ -1,7 +1,10 @@
+import { compileLevels,levelsGuide } from "./stage-levels.mjs";
 import { composeDiscrete, discreteGuide } from "./discrete-tool.mjs";
 import { composeAffine, affineGuide } from "./affine-tool.mjs";
 import { composeTrace, traceGuide } from "./trace-tool.mjs";
 import { stageEvidence, stageOpening } from "./stage-evidence.mjs";
+import { compileIntersections, intersectionsGuide } from "./stage-intersections.mjs";
+import { compileProjections, projectionsGuide } from "./stage-projections.mjs";
 import { compileField, fieldGuide } from "./stage-field.mjs";
 import { compileSpan, spanGuide } from "./stage-span.mjs";
 import { stageCompiler, stageReadings } from "../labs/stage-model.mjs";
@@ -38,6 +41,9 @@ export const stageTool = {
       linkage: { type: "object", description: linkageGuide },
       discrete: { type: "object", description: discreteGuide },
       affine: { type: "object", description: affineGuide },
+      levels: {type:"object",description:levelsGuide},
+      intersections: { type:"object",description:intersectionsGuide },
+      projections: { type:"object",description:projectionsGuide },
       field: { type: "object", description: fieldGuide },
       span: { type: "object", description: spanGuide },
       transmission: { type: "object", description: transmissionGuide },
@@ -108,6 +114,9 @@ function spatialUnit(raw) {
 // Short protocols expand into the same bounded scene as a free construction.
 // Only metadata returned by our compiler may assert a verified physical law.
 const specializations = {
+  levels: compileLevels,
+  intersections: compileIntersections,
+  projections: compileProjections,
   field: compileField,
   span: compileSpan,
   transmission: (args, unit) =>
@@ -120,6 +129,9 @@ const specializations = {
   balance: (args, unit, previous) => compileBalance(args, previous?.input?.balance?.current),
 };
 const protocolFields = [
+  "levels",
+  "intersections",
+  "projections",
   "field",
   "span",
   "transmission",
@@ -147,6 +159,9 @@ function describeProtocol(input) {
       stops,
       interaction: "镜面与反射点随控件变化，角度从实际光段测得。入射角以法线为基准。",
     };
+  if(input.levels) return {levels:input.levels.source,stops};
+  if(input.intersections) return {intersections:input.intersections.source,stops};
+  if(input.projections) return {projections:input.projections.source,stops};
   if (input.field) return { field: input.field.source, unit, stops };
   if (input.chain)
     return {
@@ -346,6 +361,9 @@ export function composeStage(args, previous, question = "") {
     detail: { guidance },
   }));
   artifact.displaySummary =
+    input.projections ? (input.projections.source.top ? "三视图联动" : "正视与右视联动")+" · 最少 "+input.projections.minimum+" 块 · 最多 "+input.projections.maximum+" 块" :
+    input.levels ? input.levels.edges.length+" 条线段 · "+input.levels.heights.length+" 个分界高度 · 已逐段核对交点" :
+    input.intersections ? "核对交点坐标、根数与方程退化条件" :
     input.objects.length +
     " 个物件 · " +
     input.controls.length +

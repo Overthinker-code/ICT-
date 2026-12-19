@@ -1,3 +1,4 @@
+import { reviseIntersections } from "./stage-intersections.mjs";
 import { reviseField } from "./stage-field.mjs";
 import { editObjects } from "./stage-edits.mjs";
 import { stageCompiler } from "../labs/stage-model.mjs";
@@ -25,6 +26,9 @@ export const editStageTool = {
       balance: schema.balance,
       discrete: schema.discrete,
       affine: schema.affine,
+      levels: schema.levels,
+      intersections: schema.intersections,
+      projections: schema.projections,
       field: schema.field,
       span: schema.span,
       chain: schema.chain,
@@ -76,7 +80,7 @@ export function editGuide(prior) {
     if (prior.kind === "discreteScene") return { discrete: input.source };
     if (prior.kind === "affineScene") return { affine: input.source };
     if (prior.kind === "traceScene") return { trace: activeTraceSource(prior) };
-    for (const key of ["transmission", "span", "field", "flight", "profile", "motion"])
+    for (const key of ["transmission", "span", "levels", "intersections", "projections", "field", "flight", "profile", "motion"])
       if (input[key]) return { [key]: input[key].source, unit };
     if (input.optics?.angles) return { optics: { angles: input.optics.angles } };
     if (input.rollingSource) return { ...input.rollingSource, unit };
@@ -163,6 +167,30 @@ export function reviseStage(prior, change, question) {
     if (change.trace) return invalid("离散过程需要另建场景。");
     if (input.optics?.angles && change.optics?.angles) {
       return composeStage({ title, optics: { angles: change.optics.angles } }, prior, question);
+    }
+    for(const k of ["levels","intersections","projections"]){
+      if(!input[k]){
+        if(change[k])return invalid("当前场景不支持这种修改，请另建新的实验。");
+        continue;
+      }
+      const patch=change[k];
+      if(!patch || typeof patch!=="object" || Array.isArray(patch) || !Object.keys(patch).length ||
+         Object.keys(change).some(key=>!["version","title",k].includes(key)))return invalid("只提供需要修改的 "+k+" 条件。");
+      if(k==="levels"){
+        const source=input[k].source;
+        const levels={...source,height:state?.height??source.height,probe:state?.abscissa??source.probe,...patch};
+        if(patch.paths && !Object.hasOwn(patch,"probe")){
+          const xs=Array.isArray(patch.paths)?patch.paths.flatMap(p=>p?.vertices?.map(v=>v[0])??[]):[];
+          if(levels.probe<Math.min(...xs)||levels.probe>Math.max(...xs))delete levels.probe;
+        }
+        return composeStage({title,levels},prior,question);
+      }
+      if(k==="intersections")
+        return composeStage({title,unit:input.unit,intersections:reviseIntersections(input[k],patch,state)},prior,question);
+      const projections={...input[k].source,...patch};
+      // A previously feasible example need not satisfy a new silhouette.
+      if(!Object.hasOwn(patch,"variant"))delete projections.variant;
+      return composeStage({title,unit:input.unit,projections},prior,question);
     }
     if (input.field) {
       if (!change.field || Object.keys(change).some(k => !["version","title","field"].includes(k)))

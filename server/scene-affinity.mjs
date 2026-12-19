@@ -5,6 +5,25 @@ import { discretePrompt, discreteSchema } from "./discrete-schema.mjs";
 // Uncertain or competing fits retain the normal menu. A retry always reopens it.
 const contracts = [
   [
+    "levels",
+    /折线|折点|分段直线|空心点|分段线性|piecewise.linear|open (?:circles?|dots?)/i,
+    /函数|f\s*\(x\)|方程|实根|水平线|function|horizontal line/i,
+    /端点|孤立|实心|空心|几个解|根的个数|实根|交点|解的个数|有.{0,4}解|取值范围|roots?|solutions?|intersect|open (?:circles?|dots?)/i,
+  ],
+  [
+    "projections",
+    /方块|正方体|积木|方砖|立方体|cubes?|blocks?/i,
+    /正视|主视|正面看|front (?:elevation|view)/i,
+    /右视|左视|侧视|从右|侧面看|side (?:elevation|view)/i,
+    /堆|高度|数量|几[个块]|最[多少]|搭|图|height|number|stack/i,
+  ],
+  [
+    "intersections",
+    /(?:x\s*(?:\^\s*[2²]|²|\*\s*x)|二次函数|抛物线|quadratic)/i,
+    /交点|相切|根的个数|实根|有.{0,4}解|无解|根数|重根|几个根|判别式|实数解|intersect|roots?|solutions?|tangent/i,
+    /参数|变化|滑|移动|调|变动|图像|交点|临界|二次函数|判别式|parameter|vary|graph|move/i,
+  ],
+  [
     "field:charges",
     /点电荷|point charges?/i,
     /电场|场强|electric field/i,
@@ -200,6 +219,10 @@ const structured =
 const partialChange =
   /改[为成到]|换[为成]|改一下|重画|调[高低到成]|翻倍|减半|反向|逆序|继续画|再(?:把|加|试)|如果把|其余.{0,5}不[变动]|反过来|叠加|重复上一|保持.{0,16}其[他余]/;
 const incompatible = {
+  levels: /二次|曲线|圆弧|抛物线|三角函数|倒数|电压|合力|integral|parabola|quadratic/i,
+  projections: /(?:左视|(?:允许|可以|可)悬空|空心|打孔|截面|截去|圆柱|棱锥|透视|perspective|overhang)/i,
+  intersections:
+    /三次|椭圆|双曲线|圆心|抛物运动|运动轨迹|根号|对数|三角函数|导数|定积分|阴影|切线方程|面积|分段|绝对值|反比例|\^[3-9]|[³⁴⁵]|[±√|]|\/\s*x|sin|cos|ln\(|log\(|piecewise|derivative|integral|area/i,
   field:
     /电势|功率|作功|运动轨迹|加速度|电场力|洛伦兹|库仑力|安培力|电磁感应|带电粒子|导体棒|电场做功|有限长|螺线管|随时间|电流变化|交流电|电偶极矩|介质|电荷密度|线圈|potential|acceleration|force|trajectory|time.dependent|\bfinite\b/i,
   "discrete:index":
@@ -259,6 +282,13 @@ export function sceneAffinity(query, { editing = false, priorQuery = "" } = {}) 
   if (gesture.test(q) && quantified.test(q) && structured.test(q)) return { interactive: true };
   return null;
 }
+// A transcript may narrow a pure local calculation, never opt in to
+// retrieval, external calls, or editing an existing experiment.
+export function sheetAffinity(question, source) {
+  if (source?.sourceType!=="diagram_transcript" || stop.test(question))return null;
+  const plan=sceneAffinity([source.excerpt,...source.observations].join("\n"));
+  return ["levels","projections","intersections"].includes(plan?.protocol) ? plan : null;
+}
 export function stagePrompt(focus) {
   if (!focus?.method) return "";
   if (focus.method === "revise_scene")
@@ -268,6 +298,12 @@ export function stagePrompt(focus) {
     return "用 compose_scene 的 affine.pipeline 逐层表示题设函数，按从内到外的实际运算次序，同一函数每用一次占一项。只传 title、affine.pipeline，自动求不动点。";
   if (focus.kind === "triangle")
     return "用 compose_scene 的 affine 直线族及 triangle:true。保留原斜率、截距与参数初值。可自由改变的截距未给范围时，演示区间包含零与初值的相反数。";
+  if (field === "projections")
+    return "用 compose_scene 的 projections，按视线方向列出每一列的最大高度。俯视图只传占位，说明前后排次序。";
+  if (field === "levels")
+    return "用 compose_scene 的 levels。完整保留折点、空心端点、孤立实心点和横线初值。程序按全部分界区间和分界点分别给出交点数，依此判断根数。";
+  if (field === "intersections")
+    return "用 compose_scene 的 intersections，保留原方程两边的二次、一次、常数项。只改变原题允许变化的系数，初值与范围覆盖关键位置。";
   if (field === "field")
     return (
       "使用 compose_scene 的 field，kind=" +

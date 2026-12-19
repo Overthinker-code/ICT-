@@ -1,3 +1,6 @@
+import { levelStatus } from "./stage-levels.mjs";
+import { projectionsScene } from "./stage-projections.mjs";
+import { intersectionsStatus } from "./stage-intersections.mjs";
 import { fieldStatus, snapFieldProbe } from "./stage-field.mjs";
 import { stageCompiler, stageReadings, onGrid } from "./stage-model.mjs";
 import { camera, invertPath } from "./stage-layout.mjs";
@@ -134,6 +137,7 @@ function pathsFor(model, input, state) {
 }
 
 export function dynamicScene(lab) {
+  if (lab.scene.input.projections) return projectionsScene(lab);
   const { stage, state, set, button, scene, control } = lab;
   const { input } = scene,
     model = stageCompiler(input),
@@ -217,7 +221,7 @@ export function dynamicScene(lab) {
     false,
     tools,
   );
-  measureButton.hidden = !!input.balance;
+  measureButton.hidden = !!(input.balance || input.levels);
   let overview = false;
   const regionButton =
     input.chain || input.assembly
@@ -258,7 +262,7 @@ export function dynamicScene(lab) {
       model.controls.every((c) => c === driver || state[c.key] === c.value);
     // Do not move the scale under a finger. The initial envelope covers
     // the entire driving stroke at the original settings.
-    const region = input.field ? input.bounds : rail ? railRegion(input, overview) : overview
+    const region = input.field || input.levels || input.intersections ? input.bounds : rail ? railRegion(input, overview) : overview
       ? input.bounds
       : input.chain
         ? armRegion(input, shot)
@@ -295,6 +299,8 @@ export function dynamicScene(lab) {
       el.setAttribute("aria-valuenow", transfer && p.id === "N" ? shot.measurements.shift : state[p.drag]);
       if (transfer) el.setAttribute("aria-valuetext", transmissionStatus(input, shot));
       if (rail) el.setAttribute("aria-valuetext", railStatus(input, shot));
+      if (input.levels) el.setAttribute("aria-valuetext", levelStatus(input.levels,shot));
+      if (input.intersections) el.setAttribute("aria-valuetext", intersectionsStatus(input.intersections,shot));
       if (input.field) el.setAttribute("aria-valuetext", fieldStatus(input.field, shot));
     }
   });
@@ -326,14 +332,14 @@ export function dynamicScene(lab) {
   function match() {
     return input.stops.findIndex((stop) =>
       Object.entries(stop.set).every(([k, v]) => Math.abs(v - state[k]) <=
-        (rail ? rail.tolerance : input.span ? 32 * Number.EPSILON * Math.abs(v) : 1e-6 * Math.max(1, Math.abs(v)))),
+        (rail ? rail.tolerance : (input.levels || input.intersections) ? 0 : input.span ? 32 * Number.EPSILON * Math.abs(v) : 1e-6 * Math.max(1, Math.abs(v)))),
     );
   }
   for (const p of movable) {
     const el = make("div", "drag-marker", stage);
     const c = model.controls.find((c) => c.key === p.drag);
     const dy = model.controls.find((c) => c.key === p.dragY);
-    const name =
+    const name = input.levels?(p.id==="ReadX"?"蓝色探针":"橙色横线"):
       transfer && p.id === "I"
         ? "输入转角标记"
         : p.id === input.rolling?.index?.tip
@@ -345,10 +351,10 @@ export function dynamicScene(lab) {
               : (input.objects.find((o) => o.at === p.id && o.label)?.label ?? p.id);
     el.tabIndex = 0;
     el.setAttribute("role", "slider");
-    if (rail?.axis === 1) el.setAttribute("aria-orientation", "vertical");
+    if (rail?.axis === 1 || (input.levels && p.id==="Slice") || (input.intersections && p.id==="H")) el.setAttribute("aria-orientation", "vertical");
     const nut = !!transfer && p.id === "N";
     const end = nut ? model.frame({ angle: transfer.target }).measurements.shift : 0;
-    const reversed = nut && end / transfer.target < 0;
+    const reversed = (nut && end / transfer.target < 0) || (p.id==="H" && input.intersections?.level?.slope<0);
     el.setAttribute("aria-valuemin", nut ? Math.min(0, end) : c.min);
     el.setAttribute("aria-valuemax", nut ? Math.max(0, end) : c.max);
     el.setAttribute("aria-label", rail ? "沿导轨拖动" + name : "拖动" + name + "调节" + c.label);
@@ -412,7 +418,9 @@ export function dynamicScene(lab) {
   };
   stage.onpointerdown = (e) => {
     if (e.button !== 0 || !view || !shot || e.target.closest("button") || drag) return;
-    const livePoints = ruler && (input.span || input.field || rail) ?
+    const livePoints = ruler && input.intersections ?
+      input.points.filter(p=>["A","B","L","R","H"].includes(p.id) && shot.objects.some(o=>o.refs.includes(p.id))) :
+      ruler && (input.span || input.field || rail) ?
       input.points.filter(p => shot.objects.some(o => o.refs.includes(p.id))) : input.points;
     let P = pointAt(e, ruler ? livePoints : movable);
     if (ruler) {
@@ -421,6 +429,22 @@ export function dynamicScene(lab) {
       measure.push(P ? { id: P.id } : view.world(pos(e)));
       set({});
       return;
+    }
+    if(!P && input.intersections?.level && Math.abs(view.screen(shot.points.H).y-pos(e).y)<9)
+      P=movable.find(p=>p.id==="H");
+    if(!P && input.levels){
+      const at=view.world(pos(e));
+      const inX=at.x>=0 && at.x<=8;
+      const inY=at.y>=0 && at.y<=4.6;
+      if(inX && inY){
+        const dx=Math.abs(shot.points.ReadX.x-at.x);
+        const dy=Math.abs(shot.points.Slice.y-at.y);
+        if(Math.min(dx,dy)*view.scale<10)P=movable.find(p=>p.id===(dx<dy?"ReadX":"Slice"));
+      }else if(inY && at.x>8 && (at.x-8)*view.scale<58 && Math.abs(shot.points.Slice.y-at.y)*view.scale<14){
+        P=movable.find(p=>p.id==="Slice");
+      }else if(at.y<0 && at.y*view.scale>-38 && Math.abs(shot.points.ReadX.x-at.x)*view.scale<33){
+        P=movable.find(p=>p.id==="ReadX");
+      }
     }
     if (!P && rail) {
       const at = view.world(pos(e));
@@ -530,7 +554,7 @@ export function dynamicScene(lab) {
             format(Math.hypot(P[0].x - P[1].x, P[0].y - P[1].y)) +
             (input.unit ? " " + input.unit : "") +
             "。再点一次可重新测量。"
-        : (input.field && fieldStatus(input.field, shot)) || (rail && railStatus(input, shot)) || (input.span && spanStatus(input, shot)) || input.stops[index]?.note || (transfer && transmissionStatus(input, shot)) ||
+        : (input.levels && levelStatus(input.levels,shot)) || (input.intersections && intersectionsStatus(input.intersections,shot)) || (input.field && fieldStatus(input.field, shot)) || (rail && railStatus(input, shot)) || (input.span && spanStatus(input, shot)) || input.stops[index]?.note || (transfer && transmissionStatus(input, shot)) ||
           (input.flight && shot.vars.h === 0
             ? "出口贴地，没有空中飞行段。"
             : input.flight && shot.measurements.head === 0

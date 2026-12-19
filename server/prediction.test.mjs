@@ -97,3 +97,43 @@ test("磁场四分之一周速度分量精确归零，邻近位置和微小初�
     assert.equal(models.magnetic.solve({...p,field:0}).at(2).x,4);
   }
 });
+
+import {explainTrial} from "../labs/coach.mjs";
+import {stageLab} from "./stage-tool.mjs";
+import {statisticsLesson} from "./statistics.mjs";
+import {stringsLesson} from "./strings.mjs";
+
+test("原位比较振型、样本和横线后，后端重放依据同一帧，保留学生的预测",()=>{
+  const group=[
+    stringsLesson("两端固定的弦长1.2米，波速120米每秒，演示驻波振型。"),
+    stringsLesson("一端固定另一端自由的弦长1.2米，波速为120米每秒，演示前两个允许的振型。"),
+    statisticsLesson("把 3、6、9、11、12 中的 6 改为 24，平均数和中位数怎样变化？"),
+    statisticsLesson("1、1、1、1 的平均数和中位数？"),
+    stageLab({title:"端点",levels:{paths:[{vertices:[[0,3],[1,3],[2,4],[3,3]],include:[false,false]}],height:3.5}})
+  ];
+  for(const lab of group){
+    assert.ok(lab);
+    const before={...lab.defaults};
+    if(lab.kind==="strings")before.probe=100*2/3;
+    const q=prediction(lab,before),moved={...before,...q.patch};
+    const measured=deriveObservation(lab,moved);
+    const pick={kind:"prediction",before,choice:q.answer};
+    assert.equal(explainTrial(lab,moved,measured,pick)?.verdict,"correct");
+    const wrong=explainTrial(lab,moved,measured,{...pick,choice:(q.answer+1)%q.options.length});
+    assert.equal(wrong?.verdict,"incorrect");
+    assert.ok(wrong.next);
+    assert.equal(explainTrial(lab,before,deriveObservation(lab,before),pick),null);
+    assert.equal(explainTrial(lab,moved,measured,{...pick,choice:42}),null);
+    if(lab.kind==="strings"){
+      assert.equal(moved.probe,before.probe);
+      if(lab.input.freeEnd)assert.equal(measured.relative,0);
+      assert.equal(explainTrial(lab,moved,measured,{...pick,before:{...before,harmonic:19}}),null);
+    }else if(lab.kind==="statistics"){
+      assert.equal(typeof measured.mean,"number");
+      assert.equal(explainTrial(lab,moved,measured,{...pick,before:{...before,value:1e9}}),null);
+    }else{
+      assert.equal(3, q.answer);
+      assert.equal(measured.count,-1);
+    }
+  }
+});

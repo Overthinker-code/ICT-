@@ -18,13 +18,19 @@ export function narrationGuide(verified) {
   if (!verified?.verification?.checked) return "";
   if (verified.type === "discreteScene") {
     const advice = {
-      index: "先按边界约定说明选哪个孩子，再下到叶页核对。若 example 为真，下层和命中情况只适用于示例，原题只能确定有依据的分支。",
+      index: "先按边界约定说明选哪个孩子，从左到右用第几支指代孩子，再下到叶页核对。若 example 为真，下层和命中情况只适用于示例，原题只能确定有依据的分支。",
       merge: "按每次合并的两个最小权值解释路径加长的代价。同权可能有多种合法编码，核对总成本和带权路径长度。",
       portion: "先列各组分子和分母，再同时说明数量与占比变化。区分百分点与相对变化，讨论样本代表性。",
       dial: "区分步数、转过的总角度和最终相对方位。只知道整步结果时不要假设步内匀速。"
     };
     return guide + (advice[verified.evidence?.source?.kind] ?? "");
   }
+  if (verified.type === "dynamicScene" && verified.evidence?.rail)
+    return guide+"按实际轨道区间与可达区间的交集说明解数。轨道的端点只有在两杆拉直或折叠时才会使两支合一。两支关于基点与目标的连线对称，杆相对这条连线的夹角和相对坐标轴的方位角需区分。";
+  if (verified.type === "dynamicScene" && verified.evidence?.levels)
+    return guide+"从首个探针和横线出发逐段说明交点，按 levels 中的边界与开区间逐一核对。重合段有无穷多个解，空心点本身不取值。";
+  if (verified.type === "dynamicScene" && verified.evidence?.projections)
+    return guide+"将各格高度和对应的正视、侧视最高值联系起来。给出上下界的理由，并分别检查达到界限的具体摆法。";
   if (verified.type === "dynamicScene")
     return (
       guide +

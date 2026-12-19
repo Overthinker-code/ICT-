@@ -1,3 +1,6 @@
+import {sliceGraph,levelText} from "./stage-levels.mjs";
+import {summarizeSample,sampleExtent,displayNumber} from "./statistics.mjs";
+import {relativeAmplitude} from "./strings.mjs";
 import {targetFor,checkTarget} from "./target.mjs";
 import {capillaryReadings} from "./capillary.mjs";
 import {columnReadings} from "./liquid.mjs";
@@ -19,7 +22,48 @@ function compare(prompt,patch,a,b,unit,reason){
 
 // Questions are generated from the current controls. Each answer reuses
 // the same geometry or physics calculation as the next displayed frame.
-export function prediction({kind,input},s){
+export function prediction({kind,input,defaults},s){
+  if(kind==="dynamicScene" && input.levels){
+    const p=input.levels;
+    const current=sliceGraph(p,s.height,s.abscissa);
+    const ordered=p.events.filter(e=>e.k!==s.height).sort((a,b)=>Math.abs(a.k-s.height)-Math.abs(b.k-s.height));
+    const pick=ordered.find(e=>e.count!==current.count)??ordered[0];
+    if(!pick)return;
+    const {count,hits}=sliceGraph(p,pick.k,s.abscissa);
+    const reason=count<0?"有水平段与横线重合。":!count?"没有符合条件的点。":
+      "一共 "+count+" 个交点，横坐标是 "+hits.map(levelText).join("、")+"。";
+    return {prompt:"横线移到 k = "+levelText(pick.k)+" 时，有几个不同的解？",
+      patch:{height:pick.k},options:["没有解","恰好一个","多个有限解","无穷多"],
+      answer:count<0?3:Math.min(2,count),result:reason+"空心端点不取，公共折点只算一次。"};
+  }
+  if(kind==="statistics"){
+    const {values,unit=""}=input, {index,value}=s;
+    if(!Number.isInteger(index)||index<0||index>=values.length||!Number.isFinite(value))return;
+    const {lo,hi,step}=sampleExtent([...values,defaults.value]);
+    const original=values[index];
+    // Prefer a value already in the sample. A repeated sample can always
+    // move one tick. Every proposed change is within the displayed range.
+    const next=original!==value?original:
+      values.find(n=>n!==value)??Number((value+step<=hi?value+step:value-step).toFixed(4));
+    if(next<lo||next>hi||next===value)return;
+    const a=summarizeSample(values.with(index,value));
+    const b=summarizeSample(values.with(index,next));
+    const num=x=>displayNumber(x)+unit;
+    return {
+      prompt:"只把第 "+(index+1)+" 项从 "+num(value)+" 调到 "+num(next)+"，中位数会怎样？",
+      patch:{value:next},options,answer:1+Math.sign(b.median-a.median),
+      result:"中位数"+(b.median===a.median?"仍是 "+num(a.median):"从 "+num(a.median)+" 变为 "+num(b.median))+
+        "。重新排序后看居中位置。平均数由 "+num(a.mean)+" 变为 "+num(b.mean)+"，它取决于总和。"
+    };
+  }
+  if(kind==="strings" && input?.specified){
+    const harmonic=s.harmonic===6?5:s.harmonic+1;
+    const a=relativeAmplitude(s,input),b=relativeAmplitude({...s,harmonic},input);
+    if(a==null||b==null)return;
+    const x=fmt(s.span*s.probe/1e4);
+    return compare("保持探针在距固定端 "+x+" m 处，从第 "+s.harmonic+" 振型切到第 "+harmonic+" 振型。该处振幅会怎样？",
+      {harmonic,clock:0},a,b,"A","A 是波腹的振幅。探针位置不变，新的振型决定这里距波节有多近。振幅取一个周期内位移绝对值的最大值。");
+  }
   if(kind==="sampling"){
     const {variance}=populationModel(s.population,input.probability);
     const sampleSize=s.sampleSize<=25?4*s.sampleSize:Math.round(s.sampleSize/4);
@@ -110,9 +154,10 @@ export function prediction({kind,input},s){
 
 // This panel operates on a snapshot. If the learner moves anything else,
 // drop the snapshot and never write it back over the learner's new state.
-const supported=new Set(["liquid","freeSurface","slice","pivot","balance","rollingRace","opticalBench","capillary","sampling"]);
+const supported=new Set(["statistics","strings","liquid","freeSurface","slice","pivot","balance","rollingRace","opticalBench","capillary","sampling"]);
 export function predictionPanel({scene,state,widget,set,button,toolbar}){
-  if(!supported.has(scene.kind)||scene.input?.smooth)return;
+  const graph=scene.kind==="dynamicScene" && scene.input?.levels;
+  if(!(graph || supported.has(scene.kind))||scene.input?.smooth||(scene.kind==="strings"&&!scene.input?.specified))return;
   let before,current,quiz,target,trial,feedback,hintOpen=false,holding=false;
   const targetStatus=document.createElement("span");
   targetStatus.className="prediction-delta";

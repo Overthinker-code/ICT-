@@ -1,3 +1,5 @@
+import { levelDrag } from "./stage-levels.mjs";
+import { intersectionDrag } from "./stage-intersections.mjs";
 import { railDrag } from "./stage-chain.mjs";
 
 // Camera coordinates are in CSS pixels. Keep the horizontal and vertical
@@ -85,6 +87,8 @@ export function arrange(captions, obstacles, view, cache = new Map()) {
 // One-dimensional inverse kinematics. Search the drag path, then refine
 // around the closest branch. Near a self-intersection keep the prior branch.
 export function invertPath(model, state, point, target, scale) {
+  if(model.input?.levels)return levelDrag(model.input.levels,point.id,target,scale);
+  if(model.input?.intersections)return intersectionDrag(model.input.intersections,state,point.id,target,scale);
   const c = model.controls.find((k) => k.key === point.drag);
   if (model.input?.chain?.rail && point.id === "T")
     return railDrag(model.input.chain, target, scale);

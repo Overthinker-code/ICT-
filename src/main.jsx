@@ -1299,6 +1299,18 @@ function App() {
     setLabDisplay(intent==="canvas"?"canvas":"text");
     requestAnimationFrame(()=>input.current?.focus());
   }
+  function correctReading(doc, fact) {
+    const prompt="请依据《"+doc.name+"》原图重新核对。刚才读到的“"+fact+"”应更正为";
+    openSource(doc);
+    setExclude(excluded=>excluded.filter(id=>id!==doc.id));
+    setNextQuestion(null);
+    setQuery(value=>value.trim()?value+"\n"+prompt:prompt);
+    requestAnimationFrame(()=>{
+      const editor=input.current;
+      editor?.focus();
+      editor?.setSelectionRange(editor.value.length,editor.value.length);
+    });
+  }
   function askSource(doc, page, text) {
     const prompt =
       "请解释《" + doc.name + "》第 " + page + " 页的这段话：“" + text + "”";
@@ -1863,6 +1875,7 @@ function App() {
                                 openSource={openSource}
                                 openArtifact={openArtifact}
                                 currentArtifact={open}
+                                onCorrect={correctReading}
                                 onContinue={continueRun}
                                 recover={!busy && m === messages.at(-1)}
                                 reconnecting={

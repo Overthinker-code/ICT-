@@ -1,3 +1,6 @@
+import { verifyLevelFrame } from "./stage-levels.mjs";
+import { verifyIntersectionsFrame } from "./stage-intersections.mjs";
+import { verifyProjectionsFrame } from "./stage-projections.mjs";
 import { verifyFieldFrame } from "./stage-field.mjs";
 import { verifySpanFrame } from "./stage-span.mjs";
 import { stageCompiler, onGrid, stageReadings } from "../labs/stage-model.mjs";
@@ -65,6 +68,9 @@ function inspectFrame(model, p) {
     );
   }
   inspectGeometry(model, shot);
+  if(model.input.levels) verifyLevelFrame(model.input.levels,shot);
+  if(model.input.intersections) verifyIntersectionsFrame(model.input.intersections,shot,model.input);
+  if(model.input.projections) verifyProjectionsFrame(model.input.projections,shot,model.input);
   verifyFieldFrame(model.input.field, shot, model.input);
   verifySpanFrame(model.input.span, shot);
   verifyTransmissionFrame(model.input.transmission, shot);
@@ -93,6 +99,13 @@ export function checkStageFrame(input, p, m) {
   const model = stageCompiler(input);
   const shot = inspectFrame(model, p);
   const visible = stageReadings(input, shot.measurements);
+  if(input.levels && Object.keys(m).some(k=>!Object.hasOwn(visible,k)))
+    fail("levels","不能在没有函数值时提交探针读数。");
+  if(input.intersections && Number.isFinite(visible.delta) && Number.isFinite(m.delta) &&
+    Math.sign(visible.delta)!==Math.sign(m.delta))
+    fail("intersections","判别式的符号与交点个数不一致。");
+  if(input.intersections && Object.keys(m).some(k=>!Object.hasOwn(visible,k)))
+    fail("intersections","只能记录当前方程中存在的实交点和有效读数。");
   if (input.field && !visible.defined && Object.keys(m).some(k => k !== "defined"))
     fail("singularity", "场源处方向和大小均未定义，不能记录为零。");
   if (input.chain?.rail && Object.keys(m).some(k => !Object.hasOwn(visible, k)))
@@ -299,6 +312,9 @@ export function scanStage(input, defaults) {
   const rules = [
     "控件边界与组合",
     "运动与读数联动",
+    ...(input.levels ? ["横线交点、孤立值与开闭端点"] : []),
+    ...(input.intersections ? ["实根个数、交点坐标与退化方程"] : []),
+    ...(input.projections ? ["投影轮廓、占位和堆叠数量边界"] : []),
     ...(input.field ? ["逐源方向、场强叠加与奇点"] : []),
     ...(input.span ? ["三角不等式、接点、垂足与面积复核"] : []),
     ...(input.transmission ? ["传动方向、节线长度与线角位移复核"] : []),
