@@ -208,4 +208,3 @@ test("口语化的拒绝配图高于默认画布，指代上图不触发拒绝",
   for(const q of ["识别上图，生成可交互的实验","别只给我文字，请画图","请区分上图的两种情况"])
     assert.equal(presentationMode(q,"canvas"),"canvas",q);
 });
-
