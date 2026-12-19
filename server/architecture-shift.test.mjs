@@ -144,3 +144,12 @@ test("提问指定的唯一查询行同步成为矩阵、逐词演示和本轮�
     assert.ok(clause.includes(i ? "1/" + (i + 1) : "100%"));
   }
 });
+
+test("掩码后的列取自右移的矩阵输入，不把最后一个译词填进矩阵",()=>{
+ const rows=decoderEvidence({variant:"classic",source:["你","常","踢","球"],target:["You","often","play","football"]});
+ const line='第 2 行预测 “often” 时，图里未来的 “play”“football” 被遮住。';
+ assert.equal(alignDecoderText(line,rows),'第 2 行预测 “often” 时，图里未来的 “often”、“play”被遮住。');
+ assert.equal(alignDecoderText("关闭掩码时，"+line,rows),"关闭掩码时，"+line);
+ const original='预测 “often” 时，未来的 “play” 被遮住。';
+ assert.equal(alignDecoderText(original,rows),original);
+});

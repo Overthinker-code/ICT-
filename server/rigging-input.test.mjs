@@ -26,6 +26,10 @@ test("按原始质量和有符号初速搭建，两侧方向、张力、回程�
       const model = stageCompiler(input);
       assert.deepEqual(input.rigging.spec, { hoist: h });
       assert.equal(artifact.verified.solvedByConstraint, true);
+      const balance = artifact.verified.evidence.rigging.forceBalance;
+      assert.equal(balance.M,Math.max(leftKg,rightKg));
+      assert.equal(balance.m,Math.min(leftKg,rightKg));
+      assert.equal(balance.equations[1],"T − m g = m a");
       const turn = -rightDownSpeed / a;
       if (turn > 0 && turn < 1) close(input.rigging.law.turnAtSeconds, turn);
       for (const time of [0, 0.0031, 0.25, 0.481, 0.989, 1]) {

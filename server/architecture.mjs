@@ -215,6 +215,24 @@ export function alignDecoderText(text,rows) {
     const ordinal=line.match(/第\s*([1-4一二三四])\s*(?:行|步)/)?.[1];
     const row=ordinal?rows[(Number(ordinal)||"一二三四".indexOf(ordinal)+1)-1]:byWord.length===1?byWord[0]:null;
     if(!row||!byWord.length)return line;
+    // Decoder columns are *inputs*, shifted one place from the targets.
+    // Correct a named, quoted list only. A target word can still occur in a
+    // general statement, or at another position when tokens repeat.
+    const hidden=rows.at(-1).prefix.slice(row.position);
+    if(row.next.toLowerCase()===action[1].toLowerCase() && /掩码|未来/.test(line)){
+      line=line.replace(/((?:未来(?:的)?|后面(?:的)?|后续(?:的)?|目标侧(?:的)?)\s*)((?:[「“"'][a-zA-Z'’-]+[」”"'][\s、,，和与]*)+?)(?=\s*(?:列|位置|词元|都)?被(?:遮|屏蔽|挡))/gu,
+      (all,lead,list)=>{
+        const stated=words(list);
+        if(!stated.length||stated.some(w=>!tokens.includes(w)))return all;
+        let rest=hidden.map(w=>w.toLowerCase());
+        const invalid=stated.some(w=>{
+          const k=rest.indexOf(w);
+          if(k<0)return true;
+          rest.splice(k,1);return false;
+        });
+        return invalid&&hidden.length?lead+hidden.map(w=>"“"+w+"”").join("、"):all;
+      });
+    }
     const access=line.match(/(?<![不未无没])(?:只能看|只允许看|只看|能看到|可见(?:的词)?[为是有]?|读到|只能读|前缀(?:是|为|包括)|输入(?:是|为|包括))([^。！？；\n]*)/);
     if(!access)return line;
     const visible=access[1].split(/但|无法|不能|不可见|不会|看不到|遮住|屏蔽|预测|生成|未来|[；。]/)[0];

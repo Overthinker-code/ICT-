@@ -1,3 +1,4 @@
+import { sliderCrankEvidence } from "./stage-linkage.mjs";
 import { verifiedWindow, windowComparisons } from "./stage-accumulation.mjs";
 import { layerEvidence } from "./stage-layers.mjs";
 import { layerStatus } from "../labs/stage-layers-model.mjs";
@@ -128,7 +129,20 @@ export function stageEvidence(lab) {
   }));
   const move = input.points.filter((p) => p.drag).map(({ id, drag, dragY }) => ({ id, drag, dragY }));
   const evidence = { law: conclusions(input), initial: snapshot(defaults), observations, dragHandles: move };
-  if(input.rigging?.law)evidence.rigging=input.rigging.law;
+  if(input.rigging?.law) {
+    const law=input.rigging.law;
+    evidence.rigging={...law};
+    if(law.system==="fixedPulley"){
+      const M=Math.max(law.leftKg,law.rightKg), m=Math.min(law.leftKg,law.rightKg);
+      evidence.rigging.forceBalance={
+        M,m, positive:"重块向下、轻块向上，二者沿各自正向有同一加速度 a",
+        equations:["M g − T = M a","T − m g = m a"],
+        sum:"(M − m)g = (M + m)a",tension:"M(g − a) = m(g + a) = T",
+      };
+    }
+  }
+  const sliderCrank=sliderCrankEvidence(input,model);
+  if(sliderCrank)evidence.sliderCrank=sliderCrank;
   if(input.slider) {
     const {source:{length:L},offset:d}=input.slider;
     evidence.slider={...input.slider};

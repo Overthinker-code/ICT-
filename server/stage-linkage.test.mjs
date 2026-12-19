@@ -59,6 +59,7 @@ test("同心滑轨求真实半行程，允许轴向互换、平移和反向分�
     raw.controls[0].max=360;
     const input=stageLab(raw).input;
     const proof=probe(input);
+    assert.deepEqual(composeStage(raw).verified.evidence.sliderCrank,proof);
     assert.equal(proof.axis,axis);
     assert.equal(proof.midPosition,2+branch*13);
     assert.equal(proof.stroke,10);

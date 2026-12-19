@@ -113,8 +113,10 @@ export function guidedText(steps, emit) {
 // During teacher forcing the decoder row reads the shifted prefix and
 // predicts the corresponding *unshifted* target token.
 function shiftGuide(input){
+  const columns=["⟨s⟩",...input.target.slice(0,-1)];
   const positions=decoderEvidence(input)?.map(({position,prefix,next})=>[position,prefix,next])??[];
-  return "解码器输入右移。按[行号,该行能读取的完整目标前缀,预测目标]核对"+JSON.stringify(positions)+"。掩码保留对角线。预测首词时只能读到起始符，生成后才把首词作为第二行输入。不可将生成前后的状态混为一行。";
+  const hidden=positions.map(([position])=>columns.slice(position));
+  return "解码器输入右移。输入四列为"+JSON.stringify(columns)+"，最后一个目标位置没有作为输入列。按[行号,该行能读取的完整目标前缀,预测目标]核对"+JSON.stringify(positions)+"。第1至4行各自被遮住的输入列依次为"+JSON.stringify(hidden)+"。掩码保留对角线。预测首词时只能读到起始符，生成后才把首词作为第二行输入。不可将生成前后的状态混为一行。";
 }
 
 function guideFor(lab) {

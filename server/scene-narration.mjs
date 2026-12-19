@@ -35,9 +35,11 @@ export function narrationGuide(verified, guide = coreGuide) {
     };
     return guide + (advice[verified.evidence?.source?.kind] ?? "");
   }
+  if (verified.type === "dynamicScene" && verified.evidence?.sliderCrank)
+    return guide+"按 sliderCrank.law 分清转角的一半和直线行程的一半，位置与行程分别按坐标和坐标变化量计算。以 samples 对照四分之一圈的读数，halfTurns 是滑块真正经过中点的控制值。";
   if (verified.type === "dynamicScene" && verified.evidence?.rigging)
     return guide+(verified.evidence.rigging.system==="fixedPulley"
-      ?"明确哪侧较重。重块向下为正的初速度可为负，换到题目指定正方向再报告位移。速度为零对应转向时刻，另求何时经过起点。用两物体受力各自核对同一张力。只描述 arrow 对应的箭头含义。"
+      ?"明确哪侧较重。重块向下为正的初速度可为负，换到题目指定正方向再报告位移。速度为零对应转向时刻，另求何时经过起点。沿各自加速度方向列式，按 forceBalance 的两式相加消去张力。轻块加速度向上，必须用 T−mg=ma。只描述 arrow 对应的箭头含义。"
       :"按 supports 的起始间隙分段，接触前力为零，接触时刚开始受力。用实际压缩量核算各力，检查反求的行程落在哪一段。");
   if (verified.type === "dynamicScene" && verified.evidence?.rail)
     return guide+"按实际轨道区间与可达区间的交集说明解数。轨道的端点只有在两杆拉直或折叠时才会使两支合一。两支关于基点与目标的连线对称，两个铰点的中点是这条连线上的垂足 midpointOnAxis，一般不与目标重合。杆相对这条连线的夹角和相对坐标轴的方位角需区分。";
@@ -54,7 +56,7 @@ export function narrationGuide(verified, guide = coreGuide) {
   if (verified.type === "dynamicScene" && verified.evidence?.levels)
     return guide+"从首个探针和横线出发逐段说明交点，按 levels 中的边界与开区间逐一核对。筛选指定根数时先保留 count 等于目标的每一项，合并相邻范围时不能填入被排除的点。重合段有无穷多个解，空心点本身不取值。";
   if (verified.type === "dynamicScene" && verified.evidence?.projections)
-    return guide+"heights 每行从左到右，第一行是前排。先核对题给空格，topGiven 为真时，所有表中为 0 的位置必须与 initial.projected.top 一致，不能再次翻转。再核对正面列高、侧面排高。witnesses 是极值例子，同一格兼顾等高的行和列只计一次。initial.projected.count 是初始搭法的块数，切换后画布会实时对照。ways 是全部搭法数，minimumWays 是最少块数的搭法数，waysAtCount 是该块数的搭法数。若有 arrangements，问恰好几块时按 count 筛选后逐排列出，否则解释逐排计数，区分块数种类和搭法总数。可以点选搭法、调整格子，不要把内部组合编号说成操作控件。";
+    return guide+"heights 每行按从左到右的顺序排列，第一行是前排。先核对题给空格，topGiven 为真时，所有表中为 0 的位置必须与 initial.projected.top 一致，不能再次翻转。再核对正面列高、侧面排高。witnesses 是极值例子，同一格兼顾等高的行和列只计一次。initial.projected.count 是初始搭法的块数，切换后画布会实时对照。ways 是全部搭法数，minimumWays 是最少块数的搭法数，waysAtCount 是该块数的搭法数。若有 arrangements，问恰好几块时按 count 筛选后逐排列出，否则解释逐排计数，区分块数种类和搭法总数。可以点选搭法、调整格子，不要把内部组合编号说成操作控件。";
   if (verified.type === "dynamicScene")
     return (
       guide +
@@ -83,8 +85,8 @@ export function narrationGuide(verified, guide = coreGuide) {
     guide +
     "cursor 是从 1 开始的内部帧号，与时刻、输入编号、行列序号区分。以 evidence 的顺序和读数为准。有 interaction 时只引其中明确可见的操作与读数，内部字段不当作画面标签。" +
     ({
-      knapsack:"依据 differences 区分首次分歧与所有差异格，按 final.once 和 final.forward 对照完整各行。后续格仍有可能沿用早期的差异。",
-      border:"分清当前格的属性、到此格为止的累计量和全图结果。只引用可见的角标、颜色和计数。",
+      knapsack:"每项按名称、重量、价值解读。比较能否放入时用重量，比较收益时用价值，引用数值前对照原始物品。依据 differences 区分首次分歧与所有差异格，按 final.once 和 final.forward 对照完整各行。后续格仍有可能沿用早期的差异。",
+      border:"边框扣去内部格子时，内行数和内列数都要减去两边厚度，先核对两个因数。分清当前格的属性、到此格为止的累计量和全图结果。只引用可见的角标、颜色和计数。",
       topo:"以 evidence.answer 为准，分开解释并行分层 layers 与串行顺序数 orderCount。按 partition.prefix 后可选的下一项分支累加。只引用 orders 中已经回代的合法顺序，allListed 为假只称示例，不自行补写排列。每条先修边的起点必须严格先于终点。candidate 是待检序列，若有 violations 要指出违反的边。出现 cycle 则无完整安排。",
       sparse:"只比较指针所指的下标。小的一端前进，相同则两端一起前进。对照每一步的匹配、乘积或交集结果，不把稀疏项序号当成坐标。",
       binary:"明确下标从几开始、搜索区间开闭和比较规则，按本轮 observations 的边界更新解释每次排除的候选。区分插入位置与命中元素。",
