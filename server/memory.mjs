@@ -53,11 +53,17 @@ export function studyTopic(question, reported) {
 }
 const segmenter = new Intl.Segmenter("zh-CN", { granularity: "word" });
 function keywords(input) {
-  return new Set(
-    [...segmenter.segment(input.toLowerCase())]
-      .filter((t) => t.isWordLike && t.segment.length > 1)
-      .map((t) => t.segment),
-  );
+  // Segmenter splits some compact technical names (e.g. 双 / 缝).
+  // Join adjacent single Han characters only inside a lexical run.
+  const terms = new Set();
+  let previous = "";
+  for (const {segment: word, isWordLike} of segmenter.segment(input.normalize("NFKC").toLowerCase())) {
+    const single = isWordLike && /^\p{Script=Han}$/u.test(word) && !/[之的地得与和在于中也了从而里是有无把被它他我你吗呢呀吧用该将]/.test(word);
+    if (single && previous) terms.add(previous + word);
+    if (isWordLike && word.length > 1 && /\p{L}/u.test(word)) terms.add(word);
+    previous = single ? word : "";
+  }
+  return terms;
 }
 // Older MCP records sometimes used an English subject code as the full
 // lesson. Recover their title on read without rewriting anyone's history.
@@ -96,6 +102,10 @@ const normalized = (value) =>
     .toLowerCase()
     .replace(/[\s\p{P}]+/gu, "");
 const filler = new Set([
+  "中的", "里的", "之间", "里面", "其中", "以及", "这个", "这些", "那个", "怎么", "什么", "能否",
+  "哪些", "一个", "可以", "有关", "比较", "不同", "相同", "给出", "需要", "计算", "求解", "观察",
+  "原理", "定义", "结构", "含义", "意义", "关于", "示例", "例子", "情况", "运动", "模型", "变化",
+  "the", "of", "and", "is", "are", "in", "how", "why", "does", "what", "from", "with", "example",
   "学习",
   "演示",
   "同学",
@@ -166,9 +176,10 @@ export function memorySelection(memories, query, enabled, project) {
     if (kind === "display" || (kind === "preference" && !applies(m.value, topics, query))) continue;
     const label = normalized(m.topic);
     const overlap = m.topic
-      ? [...keywords(m.topic)].filter((w) => !filler.has(w) && (words.has(w) || term.includes(normalized(w))))
+      ? [...keywords(m.topic)].filter((w) => !filler.has(w) && (words.has(w) || (/\p{Script=Han}/u.test(w) && term.includes(w)))).sort((a,b) => b.length-a.length)
       : [];
-    const exact = label && label.length > 1 && term.includes(label);
+    const exact = label && label.length > 1 && !filler.has(label) && /\p{L}/u.test(label) &&
+      (/^[a-z0-9]+$/.test(label) ? words.has(label) : term.includes(label));
     const matches = !!exact || overlap.length > 0;
     const local = !!m.project;
     const activity = kind === "review" || kind === "topic";

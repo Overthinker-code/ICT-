@@ -84,3 +84,13 @@ test("相同文本优先显示课题来源，预览不会把暂时排除的偏�
   assert.deepEqual(refs([global, local], "请讲本题", "d"), [global.key]);
   assert.deepEqual(refs([{ ...local, paused: true }, global], "请讲本题", "c"), [global.key]);
 });
+
+test("记忆预览以术语为依据，功能词、相同数字和英文子串不关联无关的实验",()=>{
+ const list=["加速车厢中的单摆","单缝衍射与双缝干涉","AI","测量 120 毫升","函数的变化"].map((topic,i)=>({key:"recent:"+i,topic,value:topic}));
+ assert.deepEqual(refs(list,"怎样看出双缝实验中的干涉条纹？"),["recent:1"]);
+ assert.deepEqual(refs(list,"双缝为什么是亮的？"),["recent:1"]);
+ assert.deepEqual(refs(list,"Explain a train moving 120 meters"),[]);
+ assert.deepEqual(refs(list,"风速的变化怎样测算？"),[]);
+ assert.deepEqual(refs(list,"什么是 AI？"),["recent:2"]);
+ assert.ok(refs(list,"上次学到哪了？").length);
+});
