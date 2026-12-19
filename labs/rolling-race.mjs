@@ -14,6 +14,21 @@ export const rollingControls={
 const clamp=(x,a,b)=>Math.max(a,Math.min(x,b));
 const tau=2*Math.PI;
 
+// Saved frames already contain both physical coordinates. Pair them only
+// on an angle gesture, preserving the *current* drop after any length edit.
+// At either end of the length control, stop at the feasible angle instead
+// of clipping L independently and silently changing the available energy.
+export function rollingAnglePatch(state,angle,input){
+  if(input.verticalDrop==null)return {slopeAngle:angle};
+  const h=state.slopeLength*Math.sin(state.slopeAngle*Math.PI/180);
+  const [,short,long]=rollingControls.slopeLength;
+  const [,low,high]=rollingControls.slopeAngle;
+  const at=L=>Math.asin(Math.min(1,h/L))*180/Math.PI;
+  const slopeAngle=clamp(angle,Math.max(low,at(long)),Math.min(high,at(short)));
+  const slopeLength=clamp(h/Math.sin(slopeAngle*Math.PI/180),short,long);
+  return {slopeAngle,slopeLength};
+}
+
 // The shared clock uses the last finish as 100%. Hold each body at its
 // finish-line snapshot; continuing along the next surface is a different model.
 export function rollingRaceReadings(state,input){
@@ -29,7 +44,8 @@ export function rollingRaceReadings(state,input){
   });
   const minFriction=Math.max(...bodies.map(b=>b.needed));
   const blocked=!smooth&&bodies.some(b=>b.slips);
-  if(blocked)return {bodies,blocked,minFriction};
+  const verticalDrop=L*Math.sin(angle);
+  if(blocked)return {bodies,blocked,minFriction,verticalDrop};
   const pull=g*Math.sin(angle);
   for(const b of bodies){
     b.acceleration=smooth?pull:pull/(1+b.k);
@@ -55,7 +71,7 @@ export function rollingRaceReadings(state,input){
   }
   const distances=bodies.map(b=>b.distance);
   const distanceGap=Math.max(...distances)-Math.min(...distances);
-  return {bodies,blocked,smooth,minFriction,first,last,raceTime,arrivalGap:last-first,distanceGap,energy:L*pull};
+  return {bodies,blocked,smooth,minFriction,first,last,raceTime,arrivalGap:last-first,distanceGap,energy:L*pull,verticalDrop};
 }
 
 // Switching hypotheses replays the run from rest at the same physical time.
@@ -141,7 +157,7 @@ function drawTrack(c,w,h,s,m){
   const g=layout(w,h,s,m.bodies.length);
   const {angle,r,lane,band,span,originX,originY}=g;
   c.fillStyle="#fff";c.fillRect(0,0,w,h);
-  const title=fmt(s.slopeAngle)+"°  ·  "+fmt(s.slopeLength)+" m";
+  const title=fmt(s.slopeAngle)+"°  ·  坡长 "+fmt(s.slopeLength)+" m";
   label(c,title,14,20,"left",ink,w<350?12:14,650);
   const subtitle=m.blocked?"静摩擦不足":m.smooth?"同速 · 无自转":m.raceTime>0?"位移差 "+compactNumber(m.distanceGap)+" m":"同时释放 · 起点对齐";
   label(c,subtitle,w-14,20,"right",m.blocked?amber:muted,w<350?11:12,600);
@@ -296,8 +312,12 @@ export function rollingRace(lab){
   slider.oninput=()=>seek(slider.valueAsNumber);
   const back=button("回起点",()=>seek(0));
   const first=button("首个触线",()=>{const m=rollingRaceReadings(state,input);seek(100*m.first/m.last);});
-  const safe=input.testAngle?button("减小坡角",()=>{stop();set({slopeAngle:input.testAngle,raceProgress:0});}):null;
-  for(const [key,args] of Object.entries(rollingControls))control(key,...args);
+  const safe=input.testAngle?button("减小坡角",()=>{stop();set({...defaults,...rollingAnglePatch(defaults,input.testAngle,input),raceProgress:0});}):null;
+  for(const [key,args] of Object.entries(rollingControls)){
+    if(key==="slopeAngle"&&input.verticalDrop!=null){
+      control(key,...args,n=>rollingAnglePatch(state,n,input),"range",undefined,"坡角 · 保持落差");
+    }else control(key,...args);
+  }
   dragOnCanvas(stage,(x,y,w,h)=>{
     const m=rollingRaceReadings(state,input);
     if(m.blocked)return;
@@ -321,7 +341,7 @@ export function rollingRace(lab){
     cues:{
       initial:()=>defaults,first:()=>({...defaults,raceProgress:100*start.first/start.last}),
       end:()=>({...defaults,raceProgress:100}),friction:()=>({...defaults,raceProgress:60}),
-      boundary:()=>({...defaults,slopeAngle:input.testAngle??defaults.slopeAngle}),
+      boundary:()=>({...defaults,...rollingAnglePatch(defaults,input.testAngle??defaults.slopeAngle,input)}),
       ...(input.smooth?{
         glide:()=>({...defaults,raceProgress:65}),
         contrast:()=>({...defaults,...surfaceSnapshot({...defaults,raceProgress:100},input,0)}),
@@ -366,7 +386,8 @@ export function rollingRace(lab){
         s.slopeLength/(tau*s.wheelRadius)>60?"转动很快，画面可能跳帧。读数按实际圈数和用时计算。":
         "拖动物体或时间轴同步回放。点按触线时间，比较同一刻的位置。";
       if(status.textContent!==tip)status.textContent=tip;
-      return m.blocked?{minFriction:m.minFriction}:{raceTime:m.raceTime,arrivalGap:m.arrivalGap,minFriction:m.minFriction,distanceGap:m.distanceGap};
+      const info={minFriction:m.minFriction,...(input.verticalDrop!=null?{verticalDrop:m.verticalDrop}:{})};
+      return m.blocked?info:{...info,raceTime:m.raceTime,arrivalGap:m.arrivalGap,distanceGap:m.distanceGap};
     },
   };
 }

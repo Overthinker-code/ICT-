@@ -1,11 +1,11 @@
-import {rollingControls,rollingObjects,rollingRaceReadings} from "../labs/rolling-race.mjs";
+import {rollingControls,rollingObjects,rollingRaceReadings,rollingAnglePatch} from "../labs/rolling-race.mjs";
 
 const names=[
   ["sphere",/实心球|均匀球|小球|钢球|球体|球形刚体|(?:^|[、,与和及])球(?=[、,与和及同沿从在])|solidball|sphere/i],
   ["disk",/硬币|圆盘|圆柱|实心滚筒|圆碟|disc|disk|cylinder/i],
   ["ring",/铁圈|圆环|薄环|铁环|薄壁筒|(?:^|[、,与和及])环(?=[、,与和及同沿从在])|hoop|thinring|(?<![a-z])ring/i],
 ];
-const physicalExclusions=/滑块|木块|物块|方块|摆线|旋轮线|绳|滑轮|轨迹|弹簧|碰撞|相撞|撞上|拼接|圆弧|水平轨道|圆轨道|滑板|斜劈|圆锥|粘性|阻尼|滚动阻力|空气阻力|动摩擦|滑动摩擦|摩擦系数随|斜面运动|水平力|起跳|落地|飞出|抛出|推力|拉力|外力|外加|偏心|非均匀|不均匀|空心|球壳|球面|厚壁|内径|内半径|厚度|细杆|滑下|上坡|上滚|滚上|不同(?:的)?(?:半径|大小|斜面|坡度|斜率|角度|长度|高度|时间)|(?:大小|半径|直径|高度|长度|坡度|角度|起点)(?:不相同|不同|不等|不一样)|半径(?:之比|比为|翻倍|减半|相差)|初速|初始速度|初角速度|初始角速度|无摩擦|光滑|先滑|边滚边滑|打滑(?:后|时|运动)|坡高|垂直高度|不同步|先后释放|提前释放|不同时|frictionless|sliding|hollow|cycloid/i;
+const physicalExclusions=/滑块|木块|物块|方块|摆线|旋轮线|绳|滑轮|轨迹|弹簧|碰撞|相撞|撞上|拼接|圆弧|水平轨道|圆轨道|滑板|斜劈|圆锥|粘性|阻尼|滚动阻力|空气阻力|动摩擦|滑动摩擦|摩擦系数随|斜面运动|水平力|起跳|落地|飞出|抛出|推力|拉力|外力|外加|偏心|非均匀|不均匀|空心|球壳|球面|厚壁|内径|内半径|厚度|细杆|滑下|上坡|上滚|滚上|不同(?:的)?(?:半径|大小|斜面|坡度|斜率|角度|长度|高度|时间)|(?:大小|半径|直径|高度|长度|坡度|角度|起点)(?:不相同|不同|不等|不一样)|半径(?:之比|比为|翻倍|减半|相差)|初速|初始速度|初角速度|初始角速度|无摩擦|光滑|先滑|边滚边滑|打滑(?:后|时|运动)|不同步|先后释放|提前释放|不同时|frictionless|sliding|hollow|cycloid/i;
 const offTopic=/不(?:用|要|必|需要).{0,5}(图|画|演示|动画|可视化)|文字即可|只[给用要]文字|不画图|别画|勿画|纯文字|不展示|求证|出题|编程|代码|翻译|如图|原图|题图|图中|求解方程|题设不足|缺少|未知|考试题|第.{1,3}题|代数|圆盘面积|体积|几何题|只要答案|只给答案|[<>≤≥±%]|[−-]\.?\d/;
 const fmt=x=>Number(x.toPrecision(4));
 const threshold=n=>Math.ceil(n*10000-1e-10)/10000;
@@ -21,13 +21,13 @@ function parse(question,previous){
   if(/不(?:是|够)?(?:完全)?光滑|不确定|是否光滑|光滑.{0,8}粗糙|粗糙.{0,8}光滑|先转|预先|带有转速|已经在转|自转着|转动着|光滑球|只考虑静摩擦/.test(q))return null;
   q=q.replace(/(?<![静动])(?:摩擦(?:系数|因数|力)|μ)(?:取|为|是|=|:)?(?:零|0(?:\.0+)?(?![\d.]))/g,"无摩擦");
   const free=/光滑|无摩擦|没有摩擦|不计摩擦|不考虑摩擦|忽略摩擦|frictionless/i.test(q);
-  let exclusions=q.replace(/(?:不计|忽略)(?:空气|滚动)阻力|无初速(?:度)?|(?:不会|不发生|没有|无|不|避免)(?:打滑|滑动)/g,"");
+  let exclusions=q.replace(/(坡|斜面)上滚下/g,"$1滚下").replace(/(?:不计|忽略)(?:空气|滚动)阻力|无初速(?:度)?|(?:不会|不发生|没有|无|不|避免)(?:打滑|滑动)/g,"");
   if(free)exclusions=exclusions.replace(/光滑|无摩擦|frictionless|滑下/gi,"");
   if(offTopic.test(q)||physicalExclusions.test(exclusions)||
       /弧度|rad|负\.?\d|负的|滚到山顶|环形轨道|偏轴|非匀质|轨道不平|受力图|粗糙程度不同|先后出发|不是纯滚动|滑动和滚动|先滚后滑|滑滚|既滚又滑|停止后|滚出|斜面底端之后|角动量|相遇|变速斜面|反弹|degrees?per/i.test(exclusions))return null;
   const prior=previous?.kind==="rollingRace" && Array.isArray(previous.input?.bodies)?previous:null;
   const follow=prior && /改|换|继续|那|如果|保持|接着|沿用|刚才|前面|再|调|呢|加入|增加|不变/.test(q) &&
-    /坡长|斜面|角度|倾角|坡角|半径|直径|重力加速度|圆盘|硬币|铁圈|实心球|圆柱|圆环|薄环|静摩擦|动能|无摩擦|光滑|纯滚动/.test(q);
+    /坡长|坡高|高度|落差|斜面|角度|倾角|坡角|半径|直径|重力加速度|圆盘|硬币|铁圈|实心球|圆柱|圆环|薄环|静摩擦|动能|无摩擦|光滑|纯滚动/.test(q);
   const smooth=free||!!(follow&&prior.defaults?.smooth===1&&!/粗糙|纯滚动|静摩擦|μ_?s/i.test(q));
   const ramp=/同坡|同样的坡|同一(?:个|条)?坡|斜面|斜坡|坡道|坡面|下坡|坡底|坡顶|坡角|倾角|坡长|沿坡|滚下|incline|ramp|downhill/i.test(q);
   const rolling=/静止释放|滚|到(?:达)?(?:底|终点|坡底)|下坡|先到|谁快|更快|哪个快|谁先|roll|faster|race/i.test(q)||
@@ -70,6 +70,13 @@ function parse(question,previous){
     const n=Number(value)*meters[u.toLowerCase()];
     return /长|斜[坡面]|l/i.test(key)?assign("slopeLength",n):assign("wheelRadius",key==="直径"?n/2:n);
   }
+  // A vertical drop fixes the energy, not the path length. Consume this
+  // dimension before the generic "3 m 的斜面" pattern can treat it as L.
+  q=q.replace(new RegExp("(?:竖直(?:落差|高度|高度差)|垂直(?:落差|高度|高度差)|落差|高度差|坡高|高度|斜[坡面]高|(?<![a-z])h)"+phrase+numeric+unit,"gi"),
+      (_,n,u)=>assign("drop",+n*meters[u.toLowerCase()]))
+    .replace(new RegExp(numeric+unit+"(?:的)?高(?:处|度|的?斜[面坡]|点|台)?","gi"),
+      (_,n,u)=>assign("drop",+n*meters[u.toLowerCase()]));
+  if(/垂直高度|竖直高度|高度差|坡高|落差|高处/.test(q))return null;
   q=q.replace(/(?:初|高)[1-3](?!\d)|(?:[1-9]|1[012])年级|(?<![\d.])[23](?:个|种|只)(?![毫厘分]?米)/g,"")
     .replace(new RegExp("(半径|直径|坡长|斜面(?:的)?长(?:度)?|斜坡长(?:度)?|[rl])"+phrase+numeric+unit,"gi"),
       (_,key,value,u)=>metric(key,value,u))
@@ -86,20 +93,37 @@ function parse(question,previous){
   // unit or unsupported constraint. Do not silently use a sample value.
   if(invalid||/#(?:[厘毫分]?米|秒|度|m|cm|kg|s\b|\/|\.{2})/i.test(q)||
       /\d|[=°]|[零一二两三四五六七八九十百千万负半]+(?:度|秒|倍|圈|[厘毫分]?米)|坡度为|增大到原来|变为原来|负数|减半|两倍|翻倍|倍长|(?:半径|坡长|角度|坡角|倾角|静摩擦系数|重力加速度)(?:为|取|改为)(?!#)[^#]/.test(q))return null;
-  const {staticFriction=follow&&!smooth?prior.input.staticFriction:undefined,...parameters}=values;
+  const {drop,staticFriction=follow&&!smooth?prior.input.staticFriction:undefined,...parameters}=values;
   if(staticFriction!=null&&!(Number.isFinite(staticFriction)&&staticFriction>=0))return null;
   if(smooth&&staticFriction>0)return null;
   const defaults={slopeAngle:22,slopeLength:4,wheelRadius:.2,accelG:9.8,...(follow?prior.defaults:null),...parameters,raceProgress:0};
+  const height=drop??(follow&&parameters.slopeLength==null?prior.input.verticalDrop:undefined);
+  let exampleAngle=false;
+  if(height!=null){
+    if(!(height>0&&Number.isFinite(height)))return null;
+    if(parameters.slopeLength!=null){
+      if(parameters.slopeAngle==null)defaults.slopeAngle=Math.asin(height/parameters.slopeLength)*180/Math.PI;
+      if(Math.abs(parameters.slopeLength*Math.sin(defaults.slopeAngle*Math.PI/180)-height)>1e-7)return null;
+    }else{
+      if(!follow&&parameters.slopeAngle==null){
+        // With only h given there is no unique arrival time. Pick an
+        // illustrative angle in the supported length interval and say so.
+        defaults.slopeAngle=height<.05?1:height<=50?30:75;
+        exampleAngle=true;
+      }else if(follow&&parameters.slopeAngle==null)exampleAngle=!!prior.input.exampleAngle;
+      defaults.slopeLength=Number((height/Math.sin(defaults.slopeAngle*Math.PI/180)).toPrecision(15));
+    }
+  }
   if(target){
     const fastest=Math.min(...bodies.map(id=>rollingObjects[id].k));
     const finish=target.distance*(1+rollingObjects[target.id].k)/(1+fastest);
-    if(parameters.slopeLength===undefined&&!follow)defaults.slopeLength=finish;
+    if(height==null&&parameters.slopeLength===undefined&&!follow)defaults.slopeLength=finish;
     if(finish>defaults.slopeLength+1e-10)return null;
   }
   if(smooth)defaults.smooth=1;
   else delete defaults.smooth;
   if(Object.entries(rollingControls).some(([key,[,lo,hi]])=>!Number.isFinite(defaults[key])||defaults[key]<lo||defaults[key]>hi))return null;
-  return {defaults,input:{bodies,labels,...(target?{target}:{}),...(smooth?{smooth:true}:staticFriction!=null?{staticFriction}:{})},follow};
+  return {defaults,input:{bodies,labels,...(height!=null?{verticalDrop:height,exampleAngle}:{}),...(target?{target}:{}),...(smooth?{smooth:true}:staticFriction!=null?{staticFriction}:{})},follow};
 }
 
 export function rollingRaceLesson(question,previous){
@@ -111,14 +135,16 @@ export function rollingRaceLesson(question,previous){
   const order=m.bodies.slice().sort((a,b)=>a.k-b.k);
   const first=order[0],last=order.at(-1);
   const thresholdText=order.map(b=>b.name+" "+threshold(b.needed)).join("，");
-  const setup=(input.labels.disk==="硬币"?"假设硬币立起，沿边缘滚动。":"")+(follow?"沿用上次比较，":"")+"演示取同一条长 "+fmt(s.slopeLength)+" m、坡角 "+s.slopeAngle+"° 的固定斜面，半径均为 "+s.wheelRadius+" m，"+
+  const geometry=input.verticalDrop!=null?"垂直落差 $h="+fmt(input.verticalDrop)+"\\,\\mathrm{m}$，坡长 $L=h/\\sin\\theta$。"+
+    (input.exampleAngle?"题目未给坡角，以下用时以 "+s.slopeAngle+"° 为例。":""):"";
+  const setup=geometry+(input.labels.disk==="硬币"?"假设硬币立起，沿边缘滚动。":"")+(follow?"沿用上次比较，":"")+"演示取同一条长 "+fmt(s.slopeLength)+" m、坡角 "+fmt(s.slopeAngle)+"° 的固定斜面，半径均为 "+s.wheelRadius+" m，"+
     "$g="+s.accelG+"\\,\\mathrm{m/s^2}$。各物体从静止同时释放，忽略滚动阻力和空气阻力。"+
     order.filter(b=>b.id!=="ring").map(b=>b.name).join("和")+"按均匀实心体处理"+
     (order.some(b=>b.id==="ring")?"，"+last.name+"按薄环处理。":"。");
   const friction="沿坡向上的静摩擦力提供转动力矩。"+(input.smooth?"":"令 $k=I/(mR^2)$，")+"由 $fR=Ia/R$ 和 $mg\\sin\\theta-f=ma$ 得 "+
     "$\\mu_s\\geq \\dfrac{k}{1+k}\\tan\\theta$。各自所需的最小静摩擦因数（向上取四位小数）为 "+thresholdText+"。";
   const base={kind:"rollingRace",title:order.map(b=>b.name).join("与")+" · 同坡滚动",defaults:s,input,
-    quantities:{distanceGap:{label:"沿坡位移差",unit:"m"},raceTime:{label:"已用时间",unit:"s"},arrivalGap:{label:"首尾用时差",unit:"s"},minFriction:{label:"最低静摩擦因数"}}};
+    quantities:{...(input.verticalDrop!=null?{verticalDrop:{label:"垂直落差",unit:"m"}}:{}),distanceGap:{label:"沿坡位移差",unit:"m"},raceTime:{label:"已用时间",unit:"s"},arrivalGap:{label:"首尾用时差",unit:"s"},minFriction:{label:"最低静摩擦因数"}}};
   if(input.smooth){
     const distance=order.map(b=>b.name+" "+fmt(s.slopeLength/(1+b.k))+" m").join("，");
     base.quantities.minFriction.label="纯滚动所需 μₛ";
@@ -135,12 +161,12 @@ export function rollingRaceLesson(question,previous){
     const slips=order.filter(b=>b.slips).map(b=>b.name).join("、");
     const limit=Math.atan(input.staticFriction*(1+last.k)/last.k)*180/Math.PI;
     const reduced=Math.floor(limit*10)/10;
-    if(reduced>=1)input.testAngle=reduced;
+    if(reduced>=1&&rollingAnglePatch(s,reduced,input).slopeAngle<=reduced+1e-9)input.testAngle=reduced;
     return {...base,
       opening:"给定静摩擦因数 "+input.staticFriction+" 时，"+slips+" 无法保持纯滚动。实际到达顺序还取决于打滑后的摩擦，不能用纯滚动结果代替。"+setup,
       steps:[["initial","检查每条赛道",friction],
       ["boundary","让所有物体都能纯滚动","坡角上限由 "+last.name+" 决定，约为 "+fmt(limit)+"°。"+
-        (input.testAngle?"把坡角减至 "+reduced+"°，其余条件不变，再播放比较。":"当前系数过小，画布可调范围内无法让所有物体纯滚动。")]]};
+        (input.testAngle?"把坡角减至 "+reduced+"°，"+(input.verticalDrop!=null?"保持落差，由新角度换算坡长":"其余条件不变")+"，再播放比较。":"当前系数过小，画布可调范围内无法让所有物体纯滚动。")]]};
   }
   const atFirst=rollingRaceReadings({...s,raceProgress:first.finishProgress},input);
   const positions=atFirst.bodies.filter(b=>!b.arrived).map(b=>b.name+"还差 "+fmt(s.slopeLength-b.distance)+" m，已走 "+fmt(b.distance)+" m").join("，");
@@ -154,16 +180,17 @@ export function rollingRaceLesson(question,previous){
       "。** 从静止同时释放，同一时刻位移之比等于加速度之比，"+
       "即 $s_i/s_j=(1+k_j)/(1+k_i)$，不需要给定坡角。画布从这一刻暂停，可回到起点重放。\n\n";
   }
+  const speeds=order.map(b=>b.name+" "+fmt(Math.sqrt(2*m.energy/(1+b.k)))+" m/s").join("，");
   const energy=order.map(b=>b.name+" "+fmt(100*b.k/(1+b.k))+"%").join("，");
   return {...base,
-    opening:snapshot+"**"+first.name+"先到底。** 在静摩擦足够、始终纯滚动的条件下，"+order.map(b=>b.name+"用时 "+fmt(b.arrival)+" s").join("，")+"。"+setup,
+    opening:snapshot+"**"+first.name+"先到底。** 假设静摩擦足够，始终纯滚动。"+setup+"各自到底时的速率为 "+speeds+"。"+order.map(b=>b.name+"用时 "+fmt(b.arrival)+" s").join("，")+"。",
     steps:[
       ["initial","质量分布决定加速度","比较 $k=I/(mR^2)$。"+order.map(b=>b.name+"为 "+rollingObjects[b.id].fraction).join("，")+"。"+
-        "同一坡角下，$a=g\\sin\\theta/(1+k)$，所以"+first.name+"的加速度最大。拖动任一物体，其他物体按同一时钟移动。"],
+        "同一坡角下，$a=g\\sin\\theta/(1+k)$，所以"+first.name+"的加速度最大。拖动任一物体，其他物体按同一时钟移动。选 0.5× 慢放，观察白点转过的角度。"],
       ["first","在"+first.name+"到达时暂停","从静止出发，沿坡位移 $s=at^2/2$，到达时间 $t=\\sqrt{2L/a}$。"+
         "在 "+fmt(first.arrival)+" s 时，"+positions+"。纯滚动满足 $s=R\\varphi$，半径相同，走得越远，转过的圈数也越多。"],
       ["end","比较到达时的动能分配","先到者保留触线瞬间的读数。各自降落同一高度，单位质量释放的势能相同。由 $v=R\\omega$ 和 $mgh=mv^2/2+I\\omega^2/2$ 得转动动能占比为 $k/(1+k)$，"+
-        energy+"。改变半径会改变转角和圈数，不改变到达时间。"],
+        energy+"。由此得底速 $v=\\sqrt{2gh/(1+k)}$。落差相同时，改变坡角会改变用时，底速不变。改变半径会改变转角和圈数，不改变到达时间。"],
       ["friction","静摩擦足够吗",friction+(input.staticFriction!=null?"题设给定 "+input.staticFriction+"，满足条件。":"增大坡角，所需的静摩擦因数会增加。")],
     ]};
 }

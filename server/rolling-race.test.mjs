@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {rollingRaceLesson} from "./rolling-race.mjs";
-import {rollingRaceReadings,surfaceSnapshot} from "../labs/rolling-race.mjs";
+import {rollingRaceReadings,surfaceSnapshot,rollingAnglePatch} from "../labs/rolling-race.mjs";
 import {conceptLab,conceptLesson,buildConceptArtifact} from "./concept-lab.mjs";
 import {deriveObservation} from "./scene-observation.mjs";
 
@@ -205,4 +205,73 @@ test("口语铁圈和硬币沿坡滚动时按立起的圆盘、薄环建模",()=
   assert.deepEqual(lab.input.labels,{ring:"铁圈",disk:"硬币"});
   assert.match(lab.opening,/硬币先到底/);
   assert.equal(rollingRaceLesson("斜坡上铁圈和一枚平放的硬币，谁滚到底更快？"),null);
+});
+
+test("高度约束下用斜长计时、落差计能量，未知坡角只给示意用时",()=>{
+  const races=[
+    ["同半径实心球和薄圆环从0.7m高处静止纯滚下斜面，谁先到？慢放转动，g=9.8 m/s²。",.7,9.8],
+    ["铁圈和圆盘从同一斜坡滚下，垂直高度为85厘米，坡角20°，取g=10。",.85,10],
+    ["实心圆柱跟实心球在同坡上滚下，高度差2.4m，坡长4m。",2.4,9.8],
+    ["坡角45度，坡高3分米，实心球、圆盘、圆环沿同一斜面滚下比较先后。",.3,9.8],
+  ];
+  for(const [q,h,g] of races){
+    const lab=conceptLab(q);
+    assert.equal(lab?.kind,"rollingRace",q);
+    near(lab.input.verticalDrop,h);
+    const {slopeAngle,slopeLength}=lab.defaults;
+    near(slopeLength*Math.sin(slopeAngle*Math.PI/180),h);
+    if(lab.input.exampleAngle)assert.match(lab.opening,/未给坡角/);
+    const race=sample(lab,{raceProgress:100});
+    near(race.energy,g*h);
+    for(const b of race.bodies){
+      near(b.speed,Math.sqrt(2*g*h/(1+b.k)));
+      near(b.distance,slopeLength);
+      near(b.arrival,2*slopeLength/b.speed);
+      near(b.omega*lab.defaults.wheelRadius,b.speed);
+    }
+    near(deriveObservation(lab,{raceProgress:75}).verticalDrop,h);
+    assert.equal(buildConceptArtifact(lab).quantities.verticalDrop.unit,"m");
+  }
+  const plan=rollingRaceLesson(races[0][0]);
+  near(plan.defaults.slopeLength,1.4);
+  assert.match(plan.opening,/实心球 3\.13 m\/s，圆环 2\.619 m\/s/);
+  near(sample(plan).first,Math.sqrt(.8));
+  near(sample(plan).last,Math.sqrt(8/7));
+});
+
+test("改角度时保持当前落差，改长、重放及可调域边缘不产生虚假能量",()=>{
+  const plan=rollingRaceLesson("实心圆柱和铁环沿斜面滚下，落差1米。");
+  for(const slopeLength of [.1,.4,3,90,100])for(const slopeAngle of [1,25,67,75]){
+    const current={...plan.defaults,slopeAngle,slopeLength};
+    const before=rollingRaceReadings(current,plan.input);
+    for(const next of [1,16.72,38,75]){
+      const patch=rollingAnglePatch(current,next,plan.input);
+      assert.ok(patch.slopeLength>=.1&&patch.slopeLength<=100);
+      assert.ok(patch.slopeAngle>=1-1e-10&&patch.slopeAngle<=75+1e-10);
+      const after=sample(plan,{...patch,raceProgress:100});
+      near(after.verticalDrop,before.verticalDrop);
+      near(after.energy,before.energy);
+      near(deriveObservation(plan,patch).verticalDrop,after.verticalDrop);
+    }
+  }
+  const old=rollingRaceLesson(original);
+  assert.deepEqual(rollingAnglePatch(old.defaults,35,old.input),{slopeAngle:35});
+  const changed=rollingRaceLesson("坡角改为45度呢？",plan);
+  near(changed.defaults.slopeLength,Math.SQRT2);
+  near(sample(changed).energy,9.8);
+  const replaced=rollingRaceLesson("坡长改成3米呢？",changed);
+  near(replaced.defaults.slopeLength,3);
+  assert.equal(replaced.input.verticalDrop,undefined);
+});
+
+test("拒绝矛盾、超域或不完整的高度，保持摩擦约束",()=>{
+  const q="实心球和薄圆环在同一斜面上从静止纯滚动。";
+  for(const tail of ["坡高0米","高度差-1m","落差=1米，坡长0.9米","坡高1米，坡长4米，倾角30°","高度差2m，落差1m","坡高2.5","从不同高度滚下","落差1m，圆环滚过3米时圆球在哪里？"]){
+    assert.equal(rollingRaceLesson(q+tail),null,tail);
+  }
+  const blocked=rollingRaceLesson(q+"落差1米，倾角45°，静摩擦因数0.2。");
+  assert.equal(sample(blocked).blocked,true);
+  const fixed=sample(blocked,rollingAnglePatch(blocked.defaults,blocked.input.testAngle,blocked.input));
+  assert.equal(fixed.blocked,false);
+  near(fixed.verticalDrop,1);
 });
