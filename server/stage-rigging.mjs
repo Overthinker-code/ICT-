@@ -1,122 +1,16 @@
+import { isDeepStrictEqual } from "node:util";
+import { suspension, hang, checkSuspension, suspensionLaw } from "./rigging-suspension.mjs";
+import { near, clean, compact, num, need, only, ofType, cord, totalReaction, metres, axial, fixed, point, format, mass, builder, prescribed } from "./rigging-shared.mjs";
 import { stageCompiler } from "../labs/stage-model.mjs";
-import { fail } from "./experiment-rules.mjs";
+
 
 // Only infer a connection for an isolated schematic whose topology, observed
 // motion and scalar laws agree. The title, point IDs and order carry no physics.
 // A drawing is not a source of replacement force, mass or distance readings.
-const near = (x, y) => Number.isFinite(x) && Number.isFinite(y) &&
-  Math.abs(x - y) <= 1e-9 + 1e-8 * Math.max(Math.abs(x), Math.abs(y));
-const clean = s => String(s || "").normalize("NFKC").trim();
-const compact = s => clean(s).replace(/\s/g, "");
-const num = x => Number(x.toPrecision(13));
-const need = (ok, message) => { if (!ok) fail("rigging", message); };
-const only = a => a.length === 1 ? a[0] : undefined;
-const ofType = (objects, type) => objects.filter(o => o.type === type);
-const cord = o => o.type === "rope" ||
-  (o.type === "line" && /^(?:左|右|左侧|右侧)?(?:轻绳|细绳|绳子?|拉绳|绳段|悬绳)$/.test(compact(o.label)));
-const totalReaction = input => measures(input, /^(?:总|合|弹簧总|弹簧的总|弹簧)?(?:弹力|支持力|回复力)(?:大小)?$/, "N");
-const measures = (input, name, unit) => only(input.readings.filter(
-  r => name.test(compact(r.label)) && compact(r.unit) === unit,
-));
-const metres = new Map([["m", 1], ["cm", 0.01], ["mm", 0.001], ["米", 1], ["厘米", .01], ["毫米", .001]]);
-const axial = (a, b) => near(a.x, b.x);
-const fixed = (a, b) => axial(a, b) && near(a.y, b.y);
-const point = (input, id) => input.points.find(p => p.id === id);
-const format = x => String(num(x));
-const direction = label => {
-  const d = compact(label);
-  if (/力|速度|速率|动量|位移|摩擦|初始|原来|假设/.test(d)) return;
-  const up = /向上|上升|上行|↑/.test(d), down = /向下|下落|下降|下行|↓/.test(d);
-  return up !== down ? (up ? 1 : -1) : undefined;
-};
-function mass(label) {
-  const m = only([...clean(label).matchAll(/(?<![\d./+\-−])(\d+(?:\.\d+)?)\s*(kg|g|千克|克)(?![a-z/])/giu)]);
-  if (m) return +m[1] * (/^(?:g|克)$/i.test(m[2]) ? .001 : 1);
-}
 function stiffness(label, unit) {
   const match = /(?:^|[^A-Za-z])k(?:_?\d+)?\s*[=＝:：]\s*(\d+(?:\.\d+)?)(?![.\d])(?:\s*(?:N|牛顿)\s*\/\s*([A-Za-z]+|毫米|厘米|米))?/i.exec(clean(label));
   if (!match) return;
   return +match[1] * (match[2] ? metres.get(unit) / metres.get(match[2]) : 1);
-}
-
-function suspension(input, frames, c) {
-  const start = frames[0];
-  const wheel = only(start.objects.filter(o => o.type === "wheel" || o.type === "circle"));
-  const ropes = start.objects.filter(cord), blocks = ofType(start.objects, "block");
-  const arrows = ofType(start.objects, "arrow");
-  if (!wheel || blocks.length !== 2 || ropes.length !== 2 || ![0, 2].includes(arrows.length) ||
-      start.objects.length !== 5 + arrows.length || !["s", "秒"].includes(c.unit)) return;
-  const distance = measures(input, /^(?:(?:下落|上升|下降|移动|运动|两侧|共同|重物|重盘|两盘)){0,2}(?:距离|路程|位移(?:大小|量)?|高度)$/, input.unit);
-  if (!distance || !near(start.measurements[distance.key], 0)) return;
-  const origin = wheel.nodes[0], hub = wheel.refs[0], { r } = wheel;
-  const branches = [];
-  for (const body of blocks) {
-    const id = body.refs[0], p = body.nodes[0];
-    const rope = only(ropes.filter(o => o.refs.includes(id) && o.refs.includes(hub)));
-    const arrow = only(arrows.filter(o => o.refs[0] === id));
-    const kg = mass(body.label), dir = direction(arrow?.label);
-    const side = Math.sign(p.x - origin.x);
-    if (!side || !rope || !(kg > 0) || (arrows.length && (!dir || !axial(p, arrow.nodes[1]))) ||
-        body.angle || p.y > origin.y + 1e-9) return;
-    const arrowMass = mass(arrow?.label);
-    need(!arrowMass || near(arrowMass, kg), "运动箭头标注的质量与连接的物体不符，请同步更新质量和箭头。");
-    branches.push({ id, p, kg, side, dir, w: body.w, h: body.h, tip: arrow?.refs[1],
-      body: body.index, rope: rope.index, arrow: arrow?.index });
-  }
-  branches.sort((a, b) => a.side - b.side);
-  const [left, right] = branches;
-  if (left.side === right.side || (arrows.length && left.dir === right.dir) || near(left.kg, right.kg) ||
-      new Set([hub, left.id, right.id, ...arrows.map(o => o.refs[1])]).size !== 3 + arrows.length ||
-      !near(left.p.x + right.p.x, 2 * origin.x) ||
-      !near(left.p.y, right.p.y) || input.points.length !== 3 + arrows.length) return;
-  const accel = only(input.readings.filter(r => /^(?:系统|两侧|两盘)?加速度(?:大小)?$/.test(compact(r.label)) &&
-    /^m\/s\^?2$/.test(compact(r.unit))));
-  const tension = measures(input, /^(?:(?:绳中|绳|轻绳|绳子)的?)?(?:拉力|张力)$/, "N");
-  const speed = measures(input, /^(?:速度(?:大小)?|速率)$/, "m/s");
-  const heavy = left.kg > right.kg ? left : right;
-  const light = heavy === left ? right : left;
-  // The two tension balances give 2a = T(1/m_light - 1/m_heavy).
-  // Do not assume an unprovided value of g or reverse an externally driven rig.
-  if (!accel || !tension || !(start.measurements[accel.key] > 0)) return;
-  const a = start.measurements[accel.key], T = start.measurements[tension.key];
-  const factor = metres.get(input.unit);
-  if (!near(a * 2, T * (1 / light.kg - 1 / heavy.kg))) return;
-  if (!arrows.length) {
-    // Without a stated arrow, infer a direction only after *both* tension
-    // balances and the complete free-release displacement law are verified.
-    for (const [index, branch] of branches.entries()) {
-      branch.dir = branch === heavy ? -1 : 1;
-      branch.arrow = start.objects.length + index;
-    }
-  }
-  for (const row of input.readings) {
-    const match = /^(左|右)(?:盘|重物|侧|块|物体)?(下降|上升|下落|向上|向下)(?:量|位移|距离|高度)$/.exec(compact(row.label));
-    if (!match) continue;
-    const branch = match[1] === "左" ? left : right;
-    need(direction(match[2]) === branch.dir && metres.has(row.unit), "左右两侧的升降读数应与受力方向一致，并标明长度单位。");
-    (branch.readings ??= []).push({ key: row.key, factor: metres.get(row.unit) });
-  }
-  const travel = frames.at(-1).measurements[distance.key];
-  if (!(travel > 0)) return;
-  const plan = { kind: "pulley", c, wheel: wheel.index, origin, r, branches, distance, accel, tension, speed,
-    a, T, factor, travel };
-  if (!frames.every(frame => suspensionLaw(plan, frame))) return;
-  need(heavy.dir === -1, "标作运动方向的箭头与两物体质量、张力和加速度不一致，请核对两侧标注。");
-  return plan;
-}
-
-function suspensionLaw({ c, wheel, origin, r, branches, distance, accel, tension, speed, a, T, factor }, f) {
-  const t = f.vars[c.key], s = f.measurements[distance.key], w = f.objects[wheel];
-  if (!fixed(origin, w.nodes[0]) || !near(w.r, r) ||
-      !near(f.measurements[accel.key], a) || !near(f.measurements[tension.key], T) ||
-      !near(s * factor, a * t * t / 2) || (speed && !near(f.measurements[speed.key], a * t))) return false;
-  if (!near(branches.reduce((sum, b) => sum + (f.points[b.id].y - b.p.y), 0), 0)) return false;
-  return branches.every(b => {
-    const pos = f.points[b.id], tip = f.points[b.tip], body = f.objects[b.body];
-    return axial(pos, b.p) && (!b.tip || axial(pos, tip)) && near(body.w, b.w) && near(body.h, b.h) &&
-      (b.readings ?? []).every(q => near(f.measurements[q.key] * q.factor, s * factor)) &&
-      !body.angle && near(Math.abs(pos.y - b.p.y), s);
-  });
 }
 
 function compression(input, frames, c) {
@@ -198,10 +92,69 @@ function sharedPlate(input, frames, c) {
   if (plan.peak > 0 && frames.every(f => compressionLaw(plan, f))) return plan;
 }
 
+// A thick board can be drawn using its centre line or its underside as the
+// support plane. Infer that offset from *each spring's own force law*. An
+// unloaded tip must not follow the board through the gap.
+function independentFeet(input,frames,c) {
+  const first=frames[0],board=only(ofType(first.objects,"block"));
+  const springs=ofType(first.objects,"spring");
+  const arrow=only(ofType(first.objects,"arrow")),reaction=totalReaction(input);
+  if(!board||board.angle||board.w<=2*board.h||!arrow||!reaction||c.unit!==input.unit||
+    !springs.length||first.objects.length!==springs.length+2||
+    compact(arrow.label)!==compact(reaction.label)||arrow.refs[0]!==board.refs[0])return;
+  const hub=board.refs[0],p=board.nodes[0],w=board.w,h=board.h;
+  const a={x:num(p.x-w/2),y:num(p.y-h/2)},b={x:num(p.x+w/2),y:a.y};
+  const forces=input.readings.filter(r=>r!==reaction&&compact(r.unit)==="N");
+  if(forces.length!==springs.length)return;
+  const parts=[];
+  for(const spring of springs){
+    const [base,top]=[...spring.refs].sort((u,v)=>first.points[u].y-first.points[v].y);
+    const B=first.points[base],P=first.points[top],k=stiffness(spring.label,c.unit);
+    if(!(k>0)||B.y>=a.y-c.max||B.y>=P.y||P.x<=a.x||P.x>=b.x||!axial(B,P)||
+      parts.some(q=>near(q.P.x,P.x)||!near(q.B.y,B.y)))return;
+    const side=P.x<p.x?"左":P.x>p.x?"右":"";
+    const matches=label=>!/^[左右]/.test(compact(label))||compact(label).startsWith(side||"!");
+    if(!matches(spring.label))return;
+    const possible=[];
+    for(const row of forces){
+      if(!matches(row.label))continue;
+      const last=frames.at(-1).measurements[row.key];
+      const gap=num(c.max-last/k);
+      if(!(last>0)||gap<0&&!near(gap,0)||gap>=c.max)continue;
+      const datum=P.y+gap;
+      if(!near(datum,a.y)&&!near(datum,p.y))continue;
+      if(frames.every(f=>near(f.measurements[row.key],k*Math.max(0,f.vars[c.key]-gap))))
+        possible.push({row,gap:Math.max(0,gap),datum});
+    }
+    const hit=only(possible);
+    if(!hit||parts.some(part=>!near(part.datum,hit.datum)))return;
+    forces.splice(forces.indexOf(hit.row),1);
+    parts.push({index:spring.index,base,top,B,P,k,gap:hit.gap,key:hit.row.key,datum:hit.datum});
+  }
+  if(new Set([hub,arrow.refs[1],...parts.flatMap(q=>[q.base,q.top])]).size!==input.points.length)return;
+  const shared={hub,p,w,h,floor:first.objects.length,feet:[parts[0].B],independent:true};
+  const plan={kind:"compression",c,parts,reaction,plate:board.index,arrow:arrow.index,a,b,
+    peak:frames.at(-1).measurements[reaction.key],shared};
+  if(plan.peak>0&&frames.every(f=>compressionLaw(plan,f)))return plan;
+}
+
 function compressionLaw({ c, a, b, parts, plate, arrow, reaction, shared }, f) {
   const d = f.vars[c.key], y = a.y - d;
   if (shared) {
     const rect = f.objects[plate];
+    if(shared.independent){
+      if(!axial(...f.objects[arrow].nodes)||
+        parts.some(part=>{
+          const top=f.points[part.top],travel=part.P.y-top.y;
+          const compression=Math.max(0,d-part.gap);
+          return !fixed(part.B,f.points[part.base]) || !axial(top,part.P) ||
+            !(near(travel,d)||near(travel,compression)) ||
+            !near(f.measurements[part.key],part.k*compression);
+        }))return false;
+      return !rect.angle && near(rect.w,shared.w)&&near(rect.h,shared.h)&&axial(rect.nodes[0],shared.p)&&
+        near(rect.nodes[0].y-shared.h/2,y)&&
+        near(f.measurements[reaction.key],parts.reduce((sum,part)=>sum+f.measurements[part.key],0));
+    }
     return !rect.angle && near(rect.w, shared.w) && near(rect.h, shared.h) &&
       axial(rect.nodes[0], shared.p) && near(rect.nodes[0].y - shared.h / 2, y) &&
       shared.feet.every((foot, i) => fixed(foot, f.objects[shared.floor].nodes[i])) &&
@@ -225,81 +178,15 @@ function identify(input) {
   if (input.controls?.length !== 1 || !metres.has(input.unit) || !input.objects?.length) return;
   const c = input.controls[0], hasRope = input.objects.filter(cord).length === 2;
   if ((!hasRope && !ofType(input.objects, "spring").length) || c.min !== 0 || c.discrete ||
-      input.objects.some(o => o.show != null || o.readout) ||
+      input.objects.some(o => o.show != null || (o.readout && !(hasRope && o.type==="block"))) ||
       input.readings.some(r => r.distance) ||
       input.points.some(p => p.x == null || p.y == null || p.dragY || (hasRope && p.drag)) ||
       /\b[A-Za-z]\w*_[xy]\b/.test(JSON.stringify([input.readings, input.points, input.objects, input.checks]))) return;
   const model = stageCompiler(input);
   const frames = Array.from({ length: 9 }, (_, i) => model.frame({ [c.key]: c.max * i / 8 }));
   const plan = hasRope ? suspension(input, frames, c) :
-    compression(input, frames, c) ?? sharedPlate(input, frames, c);
+    compression(input, frames, c) ?? sharedPlate(input, frames, c) ?? independentFeet(input,frames,c);
   if (plan) return { ...plan, model };
-}
-
-// Generated nodes are separate from the editable graph. A local revision
-// starts with the source, never with generated rim, hook or drag nodes.
-function builder(input) {
-  const used = new Set([...input.values, ...input.controls, ...input.readings, ...input.points].map(i => i.key || i.id));
-  let next = 0;
-  return body => {
-    let id;
-    do { id = "rig" + ++next; } while ([id, id + "_x", id + "_y"].some(k => used.has(k)));
-    input.points.push({ id, ...body });
-    return id;
-  };
-}
-
-// A constraint such as “绳长不变” does not set a numerical length. Conversely
-// an absolute height or labelled rest length is not illustration clearance.
-function prescribed(input, question, fields) {
-  const texts = [question, ...input.objects.map(o => o.label), ...input.readings.map(r => r.label)];
-  const numeric = /(?:\d|\.\d|[一二三四五六七八九十两半]+(?:毫|厘)?米)/;
-  return texts.some(text => clean(text).split(/[。?!？！；，,]/).some(part => {
-    const match = fields.exec(part);
-    return match && numeric.test(part.slice(match.index + match[0].length, match.index + match[0].length + 12));
-  }));
-}
-
-function hang(input, plan, question) {
-  const { r, origin, branches, travel, wheel } = plan, add = builder(input);
-  const h = Math.max(...branches.map(b => b.h));
-  const release = num(Math.min(branches[0].p.y, origin.y - travel - h / 2 - Math.max(r * 1.5, h * .7)));
-  const shift = !near(release, branches[0].p.y) || !near(origin.x - branches[0].p.x, r);
-  const squeeze = (branches[0].w + branches[1].w) / 2 >= 2 * r;
-  need(!((shift || squeeze) && prescribed(input, question,
-    /绳长|绳子.{0,4}长为|相距|间距|盘宽|盘高|宽度|边长|初始高度|距地|离地|坐标|悬挂高度/)),
-    "题设给出几何尺寸，请显式连接轮缘切点与重物顶端，保留题给长度并检查全程间隙。");
-  const wheelObj = input.objects[wheel];
-  wheelObj.type = "wheel";
-  const markers = [];
-  for (const b of branches) {
-    if (!b.tip) input.objects.push({
-      type: "arrow", label: b.dir > 0 ? "上升" : "下降", tone: input.objects[b.body].tone,
-      to: add({ x: b.p.x, y: b.p.y }),
-    });
-    const body = input.objects[b.body], rope = input.objects[b.rope], arrow = input.objects[b.arrow];
-    const p = point(input, b.id), tip = point(input, arrow.to);
-    rope.type = "rope";
-    const x = num(origin.x + b.side * r);
-    if (squeeze) body.w = num(Math.min(1.68 * r, b.w));
-    // Keep the mass, drop law, wheel radius, and bottom-to-top extent of
-    // each block. Only the unspecified illustration clearance may change.
-    p.x = x;
-    p.y = release + (b.dir > 0 ? "+" : "-") + "abs((" + p.y + ")-(" + b.p.y + "))";
-    rope.from = add({ x, y: origin.y });
-    rope.to = add({ x, y: b.id + "_y+" + format(b.h / 2) });
-    const ax = num(x + b.side * (Math.min(b.w, 2 * r) / 2 + .62 * r));
-    const half = num(Math.max(.86 * r, .45 * b.h) * b.dir);
-    arrow.from = add({ x: ax, y: b.id + "_y-(" + half + ")" });
-    tip.x = ax;
-    tip.y = b.id + "_y+(" + half + ")";
-    input.points.splice(input.points.indexOf(tip), 1);
-    input.points.push(tip);
-    markers.push(add({ x: ax + b.side * .55 * r, y: release }));
-  }
-  wheelObj.angle ??= "(" + branches[1].id + "_y-(" + release + "))/" + r;
-  input.objects.push({ type: "guide", from: markers[0], to: markers[1], tone: "mist", label: "释放位置" });
-  return { wheel };
 }
 
 function support(input, plan, question) {
@@ -308,7 +195,7 @@ function support(input, plan, question) {
   if (shared) {
     need(!prescribed(input, question, /原长|自由长度|自然长|坐标/),
       "题设指定了弹簧长度或位置，不能从压板中心推定端点。请按实际尺寸分别连接固定端和自由端。");
-    input.objects.push({ type: "arrow", label: reaction.label, tone: "rose", to: add({ x: a.x, y: a.y }) });
+    if(!shared.independent)input.objects.push({ type: "arrow", label: reaction.label, tone: "rose", to: add({ x: a.x, y: a.y }) });
   }
   const vector = input.objects[arrow];
   const width = b.x - a.x;
@@ -320,7 +207,7 @@ function support(input, plan, question) {
     const p = point(input, top);
     if (shared) {
       const spring = input.objects[index];
-      spring.from = add(B);
+      spring.from = base ?? add(B);
       spring.to = top;
     } else point(input, base).y = num(B.y - lower);
     p.y = "min(" + format(a.y - gap) + "," + format(a.y) + "-" + c.key + ")";
@@ -348,7 +235,7 @@ function support(input, plan, question) {
   if (parts.every(p => near(p.B.y, parts[0].B.y))) {
     const y = parts[0].B.y - lower;
     const floor = { type: "track", from: add({ x: a.x, y }), to: add({ x: b.x, y }), tone: "ink" };
-    if (shared) Object.assign(input.objects[shared.floor], floor);
+    if (shared && !shared.independent) Object.assign(input.objects[shared.floor], floor);
     else input.objects.push(floor);
   }
   return { handle };
@@ -427,6 +314,15 @@ function keyFrames(plan, stops, previous, question) {
     list.push({ title, set: { [c.key]: x }, note });
   };
   if (kind === "pulley") {
+    if(plan.turn>0 && plan.turn<c.max){
+      if(!list.length){
+        insert(0,"开始计时","先看轻物体的速度，再看两块的加速度方向。");
+        insert(c.max,"计时结束","把当前高度与初始虚线对照。");
+      }
+      insert(plan.turn,"速度为零","此刻速度为零，加速度方向保持不变，随后轻物体向上运动。");
+      insert(2*plan.turn,"回到起点","位移为零，速度与开始时大小相等、方向相反。");
+      return list.sort((a,b)=>a.set?.[c.key]-b.set?.[c.key]);
+    }
     // On a mass edit the original time remains meaningful. Do not retain the
     // previous side's explanation, masses or derived measurements.
     if (!previous?.input || list.some(s => s.set?.[c.key] > 0 && s.set[c.key] < c.max)) return;
@@ -455,53 +351,35 @@ function keyFrames(plan, stops, previous, question) {
   return list.length ? list : undefined;
 }
 
+// Neutral data for the plot, the exercise coach and the text model. The
+// editable draft remains separate and is checked again after any edit.
+function relationships(plan) {
+  const {c}=plan;
+  if(plan.kind==="pulley") {
+    const [l,r]=plan.branches;
+    return {system:"fixedPulley",time:c.key,leftKg:l.kg,rightKg:r.kg,
+      heavy:l.kg>r.kg?"left":"right",heavyDownAcceleration:plan.a,
+      heavyDownInitialSpeed:plan.v0,tensionN:plan.T,
+      turnAtSeconds:plan.turn>0 && plan.turn<=c.max?plan.turn:null,
+      returnAtSeconds:plan.turn>0 && 2*plan.turn<=c.max?2*plan.turn:null,
+      unit:plan.distance.unit,dropKey:plan.distance.key,
+      heavyDownSign:plan.polarity,arrow:plan.v0?"acceleration":"motion"};
+  }
+  return {system:"springSupport",displacement:c.key,unit:c.unit,totalKey:plan.reaction.key,
+    supports:plan.parts.map(p=>({x:p.B.x,k:p.k,gap:p.gap})).sort((a,b)=>a.x-b.x)};
+}
+
 export function prepareRigging(input, stops, previous, question = "") {
   if (!input.objects.some(o => o.type === "spring" || cord(o))) return;
   const source = structuredClone(input), plan = identify(source);
   if (!plan) return;
   const generated = (plan.kind === "pulley" ? hang : support)(input, plan, question);
-  input.rigging = { kind: plan.kind, source, ...generated };
+  input.rigging = { kind: plan.kind, source, ...generated, law:relationships(plan) };
   return keyFrames(plan, stops, previous, question);
 }
 
 // Audit the rendered nodes, including the actual shape endpoints. Rebuilding
 // expected coordinates from the generated expressions would miss stale links.
-function checkSuspension(plan, initial, shot, current) {
-  const { wheel, r, origin, branches, distance, factor, c, accel, tension, speed } = plan;
-  const disk = current.get(wheel), t = shot.vars[c.key], s = shot.measurements[distance.key];
-  need(disk?.type === "wheel" && fixed(disk.nodes[0], origin) && near(disk.r, r),
-    "绳必须绕过固定轮缘，不能斜穿轮心。请重新装配绳段和切点。");
-  const a = shot.measurements[accel.key], T = shot.measurements[tension.key];
-  need(near(s * factor, a * t * t / 2) && near(a, plan.a) && near(T, plan.T) &&
-    (!speed || near(shot.measurements[speed.key], a * t)), "下落量、加速度、张力与释放后的时间不符。");
-  let ropeLength = Math.PI * r, oldLength = Math.PI * r;
-  const [left, right] = branches.map(b => {
-    const body = current.get(b.body), cord = current.get(b.rope), marker = current.get(b.arrow);
-    need(body?.type === "block" && body.refs[0] === b.id && near(mass(body.label), b.kg) &&
-      near(body.h, b.h) && !body.angle && cord?.type === "rope" && marker?.type === "arrow",
-      "请核对物体、质量与左右绳段的连接关系。");
-    const p = body.nodes[0], delta = p.y - initial.points[b.id].y;
-    const [rim, hook] = cord.nodes;
-    need(near(rim.x, origin.x + b.side * r) && near(rim.y, origin.y) && axial(rim, hook) &&
-      axial(hook, p) && near(hook.y, p.y + body.h / 2) && rim.y > hook.y,
-      "绳段须与轮缘相切并连接重物上表面，不能穿过轮心或重物。");
-    const [tail, tip] = marker.nodes;
-    need(near(delta, b.dir * s) && axial(tail, tip) && (tip.y - tail.y) * b.dir > 0 &&
-      near((tail.y + tip.y) / 2, p.y) && (tip.x - p.x) * b.side > body.w / 2 &&
-      direction(marker.label) === b.dir,
-      "重物相对释放位置的实际运动、侧向箭头与下落量不一致。");
-    ropeLength += rim.y - hook.y;
-    oldLength += origin.y - initial.points[b.id].y - b.h / 2;
-    return body;
-  });
-  need(left.nodes[0].x + left.w / 2 < right.nodes[0].x - right.w / 2 &&
-    near(initial.points[branches[0].id].y, initial.points[branches[1].id].y),
-    "两侧重物的释放位置不一致或发生碰撞。");
-  need(near(ropeLength, oldLength), "两侧直绳与轮缘弧长之和必须保持不变。");
-  need(near(r * (disk.angle - initial.objects.find(o => o.index === wheel).angle),
-    right.nodes[0].y - initial.points[branches[1].id].y), "轮缘弧长和方向与右侧绳段位移不符。");
-}
-
 function checkCompression(plan, initial, shot, current) {
   const { plate, parts, arrow, reaction, c, a, b, shared } = plan;
   const board = current.get(plate), vector = current.get(arrow), d = shot.vars[c.key];
@@ -552,9 +430,23 @@ function checkUnresolvedLinks(input) {
       blocks.every(block => mass(block.label) > 0 && ropes.some(rope =>
         [rope.from, rope.to].includes(wheel.at) && [rope.from, rope.to].includes(block.at))) &&
       input.readings.some(row => /张力|拉力/.test(row.label) && compact(row.unit) === "N") &&
-      input.readings.some(row => /加速度/.test(row.label)) &&
+      input.readings.some(row => /加速度|位移.*为正/.test(row.label)) &&
       (wheel.type === "wheel" || /滑轮/.test(wheel.label))) {
     need(false, "两段绳穿过轮心。请连接左右轮缘的竖直切线与对应重物上表面，逐侧核对质量、升降、张力、加速度及等长位移。");
+  }
+  // A pair of vertical strings ending at the axle height is only valid
+  // when each upper endpoint touches the corresponding rim. Do not infer
+  // a correction if the two force balances above were inconclusive.
+  if(wheel && /定滑轮/.test(wheel.label) && ropes.length===2 && blocks.length===2&&
+    input.readings.some(r=>/张力|拉力/.test(r.label)&&compact(r.unit)==="N") &&
+    blocks.every(b=>mass(b.label)>0)){
+    const start=stageCompiler(input).frame({[input.controls[0].key]:input.controls[0].min});
+    const wheelFrame=start.objects.find(o=>o.type===wheel.type);
+    const origin=wheelFrame.nodes[0];
+    const spans=start.objects.filter(cord);
+    if(spans.every(s=>axial(...s.nodes)&&s.nodes.some(p=>near(p.y,origin.y))))
+      need(spans.every(s=>near(Math.abs(s.nodes[0].x-origin.x),wheelFrame.r)),
+        "定滑轮两侧的直绳与轮缘脱开。核对轮半径、切点位置与位移方向。");
   }
   const c = input.controls[0], springs = ofType(objects, "spring");
   if (!springs.length || !metres.has(c.unit)) return;
@@ -579,6 +471,7 @@ export function riggingVerifier(input) {
   if (meta) need(plan && plan.kind === meta.kind && plan.c.key === input.driver && input.controls.length === 1,
     "装置的原始连接关系或控制量不完整，请重新生成。");
   if (!plan) return checkUnresolvedLinks(input);
+  if(meta?.law)need(isDeepStrictEqual(meta.law,relationships(plan)), "装置读数的说明与重新计算的装配不一致。");
   const pulley = plan.kind === "pulley";
   if (!pulley) verifyPressureStops(plan, input.stops);
   if (meta && pulley) need(meta.wheel === plan.wheel, "请核对绕绳轮的索引。");

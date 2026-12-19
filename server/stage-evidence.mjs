@@ -17,6 +17,8 @@ function vector(pt) {
   return [rounded(pt.x), rounded(pt.y)];
 }
 function conclusions(input) {
+  if(input.rigging?.law?.system==="fixedPulley")return "以重物向下为正。两物体位移大小相等、方向相反。重物加速度 a=(M−m)g/(M+m)，重物位移 v₀t+at²/2，绳张力 T=M(g−a)=m(g+a)。";
+  if(input.rigging?.law?.system==="springSupport")return "接触后才有弹力。总弹力是每根弹簧的 k·max(压下量−起始间隙,0) 之和，分段斜率为已接触弹簧的刚度之和。";
   if (input.layers) return input.layers.law;
   if (input.accumulation) return input.accumulation.law;
   if (input.helix) return input.helix.law;
@@ -126,6 +128,7 @@ export function stageEvidence(lab) {
   }));
   const move = input.points.filter((p) => p.drag).map(({ id, drag, dragY }) => ({ id, drag, dragY }));
   const evidence = { law: conclusions(input), initial: snapshot(defaults), observations, dragHandles: move };
+  if(input.rigging?.law)evidence.rigging=input.rigging.law;
   if(input.slider) evidence.slider=input.slider;
   if(input.layers) evidence.layers=layerEvidence(input,defaults);
   if(input.accumulation){

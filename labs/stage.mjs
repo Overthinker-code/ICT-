@@ -15,6 +15,27 @@ import { trendsScene } from "./stage-trends.mjs";
 import { railMotion, railLocus } from "./stage-chain.mjs";
 
 const format = (x) => (Math.abs(x) < 1e-11 ? 0 : Number(x.toPrecision(5)));
+function riggingStatus(law, {vars,measurements}) {
+  if (law.system==="fixedPulley") {
+    const v=law.heavyDownInitialSpeed+law.heavyDownAcceleration*vars[law.time];
+    const y=law.heavyDownSign*measurements[law.dropKey];
+    const side=law.heavy==="left"?"左侧":"右侧";
+    const motion=Math.abs(v)<1e-10 ? (vars[law.time]===0?"从静止释放":"瞬时停住，即将反向") :
+      v>0?"正在下降":"正在上升";
+    const shift=Math.abs(y)<1e-10 ? "在起点" :
+      "比起点"+(y>0?"低 ":"高 ")+format(Math.abs(y))+" "+law.unit;
+    return side+"较重，"+motion+"，"+shift+"。"+
+      (law.arrow==="acceleration"?"箭头表示加速度。两块速度反向时，重块的加速度仍然向下。":"一侧放出的绳长等于另一侧收回的绳长。");
+  }
+  if (law.system==="springSupport") {
+    const d=vars[law.displacement];
+    const active=law.supports.filter(x=>d>x.gap+1e-10).length;
+    const slope=law.supports.reduce((s,x)=>d+1e-10>=x.gap?s+x.k:s,0);
+    const n=law.supports.filter(x=>Math.abs(d-x.gap)<1e-10).length;
+    return (n?n+" 根刚好接触，尚未受压。":"")+active+" 根受压，合力 "+format(measurements[law.totalKey])+
+      " N。继续下压时，当前合力变化率为 "+format(slope)+" N/"+law.unit+"。";
+  }
+}
 function stepValue(c, x, dir, from, until) {
   // Step and play follow the same signed stroke. The requested goal can
   // fall between two ticks, or land just beyond a rounded grid point.
@@ -588,7 +609,7 @@ export function mechanicalScene(lab) {
             format(Math.hypot(P[0].x - P[1].x, P[0].y - P[1].y)) +
             (input.unit ? " " + input.unit : "") +
             "。再点一次可重新测量。"
-        : (input.levels && levelStatus(input.levels,shot)) || (input.intersections && intersectionsStatus(input.intersections,shot)) || (input.field && fieldStatus(input.field, shot)) || (rail && railStatus(input, shot)) || (input.slider && sliderStatus(input,shot)+(midpoint?" 对照中点 M 到原点的距离恒为 "+format(input.slider.source.length/2)+input.unit+"。":"")) || (input.span && spanStatus(input, shot)) || input.stops[index]?.note || (transfer && transmissionStatus(input, shot)) ||
+        : (input.rigging?.law && riggingStatus(input.rigging.law,shot)) || (input.levels && levelStatus(input.levels,shot)) || (input.intersections && intersectionsStatus(input.intersections,shot)) || (input.field && fieldStatus(input.field, shot)) || (rail && railStatus(input, shot)) || (input.slider && sliderStatus(input,shot)+(midpoint?" 对照中点 M 到原点的距离恒为 "+format(input.slider.source.length/2)+input.unit+"。":"")) || (input.span && spanStatus(input, shot)) || input.stops[index]?.note || (transfer && transmissionStatus(input, shot)) ||
           (input.flight && shot.vars.h === 0
             ? "出口贴地，没有空中飞行段。"
             : input.flight && shot.measurements.head === 0

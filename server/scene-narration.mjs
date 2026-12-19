@@ -33,6 +33,10 @@ export function narrationGuide(verified, guide = coreGuide) {
     };
     return guide + (advice[verified.evidence?.source?.kind] ?? "");
   }
+  if (verified.type === "dynamicScene" && verified.evidence?.rigging)
+    return guide+(verified.evidence.rigging.system==="fixedPulley"
+      ?"明确哪侧较重。重块向下为正的初速度可为负，换到题目指定正方向再报告位移。速度为零对应转向时刻，另求何时经过起点。用两物体受力各自核对同一张力。只描述 arrow 对应的箭头含义。"
+      :"按 supports 的起始间隙分段，接触前力为零，接触时刚开始受力。用实际压缩量核算各力，检查反求的行程落在哪一段。");
   if (verified.type === "dynamicScene" && verified.evidence?.rail)
     return guide+"按实际轨道区间与可达区间的交集说明解数。轨道的端点只有在两杆拉直或折叠时才会使两支合一。两支关于基点与目标的连线对称，两个铰点的中点是这条连线上的垂足 midpointOnAxis，一般不与目标重合。杆相对这条连线的夹角和相对坐标轴的方位角需区分。";
   if (verified.type === "dynamicScene" && verified.evidence?.layers)
@@ -75,12 +79,14 @@ export function narrationGuide(verified, guide = coreGuide) {
   if (verified.type !== "traceScene") return "";
   return (
     guide +
-    "观察位置 cursor 从 1 开始，它和时刻、输入编号、行列序号可能不同。以 evidence 的顺序和读数为准。" +
+    "cursor 是从 1 开始的内部帧号，与时刻、输入编号、行列序号区分。以 evidence 的顺序和读数为准。有 interaction 时只引其中明确可见的操作与读数，内部字段不当作画面标签。" +
     ({
+      knapsack:"依据 differences 区分首次分歧与所有差异格，按 final.once 和 final.forward 对照完整各行。后续格仍有可能沿用早期的差异。",
+      border:"分清当前格的属性、到此格为止的累计量和全图结果。只引用可见的角标、颜色和计数。",
       topo:"以 evidence.answer 为准，分开解释并行分层 layers 与串行顺序数 orderCount。按 partition.prefix 后可选的下一项分支累加。只引用 orders 中已经回代的合法顺序，allListed 为假只称示例，不自行补写排列。每条先修边的起点必须严格先于终点。candidate 是待检序列，若有 violations 要指出违反的边。出现 cycle 则无完整安排。",
       sparse:"只比较指针所指的下标。小的一端前进，相同则两端一起前进。对照每一步的匹配、乘积或交集结果，不把稀疏项序号当成坐标。",
       binary:"明确下标从几开始、搜索区间开闭和比较规则，按本轮 observations 的边界更新解释每次排除的候选。区分插入位置与命中元素。",
-      roundrobin:"按实际出队、运行、入队顺序解释。提前完成的任务交还 CPU，下一任务重新获得完整时间片。区分等待、响应、周转时间。",
+      roundrobin:"按实际出队、运行、入队顺序解释。提前完成的任务交还 CPU，下一任务重新获得完整时间片。区分等待、响应、周转时间。不要自行添加未经复算的变式。题目改变运行时间时必须重新排入期间到达的全部任务，再让未完成的任务回队。",
       dijkstra:"解释本轮的暂定距离和前驱。终点首次得到数值不代表定案；从未确定点中选最小者时才确定。严格变小才更换前驱，等长备选与程序选中的路线分别说明。以本轮 final 的选路和 history 为准。",
       cache:
         "从左向右是旧到新。LRU 左端最久未被访问，右端最近刚访问。FIFO 左端最早入队，右端最近入队。说明淘汰时只对照访问前的左端和新插入的右端。",
