@@ -128,7 +128,7 @@ test("转速比能确定从动转速，不能确定轴距、包角或带长", ()
   assert.ok(input.stops.every((c) => c.note.includes("示例")));
   assert.match(input.stops[0].note, /未指定转角/);
   assert.ok(input.readings.length <= 9);
-  const example = stageCompiler(input).frame({ angle: 90 }).measurements;
+  const example = stageCompiler(input).frame({ angle: 90, weave: 1 }).measurements;
   near(example.exampleDistance, 56);
   assert.ok(example.exampleLength > 112 && example.exampleWrapA > 180);
   for (const key of ["length", "wrapA", "wrapB"]) assert.ok(!(key in example));
@@ -424,4 +424,27 @@ test("改变转角的单位时同步变换目标和当前值，轴距示例可�
   const revised = readConceptScene(rad.html);
   near(revised.defaults.angle, -Math.PI / 4);
   near(revised.input.transmission.target, -Math.PI);
+});
+
+test("切换公切线保持输入角、转速大小和切向速度，同时调整绕带长度及输出方向", () => {
+  const input = stageLab({
+    title: "比较",
+    unit: "cm",
+    transmission: { ...belt, rpm: 420, angle: -360 },
+  }).input;
+  const { frame } = stageCompiler(input);
+  for (let angle = -360; angle <= 0; angle += 6) {
+    const a = frame({ angle, weave: 0 }),
+      b = frame({ angle, weave: 1 });
+    for (const shot of [a, b]) verifyTransmissionFrame(input.transmission, shot);
+    near(a.measurements.output, -b.measurements.output);
+    near(a.measurements.outRPM, b.measurements.outRPM);
+    assert.ok(b.measurements.length > a.measurements.length);
+  }
+  const next = reviseStage(
+    { kind: "dynamicScene", version: "dr1", title: "比较", input, state: { weave: 1, angle: -187 } },
+    { version: "dr1", transmission: { rpm: 218 } },
+  );
+  assert.ok(next.html, next.summary);
+  assert.equal(readConceptScene(next.html).defaults.weave, 1);
 });

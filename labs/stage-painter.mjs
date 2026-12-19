@@ -309,8 +309,9 @@ export function paintStage(ctx, view, shot, { input, paths, cache, measure, sele
     return Math.min(W, H) / 2;
   }
   function drawTransmission(drive) {
-    const { source, unit, target } = drive;
+    const { unit, target } = drive;
     const { points, vars, measurements: m } = shot;
+    const source=drive.source.compare?{...drive.source,crossed:!!vars.weave}:drive.source;
     const map = id => screen(points[id]);
     const at = id => shot.objects.find(o => o.refs[0] === id);
     const value = n => round(n, 5) + (unit ? " " + unit : "");

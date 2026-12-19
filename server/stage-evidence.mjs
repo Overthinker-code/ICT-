@@ -12,7 +12,7 @@ function conclusions(input) {
     const { source } = input.transmission;
     return source.kind === "belt"
       ? (source.exampleDistance ? "轴距和皮带总长为示例尺寸，不得当作题设。" : "") +
-          "两轮无滑动，轮缘线速大小相同，转速比等于半径反比。开口时两轮同向，交叉时反向。转角逆时针为正。轴距影响带长，不改变传动比。"
+          "绕带方式 weave=0 为开口，1 为交叉。两轮无滑动，轮缘线速大小相同，转速比等于半径反比。开口时两轮同向，交叉时反向。转角逆时针为正。轴距影响带长，不改变传动比。"
       : "丝杠只旋转，螺母止转。导程=螺距×头数，移动距离=导程×圈数的绝对值。向右为正，正角为从" +
           (source.view === "right" ? "右" : "左") +
           "端看逆时针，当前螺纹" +
@@ -175,7 +175,7 @@ export function stageOpening(input, evidence) {
   }
   const main = input.transmission || input.rolling || input.optics;
   const target = input.transmission?.target ?? input.rolling?.target;
-  const other = evidence.observations.findLast(
+  const other = evidence.observations.find(
     (s) =>
       s.set[c.key] !== undefined && (target != null ? s.set[c.key] === target : s.set[c.key] !== c.value),
   );

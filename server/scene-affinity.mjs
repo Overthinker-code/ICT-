@@ -157,20 +157,22 @@ export function stagePrompt(focus) {
     field +
     (focus.kind ? "，其中 kind 选 " + focus.kind : "") +
     "。将题意转换为原始数据，按输入顺序保留每个条件。不要填入待求的结果。" +
-    (field === "transmission"
-      ? "传动比演示未给轴距时省略 distance，由工具标明示意。不可据此计算实际带长。角速度不是角位移，按相同时间的转角比讲解。丝杠没给旋向时只回答距离。"
-      : field === "optics"
-        ? "只给 angles 比较夹角，按出现次序填写。"
-        : field === "motion"
-          ? "位置的乘法必须写 *，幂次写 ^。时间窗包含问题中的时刻，times 按题意选取。"
-          : field === "trace"
-            ? (focus.kind === "arrange"
-                ? "限定相邻交换的最少次数只传 items 和 target，不推演 operations。其它问题按原题操作次序传 operations。"
-                : "") +
-              "观察位置 at 从 1 开始。用户指定编号、窗口或时刻时让首屏定位到那里。cycle 指定时刻 t 对应 at=t-start+1，不能直接用时刻作位置。"
-            : field === "profile"
-              ? "把每次变化的起点与终点连成完整折线。"
-              : "")
+    (field === "flight"
+      ? "源高度 source 是距地水面或释放点的高度。移动出口时只给 source，已有出口高度才给 outlet，省略 sourceRange。sourceRange 仅在用户改变水面或释放高度时使用。"
+      : field === "transmission"
+        ? "传动比演示未给轴距时省略 distance，由工具标明示意。不可据此计算实际带长。角速度不是角位移，按相同时间的转角比讲解。丝杠没给旋向时只回答距离。"
+        : field === "optics"
+          ? "只给 angles 比较夹角，按出现次序填写。"
+          : field === "motion"
+            ? "位置的乘法必须写 *，幂次写 ^。时间窗包含问题中的时刻，times 按题意选取。"
+            : field === "trace"
+              ? (focus.kind === "arrange"
+                  ? "限定相邻交换的最少次数只传 items 和 target，不推演 operations。其它问题按原题操作次序传 operations。"
+                  : "") +
+                "观察位置 at 从 1 开始。用户指定编号、窗口或时刻时让首屏定位到那里。cycle 指定时刻 t 对应 at=t-start+1，不能直接用时刻作位置。"
+              : field === "profile"
+                ? "把每次变化的起点与终点连成完整折线。"
+                : "")
   );
 }
 
@@ -190,6 +192,28 @@ export function focusedDefinitions(focus, definitions, functions) {
   const properties = Object.fromEntries(
     ["title", "unit", protocol].filter((k) => schema.properties[k]).map((k) => [k, schema.properties[k]]),
   );
+  if (protocol === "flight") {
+    properties.flight = {
+      ...properties.flight,
+      required: ["kind", "source"],
+      additionalProperties: false,
+      properties: {
+        kind: { type: "string", enum: ["jet", "slide"] },
+        source: { type: "number", description: "固定水面离地高度或固定释放高度 H" },
+        outlet: { type: "number", description: "小孔或出口离地高度 h。未指定时省略，工具默认可拖动 h。" },
+        compare: { type: "number", description: "原题用于比较的另一出口高度" },
+        gravity: { type: "number", description: "题设重力加速度" },
+        sourceRange: {
+          type: "array",
+          items: { type: "number" },
+          minItems: 2,
+          maxItems: 2,
+          description:
+            "仅在出口固定、用户明确改变液面或释放高度 H 时给出 H 的范围。移动小孔或恒定水面时禁填。",
+        },
+      },
+    };
+  }
   const parameters = { type: "object", required: ["title", protocol], properties };
   return [
     {

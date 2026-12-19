@@ -2,7 +2,7 @@ import { stageCompiler } from "../labs/stage-model.mjs";
 import { fail, same } from "./experiment-rules.mjs";
 
 export const transmissionGuide =
-  "无滑动带轮或丝杠只传 title、长度 unit 和 transmission。带轮 {kind:'belt',radii:[主动半径,从动半径],distance?:轴距,crossed?:是否交叉,axis?:中心连线方位角度数}，未给轴距请省略。丝杠 {kind:'screw',pitch:螺距,starts:头数,hand?:'right'或'left',view?:'right'或'left'}，轴只转、螺母止转，默认右旋右端看。均可加 angle:输入总转角（逆正顺负），angleUnit:'°'或'rad'或'圈'，initial:当前转角，rpm:输入转速大小。";
+  "无滑动带轮或丝杠只传 title、长度 unit 和 transmission。带轮 {kind:'belt',radii:[主动半径,从动半径],distance?:轴距,crossed?:是否交叉,axis?:中心连线方位角度数}，未给轴距请省略。可随时切换开口与交叉，crossed 决定开场状态。丝杠 {kind:'screw',pitch:螺距,starts:头数,hand?:'right'或'left',view?:'right'或'left'}，轴只转、螺母止转，默认右旋右端看。均可加 angle:输入总转角（逆正顺负），angleUnit:'°'或'rad'或'圈'，initial:当前转角，rpm:输入转速大小。";
 
 const tau = 2 * Math.PI;
 const periods = { "°": 360, rad: tau, 圈: 1 };
@@ -16,6 +16,8 @@ function unitOf(value) {
 export function reviseTransmission(old, patch, state) {
   need(patch && (patch.kind === undefined || patch.kind === old.source.kind), "请保留原传动装置的机构类型。");
   const source = { ...old.source, ...patch };
+  if (old.source.compare && patch.crossed === undefined && (state?.weave === 1 || state?.weave === 0))
+    source.crossed = !!state.weave;
   if (patch.distance !== undefined) delete source.exampleDistance;
   else if (old.source.exampleDistance && patch.radii) delete source.distance;
   source.angleUnit = unitOf(source.angleUnit);
@@ -62,7 +64,7 @@ function plan(raw, unit) {
     "initial",
     "rpm",
     ...(kind === "belt"
-      ? ["radii", "distance", "exampleDistance", "axis", "crossed"]
+      ? ["radii", "distance", "exampleDistance", "axis", "crossed", "compare"]
       : ["pitch", "starts", "hand", "view"]),
   ];
   need(
@@ -108,7 +110,10 @@ function plan(raw, unit) {
       "轴距须为可绘制的正长度。若轴距未知，请省略 distance 使用示例装配。",
     );
     need(
-      typeof crossed === "boolean" && Number.isFinite(axis) && Math.abs(axis) <= 36000,
+      typeof crossed === "boolean" &&
+        (raw.compare === undefined || typeof raw.compare === "boolean") &&
+        Number.isFinite(axis) &&
+        Math.abs(axis) <= 36000,
       "crossed 须为布尔值，axis 为从主动轮指向从动轮的方位角度数。",
     );
     need(
@@ -120,6 +125,7 @@ function plan(raw, unit) {
       radii: [...radii],
       distance,
       crossed,
+      ...(raw.compare && { compare: true }),
       axis,
       ...(exampleDistance && { exampleDistance }),
     });
@@ -150,21 +156,23 @@ function belt({ source, unit }) {
     crossed,
     angleUnit,
   } = source;
-  const sign = crossed ? -1 : 1,
-    a = (axis * Math.PI) / 180;
-  const k = (r - sign * R) / d;
-  const psi = Math.acos(k);
-  const span = d * Math.sqrt((1 - k) * (1 + k));
-  const alpha = tau - 2 * psi,
-    beta = crossed ? alpha : 2 * psi;
+  const a = (axis * Math.PI) / 180;
+  // The two belt routings share the pulley centres and the input angle,
+  // but use different common tangents. Switch without resetting the wheel.
+  const open = Math.acos((r - R) / d),
+    crossAngle = Math.acos((r + R) / d);
+  const choose = (normal, twisted) =>
+    source.compare ? "select(weave-0.5," + twisted + "," + normal + ")" : crossed ? twisted : normal;
   const polar = (id, center, radius, angle) => ({ id, center, radius, angle });
   const values = Object.entries({
     r,
     R,
-    sign,
-    span,
-    alpha,
-    beta,
+    sign: choose(1, -1),
+    psi: choose(open, crossAngle),
+    offset: choose(0, Math.PI),
+    span: choose(d * Math.sin(open), d * Math.sin(crossAngle)),
+    alpha: "2*pi-2*psi",
+    beta: choose(2 * open, tau - 2 * crossAngle),
     ratio: "sign*r/R",
     output: "angle*ratio",
     follower: "theta*ratio",
@@ -174,8 +182,8 @@ function belt({ source, unit }) {
     u: "path-span",
     v: "u-R*beta",
     w: "v-span",
-    arcB: a - psi + (crossed ? Math.PI : 0) + "+sign*u/R",
-    arcA: a + psi + "+w/r",
+    arcB: a + "-psi+offset+sign*u/R",
+    arcA: a + "+psi+w/r",
   }).map(([key, expr]) => ({ key, expr }));
   // A single material mark is advected by signed arclength across all four
   // pieces. Use named point coordinates so both ends meet exactly.
@@ -198,10 +206,10 @@ function belt({ source, unit }) {
   const points = [
     point("A", 0, 0),
     point("B", d * Math.cos(a), d * Math.sin(a)),
-    polar("P", "A", r, a - psi),
-    polar("T", "A", r, a + psi),
-    polar("Q", "B", R, a - psi + (crossed ? Math.PI : 0)),
-    polar("S", "B", R, a + psi + (crossed ? Math.PI : 0)),
+    polar("P", "A", r, a + "-psi"),
+    polar("T", "A", r, a + "+psi"),
+    polar("Q", "B", R, a + "-psi+offset"),
+    polar("S", "B", R, a + "+psi+offset"),
     { ...polar("I", "A", 0.86 * r, "theta"), drag: "angle" },
     polar("J", "B", 0.86 * R, "follower"),
     point("M", coord("_x", "cos"), coord("_y", "sin")),
@@ -302,7 +310,7 @@ function checkpoints(protocol, model) {
   const example = source.angle === undefined ? "未指定转角，示例取逆时针一圈。" : "";
   const chosen = Math.abs(target) > 1.01 * period ? Math.sign(target) * period : target / 2;
   return [0, chosen, target].map((angle) => {
-    const { measurements: m } = model.frame({ angle });
+    const { measurements: m } = model.frame({ ...model.defaults, angle });
     const title = !angle ? "初始装配" : direction(angle) + " " + fmt(Math.abs(angle)) + angleUnit;
     let note;
     if (source.kind === "belt") {
@@ -357,7 +365,7 @@ function checkpoints(protocol, model) {
         " r/min" +
         (angle ? "，实际用时 " + fmt((Math.abs(angle / period) * 60) / source.rpm) + " s" : "") +
         "。播放仅示意。";
-    return { title, set: { angle }, note };
+    return { title, set: { ...model.defaults, angle }, note };
   });
 }
 
@@ -376,6 +384,16 @@ export function compileTransmission(raw, unit = "") {
       step: Math.abs(target) / Math.max(240, Math.ceil((Math.abs(target) / period) * 180)),
     },
   ];
+  if (isBelt && source.compare)
+    controls.push({
+      key: "weave",
+      label: "绕带方式",
+      min: 0,
+      max: 1,
+      step: 1,
+      discrete: true,
+      value: +source.crossed,
+    });
   const input = {
     unit,
     transmission,
@@ -404,6 +422,25 @@ export function compileTransmission(raw, unit = "") {
   }
   const model = stageCompiler(input);
   input.stops = checkpoints(transmission, model);
+  if (source.compare) {
+    const set = { angle: target, weave: +!source.crossed };
+    const { output } = model.frame(set).measurements;
+    const title = source.crossed ? "换成开口带" : "换成交叉带";
+    input.stops.push({
+      title,
+      set,
+      note:
+        "主动轮转过相同角度，换用" +
+        (source.crossed ? "开口带，两轮同向" : "交叉带，两轮反向") +
+        "。从动轮" +
+        direction(output) +
+        "转过 " +
+        fmt(Math.abs(output)) +
+        source.angleUnit +
+        "。半径比没有改变，重新绕带所需的带长会改变。" +
+        (source.exampleDistance ? "轴距及带长为示例。" : ""),
+    });
+  }
   for (const stop of input.stops) verifyTransmissionFrame(transmission, model.frame(stop.set));
   return input;
 }
@@ -590,6 +627,11 @@ export function verifyTransmissionFrame(protocol, shot) {
     o.refs.forEach((id, i) => at(id, o.nodes[i]));
     return o;
   };
-  if (source.kind === "belt") inspectBelt(expected, shot, at, body);
-  else inspectScrew(expected, shot, at, body);
+  if (source.kind === "belt") {
+    if (source.compare) {
+      need(vars.weave === 0 || vars.weave === 1, "绕带方式必须是开口或交叉。");
+      expected.source.crossed = !!vars.weave;
+    }
+    inspectBelt(expected, shot, at, body);
+  } else inspectScrew(expected, shot, at, body);
 }

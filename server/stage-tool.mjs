@@ -100,7 +100,8 @@ function spatialUnit(raw) {
 // Short protocols expand into the same bounded scene as a free construction.
 // Only metadata returned by our compiler may assert a verified physical law.
 const specializations = {
-  transmission: compileTransmission,
+  transmission: (args, unit) =>
+    compileTransmission(args?.kind === "belt" ? { ...args, compare: true } : args, unit),
   flight: compileFlight,
   profile: compileProfile,
   motion: compileMotion,

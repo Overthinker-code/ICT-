@@ -1,7 +1,7 @@
 import { stageCompiler } from "../labs/stage-model.mjs";
 import { fail, same } from "./experiment-rules.mjs";
 
-export const flightGuide = "恒水头小孔水平射流或静止释放、无损滑到水平出口的物体，只传 title、长度 unit 和 flight:{kind:'jet'或'slide',source:H,outlet?:h,compare?:另一出口高度,gravity?:9.8,sourceRange?:[最低H,最高H]}。H 为水面或释放点距地高度，h 为出口距地高度，g 单位 m/s²。固定 H 可拖出口，指定 sourceRange 则固定出口拖 H。未给 h 取 H/3 作示例。";
+export const flightGuide = "恒水头小孔水平射流或静止释放、无损滑到水平出口的物体，只传 title、长度 unit 和 flight:{kind:'jet'或'slide',source:H,outlet?:h,compare?:另一出口高度,gravity?:9.8,sourceRange?:[最低H,最高H]}。H 为水面或释放点距地高度，h 为出口距地高度，g 单位 m/s²。固定 H 可拖出口，指定 sourceRange 则固定出口拖 H。未给 h 取 H/3 作示例。移动小孔、比较出口、优化射程时省去 sourceRange，工具已内置 h 从 0 到 H 的拖动。";
 
 const lengthScale = { mm: .001, cm: .01, dm: .1, m: 1, km: 1000, in: .0254, ft: .3048,
   毫米: .001, 厘米: .01, 分米: .1, 米: 1, 千米: 1000, 公里: 1000, 英寸: .0254, 英尺: .3048 };
@@ -27,6 +27,8 @@ function plan(raw, unit) {
   "sourceRange 为递增且非负的 [最低 H, 最高 H]，须包含当前 H。");
   const [low, high] = sourceRange ?? [H, H];
   const heights = compare === undefined ? [h] : [h, compare];
+  if(supply && heights.some(x=>Number.isFinite(x)&&x>low))
+    fail("flight","sourceRange 改变水面或释放点，而非出口。若移动出口，请去掉 sourceRange，工具会自动允许出口在 0 与 H 之间移动。若确实是供能变化，最低高度不能低于固定出口。");
   need(heights.every(x => Number.isFinite(x) && x >= 0 && x <= low),
     "出口高度须在地面与最低供能高度 " + fmt(low) + unit + " 之间。若给的是距水面深度，请先换成离地高度。");
   need(high <= 1e8 && high >= 1e-6 && g >= 1e-6 && g <= 1e6, "请更换单位或核对数值，当前高度或重力超出绘图精度。");

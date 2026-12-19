@@ -22,7 +22,7 @@ function transmissionStatus(input, { vars: { angle }, measurements: m }) {
     (x < 0 ? "顺时针 " : "逆时针 ") + format(Math.abs(x)) + " " + unit;
   const rate = s.rpm ? "输入 " + format(s.rpm) + " r/min，播放仅示意。" : "";
   if (s.kind === "belt")
-    return rate + (s.crossed ? "交叉带" : "开口带") + "，主动轮" + rotation(angle) +
+    return rate + (m.ratio < 0 ? "交叉带" : "开口带") + "，主动轮" + rotation(angle) +
       "，从动轮" + rotation(m.output) + "。" + (s.exampleDistance ? "轴距、带长和包角为示例。" : "");
   return rate + "从" + (s.view === "right" ? "右" : "左") + "端看，" + (s.hand === "right" ? "右旋" : "左旋") +
     "丝杠" + rotation(angle) + "，螺母" + (!m.shift ? "处于起点" :
@@ -148,7 +148,10 @@ export function dynamicScene(lab) {
   const back = button("上一步", () => stepBy(-1));
   const next = button("单步", () => stepBy(1));
   for (const c of input.controls) {
-    if (input.chain && c.key === "branch") {
+    if (input.transmission?.source.compare && c.key === "weave") {
+      const group = make("div","stage-branches",stage);
+      lab.choice(c.key,[["开口带",0],["交叉带",1]],group);
+    } else if (input.chain && c.key === "branch") {
       const group = make("div", "stage-branches", stage);
       lab.choice(
         c.key,
