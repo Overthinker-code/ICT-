@@ -97,6 +97,12 @@ export function calculusMode(query) {
 
 // A quoted subject in a translation or writing task does not request a lab.
 export function translationRequest(text) {
+  // A task can be a worked example inside a lesson. Treat a named example as
+  // input to the explanation, without changing explicit translation requests.
+  const directive=/(?:^|[。；，,;:：\n])\s*(?:请|帮我|请帮我|直接|只需|只要|只)?\s*(?:翻译(?:一下|这|下|成|为|以下|[：:「“"《])|译成|译为|英译中|中译英|translate\b)|(?:翻译|译|翻)(?:为|成)(?:中|英|德|日|法|韩|西班牙)|(?:将|把).{0,50}(?:译成|译为|翻译一下|翻译出来)/i;
+  if (directive.test(text)) return true;
+  const example=/(?:机器|神经|文本|句子|自动|中英|英汉|语言)?翻译\s*(?:的)?(?:举例|例子|示例|案例|任务|场景|过程|问题|流程|步骤|模型|为例)|(?:用|以|拿|通过).{0,14}翻译.{0,12}(?:来讲|为例|演示|说明)/;
+  if (example.test(text) && /讲|原理|如何|怎么|为什么|过程|结构|演示|示意|展示|解释|说明|可视化|理解|图解/.test(text)) return false;
   return /(?:翻译|译成|译为|翻成|翻为|译文|中译英|英译中|用(?:英语|英文)怎么说)(?!软件|器|系统|工具|模型|原理|技术)|\btranslate\b/i.test(text)
     && !/(?:为什么|怎么|如何)(?:做|实现)?(?:机器|神经网络)?翻译|(?:转录|核糖体|蛋白质).{0,8}翻译|翻译.{0,8}(?:蛋白质|转录|核糖体)/.test(text);
 }
