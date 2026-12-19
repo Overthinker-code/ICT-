@@ -170,3 +170,51 @@ export function tableSamples(model, defaults) {
   }
   return [...new Map(variants.map((v) => [JSON.stringify(v), v])).values()];
 }
+
+// The independent reference uses fixed preceding rows and explicit copy
+// counts. It never sweeps the same row in-place in either direction.
+export function bagCertificate(s) {
+  const { capacity:C, items } = s;
+  const once = matrix(items.length,C), forward = matrix(items.length,C), frames = [];
+  let first = null;
+  for (const [i,[name,w,v]] of items.entries()) {
+    const row = i+1;
+    for (let j=0;j<=C;j++) {
+      once[row][j]=once[i][j];
+      if(j>=w)once[row][j]=Math.max(once[row][j],once[i][j-w]+v);
+      for(let n=0;n*w<=j;n++)
+        forward[row][j]=Math.max(forward[row][j],forward[i][j-n*w]+n*v);
+      const cursor=frames.length+1;
+      const read={row,capacity:j,once:once[row][j],forward:forward[row][j]};
+      if(j>=w)Object.assign(read,{origin:j-w,prior:once[i][j-w],current:forward[row][j-w]});
+      if(!first && read.once!==read.forward)first={cursor,name,...read};
+      frames.push({cursor,read});
+    }
+  }
+  let best=0,chosen=[];
+  for(let mask=1;mask<2**items.length;mask++){
+    const picked=items.filter((_,i)=>mask&(1<<i));
+    const value=picked.reduce((t,row)=>t+row[2],0);
+    if(value>best&&picked.reduce((t,row)=>t+row[1],0)<=C){
+      best=value;
+      chosen=picked.map(row=>row[0]);
+    }
+  }
+  expect(best===once.at(-1)[C],"逆序更新和独立子集枚举的最优值不一致。");
+  return {frames,final:{once,forward,first,chosen,best,unbounded:forward.at(-1)[C]}};
+}
+export function borderCertificate(s){
+  const {shape:[rows,cols],thickness:t}=s;
+  const h=Math.max(rows-2*t,0),w=Math.max(cols-2*t,0);
+  const total=rows*cols,white=h*w,blue=total-white,overlap=(rows-h)*(cols-w);
+  const frames=Array.from({length:total},(_,i)=>{
+    const cursor=i+1,row=Math.floor(i/cols)+1,column=i%cols+1;
+    const middleRow=Math.min(row,rows-row+1)>t;
+    const middleColumn=Math.min(column,cols-column+1)>t;
+    const blank=Math.min(h,Math.max(0,row-1-t))*w+
+      (middleRow?Math.min(w,Math.max(0,column-t)):0);
+    return {cursor,read:{row,column,painted:Number(!(middleColumn&&middleRow)),
+      cross:Number(!middleColumn&&!middleRow),blue:cursor-blank,white:blank}};
+  });
+  return {frames,final:{blue,white,overlap,total}};
+}

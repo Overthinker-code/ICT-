@@ -1,6 +1,8 @@
 // Model inputs are the original sequence, or the original runnable jobs.
 // No boundary, queue, time grid or final result is accepted from the caller.
-export const isStepTrace = (kind) => kind === "binary" || kind === "roundrobin";
+import { bagTable, borderTable } from "./trace-dp.mjs";
+export const isTableStep = kind => kind === "knapsack" || kind === "border";
+export const isStepTrace = (kind) => kind === "binary" || kind === "roundrobin" || isTableStep(kind);
 const need = (ok, message) => {
   if (!ok) throw new RangeError(message);
 };
@@ -310,17 +312,18 @@ function fields(s) {
 export function stepsModel(raw) {
   need(isStepTrace(raw?.kind), "需要二分查找或时间片轮转的原始数据。");
   const binary = raw.kind === "binary";
-  const source = binary ? binarySource(raw) : schedulerSource(raw);
-  const { frames, final, slices, runs } = binary ? searches(source) : schedule(source);
+  const table = raw.kind === "knapsack" ? bagTable(raw) : raw.kind === "border" ? borderTable(raw) : null;
+  const source = table?.source ?? (binary ? binarySource(raw) : schedulerSource(raw));
+  const { frames, final, slices, runs } = table ?? (binary ? searches(source) : schedule(source));
   const total = frames.length,
-    value = source.at ?? (binary ? 1 : total);
+    value = source.at ?? table?.initial ?? (binary ? 1 : total);
   need(Number.isInteger(value) && value >= 1 && value <= total, "观察步 at 应在 1 至 " + total + " 之间。");
   const controls = [{ key: "cursor", label: "观察位置", min: 1, max: total, step: 1, value }];
   return {
     source,
     total,
     controls,
-    quantities: fields(source),
+    quantities: table?.quantities ?? fields(source),
     final,
     slices,
     ...(runs && { runs }),

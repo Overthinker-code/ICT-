@@ -8,6 +8,27 @@ export const stepStyles = `
 .st-targets .st-target[aria-pressed=true]{background:#166c61;border-color:#166c61;color:white}
 .st-targets .st-target:hover{border-color:#166c61}
 .st-targets .st-target:focus-visible{outline:2px solid #217675;outline-offset:2px}
+.st-bag-wrap{border-radius:10px;border:1px solid #d7e4e5;background:white}
+.st-bag{display:grid;gap:3px;align-items:stretch;font-size:14px}
+.st-bag>*{padding:4px 6px;overflow-wrap:anywhere;display:grid;align-content:center;text-align:center;min-width:0;border-radius:5px}
+.st-bag .bag-head{font-weight:650;color:#5b7178;background:#eff5f5}
+.st-bag .bag-name{position:sticky;left:0;z-index:1;text-align:left;justify-items:start;padding-left:10px;font-size:13px;background:#f5f9f9}
+.st-bag .bag-name small{font-size:11px;color:#647985}
+.st-bag .bag-correct{background:#e6f5ef;color:#106758}
+.st-bag .bag-alt{background:#f5f4fc;color:#66548d}
+.st-bag .bag-cell{font:inherit;font-weight:600;color:#2c5264;background:#f5f8fa;border:1px solid transparent}
+.st-bag .bag-empty{font-size:12px;color:#748892}
+.st-bag .bag-from{background:#fff2ce;color:#88540c;border-color:#e6c279}
+.st-bag .bag-diff{color:#ad3e45;background:#fff0ef}
+.st-bag .bag-diff.bag-from{background:#fff2ce}
+.st-bag button[aria-pressed=true]{border-color:#1b7c70;box-shadow:inset 0 0 0 1px #1b7c70}
+.st-bag button:focus-visible,.st-border button:focus-visible{outline:2px solid #2f7099;outline-offset:-3px}
+.st-bag button:hover,.st-border button:hover{border-color:#3b9182;cursor:pointer}
+.st-border{display:grid;gap:3px;margin:auto}
+.st-border .border-cell{position:relative;aspect-ratio:1;display:grid;place-items:center;padding:0;border:1px solid #c8dadf;background:white;color:#657f89;font-size:13px;border-radius:5px}
+.st-border .blue{background:#316cb0;border-color:#235a9a;color:white;font-weight:650}
+.st-border .overlap:before{position:absolute;content:"";inset:3px;border:1px dashed #e0f4ff;border-radius:3px}
+.st-border button[aria-pressed=true]{box-shadow:0 0 0 2px #db932d;z-index:1}
 .st-flex,.st-head,.st-queue,.st-note,.st-key{display:flex;gap:7px;align-items:center;flex-wrap:wrap}
 .st-head{justify-content:space-between}
 .st-head strong{font-size:17px;line-height:1.32;letter-spacing:.1px}

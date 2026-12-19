@@ -1,4 +1,5 @@
 import { stepsModel } from "../labs/trace-steps-model.mjs";
+import { bagCertificate, borderCertificate } from "./trace-dp-audit.mjs";
 import { fail, result } from "./experiment-rules.mjs";
 
 const insist = (ok, text) => {
@@ -17,6 +18,8 @@ function match(a, b) {
   );
 }
 const rules = (kind) =>
+  kind === "knapsack" ? ["子集枚举核对最优方案","按可用件数复算每行","正逆序来源与首次分歧"] :
+  kind === "border" ? ["内部矩形面积与外圈余数","横竖重叠区域","逐格前缀计数"] :
   kind === "binary"
     ? ["原始有序数组与下标基准", "逐步区间、中点及严格缩小", "线性定位首个满足条件的位置"]
     : ["到达次序及就绪顺序", "独立核对每次分配的完整时间片", "逐段累加等待与周转恒等式"];
@@ -231,7 +234,15 @@ export function stepsLandmarks(model) {
     if (i >= 1 && i <= total && marks.size < 5) marks.add(i);
   };
   add(source.at);
-  if (source.kind === "binary") {
+  if (source.kind === "knapsack") {
+    add(model.final.first?.cursor);
+    add(source.capacity+1);
+    add(Math.max(1,total-source.capacity-1));
+  } else if (source.kind === "border") {
+    add(source.shape[1]);
+    add(Math.floor(total/2)+1);
+    add(total-source.shape[1]);
+  } else if (source.kind === "binary") {
     if (model.runs) {
       for (const run of model.runs) {
         add(run.start);
@@ -263,6 +274,8 @@ function independently(input, model) {
     "回放控件及关键帧必须与原始数据相符。",
   );
   const reference =
+    model.source.kind === "knapsack" ? bagCertificate(model.source) :
+    model.source.kind === "border" ? borderCertificate(model.source) :
     model.source.kind === "binary" ? searchCertificates(model) : scheduleCertificate(model.source);
   insist(
     reference.frames.length === model.total &&
@@ -292,7 +305,7 @@ export function checkStepsFrame(input, state, measurements) {
 export function auditSteps(input, defaults) {
   const report = {
     version: "steps-1",
-    scope: "二分与调度回放",
+    scope: "离散步骤回放",
     ok: false,
     checked: false,
     issues: [],

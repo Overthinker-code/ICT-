@@ -1,5 +1,6 @@
 import {
   isStepTrace,
+  isTableStep,
   stepsModel,
   intervalText,
   binaryDetail,
@@ -8,8 +9,10 @@ import {
 } from "../labs/trace-steps-model.mjs";
 import { stepsLandmarks } from "./trace-steps-audit.mjs";
 import { buildConceptArtifact } from "./concept-artifact.mjs";
+import { tableDetail } from "../labs/trace-dp.mjs";
 
 export const stepsGuide =
+  "背包正逆序对照 trace:{kind:'knapsack',capacity,items:[[物品名,重量,价值],…],unit}。格子边框 trace:{kind:'border',shape:[行数,列数],thickness:层数}。" +
   "二分 trace:{kind:'binary',items:原数组,order:'asc'升序或'desc'降序,target:首个目标,targets:可选全部目标,op:'lower'首个≥(降序≤)或'upper'首个>(降序<)或'equal'命中即停,base:0或1,interval:'halfOpen'左闭右开或'closed'闭区间}，中点向下取整。单核时间片轮转 trace:{kind:'roundrobin',jobs:[[名称,运行时长,到达时刻可省默认0],…],quantum:时间片,unit}，最多10个任务128个运行片段。两者只给原始数据，不用预估走势。";
 const must = (ok, detail) => {
   if (!ok) throw new RangeError(detail);
@@ -221,8 +224,48 @@ function resolveSchedule(raw, q) {
   return s;
 }
 
+function resolveTables(raw, q) {
+  const recover = ["series","grid"].includes(raw?.kind);
+  if (raw?.kind === "knapsack" || (recover && /背包/.test(q) && /0\s*[/\-]\s*1|每件|每种/.test(q))) {
+    must(!/分数背包|必须装满|恰好装满|可分割|多维背包/.test(q), "本图比较整数容量、每件至多一次与允许重复选择，不能强制装满或切分。");
+    const cap = /(?:容量|最多(?:可)?装|载重上限|承重上限)\s*(?:为|是|:|=)?\s*(\d+)(?![\d.])\s*(kg|千克|公斤|克|g)?/i.exec(q);
+    const numbers = label => {
+      const m = new RegExp(label + "\\s*(?:依次|分别)?\\s*(?:为|是|:|=)?\\s*(\\d+(?:\\s*[,、]\\s*\\d+)+)(?![\\d.])").exec(q);
+      return m && split(m[1]).map(Number);
+    };
+    const weights = numbers("(?:重量|质量)"), values = numbers("(?:价值|收益|价格)");
+    const names = /([A-Za-z]\w*(?:\s*[,、]\s*[A-Za-z]\w*)+)\s*的?\s*(?:重量|质量)/.exec(q);
+    const labels = names && split(names[1]);
+    const given = cap && weights && values && labels && weights.length === values.length && labels.length === values.length;
+    if (recover && !given) return;
+    const source = recover ? {kind:"knapsack",capacity:+cap[1],unit:cap[2]??"",
+      items:labels.map((name,i)=>[name,weights[i],values[i]])} : raw;
+    const s = stepsModel(source).source;
+    if (cap) must(s.capacity === +cap[1],"请保留题给的背包容量。");
+    for (const [i,list] of [labels,weights,values].entries())
+      if (list) must(sameSequence(s.items.map(row=>row[i]),list),"请按物品原顺序输入名称、重量和价值。");
+    return s;
+  }
+  if (raw?.kind === "border" || (recover && /外圈|最外|边框/.test(q) && /涂|着色|染|留白|几格|多少格/.test(q))) {
+    must(!/格点|顶点|周长|交点/.test(q),"此表按小方格逐格计数，不能代替点或线的计量。");
+    const wide = /(?:横(?:着|向)?|宽度?)\s*(?:有|为|是)?\s*(\d+)\s*格/.exec(q);
+    const tall = /(?:竖(?:着|向)?|纵向|高(?:度)?)\s*(?:有|为|是)?\s*(\d+)\s*格/.exec(q);
+    const grid = /(\d+)\s*行\s*(\d+)\s*列/.exec(q);
+    const shape = wide && tall ? [+tall[1],+wide[1]] : grid ? [+grid[1],+grid[2]] : null;
+    const mark = /(?:最?外(?:面|侧)?|边框)\s*(\d+|一|两|二|三)\s*(?:圈|层)/.exec(q);
+    const thickness = mark && ({一:1,两:2,二:2,三:3}[mark[1]] ?? Number(mark[1]));
+    if (recover && !shape) return;
+    const s = stepsModel(recover ? {kind:"border",shape,thickness:thickness ?? 1} : raw).source;
+    if (shape) must(sameSequence(s.shape,shape),"请按小方格的行数、列数输入，不可用格点数或交换行列。");
+    if (mark) must(s.thickness===thickness,"请核对着色的圈数。");
+    return s;
+  }
+}
+
 export function resolveSteps(raw, question = "") {
   const q = normalize(question);
+  const table = resolveTables(raw,q);
+  if (table) return table;
   if (
     raw?.kind === "binary" ||
     (raw?.kind === "series" && searchCue.test(q) && /数组|下标|索引|interval|array|index/i.test(q))
@@ -315,6 +358,23 @@ function scheduleEvidence(model, cursor) {
   return { source: s, initial, observations, final, answer, law };
 }
 
+function tableEvidence(model,cursor) {
+  const {source:s,final}=model;
+  const initial=model.frame({cursor});
+  if (s.kind==="border") {
+    const [r,c]=s.shape,t=s.thickness;
+    const innerRows=Math.max(0,r-2*t),innerCols=Math.max(0,c-2*t);
+    const answer="共 "+r+" × "+c+" = "+final.total+" 格。内部 "+innerRows+" × "+innerCols+" = "+final.white+
+      " 格，外圈 "+final.blue+" 格。横竖边带合计 "+(final.blue+final.overlap)+" 格，有 "+final.overlap+" 格重合，需要各减一次。";
+    return {source:s,initial,final,answer,law:"按行逐格数，单独核对总格数减内部白格。边带重合的每格只能计一次。"};
+  }
+  const bad=final.first;
+  const answer=(bad ? "第一次分歧在物品 "+bad.name+"、容量 "+bad.capacity+s.unit+"。正序读了本轮已更新的 dp["+
+    bad.origin+"] = "+bad.current+"，又选了一次同一件物品。逆序仍读上一行的 "+bad.prior+"。" : "本例两种顺序的各行恰好相同。")+
+    "最大价值 "+final.best+"，一种最优方案为"+(final.chosen.join("、")||"不选物品")+"。正序末格为 "+final.unbounded+"。";
+  return {source:s,initial,final,answer,law:"容量表示上限。once 为每轮逆序更新后的完整行，forward 为正序更新后的完整行，第 0 行全零。按物品原顺序列出两表并解释首次分歧。逆序保证 dp[j-w] 仍是上一轮结果。"};
+}
+
 export function composeSteps(title, raw, question = "") {
   const model = stepsModel(raw);
   const { source, controls, quantities, total, final } = model;
@@ -323,6 +383,7 @@ export function composeSteps(title, raw, question = "") {
     landmarks = stepsLandmarks(model);
   const at = (cursor) => model.frame({ cursor });
   const explain = frame => {
+    if (isTableStep(source.kind)) return tableDetail(source,frame,final);
     if (!binary) return scheduleDetail(source, frame);
     const run = model.runs?.[frame.query - 1];
     return run ? (frame.done ? "目标 " + run.source.target + "，" : "") + binaryDetail(run.source, frame, run.final)
@@ -330,6 +391,10 @@ export function composeSteps(title, raw, question = "") {
   };
   const steps = landmarks.map((cursor, i) => {
     const f = at(cursor);
+    if (isTableStep(source.kind)) {
+      const label = tableCellLabel(source,f,final);
+      return ["stop"+i,label,explain(f)];
+    }
     const label = binary
       ? f.done
         ? "结束"
@@ -350,14 +415,16 @@ export function composeSteps(title, raw, question = "") {
     opening,
   };
   const result = buildConceptArtifact(lab);
-  const evidence = binary ? binaryEvidence(model, defaults.cursor) : scheduleEvidence(model, defaults.cursor);
+  const evidence = isTableStep(source.kind) ? tableEvidence(model, defaults.cursor)
+    : binary ? binaryEvidence(model, defaults.cursor) : scheduleEvidence(model, defaults.cursor);
   result.lessonTargets = steps.map(([key, label, guidance], i) => ({
     id: "v" + (i + 1),
     label,
     action: { kind: "plot", key },
     detail: { guidance },
   }));
-  result.displaySummary = binary
+  result.displaySummary = source.kind==="knapsack" ? source.items.length+" 件物品 · 容量 "+source.capacity+source.unit :
+    source.kind==="border" ? source.shape.join(" × ")+" 格 · "+source.thickness+" 层外圈" : binary
     ? source.items.length + " 个元素 · " + (model.runs ? model.runs.length + " 个目标 · 共" : "") + "比较 " + final.comparisons + " 次"
     : source.jobs.length + " 个任务 · " + (total - 1) + " 个时间段 · 总时长 " + final.time + source.unit;
   result.verified = {
@@ -372,4 +439,10 @@ export function composeSteps(title, raw, question = "") {
     ),
   };
   return result;
+}
+
+function tableCellLabel(source,frame,final) {
+  if(source.kind==="border")return "第 "+frame.read.row+" 行 · "+frame.read.column+" 列";
+  if(frame.cursor===final.first?.cursor)return "首次分歧";
+  return source.items[frame.read.row-1][0]+" · 容量 "+frame.read.capacity;
 }

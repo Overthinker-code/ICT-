@@ -172,3 +172,92 @@ export function dpModel(source) {
   }
   return { source, total, controls, quantities, lenses, frame };
 }
+
+// Row snapshots come from two actual one-dimensional, in-place passes.
+// A later disagreement need not be a new reuse, so keep both source cells.
+export function bagTable(raw) {
+  const { capacity, items, unit = "", at } = raw;
+  need(Object.keys(raw).every(k => ["kind","items","capacity","unit","at"].includes(k)),
+    "背包只需容量、物品原始数据和单位，不传已算好的行、方案或最大价值。");
+  need(integer(capacity, 1, 32) && Array.isArray(items) && integer(items.length, 1, 10),
+    "背包容量用 1 到 32 的整数，按原顺序给出 1 到 10 件物品。");
+  need(typeof unit === "string" && /^[\p{L}]{0,8}$/u.test(unit), "重量单位请用短名称。");
+  const names = new Set();
+  const rows = Array.from(items, item => {
+    need(Array.isArray(item) && item.length === 3, "每件物品用 [名称,重量,价值]。");
+    const [name,w,v] = item;
+    need(typeof name === "string" && /^[\p{L}\p{N}_-]{1,12}$/u.test(name) && !names.has(name),
+      "每件物品要有一个不同的短名称。");
+    names.add(name);
+    need(integer(w,1,1e6) && integer(v,0,1e9), "每件物品的重量须为正整数，价值为非负整数，单位保持一致。");
+    return [name,w,v];
+  });
+  const source = { kind:"knapsack", capacity, items:rows, unit, ...(at !== undefined && {at}) };
+  const once = [Array(capacity+1).fill(0)], forward = [Array(capacity+1).fill(0)];
+  const down = [...once[0]], up = [...forward[0]];
+  for (const [,w,v] of rows) {
+    for (let j = capacity; j >= w; j--) down[j] = Math.max(down[j], down[j-w]+v);
+    for (let j = w; j <= capacity; j++) up[j] = Math.max(up[j], up[j-w]+v);
+    once.push([...down]);
+    forward.push([...up]);
+  }
+  let first = null;
+  const frames = [];
+  for (const [i,[name,w]] of rows.entries()) for (let j = 0; j <= capacity; j++) {
+    const row = i+1, cursor = frames.length+1;
+    const read = {row,capacity:j,once:once[row][j],forward:forward[row][j]};
+    if (j >= w) Object.assign(read,{origin:j-w,prior:once[i][j-w],current:forward[row][j-w]});
+    if (!first && read.once !== read.forward) first = {cursor,name,...read};
+    frames.push({cursor,read});
+  }
+  const chosen = [];
+  for (let i = rows.length, j = capacity; i > 0; i--) {
+    if (once[i][j] !== once[i-1][j]) {
+      chosen.unshift(rows[i-1][0]);
+      j -= rows[i-1][1];
+    }
+  }
+  const final = {once,forward,first,chosen,best:down[capacity],unbounded:up[capacity]};
+  const quantities = { row:field("物品序号"),capacity:field("当前容量",unit),once:field("逆序更新"),
+    forward:field("正序更新"),origin:field("来源容量",unit),prior:field("逆序读取"),current:field("正序读取") };
+  return {source,frames,quantities,final,initial:first?.cursor ?? frames.length};
+}
+
+export function borderTable(raw) {
+  const { shape, thickness = 1, at } = raw;
+  need(Object.keys(raw).every(k=>["kind","shape","thickness","at"].includes(k)),
+    "格子边框只需行列数和外圈层数，格数由程序计算。");
+  need(Array.isArray(shape) && shape.length===2 && Array.from(shape).every(n=>integer(n,1,20)),
+    "shape 给出 [小方格行数,小方格列数]，每维 1 至 20，不能填格点数。");
+  const [rows,cols]=shape;
+  need(integer(thickness,1,Math.ceil(Math.min(rows,cols)/2)), "外圈层数须在实际格子范围内。");
+  const source={kind:"border",shape:[rows,cols],thickness,...(at!==undefined&&{at})};
+  const frames=[];
+  let blue=0,white=0,overlap=0;
+  for(let row=1;row<=rows;row++)for(let column=1;column<=cols;column++){
+    const across=row<=thickness || row>rows-thickness;
+    const side=column<=thickness || column>cols-thickness;
+    if(across||side)blue++;else white++;
+    if(across&&side)overlap++;
+    const cursor=frames.length+1;
+    frames.push({cursor,read:{row,column,painted:Number(across||side),cross:Number(across&&side),blue,white}});
+  }
+  const quantities={row:field("当前行"),column:field("当前列"),painted:field("位于外圈"),
+    cross:field("横竖重合"),blue:field("已数外圈格"),white:field("已数内部格")};
+  return {source,frames,quantities,initial:frames.length,final:{blue,white,overlap,total:frames.length}};
+}
+
+export function tableDetail(s,f,final) {
+  const r=f.read;
+  if(s.kind==="border") {
+    const region=r.cross?"属于横边和竖边重合的区域，只能算一次":r.painted?"属于外圈":"落在内部留白区";
+    return "第 "+r.row+" 行第 "+r.column+" 列"+region+"。按行数到这里，外圈 "+r.blue+" 格，内部 "+r.white+" 格。";
+  }
+  const [name,,v]=s.items[r.row-1];
+  const start=name+" 后，容量 "+r.capacity+s.unit+"。";
+  if(r.origin===undefined)return start+"放不下这件物品，保留上一行的值。";
+  const reuse=r.current>final.forward[r.row-1][r.origin];
+  return start+"逆序从上一行读 dp["+r.origin+"] = "+r.prior+"，加 "+v+" 后与原值取较大者，得 "+r.once+
+    "。正序读本行的 "+r.current+"，得 "+r.forward+"。"+
+    (reuse?"该来源格本轮已被更新，再加 "+name+" 会重复使用同一件物品。":"");
+}

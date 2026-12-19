@@ -134,6 +134,12 @@ const contracts = [
     /焦距|物距|物屏|成像|清晰|看清|对焦|焦点|共轭|focus|image|focal/i,
     /\d/,
   ],
+  ["trace:knapsack",
+    /背包|knapsack/i, /0\s*[/\-]\s*1|每(?:件|种|项|个).{0,8}(?:一次|一件|至多|一个)|零一/i,
+    /重量|质量|价值|weight|value/i, /容量|最多装|承重|正序|逆序|dp|capacity/i, /\d/],
+  ["trace:border",
+    /外圈|最外|外侧|外层|边框|周围一圈|边缘/i,
+    /方格|格子|格|像素|棋盘/i, /涂|着色|留白|几格|多少格|圈|染色/i, /\d/],
   [
     "trace:binary",
     /二分(?:查找|搜索)?|lower[_ ]bound|upper[_ ]bound|binary search/i,
@@ -348,6 +354,8 @@ const incompatible = {
   layers:/伽马校正|光谱|滤光片|正片叠底|滤色模式|非线性空间|sRGB.{0,6}(直接|编码)|multiply mode|screen mode/i,
   "trace:sparse":/逆序|降序|无序|重复下标|复向量|complex vector|descending|unsorted/i,
   "trace:binary": /旋转数组|无序|浮点二分|二分图|rotated|unsorted/i,
+  "trace:knapsack": /分数背包|必须装满|恰好装满|可分割|多维背包|写.{0,3}(?:代码|程序)|fractional/i,
+  "trace:border": /格点|顶点|交点|周长|行走|最短路|路径|障碍|对角线|填充核|卷积|坐标轴/i,
   "trace:roundrobin":/多核|双核|优先级|多级反馈|阻塞|上下文切换(?:需要|耗时)|priority|multi.?core/i,
   "trace:dijkstra":/负权边|负环|有负边|含负权|bellman|floyd|negative edge|negative cycle|有向无环图计数/i,
   "trace:paths": /斜走|向上走|对角线|向左走|加权|传送门|骑士|环绕|diagonal|weighted/i,
@@ -456,6 +464,8 @@ export function stagePrompt(focus) {
   if (focus.kind === "paths")
     return "使用 trace 的 paths，shape 是格点的行列数；题中若按方格计数则两维各加一。从左上到右下，不传计数结果。";
   if(focus.kind==="binary")return "用 compose_scene 的 trace，kind=binary。items 保持原顺序和重复值，order 为升序 asc 或降序 desc。target 是第一个目标，多个目标时 targets 按原顺序给全部目标（含第一个）。op=lower 是升序首个 ≥ 或降序首个 ≤，upper 是升序首个 > 或降序首个 <，equal 是相等即停。interval=halfOpen 为左闭右开，closed 为闭区间。base 是下标起点。";
+  if(focus.kind==="knapsack")return "用 compose_scene 的 trace，kind=knapsack。capacity 为整数容量，unit 是重量单位，items 按原顺序传 [名称,重量,价值] 三元组。只传原始物品，不给结果或表格。程序对照一维正序和逆序，独立检查首次分歧。";
+  if(focus.kind==="border")return "用 compose_scene 的 trace，kind=border。shape 是 [小方格行数,小方格列数]，横向是列数，竖向是行数。thickness 为从外往内着色的圈数，默认 1，不填已算出的格数。";
   if(focus.kind==="roundrobin")return "用 compose_scene 的 trace，kind=roundrobin。jobs 每项按原队列写 [名称,运行时长] 或 [名称,运行时长,到达时间]。quantum 是完整时间片长度，unit 给出时间单位。由调度器逐步出队。";
   if(focus.kind==="dijkstra")return "用 compose_scene 的 trace，kind=dijkstra。把原图所有边按原顺序录成三元组 [起点,终点,数值权重]，指定起点 source、终点 target 和有向与否。不要编写最短路或距离序列。";
   if (focus.kind === "lcs") return "使用 trace 的 lcs，a、b 按题目顺序原样传入，不传递推表或结果。";
@@ -524,6 +534,14 @@ export function focusedDefinitions(focus, definitions, functions) {
     const length={type:"number"};
     properties.imaging={...properties.imaging,required:["object","screen"],additionalProperties:false,
       properties:{object:length,screen:length,lens:length,focal:length,positions:{type:"array",items:length,minItems:1,maxItems:2}}};
+  }
+  if(protocol==="trace" && ["knapsack","border"].includes(focus.kind)){
+    const bag=focus.kind==="knapsack";
+    properties.trace={type:"object",required:bag?["kind","items","capacity"]:["kind","shape"],
+      additionalProperties:false,properties:{kind:{type:"string",enum:[focus.kind]},
+        ...(bag?{items:{type:"array",minItems:1,maxItems:10,items:{type:"array",minItems:3,maxItems:3,items:{}}},
+          capacity:{type:"integer",minimum:1,maximum:32},unit:{type:"string"}}:
+          {shape:{type:"array",items:{type:"integer",minimum:1,maximum:20},minItems:2,maxItems:2},thickness:{type:"integer",minimum:1}})}};
   }
   if(protocol==="trace" && ["binary","roundrobin"].includes(focus.kind)){
     const binary=focus.kind==="binary",num={type:"number"};

@@ -435,3 +435,89 @@ test("带多个查找目标的归档支持单个目标替换及批量修订，�
   altered.controls[0].max=2;
   assert.equal(auditTrace(altered,loaded.defaults).ok,false);
 });
+
+test("0/1 背包逐物品逆序和正序对照，首次错误与后来继承的错误分开",()=>{
+  const q="0/1 背包容量 6 kg，物品 P、Q、R 的重量分别为 5、3、6 kg，价值分别为 8、5、9。正序更新为什么会错？";
+  const focus=sceneAffinity(q);
+  assert.equal(focus?.kind,"knapsack");
+  const s=resolveSteps({kind:"series"},q);
+  const {model,input,at}=verify(s);
+  const {first,once,forward,best,chosen}=model.final;
+  assert.deepEqual(once,[
+    [0,0,0,0,0,0,0],[0,0,0,0,0,8,8],[0,0,0,5,5,8,8],[0,0,0,5,5,8,9]
+  ]);
+  assert.deepEqual(forward.map(row=>row[6]),[0,8,10,10]);
+  assert.equal(best,9);
+  assert.deepEqual(chosen,["R"]);
+  assert.equal(first.name,"Q");
+  assert.equal(first.capacity,6);
+  assert.equal(first.prior,0);
+  assert.equal(first.current,5);
+  assert.equal(first.origin,3);
+  assert.equal(model.controls[0].value,first.cursor);
+  assert.throws(()=>checkTraceFrame(input,{cursor:first.cursor},{...at(first.cursor).read,origin:4}));
+  assert.throws(()=>verifyStepsFrame(input,{cursor:1},{...at(1),read:{...at(1).read,once:9}}));
+  const created=composeStage({title:"两种顺序",trace:s},null,q);
+  assert.ok(created.html,created.summary);
+  assert.deepEqual(created.verified.evidence.final,model.final);
+  const prior={...readConceptScene(created.html),state:{cursor:3},version:"b1"};
+  const edited=reviseStage(prior,{trace:{capacity:8},version:"b1"},"将容量改为 8 kg。");
+  assert.ok(edited.html,edited.summary);
+  assert.equal(edited.verified.evidence.final.best,13);
+  assert.equal(edited.verified.evidence.final.first.capacity,6);
+  assert.equal(created.verified.evidence.final.best,9);
+  assert.throws(()=>resolveSteps({...s,items:s.items.toReversed()},q));
+  assert.throws(()=>resolveSteps({...s,capacity:9},q));
+  for(const patch of [{items:[]},{items:[["N",0,6]]},{items:[["N",3,2],["N",2,2]]},
+    {capacity:-1},{capacity:33},{capacity:4.5},{best:9},{items:[["<svg>",1,1]]},{at:Infinity}])
+    assert.throws(()=>traceModel({...s,...patch}));
+});
+
+test("背包随机小表逐格检查子集最优、重复可选和无差异的情形",()=>{
+  for(let seed=1;seed<=48;seed++){
+    const items=Array.from({length:1+seed%6},(_,i)=>["p"+i,1+(seed*7+i*11)%9,(i*i+seed)%8]);
+    const capacity=1+seed%14;
+    const {model,at}=verify({kind:"knapsack",items,capacity});
+    if(model.final.first) {
+      const f=model.final.first;
+      assert.ok(f.current>f.prior);
+      assert.ok(f.forward>f.once);
+      assert.equal(at(f.cursor).read.capacity,f.capacity);
+    }else assert.deepEqual(model.final.once,model.final.forward);
+    const picked=items.filter(item=>model.final.chosen.includes(item[0]));
+    assert.ok(picked.reduce((v,p)=>v+p[1],0)<=capacity);
+    assert.equal(picked.reduce((v,p)=>v+p[2],0),model.final.best);
+  }
+  const trivial=verify({kind:"knapsack",capacity:2,items:[["盒",3,10],["袋",1,0]]});
+  assert.deepEqual(trivial.model.final.chosen,[]);
+  assert.equal(trivial.model.final.first,null);
+});
+
+test("外圈按小方格而非格点计量，横竖重叠只计一次，支持细条、厚边及单格回放",()=>{
+  for(const [rows,cols] of [[1,1],[1,7],[9,1],[2,3],[3,3],[6,8],[11,7],[20,20]])
+    for(let t=1;t<=Math.ceil(Math.min(rows,cols)/2);t++){
+      const {model,total,at,input}=verify({kind:"border",shape:[rows,cols],thickness:t});
+      const inside=Math.max(0,rows-2*t)*Math.max(0,cols-2*t);
+      assert.equal(total,rows*cols);
+      assert.equal(model.final.blue,total-inside);
+      assert.equal(model.final.white,inside);
+      assert.equal(model.final.overlap,Math.min(2*t,rows)*Math.min(2*t,cols));
+      assert.equal(at(1).read.blue,1);
+      assert.equal(at(total).read.white,inside);
+      assert.throws(()=>checkTraceFrame(input,{cursor:total},{...at(total).read,blue:0}));
+    }
+  const q="像素边框横向 8 格，竖向 6 格，最外两圈着色，内部留白，画出方格。";
+  assert.equal(sceneAffinity(q)?.kind,"border");
+  const s=resolveSteps({kind:"grid"},q);
+  assert.deepEqual(s.shape,[6,8]);
+  assert.equal(s.thickness,2);
+  const created=composeStage({title:"边框计数",trace:s},null,q);
+  assert.ok(created.html,created.summary);
+  assert.equal(created.verified.evidence.final.white,8);
+  assert.equal(created.verified.evidence.final.blue,40);
+  assert.throws(()=>resolveSteps({...s,shape:[8,6]},q));
+  assert.throws(()=>resolveSteps({...s,thickness:1},q));
+  for(const patch of [{shape:[0,1]},{shape:[2,3,4]},{thickness:0},{thickness:4},{white:7},{at:60}])
+    assert.throws(()=>traceModel({...s,...patch}));
+  assert.notEqual(sceneAffinity("3 行 4 列像素格子边框最外一圈的周长是多少")?.kind,"border");
+});

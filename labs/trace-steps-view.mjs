@@ -7,6 +7,7 @@ import {
   sliceText,
 } from "./trace-steps-model.mjs";
 import { stepStyles } from "./trace-steps-style.mjs";
+import { tableDetail } from "./trace-dp.mjs";
 
 function add(host, cls, text, tag = "div") {
   const n = element(tag, text, cls);
@@ -395,6 +396,78 @@ function scheduleBoard(panel, model, f, go, pick, active) {
   return scheduleDetail(s, f);
 }
 
+function bagBoard(panel, model, f, go) {
+  const {source:s,final}=model, {first,once,forward}=final;
+  const r=f.read, [item,weight,value]=s.items[r.row-1], cols=s.capacity+1;
+  head(panel,"0/1 背包 · 容量更新顺序","每件至多选一次　·　容量从 0 到 "+s.capacity+s.unit,
+    "最优价值 "+final.best);
+  const legend=add(panel,"st-targets");
+  if(first)action(legend,"st-target","定位首次分歧","首次分歧 · "+first.name+" / "+first.capacity+s.unit,
+    "first-difference",()=>go(first.cursor));
+  add(legend,"","一种最优选择　"+(final.chosen.join(" + ")||"不选")+"　·　正序末格 "+final.unbounded,"span");
+  const grid=add(add(panel,"st-scroll st-bag-wrap"),"st-bag");
+  grid.style.gridTemplateColumns="minmax(105px,auto) repeat("+cols+", minmax(45px,1fr))";
+  add(grid,"bag-head","容量"+(s.unit?" / "+s.unit:""));
+  for(let j=0;j<cols;j++)add(grid,"bag-head",j);
+  add(grid,"bag-name","初始");
+  for(let j=0;j<cols;j++)add(grid,"bag-cell bag-empty"+(r.row===1&&j===r.origin?" bag-from":""),0);
+  for(const [i,[name,w,v]] of s.items.entries()){
+    const row=i+1;
+    for(const mode of ["once","forward"]){
+      const descending=mode==="once", label=descending?"逆序":"正序";
+      const line=add(grid,"bag-name "+(descending?"bag-correct":"bag-alt"));
+      add(line,"",name+" · "+label,"b");
+      add(line,"","重 "+w+s.unit+"　值 "+v,"small");
+      for(let j=0;j<cols;j++){
+        const cursor=i*cols+j+1, active=cursor===f.cursor;
+        const from=j===r.origin && row===(descending?r.row-1:r.row);
+        const mismatch=!descending && once[row][j]!==forward[row][j];
+        const amount=final[mode][row][j];
+        const cell=action(grid,"bag-cell"+(from?" bag-from":"")+(mismatch?" bag-diff":""),
+          name+" "+label+" 容量 "+j+" 价值 "+amount,String(amount),mode+cursor,()=>go(cursor));
+        pressed(cell,active);
+        if(active&&descending)cell.dataset.active="";
+      }
+    }
+  }
+  const work=add(panel,"st-work");
+  add(work,"",(first?.cursor===f.cursor?"首次分歧　":"")+item+" · 容量 "+r.capacity+s.unit+
+    "　逆序 "+r.once+"　正序 "+r.forward,"strong");
+  if(r.origin!==undefined){
+    const old=once[r.row-1][r.capacity], alt=forward[r.row-1][r.capacity];
+    add(work,"st-sub","逆序从上一行取 dp["+r.origin+"]　max("+old+", "+r.prior+" + "+value+") = "+r.once);
+    add(work,"st-sub","正序从本行取 dp["+r.origin+"]　max("+alt+", "+r.current+" + "+value+") = "+r.forward);
+  } else add(work,"st-sub","当前容量小于重量 "+weight+s.unit+"，两种顺序均沿用各自上一行。");
+  if(first?.cursor===f.cursor)return "正序将本轮刚写入的 dp["+first.origin+"] 再次用于 "+item+
+    "，同一件物品被重复选择。逆序读到的仍是上一行。";
+  return "点选任一格核对来源。黄色标出读取的位置，红色标出正序与逆序不同的值。";
+}
+
+function borderBoard(panel,model,f,go){
+  const {source:s,final}=model,[rows,cols]=s.shape,t=s.thickness;
+  const h=Math.max(0,rows-2*t),w=Math.max(0,cols-2*t);
+  head(panel,"方格边框 · "+cols+" 列 × "+rows+" 行","蓝色外圈与内部白格分别编号　·　角格虚线标出横竖重合",
+    "数到 "+f.cursor+" / "+final.total);
+  const wrap=add(panel,"st-scroll"),grid=add(wrap,"st-border");
+  grid.style.gridTemplateColumns="repeat("+cols+",minmax(26px,1fr))";
+  grid.style.maxWidth=cols*45+"px";
+  for(let cursor=1;cursor<=model.total;cursor++){
+    const cell=model.frame({cursor}).read, covered=cursor<=f.cursor;
+    const label=(cell.painted?"外圈":"内部")+" "+(cell.painted?cell.blue:cell.white);
+    const btn=action(grid,"border-cell"+(cell.painted?" blue":"")+(cell.cross?" overlap":""),
+      "第 "+cell.row+" 行第 "+cell.column+" 列，"+label,covered?(cell.painted?cell.blue:cell.white):"·",
+      "grid"+cursor,()=>go(cursor));
+    pressed(btn,cursor===f.cursor);
+    if(cursor===f.cursor)btn.dataset.active="";
+  }
+  const work=add(panel,"st-work");
+  add(work,"","蓝色 "+final.blue+" 格　白色 "+final.white+" 格　共 "+final.total+" 格","strong");
+  add(work,"st-sub","横边 "+(rows-h)+" × "+cols+"，两侧其余 "+(cols-w)+" × "+h+
+    "。若整条横边和竖边都相加，重合的 "+final.overlap+" 格要各减一次。");
+  add(work,"st-sub","留白 "+w+" × "+h+" = "+final.white+"，外圈 "+final.total+" − "+final.white+" = "+final.blue+"。");
+  return tableDetail(s,f,final);
+}
+
 export function stepsScene(lab, model) {
   const { scene, stage, state, set, button, animate, status, control } = lab;
   const { source: s, total } = model;
@@ -441,7 +514,8 @@ export function stepsScene(lab, model) {
       const focused = panel.contains(document.activeElement) ? document.activeElement?.dataset.focus : null;
       const wasOpen = panel.querySelector(".st-more")?.open;
       panel.replaceChildren();
-      status.textContent = binary
+      status.textContent = s.kind==="knapsack" ? bagBoard(panel, model, frame, go) :
+        s.kind==="border" ? borderBoard(panel, model, frame, go) : binary
         ? searchBoard(panel, model, frame, go)
         : scheduleBoard(panel, model, frame, go, pick, active);
       const scroll = panel.querySelector(".st-scroll"),
