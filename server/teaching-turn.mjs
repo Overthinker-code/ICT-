@@ -622,6 +622,17 @@ export async function writeAnswer(context, entry, { signal, emit, checkpoint }, 
         ? {id:"measured-silhouettes",server:stageTool.server,name:stageTool.name,
            arguments:{title:"由三视图还原积木",projections:measuredProjection}}
         : firstCall;
+      // Carry teaching constraints into a text-only answer without replaying
+      // scene plans. Never try to strip parts of the learner's own wording.
+      const teachingInstructions = [
+        user.instructions,
+        experiment?.coaching ? "experiment_parameters.coaching 由画布当前参数复算。针对所选读数回答，解释与原题不同的原因。若预测选错，先点明学生选了什么及哪个观测与预测不符。若正在挑战，先给一个能验证的方向，勿直接给出设置答案。目标已经达到时说明满足的条件，给出一个可迁移的问题。不得推断未提供的选择或声称已掌握。用户要求另做、简答或推导时按其要求。" : "",
+        experiment?.figure ? "用户带入了某一步图解。请以 experiment_parameters.figure 中的具体模块、词元、教学向量和已核对的读数说明原因。行号、头号从 1 开始。仅用提供的数据，不得说这是大模型的真实权重。" : "",
+        translationRequest(q) ?
+          "这是翻译请求。直接按用户指定的目标语言给出译文。要求一句时只输出那一句，不能把中文原句改写成中文。" : "",
+        !independentExplanation(q) && !translationRequest(q) ? "尊重用户对提示、出题或暂不揭晓的要求，别提前给出解答。只询问缺失条件时直接给出简短的缺项。" : "",
+      ];
+      const hintInstruction = context.mode === "hint" ? "分层提示：只给下一步提示并等待作答。" : "";
       const next = localSolver ? async observations=>({
         calls:[],finish:"stop",
         text:observations.find(o=>o.has_view)?.summary || "离线实验未能核对这组条件，问题已保留。连接模型后可以继续讲解。"
@@ -646,13 +657,9 @@ export async function writeAnswer(context, entry, { signal, emit, checkpoint }, 
         emit,
         signal,
         learnerInstructions: user.instructions,
+        answerInstructions: [...teachingInstructions, hintInstruction].filter(Boolean).join("\n"),
         instructions: [
-          user.instructions,
-          experiment?.coaching ? "experiment_parameters.coaching 由画布当前参数复算。针对所选读数回答，解释与原题不同的原因。若预测选错，先点明学生选了什么及哪个观测与预测不符。若正在挑战，先给一个能验证的方向，勿直接给出设置答案。目标已经达到时说明满足的条件，给出一个可迁移的问题。不得推断未提供的选择或声称已掌握。用户要求另做、简答或推导时按其要求。" : "",
-          experiment?.figure ? "用户带入了某一步图解。请以 experiment_parameters.figure 中的具体模块、词元、教学向量和已核对的读数说明原因。行号、头号从 1 开始。仅用提供的数据，不得说这是大模型的真实权重。" : "",
-          translationRequest(q) ?
-            "这是翻译请求。直接按用户指定的目标语言给出译文。要求一句时只输出那一句，不能把中文原句改写成中文。" : "",
-          !independentExplanation(q) && !translationRequest(q) ? "尊重用户对提示、出题或暂不揭晓的要求，别提前给出解答。只询问缺失条件时直接给出简短的缺项。" : "",
+          ...teachingInstructions,
           !firstCall && !photo && !experiment && !lookup && !calculusPlan && !context.instrument &&
           !planningDiagram && !studentTest && !sourcePractice && context.mode === "explain" &&
           context.labDisplay !== "text" && independentExplanation(q) && !translationRequest(q) &&
@@ -672,7 +679,7 @@ export async function writeAnswer(context, entry, { signal, emit, checkpoint }, 
           photo && context.labDisplay === "canvas" ?
             "把本轮原图读到的题干和各小问写入工具的 source.originalText。建模前对照原图逐字符复读各小问中的点、棱与平面，A 和 A₁ 等不同点不可混淆。保留图上的坐标、方向、正负号。物理速度图按曲线标的物块读取各自初末速度，把第一次交点的横、纵坐标分别记为共速时刻和共速速度，禁止把终点当交点。保留图上符号单位，原图确实看不清时才列入 uncertainties。" : "",
           !previousStage && sceneContext.length ? "若本轮明确要求继续改已有实验，使用 revise 仅改变化的条件。新输入题目或上传题图请用 build。最近版本：" + JSON.stringify(sceneContext) : "",
-          context.mode === "hint" ? "分层提示：只给下一步提示并等待作答。" : "",
+          hintInstruction,
         ]
           .filter(Boolean)
           .join("\n"),
