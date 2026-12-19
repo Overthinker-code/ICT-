@@ -3,6 +3,53 @@ import { assessAnswer, gradingKey, practiceHint } from "./grading.mjs";
 import { bad, ownedChat, str } from "./http-input.mjs";
 import { checkPart, finishParts } from "./steps.mjs";
 import { atomic, dashboard, remember, row, rows, run } from "./store.mjs";
+import { studySources, permittedSource } from "./study-sources.mjs";
+import { day } from "./study-calendar.mjs";
+import { reviewAfter } from "./study-review.mjs";
+import { studyFocus } from "../shared/study-focus.mjs";
+
+function scheduleReview(user, a, kind, correct, independent, at) {
+  if (!a.review_of || kind === "repeat") return;
+  const root = ownedMistake(user, a.review_of);
+  const last = row(
+    `SELECT id FROM exercises WHERE user=? AND review_of=? AND practice_kind!='repeat'
+     AND correct IS NOT NULL ORDER BY graded_at DESC,rowid DESC LIMIT 1`,
+    user, root.id,
+  );
+  // Resolving an old "check" after a newer answer must not move the due date.
+  if (last?.id !== a.id) return;
+  const previous = row(
+    `SELECT id,correct,graded_at,verified_at,review_due,practice_kind FROM exercises WHERE user=? AND review_of=?
+     AND id!=? AND practice_kind!='repeat' AND correct IS NOT NULL ORDER BY graded_at DESC,rowid DESC LIMIT 1`,
+    user, root.id, a.id,
+  );
+  const due = root.review_due ?? (previous?.correct ? previous.review_due ?? previous.graded_at + day : null);
+  const verifiedAt = row("SELECT verified_at FROM exercises WHERE user=? AND id=?", user, root.id)?.verified_at;
+  // Older rows only kept the latest pass on the original. Preserve it when
+  // the exact checked transfer and its timestamp agree, before replacing it.
+  if (verifiedAt && previous?.correct && previous.practice_kind === "transfer" &&
+      previous.graded_at === verifiedAt && previous.verified_at == null && previous.review_due == null) {
+    run("UPDATE exercises SET verified_at=?, review_due=? WHERE id=? AND user=?",
+      verifiedAt, due, previous.id, user);
+  }
+  const next = reviewAfter({
+    correct, independent, transfer: kind === "transfer", created: a.created, at,
+    due, verifiedAt,
+  });
+  // Store the outcome on the actual attempt as well as the current root.
+  // A later failure can reset the interval without erasing a past success.
+  run(
+    "UPDATE exercises SET review_due=?,verified_at=? WHERE user=? AND id=?",
+    next.due, next.verifiedAt, user, a.id,
+  );
+  // An optional, early independent success leaves the current interval
+  // intact. The early attempt itself never receives a verification mark.
+  const keep = correct && independent && due > at;
+  run(
+    "UPDATE exercises SET review_due=?,verified_at=?,deferred_until=NULL WHERE user=? AND id=?",
+    next.due, keep ? verifiedAt : next.verifiedAt, user, root.id,
+  );
+}
 
 export function practiceRoutes(app) {
   app.get("/api/exercises/:id/steps", (req, res) => {
@@ -72,12 +119,7 @@ export function practiceRoutes(app) {
         correct ? "本人对照参考答案确认" : "本人核对后选择订正",
         a.id,
       );
-      if (a.review_of && a.practice_kind !== "repeat")
-        run(
-          "UPDATE exercises SET review_due=?,verified_at=NULL WHERE id=?",
-          correct ? Date.now() + 86400000 : null,
-          a.review_of,
-        );
+      scheduleReview(user, a, a.practice_kind, correct, false, Date.now());
     });
     res.json(dashboard(user));
   });
@@ -183,52 +225,28 @@ export function practiceRoutes(app) {
         a.used_hint,
         now,
       );
-      if (a.review_of && ok !== null && kind !== "repeat") {
-        const root = ownedMistake(user, a.review_of);
-        const previous =
-          root.review_due == null
-            ? row(
-                "SELECT correct,graded_at FROM exercises WHERE review_of=? AND id!=? AND practice_kind!='repeat' AND correct IS NOT NULL ORDER BY graded_at DESC,rowid DESC LIMIT 1",
-                root.id,
-                a.id,
-              )
-            : null;
-        const due =
-          root.review_due ??
-          (previous?.correct ? previous.graded_at + 86400000 : null);
-        const verified =
-          ok &&
-          kind === "transfer" &&
-          !a.used_hint &&
-          !revised &&
-          due &&
-          a.created >= due;
-        run(
-          "UPDATE exercises SET review_due=?,verified_at=?,deferred_until=NULL WHERE id=?",
-          ok ? now + (verified ? 7 : 1) * 86400000 : null,
-          verified ? now : null,
-          root.id,
-        );
-      }
-      if (req.user.auto && a.can_learn && ok !== null) {
+      if (ok !== null) scheduleReview(user, a, kind, ok, !a.used_hint && !revised, now);
+      if (req.user.auto && a.can_learn && ok !== null && kind !== "repeat" && !a.detached_variant) {
         const scope = ownedChat(user, a.chat).project;
         const stats = rows(
-          `SELECT e.correct FROM exercises e JOIN messages m ON m.id=e.message JOIN chats c ON c.id=e.chat
-          WHERE e.user=? AND e.topic=? AND c.project IS ? AND m.can_learn=1 AND e.correct IS NOT NULL AND e.import_key IS NULL
-          AND c.deleted=0 ORDER BY coalesce(e.graded_at,e.created) DESC,e.rowid DESC LIMIT 5`,
+          `SELECT e.id,e.correct,ea.hinted,EXISTS(SELECT 1 FROM step_entries s WHERE s.exercise=e.id AND s.status!='correct') revised
+          ${studySources} JOIN exercise_attempts ea ON ea.exercise=e.id AND ea.owner=e.user
+          WHERE e.user=? AND e.topic=? AND c.project IS ? AND e.correct IS NOT NULL AND e.import_key IS NULL
+          AND ea.grader_version=1 AND ea.kind!='repeat' AND ea.at<=? AND ${permittedSource}
+          ORDER BY coalesce(e.graded_at,e.created) DESC,e.rowid DESC LIMIT 5`,
           user,
           a.topic,
           scope,
+          now,
         );
-        remember(
+        const focus = studyFocus({ kind, ...grade, steps: work?.parts });
+        if (stats[0]?.id === a.id) remember(
           user,
           "review:" + (scope || "personal") + ":" + a.topic,
-          (ok ? "最近一次答对" : "建议复习") +
-            "，最近 " +
-            stats.length +
-            " 次作答中答对 " +
-            stats.filter((x) => x.correct).length +
-            " 次",
+          (ok ? a.used_hint ? "最近一次提示后答对" : revised ? "最近一次订正后答对" : "最近一次独立答对" : "最近一次需订正") +
+            "，最近 " + stats.length + " 次作答中独立答对 " +
+            stats.filter((x) => x.correct && !x.hinted && !x.revised).length + " 次。" +
+            (focus ? "下次先练「" + focus.skill + "」。" : ""),
           a.prompt,
           a.topic,
           scope,

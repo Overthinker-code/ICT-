@@ -51,6 +51,7 @@ export function StudyPlan({
             <details>
               <summary>为什么推荐</summary>
               <Answer text={item.evidence} />
+              {item.suggestion && <p>{item.suggestion}</p>}
               {item.note && <p>你的错因笔记 · {item.note}</p>}
               <button onClick={() => source(item)}>
                 回到原题 <ChevronRight size={13} />

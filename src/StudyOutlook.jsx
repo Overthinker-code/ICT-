@@ -110,6 +110,7 @@ function ActivityTrace({ days }) {
   return (
     <div className="growth-trace">
       <div className="growth-legend">
+        <strong>近 14 天</strong>
         <span>已核对</span>
         <span>其中独立答对</span>
       </div>
@@ -137,46 +138,61 @@ function ActivityTrace({ days }) {
 export function Growth({ report }) {
   if (!report) return null;
   const { today, current, previous } = report;
-  if (!current.checked && !previous.checked && !current.pending) return null;
+  if (!current.checked && !previous.checked && !current.pending && !previous.pending) return null;
   return (
-    <details className="path-fold">
-      <summary>
-        <ChartNoAxesCombined size={16} />
-        成长报告 · 今日核对 {today.checked} 次<ChevronDown size={15} />
-      </summary>
+    <section className="path-progress" aria-label="近七天作答数据">
+      <h3>近 7 天</h3>
+      <dl>
+        {[
+          ["已核对", current.checked],
+          ["独立答对", current.independent],
+          ["独立订正", current.corrected ?? 0],
+        ].map(([name, n]) => (
+          <div key={name}>
+            <dt>{name}</dt>
+            <dd>{n}</dd>
+          </div>
+        ))}
+      </dl>
       {report.daily && <ActivityTrace days={report.daily} />}
-      <table className="path-growth">
-        <thead>
-          <tr>
-            <th>练习与实验</th>
-            <th>近 7 天</th>
-            <th>此前 7 天</th>
-          </tr>
-        </thead>
-        <tbody>
-          {[
-            ["days", "有核对记录的天数"],
-            ["checked", "已核对"],
-            ["correct", "答对"],
-            ["independent", "独立答对"],
-            ["corrected", "独立订正的题目或实验"],
-            ["verified", "延迟迁移通过"],
-          ].map(([key, label]) => (
-            <tr key={key}>
-              <th scope="row">{label}</th>
-              <td>{current[key]}</td>
-              <td>{previous[key]}</td>
+      <details className="path-fold">
+        <summary>
+          <ChartNoAxesCombined size={16} />
+          成长报告 · 今日核对 {today.checked} 次<ChevronDown size={15} />
+        </summary>
+        <table className="path-growth">
+          <thead>
+            <tr>
+              <th>练习与实验</th>
+              <th>近 7 天</th>
+              <th>此前 7 天</th>
             </tr>
-          ))}
-        </tbody>
-      </table>
-      <p>
-        以实际提交为准，不含手动收录和原题重做。独立订正按同一原题的后续练习或同一实验去重。
-        {current.pending ? "近 7 天另有 " + current.pending + " 次待确认。" : ""}
-        {current.checked > current.independent && current.correct > current.independent
-          ? "下次可尝试不看提示，独立完成一道变式。"
-          : ""}
-      </p>
-    </details>
+          </thead>
+          <tbody>
+            {[
+              ["days", "有核对记录的天数"],
+              ["checked", "已核对"],
+              ["correct", "答对"],
+              ["independent", "独立答对"],
+              ["assisted", "提示或订正后答对"],
+              ["selfChecked", "本人核对"],
+              ["corrected", "独立订正的题目或实验"],
+              ["verified", "延迟迁移通过"],
+            ].map(([key, label]) => (
+              <tr key={key}>
+                <th scope="row">{label}</th>
+                <td>{current[key] ?? 0}</td>
+                <td>{previous[key] ?? 0}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+        <p>
+          不含手动收录和原题重做。未用提示、未返工且由系统核对正确，才计入独立答对。独立订正按同一原题或同一实验去重。
+          {current.pending ? "近 7 天另有 " + current.pending + " 次待确认。" : ""}
+          {current.assisted > 0 ? "下次可尝试不看提示，独立完成一道变式。" : ""}
+        </p>
+      </details>
+    </section>
   );
 }

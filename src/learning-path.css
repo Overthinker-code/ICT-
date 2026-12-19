@@ -1,21 +1,19 @@
-.study-home .learning-path {
+.profile-dashboard .learning-path {
   --path-ink: var(--profile-ink, #173f39);
   --path-muted: #546e66;
   --path-green: var(--profile-accent, #07685a);
-  border-top: 1px solid var(--hair);
-  padding-top: 18px;
   color: var(--path-ink);
   font-size: 13px;
   line-height: 1.65;
   overflow-wrap: anywhere;
 }
-.learning-path button:not(.primary), .study-home .path-error button {
+.learning-path button:not(.primary), .profile-dashboard .path-error button {
   font-size: 13px;
   color: var(--path-green, #07685a);
   padding: 4px 0;
 }
 .learning-path summary { cursor: pointer; color: var(--path-muted); }
-.learning-path summary:hover, .learning-path button:not(.primary):enabled:hover, .study-home .path-error button:hover {
+.learning-path summary:hover, .learning-path button:not(.primary):enabled:hover, .profile-dashboard .path-error button:hover {
   color: #005049;
   text-decoration: underline;
   text-underline-offset: 3px;
@@ -45,7 +43,7 @@
   gap: 10px;
 }
 .path-form label { display: grid; gap: 4px; font-weight: 550; }
-.study-home .path-form input {
+.profile-dashboard .path-form input {
   width: 100%; min-width: 0; box-sizing: border-box;
   color: var(--path-ink); font: 400 14px/1.5 system-ui,sans-serif; background: #fff;
   border: 1px solid #c7d8d1; border-radius: 9px; padding: 8px 10px;
@@ -65,13 +63,13 @@
   padding: 14px 0;
 }
 .path-task + .path-task { border-top: 1px dashed var(--hair); }
-.study-home .path-task h3 { margin: 4px 0; color: var(--path-ink); font: 600 16px/1.5 system-ui,sans-serif; }
+.profile-dashboard .path-task h3 { margin: 4px 0; color: var(--path-ink); font: 600 16px/1.5 system-ui,sans-serif; }
 .path-task small { color: var(--path-green); font-weight: 500; margin: 0; }
 .path-task details { font-size: 13px; }
 .path-task details[open] { padding-top: 4px; }
 .path-task details[open] summary { margin-bottom: 6px; }
 .path-actions { display: grid; justify-items: end; gap: 2px; }
-.study-home .path-actions button.primary { font-size: 13px; padding: 8px 12px; margin-bottom: 4px; }
+.profile-dashboard .path-actions button.primary { font-size: 13px; padding: 8px 12px; margin-bottom: 4px; }
 .path-actions button:not(.primary) { font-size: 12px; color: var(--path-muted); }
 .path-actions button[aria-pressed="true"] { color: var(--path-green); font-weight: 600; }
 .path-more { margin: 0 auto 12px; }
@@ -92,7 +90,179 @@
 .path-skill span { flex: none; font-size: 12px; border-radius: 6px; padding: 2px 8px; background: #eaf5ee; color: #086553; }
 .path-skill span:is([data-state="需要订正"], [data-state="复习到期"]) { background: #fff1dc; color: #84491b; }
 .path-skill span[data-state="待确认"] { background: #edf1f4; color: #465967; }
-@media (max-width: 550px) {
+@container (max-width: 480px) {
   .path-task, .path-form { grid-template-columns: minmax(0, 1fr); }
   .path-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; }
 }
+
+/* Both the overview and the dedicated plan use the same task actions. */
+.learning-path > header,
+.learning-path > header > div,
+.learning-path :is(h2, button, .path-goal strong, .path-upcoming header, .path-empty > div),
+.path-paused > div {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+.learning-path > header {
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.learning-path h2, .learning-path h3 {
+  margin: 0;
+  font: 630 17px/1.5 system-ui, sans-serif;
+  color: var(--path-ink);
+}
+.learning-path.path-full > header h2 { font-size: 21px; }
+.learning-path.path-full > header { margin-bottom: 16px; }
+.learning-path button.path-adjust {
+  padding: 7px 12px;
+  border: 1px solid var(--profile-border);
+  border-radius: 9px;
+  min-height: 36px;
+}
+.learning-path button.path-adjust:is(:hover, [aria-expanded="true"]) {
+  background: var(--profile-tint);
+  text-decoration: none;
+}
+.path-columns {
+  display: grid;
+  align-items: start;
+  grid-template-columns: minmax(0, 1fr) minmax(310px, 34%);
+  gap: var(--desk-gap);
+}
+.path-main, .path-insights { min-width: 0; }
+.path-main .path-meta:first-child { margin-top: 0; }
+.path-main .path-goal { color: var(--path-green); margin-bottom: 13px; }
+.path-main .path-goal strong { font-size: 15px; }
+.path-main .path-time { margin: 9px 0 12px; height: 5px; }
+.path-main .path-task { padding: 18px 0; }
+.path-main .path-task + .path-task { border-top-style: solid; }
+.path-main .path-task small { font-size: 12.5px; }
+.path-task small svg { flex: none; }
+.path-main .path-task[data-action="transfer"] small { color: #85531b; }
+.profile-dashboard .path-main .path-task h3 { font-size: 17px; margin: 5px 0 6px; }
+.path-task h3 span { font-weight: 480; color: var(--path-green); }
+.path-task p { font-size: 13.5px; margin: 3px 0; }
+.path-task p.path-suggestion { color: #1b5146; }
+.path-task details { margin-top: 6px; }
+.path-task details button { display: inline-flex; margin-right: 14px; }
+.path-source {
+  padding: 10px 14px;
+  background: var(--profile-faint);
+  border-radius: 11px;
+}
+.path-source .answer { font-size: 14px; margin: 0; }
+.path-attempts { margin-top: 8px; }
+.path-task .path-attempts button:not(.primary) {
+  width: 100%;
+  text-align: left;
+  border-top: 1px solid var(--hair);
+  padding: 8px 0;
+  margin: 0;
+}
+.path-attempts time { color: var(--path-muted); min-width: 50px; font-variant-numeric: tabular-nums; }
+.path-attempts button svg { margin-left: auto; }
+.path-task .path-actions { align-self: start; padding-top: 3px; }
+.profile-dashboard .path-actions button.primary { min-height: 36px; border-radius: 10px; }
+.profile-dashboard .path-main .path-task + .path-task .path-actions button.primary {
+  background: var(--profile-tint); color: var(--path-green);
+}
+.profile-dashboard .path-main .path-task + .path-task .path-actions button.primary:hover {
+  background: #d8eee5; color: #005148;
+}
+.learning-path .path-actions button:not(.primary) { min-height: 28px; }
+.learning-path .path-skill > summary { gap: 5px; font-size: 13.5px; padding-block: 10px; }
+.learning-path .path-skill > summary svg:last-child { margin: 0; }
+.learning-path .path-practice { font-weight: 550; }
+.path-insights { display: grid; gap: 18px; }
+.path-insights .path-skills { border: 0; }
+.path-insights .path-skills > summary { padding-top: 0; font-size: 16px; }
+.path-skills > p { margin: 0 0 10px; }
+.path-skills .path-skill { border-top: 1px solid var(--hair); }
+.learning-path .path-upcoming { padding: 15px 0; border-top: 1px solid var(--hair); }
+.path-upcoming header { margin-bottom: 6px; color: var(--path-green); }
+.path-upcoming h3 { font-size: 15px; }
+.path-upcoming > div, .path-preview footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  font-size: 13px;
+  gap: 6px 16px;
+  padding: 5px 0;
+}
+.path-upcoming time { color: var(--path-muted); font-variant-numeric: tabular-nums; }
+.path-preview h2 svg { color: var(--path-green); }
+.profile-dashboard .path-preview {
+  padding: 17px 19px 14px;
+  border: 1px solid #dcebe5;
+  background: #f5faf7;
+  border-radius: 16px;
+}
+.path-preview .path-task { padding: 11px 0; }
+.path-preview .path-task .path-actions { align-self: center; }
+.path-preview footer { border-top: 1px solid var(--hair); color: var(--path-muted); padding: 10px 0 0; }
+.path-preview > p { margin: 10px 0 3px; }
+.path-preview .path-upcoming { padding-bottom: 0; }
+.path-paused, .learning-path .path-empty {
+  background: var(--profile-faint);
+  border-radius: 16px;
+  padding: clamp(18px, 3.2cqw, 34px);
+  margin-bottom: 18px;
+}
+.path-empty > svg, .path-paused > svg { color: var(--path-green); margin-bottom: 8px; }
+.learning-path .path-empty p, .learning-path.path-paused p { font-size: 14px; max-width: 42em; margin: 7px 0 15px; }
+.path-paused > div, .learning-path .path-empty > div { gap: 16px; flex-wrap: wrap; }
+.learning-path .path-empty .primary, .path-paused .primary { padding: 9px 13px; font-size: 13px; }
+.path-evidence-intro ol { padding: 0; list-style: none; counter-reset: stage; }
+.path-evidence-intro li {
+  color: var(--path-muted);
+  counter-increment: stage;
+  position: relative;
+  padding: 2px 0 16px 38px;
+}
+.path-evidence-intro li::before {
+  content: counter(stage);
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 25px;
+  height: 25px;
+  text-align: center;
+  border-radius: 50%;
+  background: var(--profile-tint);
+  color: var(--path-green);
+  font: 600 13px/25px system-ui, sans-serif;
+}
+.path-evidence-intro li b { display: block; color: var(--path-ink); font-size: 14px; font-weight: 600; }
+@container (max-width: 805px) {
+  .path-columns { grid-template-columns: minmax(0,1fr); gap: 22px; }
+  .path-insights { grid-template-columns: repeat(2, minmax(0,1fr)); align-items: start; }
+  .path-insights > :only-child { grid-column: 1/-1; }
+}
+@container (max-width: 610px) {
+  .path-insights { grid-template-columns: minmax(0,1fr); }
+  .learning-path.path-full > header h2 { font-size: 18px; }
+  .learning-path .path-form { padding: 12px; }
+  .learning-path .path-days button:not(.primary) { padding-inline: 1px; }
+}
+@container (max-width: 480px) {
+  .profile-dashboard .path-preview { padding: 14px; }
+  .path-preview .path-task .path-actions { align-self: start; }
+  .path-main .path-task { gap: 6px; }
+  .path-task .path-actions { gap: 4px 12px; }
+  .path-preview footer { font-size: 12px; }
+}
+.learning-path .path-draft {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 16px;
+  padding: 12px 14px;
+  background: #fff9ef;
+  border-radius: 10px;
+  color: #805626;
+  overflow-wrap: anywhere;
+}
+.learning-path .path-draft p { flex-basis: 100%; }

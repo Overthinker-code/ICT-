@@ -1,4 +1,5 @@
 import { diagnosis } from "./mistake-diagnosis.mjs";
+import { causeTags } from "../shared/study-focus.mjs";
 import { StepHistory } from "./StepExercise.jsx";
 import React, { useState, useEffect } from "react";
 import {
@@ -18,6 +19,8 @@ import {
   Printer,
   Plus,
   Layers,
+  Target,
+  Clock3,
   Undo2,
 } from "lucide-react";
 import { Sheet, upload, accept, sizeLabel } from "./Materials.jsx";
@@ -266,21 +269,37 @@ function RecallSheet({ items, close, repeat }) {
 }
 
 const causes = [
-  ["漏看条件", "漏看条件："],
-  ["思路偏差", "思路偏差："],
-  ["符号或单位", "符号或单位："],
-  ["计算失误", "计算失误："],
+  ...causeTags.map(([label]) => [label, label + "："]),
   ["下次检查", "下次检查："]
 ];
-function MistakeCard({ item, onReview, onOriginal, onSaved, repeat, attemptIndex, drafts }) {
-  const [note, setNote] = useState(() => drafts.current.get(item.id) ?? item.note ?? ""),
+function MistakeCard({ item, onReview, onOriginal, onSaved, repeat, attemptIndex, drafts, enabled }) {
+  const [base, setBase] = useState(() => drafts.current.get(item.id)?.base ?? item.note ?? "");
+  const [note, setNote] = useState(() => drafts.current.get(item.id)?.text ?? item.note ?? ""),
     [status, setStatus] = useState(""),
     [saving, setSaving] = useState(false);
   const editor = React.useRef(null);
-  const dirty = note !== (item.note ?? "");
+  const dirty = note !== base;
+  const [conflict, setConflict] = useState(null);
+  // A filter change or due-time refresh may load a newer note. A draft
+  // keeps the original comparison value until the student reconciles it.
+  useEffect(() => {
+    const latest = item.note ?? "";
+    if (base === latest) return;
+    if (dirty && note !== latest) {
+      setConflict(latest);
+      return;
+    }
+    setNote(latest);
+    setBase(latest);
+    drafts.current.delete(item.id);
+  }, [base, dirty, drafts, item.id, item.note, note]);
+  const reviewDate = item.review_eligible ? item.review_due ?? item.touched + 86400000 : null;
+  const due = !!item.review_ready && enabled;
+  const deferred = item.deferred_until > Math.max(Date.now(), reviewDate || 0);
+  const target = enabled ? item.coaching : null;
   function edit(text) {
-    if (text === (item.note ?? "")) drafts.current.delete(item.id);
-    else drafts.current.set(item.id, text);
+    if (text === base) drafts.current.delete(item.id);
+    else drafts.current.set(item.id, { text, base });
     setNote(text);
     setStatus("");
   }
@@ -294,7 +313,7 @@ function MistakeCard({ item, onReview, onOriginal, onSaved, repeat, attemptIndex
     });
   }
   const [attempts, setAttempts] = useState(null);
-  const diagnosisResult = diagnosis(attempts);
+  const diagnosisResult = enabled && item.canCoach ? diagnosis(attempts, item.note) : null;
   const [panel, setPanel] = useState(null);
   const [failure, setFailure] = useState("");
   const [retry, reload] = useState(0);
@@ -321,8 +340,10 @@ function MistakeCard({ item, onReview, onOriginal, onSaved, repeat, attemptIndex
           {item.tries > 0 && <small>变式 {item.tries} 次</small>}
           {item.project_name && <small><FolderOpen size={13}/> {item.project_name}</small>}
         </div>
-        <span className={"review-state" + (item.last_correct ? " passed" : "")}>
-          {item.verified_at
+        <span className={"review-state" + (item.last_correct && !due ? " passed" : "")}>
+          {due
+            ? "复习到期"
+            : item.verified_at
             ? "已通过延迟验证"
             : item.last_correct
               ? "变式已答对"
@@ -339,6 +360,23 @@ function MistakeCard({ item, onReview, onOriginal, onSaved, repeat, attemptIndex
         <Answer text={"参考答案 · " + String(item.reference)} />
         {item.note && <p>错因笔记 · {item.note}</p>}
       </div>
+      {target && (
+        <div className="book-focus">
+          <Target size={15} />
+          <b>{target.source === "note" ? "我的标记 · " + target.label : "下次练习 · " + target.skill}</b>
+          <span>{target.suggestion}</span>
+        </div>
+      )}
+      {reviewDate && enabled && !item.recycled && (
+        <div className="book-focus" data-due={due}>
+          <Clock3 size={15} />
+          <b>{due ? "已到复习时间" : deferred ? "提醒已推迟" : "下次验证"}</b>
+          <time dateTime={new Date(deferred ? item.deferred_until : reviewDate).toISOString()}>
+            {new Date(deferred ? item.deferred_until : reviewDate).toLocaleString("zh-CN", { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" })}
+          </time>
+          <span>{due ? "换个情境，试着独立答题。" : reviewDate > Date.now() ? "提前练习不计入延迟验证。" : ""}</span>
+        </div>
+      )}
       <div className="mistake-links">
         {item.unfinished && (
           <button
@@ -348,7 +386,10 @@ function MistakeCard({ item, onReview, onOriginal, onSaved, repeat, attemptIndex
             继续上次练习
           </button>
         )}
-        <button className="retry-mistake" onClick={() => onReview(item)}>
+        {due && <button className="retry-mistake" onClick={() => onReview(item, "transfer")}>
+          换个情境验证 <ArrowUpRight size={14} />
+        </button>}
+        <button className={due || item.unfinished ? "" : "retry-mistake"} onClick={() => onReview(item)}>
           <RotateCcw size={14} />
           练一道变式
         </button>
@@ -360,7 +401,7 @@ function MistakeCard({ item, onReview, onOriginal, onSaved, repeat, attemptIndex
         {!item.recycled && (
           <button onClick={() => repeat(item)}>重做原题</button>
         )}
-        {item.last_correct === 1 && (
+        {item.last_correct === 1 && !due && (
           <button onClick={() => onReview(item, "transfer")}>
             换个情境验证
           </button>
@@ -374,14 +415,6 @@ function MistakeCard({ item, onReview, onOriginal, onSaved, repeat, attemptIndex
           </button>
         </div>
       </div>
-      {item.last_correct === 1 && (
-        <small className="schedule-date">
-          下次验证 ·{" "}
-          {new Date(
-            item.review_due ?? item.touched + 86400000,
-          ).toLocaleDateString("zh-CN")}
-        </small>
-      )}
       <div id={detailId} hidden={!panel} className="mistake-explained">
       {panel==="history" && <section className="mistake-history" aria-label="学习记录">
         {failure ? <p role="alert">{failure} <button onClick={()=>reload(n=>n+1)}>重试</button></p> :
@@ -418,11 +451,13 @@ function MistakeCard({ item, onReview, onOriginal, onSaved, repeat, attemptIndex
                   ? "待核对"
                   : "需订正"}
               {a.hinted ? " · 用过提示" : ""}
+              {a.grader_version === 2 ? " · 本人核对" : ""}
+              {a.verified_at === a.at ? " · 延迟验证通过" : ""}
             </small>
             <Answer text={a.prompt} />
             <div className="attempt-response"><small>我的作答</small><Answer text={String(a.submitted)} /></div>
             {a.kind !== "manual" && a.reason && <small>{a.reason}</small>}
-            {a.id !== item.id && attemptIndex?.has(a.id) && <button onClick={()=>onOriginal(attemptIndex.get(a.id))}>
+            {a.id !== item.id && (a.chat || attemptIndex?.has(a.id)) && <button onClick={()=>onOriginal(attemptIndex?.get(a.id) || a)}>
               回到这次作答 <ArrowUpRight size={13}/>
             </button>}
             {a.steps?.length > 0 && <StepHistory parts={a.steps} />}
@@ -443,18 +478,28 @@ function MistakeCard({ item, onReview, onOriginal, onSaved, repeat, attemptIndex
         <form
           onSubmit={async (e) => {
             e.preventDefault();
-            if (saving || !dirty) return;
+            if (saving || !dirty || conflict !== null) return;
             setSaving(true);
             try {
               const r = await api("mistakes/" + item.id + "/note", "PUT", {
                 text: note,
+                base,
               });
               setNote(r.note);
+              setBase(r.note);
               drafts.current.delete(item.id);
               onSaved(item.id, r.note);
               setStatus("已保存错因笔记");
             } catch (err) {
               setStatus(err.message);
+              if (err.status === 409) {
+                try {
+                  const latest = await api("mistakes/" + item.id + "/note");
+                  setConflict(latest.note);
+                } catch (readError) {
+                  setStatus(readError.message);
+                }
+              }
             } finally {
               setSaving(false);
             }
@@ -482,11 +527,32 @@ function MistakeCard({ item, onReview, onOriginal, onSaved, repeat, attemptIndex
             }}
             placeholder="哪一步想错了？下次怎样检查？"
           />
+          {conflict !== null && (
+            <div className="book-note-conflict" role="alert">
+              <b>另一处已保存的内容</b>
+              <p>{conflict || "这条笔记已清空。"}</p>
+              <button type="button" onClick={() => {
+                onSaved(item.id, conflict, false);
+                setBase(conflict);
+                drafts.current.set(item.id, { text: note, base: conflict });
+                setConflict(null);
+                setStatus("已同步最新版本。请核对草稿后再保存。");
+              }}>继续编辑草稿</button>
+              <button type="button" onClick={() => {
+                onSaved(item.id, conflict);
+                drafts.current.delete(item.id);
+                setNote(conflict);
+                setBase(conflict);
+                setConflict(null);
+                setStatus("已载入最新笔记");
+              }}>采用最新笔记</button>
+            </div>
+          )}
           <div className="note-footer">
             <small role="status">{status || (dirty ? "仅在当前错题本页面保留草稿" : "")}</small>
             <small>{note.length} / 500</small>
             {dirty&&<button type="button" disabled={saving} onClick={()=>edit(item.note??"")}><Undo2 size={13}/>撤销</button>}
-            <button title="⌘ / Ctrl + Enter" disabled={saving || !dirty}>{saving?"保存中…":"保存笔记"}</button>
+            <button title="⌘ / Ctrl + Enter" disabled={saving || !dirty || conflict !== null}>{saving?"保存中…":"保存笔记"}</button>
           </div>
         </form>
       </section>}
@@ -502,6 +568,7 @@ export default function MistakeBook(props) {
 
 function AccountMistakes({
   accountKey,
+  enabled,
   openRecall = false,
   attemptIndex,
   counts,
@@ -521,7 +588,7 @@ function AccountMistakes({
     try {
       if(openRecall) return {filter:"pending"};
       const saved = JSON.parse(sessionStorage.getItem(stateKey));
-      if(!saved || !["pending","done","all"].includes(saved.filter))return {};
+      if(!saved || !["pending","done","all","due"].includes(saved.filter))return {};
       return {...saved,
         query:typeof saved.query==="string" ? saved.query.slice(0,100) : "",
         page:Number.isInteger(saved.page)&&saved.page>0&&saved.page<100000000 ? saved.page : 1};
@@ -530,7 +597,8 @@ function AccountMistakes({
     }
   });
   const [filter, setFilter] = useState(
-      counts.total ? stored.filter || (counts.pending ? "pending" : "done") : "pending",
+      counts.total && stored.filter && (enabled || stored.filter !== "due")
+        ? stored.filter : !counts.total || counts.pending ? "pending" : "done",
     ),
     [query, setQuery] = useState(counts.total ? stored.query ?? "" : ""),
     [page, setPage] = useState(stored.page || 1),
@@ -556,10 +624,14 @@ function AccountMistakes({
       () =>
         api("mistakes?" + request)
           .then((data) => {
+            if (data.accountKey !== accountKey) throw Error("账号已经切换，请重新打开错题本。");
             if (current) setPacket({ request, data });
           })
           .catch((e) => {
-            if (current) setError(e.message);
+            if (current) {
+              setPacket(null);
+              setError(e.message);
+            }
           }),
       query ? 140 : 0,
     );
@@ -567,8 +639,16 @@ function AccountMistakes({
       current = false;
       clearTimeout(handle);
     };
-  }, [request, reload]);
+  }, [request, reload, accountKey]);
   const data = packet?.request === request ? packet.data : null;
+  const dueCount = enabled ? packet?.data.dueCount || 0 : 0;
+  useEffect(() => {
+    if (!enabled || !data?.nextDue || recall || adding) return;
+    // A 30-day interval can exceed a browser's maximum timeout.
+    const delay = Math.min(2147483647, Math.max(1000, data.nextDue - Date.now() + 250));
+    const timer = setTimeout(() => setReload((n) => n + 1), delay);
+    return () => clearTimeout(timer);
+  }, [enabled, data, recall, adding]);
   // Restore the scroll position only on entry. Searching, filtering and
   // pagination can temporarily clear the list while another request is in flight.
   const entered = React.useRef(false);
@@ -601,7 +681,7 @@ function AccountMistakes({
     target?.querySelector(".book-title h2")?.focus({preventScroll:true});
     target?.scrollIntoView({block:"start"});
   }
-  function saved(id, note) {
+  function saved(id, note, refresh = true) {
     setPacket(
       (prev) =>
         prev && {
@@ -609,18 +689,20 @@ function AccountMistakes({
           data: {
             ...prev.data,
             items: prev.data.items.map((x) =>
-              x.id === id ? { ...x, note } : x,
+              x.id === id ? { ...x, note, practicePrompt: undefined, coaching: null } : x,
             ),
           },
         },
     );
+    if (refresh) setReload((n) => n + 1);
   }
   return (
     <section ref={bookRef} className="mistake-book review-book" aria-label="个人错题本">
       <div className="book-title">
         <div>
           <h2 tabIndex={-1}>我的错题本</h2>
-          <small>{counts.total ? (counts.pending ? "还有 "+counts.pending+" 道题的变式待练" : "已答对全部错题的变式") : "把遇到的难题留在这里，方便下次练习。"}</small>
+          <small>{counts.total ? (counts.pending ? "还有 "+counts.pending+" 道题的变式待练" : "已答对全部错题的变式") : "把遇到的难题留在这里，方便下次练习。"}
+            {dueCount > 0 && " · " + dueCount + " 道复习到期"}</small>
         </div>
         <div className="book-actions">
           {counts.total>0 && <button className="chip print-book" title="打印本页复习单" aria-label="打印本页复习单"
@@ -641,7 +723,7 @@ function AccountMistakes({
       {adding && (
         <ImportMistake
           projects={projects}
-          save={importMistake}
+          save={(entry) => importMistake({ ...entry, accountKey })}
           close={() => setAdding(false)}
           done={() => {
             setAdding(false);
@@ -656,6 +738,7 @@ function AccountMistakes({
         <div className="memory-filters" role="group" aria-label="按复习进度筛选">
           {[
             ["pending", "待复习", counts.pending],
+            ...((dueCount || filter === "due") ? [["due", "复习到期", dueCount]] : []),
             ["done", "变式已答对", counts.total - counts.pending],
             ["all", "全部", counts.total],
           ].map(([v, n, k]) => (
@@ -713,6 +796,7 @@ function AccountMistakes({
             <MistakeCard
               key={a.id}
               item={a}
+              enabled={enabled}
               drafts={drafts}
               attemptIndex={attemptIndex}
               onReview={review}
@@ -750,7 +834,9 @@ function AccountMistakes({
               ? "没有匹配的错题"
               : !counts.total
                 ? "还没有收录练习错题"
-                : filter === "pending"
+                  : filter === "due"
+                    ? "目前没有到期的复习"
+                  : filter === "pending"
                   ? "目前没有待复习的题"
                   : "还没有答对的变式"}
           </h3>
@@ -759,6 +845,7 @@ function AccountMistakes({
               ? "可以换一个知识点或关键词。"
               : !counts.total
                 ? "随堂练习和自测里答错的题会自动收录。也可以手动添加纸上的错题，记下当时的想法。"
+                : filter==="due" ? "到期且未推迟的复习会显示在这里。"
                 : filter==="pending" ? "可以查看全部错题，换个情境检验自己的理解。" : "完成一道关联变式后，这里会显示最新结果。"}
           </p>
           {query || counts.total ? (

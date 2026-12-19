@@ -77,14 +77,14 @@
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  margin-bottom: -12px;
   font-size: 13px;
   color: #415f5a;
 }
 .path-scope select {
-  max-width: 65%;
+  max-width: min(195px, 44cqw);
   border: 1px solid var(--hair);
-  padding: 5px;
+  padding: 7px 8px;
+  min-height: 36px;
   border-radius: 8px;
   background: white;
   color: #075d53;
@@ -159,11 +159,12 @@
 }
 .growth-legend {
   display: flex;
-  justify-content: center;
-  gap: 14px;
+  align-items: center;
+  gap: 10px;
   color: var(--path-muted);
   font-size: 12px;
 }
+.growth-legend strong { font-weight: 550; margin-right: auto; }
 .growth-legend span::before {
   content: "";
   display: inline-block;
@@ -176,3 +177,31 @@
 .growth-legend span:last-child::before {
   background: #14776a;
 }
+
+.path-progress {
+  background: var(--profile-faint);
+  padding: 18px 18px 3px;
+  border-radius: 16px;
+}
+.path-progress dl {
+  margin: 12px 0 16px;
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+}
+.path-progress dt { color: var(--path-muted); font-size: 12px; }
+.path-progress dd {
+  font: 590 24px/1.45 system-ui,sans-serif;
+  font-variant-numeric: tabular-nums;
+  color: var(--path-green);
+  margin: 0;
+}
+.path-progress .growth-trace { margin: 8px 0; }
+.path-progress .growth-trace small { font-size: 11px; }
+.path-progress .growth-trace [role="group"] { gap: 1px; }
+.learning-path .path-progress .growth-trace button:not(.primary) { padding: 5px 1px; }
+.path-progress .growth-trace p { font-size: 12px; }
+.path-progress .path-fold > summary { font-size: 13px; }
+.path-progress .path-growth th { max-width: 8em; }
+.path-progress .path-growth td, .path-progress .path-growth th { padding: 6px 2px; font-size: 12px; }
+.path-progress .path-fold[open] { padding-bottom: 10px; }

@@ -48,6 +48,30 @@ test("无任务、预算不足、关闭自动记忆时分别给出正确状态",
   assert.match(html({}), /暂时没有到期任务/);
   assert.match(html({ minutes: 1, remaining: 1, backlog: [experiment] }), /时间不足以安排/);
   assert.equal(renderToStaticMarkup(createElement(LearningPath, { state: { user: { auto: false }, today: [experiment] } })), "");
+  const paused = renderToStaticMarkup(createElement(LearningPath, {
+    state: { user: { auto: false }, today: [experiment] }, openMemory() {}, openBook() {},
+  }));
+  assert.match(paused, /学习计划已暂停/);
+  assert.match(paused, /管理学习记忆/);
+  assert.match(paused, /打开错题本/);
+  assert.doesNotMatch(paused, /双缝干涉/);
+});
+
+test("核对、分步巩固和到期提醒分别给出入口，不在摘要展示答案或请求正文", () => {
+  const result = html({
+    items: [
+      { id: "verify", source: "exercise", topic: "运动", action: "confirm", unfinished: { id: "verify" }, minutes: 2 },
+      { id: "units", source: "exercise", topic: "平抛", focus: "单位换算", repeated: 2, minutes: 2,
+        practicePrompt: "不可直接展示的内部请求", suggestion: "列出单位后再计算。" },
+    ],
+    next: [{ id: "future", topic: "导数", at: Date.now() + 86400000 }],
+  });
+  assert.match(result, /核对作答/);
+  assert.match(result, /分步巩固/);
+  assert.match(result, /单位换算/);
+  assert.match(result, /列出单位后再计算/);
+  assert.match(result, /即将复习/);
+  assert.doesNotMatch(result, /不可直接展示的内部请求/);
 });
 
 test("展示真实周报和预排，不推断学习时长或完成率", () => {

@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { activityKey, atomic, dashboard, memories, remember, row, rows, run } from "./store.mjs";
-import { selectMemories } from "./memory.mjs";
+import { memorySelection } from "./memory.mjs";
 
 const editable = /^(?:style(:|$)|note(:|$)|guidance:|goal:)/;
 const isFlag = (x) => typeof x === "boolean";
@@ -42,6 +42,13 @@ function forget(owner, keys) {
 }
 
 export function mountLearningRecords(app, { bad, str, ownedProject }) {
+  // A stale tab can outlive a login change. Common keys such as "style"
+  // can exist in both accounts with the same numeric revision.
+  app.use("/api/memory", (req, res, next) => {
+    if (req.body?.accountKey !== undefined && req.body.accountKey !== req.user.id)
+      throw bad(409, "账号已经切换，请重新打开学习记忆");
+    next();
+  });
   function existing(owner, key, revision) {
     const current = row(
       `SELECT * FROM memories m WHERE user=? AND key=?
@@ -84,9 +91,11 @@ export function mountLearningRecords(app, { bad, str, ownedProject }) {
     if (!Array.isArray(muted) || muted.length > 8 || muted.some(k => typeof k !== "string" || !k || k.length > 500))
       throw bad(400, "请选择要排除的记忆，最多 8 条");
     const eligible = memories(id).filter(m => !muted.includes(m.key));
+    const { items, conflicts } = memorySelection(eligible, text, auto, project);
     res.json({
       enabled: !!auto,
-      items: selectMemories(eligible, text, auto, project).map(({ key, why, revision }) => ({
+      ...(conflicts.length && { conflicts }),
+      items: items.map(({ key, why, revision }) => ({
         key,
         why,
         revision,
@@ -113,7 +122,7 @@ export function mountLearningRecords(app, { bad, str, ownedProject }) {
       owner,
       key,
     );
-    res.json({ versions, uses });
+    res.json({ accountKey: owner, versions, uses });
   });
 
   app.post("/api/memory", (req, res) => {

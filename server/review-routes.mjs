@@ -2,6 +2,8 @@ import { randomUUID } from "node:crypto";
 import { ownedMistake, workFor } from "./exercise-records.mjs";
 import { bad, ownedChat, ownedProject, str } from "./http-input.mjs";
 import { bindFiles, fileList } from "./materials.mjs";
+import { addPracticeFocus } from "./study-sources.mjs";
+import { studyCalendar } from "./study-calendar.mjs";
 import {
   atomic,
   dashboard,
@@ -19,6 +21,8 @@ export function reviewRoutes(app) {
     const user = req.user.id,
       body = req.body,
       key = str(body.requestId, 80);
+    if (body.accountKey !== undefined && body.accountKey !== user)
+      throw bad(409, "账号已经切换，请重新打开错题本");
     const prompt = str(body.prompt, 700),
       gold = str(body.reference, 200),
       submitted = str(body.submitted, 200),
@@ -38,6 +42,7 @@ export function reviewRoutes(app) {
           JSON.parse(prior.gold) !== gold ||
           prior.topic !== topic ||
           prior.submitted !== submitted ||
+          prior.project !== (proj?.id ?? null) ||
           prior.file !== (files[0]?.id ?? null)
         )
           throw bad(409, "这次收录的内容已变更，请重新保存");
@@ -102,26 +107,38 @@ export function reviewRoutes(app) {
   app.get("/api/mistakes", (req, res) => {
     const { filter = "pending", q = "", page = "1" } = req.query;
     if (
-      !["all", "pending", "done"].includes(filter) ||
+      !["all", "pending", "done", "due"].includes(filter) ||
       typeof q !== "string" ||
       q.length > 100 ||
       !/^\d{1,8}$/.test(page) ||
       Number(page) < 1
     )
       throw bad(400, "无效的错题筛选条件");
-    res.json(reviewBook(req.user.id, filter, q.trim(), Number(page)));
+    const book = reviewBook(req.user.id, filter, q.trim(), Number(page));
+    addPracticeFocus(rows, req.user.id, book.items);
+    res.set("Cache-Control", "no-store").json({ ...book, accountKey: req.user.id });
+  });
+  app.get("/api/mistakes/:id/note", (req, res) => {
+    const item = ownedMistake(req.user.id, req.params.id);
+    res.json({ note: item.mistake_note });
   });
   app.put("/api/mistakes/:id/note", (req, res) => {
-    ownedMistake(req.user.id, req.params.id);
-    if (typeof req.body.text !== "string" || req.body.text.length > 500)
+    const item = ownedMistake(req.user.id, req.params.id);
+    if (typeof req.body?.text !== "string" || req.body.text.length > 500)
       throw bad(400, "错因笔记最多 500 字");
-    run(
-      "UPDATE exercises SET mistake_note=? WHERE user=? AND id=?",
-      req.body.text.trim(),
+    if (req.body.base !== undefined && (typeof req.body.base !== "string" || req.body.base.length > 500))
+      throw bad(400, "请检查原笔记");
+    const note = req.body.text.trim();
+    const saved = run(
+      "UPDATE exercises SET mistake_note=? WHERE user=? AND id=? AND mistake_note=?",
+      note,
       req.user.id,
       req.params.id,
+      req.body.base ?? item.mistake_note,
     );
-    res.json({ note: req.body.text.trim() });
+    if (!saved.changes && ownedMistake(req.user.id, req.params.id).mistake_note !== note)
+      throw bad(409, "另一处已经修改这条笔记。草稿已保留，请先查看最新内容。");
+    res.json({ note });
   });
   app.post("/api/study/guidance/:id", (req, res) => {
     const owner = req.user.id,
@@ -184,11 +201,10 @@ export function reviewRoutes(app) {
   });
   app.post("/api/mistakes/:id/later", (req, res) => {
     ownedMistake(req.user.id, req.params.id);
-    const midnight = new Date();
-    midnight.setHours(24, 0, 0, 0);
+    const midnight = studyCalendar(Date.now(), req.body?.tz).start(1);
     run(
       "UPDATE exercises SET deferred_until=? WHERE id=? AND user=?",
-      midnight.getTime(),
+      midnight,
       req.params.id,
       req.user.id,
     );
@@ -198,8 +214,13 @@ export function reviewRoutes(app) {
     ownedMistake(req.user.id, req.params.id);
     res.json(
       rows(
-        `SELECT e.id,e.plan,a.kind,a.status,a.at,a.hinted,a.submitted,a.reason,a.prompt FROM exercise_attempts a
-      JOIN exercises e ON e.id=a.exercise WHERE a.owner=? AND (e.id=? OR e.review_of=?) ORDER BY a.at DESC`,
+        `SELECT e.id,e.chat,e.plan,CASE WHEN e.review_of IS NOT NULL THEN e.verified_at END verified_at,
+      CASE WHEN e.review_of IS NOT NULL THEN e.review_due END review_due,
+      a.kind,a.status,a.at,a.hinted,a.submitted,a.reason,a.prompt,a.grader_version
+      FROM exercise_attempts a JOIN exercises e ON e.id=a.exercise AND e.user=a.owner
+      JOIN chats c ON c.id=e.chat AND c.user=e.user LEFT JOIN projects p ON p.id=c.project
+      WHERE a.owner=? AND (e.id=? OR e.review_of=?) AND c.deleted=0
+        AND (c.project IS NULL OR (p.user=e.user AND p.deleted=0)) ORDER BY a.at DESC,e.rowid DESC`,
         req.user.id,
         req.params.id,
         req.params.id,

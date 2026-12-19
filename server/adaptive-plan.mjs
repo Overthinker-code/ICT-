@@ -3,11 +3,14 @@
 // on the next read, even when the learner rolls back a previous plan edit.
 import { createHash } from "node:crypto";
 import { z } from "zod";
-import { atomic, db, row, rows, run, studyToday } from "./store.mjs";
-import { growth, outlook, recommendation } from "./adaptive-report.mjs";
+import { atomic, db, row, rows, run } from "./store.mjs";
+import { growth, independent, outlook, recommendation } from "./adaptive-report.mjs";
+import { day, studyCalendar } from "./study-calendar.mjs";
+import { studyFocus } from "../shared/study-focus.mjs";
+import { nextInterval, reviewReason, traceAttempt } from "./study-review.mjs";
+import { studySources, permittedSource } from "./study-sources.mjs";
 import { progress } from "./steps.mjs";
 
-const day = 86400000;
 const hash = (text) => createHash("sha256").update(text).digest("hex");
 const problem = (status, message) => Object.assign(new Error(message), { status });
 
@@ -87,25 +90,26 @@ function exerciseEvidence(owner, project, now) {
       e.import_key,e.submitted,e.correct,e.mistake_note,e.deferred_until,e.verified_at,
       e.review_due,coalesce(a.at,e.graded_at,e.created,0) at,e.created,a.status,a.reason,
       a.hinted,a.grader_version,
+      (SELECT v.id FROM exercises v WHERE v.user=e.user AND v.review_of=e.id AND v.correct IS NOT NULL
+        AND v.practice_kind!='repeat' ORDER BY v.graded_at DESC,v.rowid DESC LIMIT 1) latest,
       CASE WHEN e.correct=0 THEN e.plan END plan,
       (SELECT json_group_array(json_object('revision',s.revision,'part',s.part,
         'status',s.status,'reason',s.reason,'parent_revision',s.parent_revision) ORDER BY s.revision)
         FROM step_entries s WHERE s.exercise=e.id) steps
-     FROM exercises e JOIN chats c ON c.id=e.chat AND c.user=e.user
-     JOIN messages m ON m.id=e.message AND m.chat=e.chat
-     LEFT JOIN projects p ON p.id=c.project
+     ${studySources}
      LEFT JOIN exercise_attempts a ON a.exercise=e.id AND a.owner=e.user
-     WHERE e.user=? AND m.can_learn=1 AND c.deleted=0 AND c.archived=0
-       AND (c.project IS NULL OR (p.user=e.user AND p.deleted=0 AND p.archived=0))
-       AND (? IS NULL OR c.project=?) AND e.detached_variant=0
+     WHERE e.user=? AND ${permittedSource} AND (? IS NULL OR c.project=?)
        AND (e.submitted IS NOT NULL OR e.review_of IS NOT NULL)
+       AND coalesce(a.at,e.graded_at,e.created,0)<=?
      ORDER BY at,e.rowid`,
     owner,
     project,
     project,
+    now,
   );
   const roots = new Map(records.filter((x) => !x.review_of && x.correct === 0).map((x) => [x.id, x]));
-  const evidence = [];
+  const evidence = [],
+    tasks = [];
   for (const x of records) {
     const root = roots.get(x.review_of);
     if (x.review_of && (!root || root.project !== x.project)) continue;
@@ -113,67 +117,79 @@ function exerciseEvidence(owner, project, now) {
       root.resume = { id: x.id, chat: x.chat };
       continue;
     }
-    if (x.correct == null || x.status === "check") continue;
-    if (root && x.kind !== "repeat") root.last = x;
+    const pending = x.correct == null || x.status === "check";
+    if (root && x.kind !== "repeat" && !pending) root.last = x;
     if (root && x.kind === "repeat") root.repeat = x.correct;
     const steps = JSON.parse(x.steps);
     const revised = steps.some((step) => step.status !== "correct");
-    const focus =
-      x.plan && steps.length
-        ? progress(JSON.parse(x.plan), steps).parts.find((p) => p.status === "wrong")
-        : null;
-    const firstSkill = /单位|量纲/.test(focus?.reason) ? "单位换算" : focus?.skill;
-    const skill = describe(firstSkill, root?.topic || x.topic, x.prompt);
+    const parts = x.plan && steps.length ? progress(JSON.parse(x.plan), steps).parts : [];
+    const focus = parts.find((p) => p.status === "wrong");
+    x.coaching = studyFocus({ ...x, steps: parts }, (root || x).mistake_note);
+    // A learner's tag can guide practice but must never relabel a grade.
+    const skill = describe(
+      x.coaching?.source === "note" ? null : x.coaching?.skill,
+      root?.topic || x.topic,
+      x.prompt,
+    );
     x.skill = skill.name;
     x.focus = focus;
     // Manually collected questions are reminders, not graded failures.
     if (x.import_key || x.kind === "repeat") continue;
-    const independent = x.correct && x.grader_version === 1 && x.hinted === 0 && !revised;
-    const verified = !!independent && x.kind === "transfer" && root?.verified_at === x.at;
+    const unverified = x.grader_version !== 1 || x.hinted == null;
+    const verified =
+      !unverified &&
+      !x.hinted &&
+      !revised &&
+      x.correct === 1 &&
+      x.kind === "transfer" &&
+      (x.verified_at === x.at ||
+        (x.review_due == null && root?.latest === x.id && root.verified_at === x.at));
+    const due =
+      x.correct && root ? ((root.latest === x.id ? root.review_due : x.review_due) ?? x.at + day) : null;
+    x.due = due;
+    x.independent = !unverified && !x.hinted && !revised && x.correct === 1;
+    traceAttempt(root || x, x, parts, pending, verified);
+    if (pending) {
+      if (root) root.pending = x;
+      else tasks.push(checkTask(x));
+    }
     evidence.push({
       ...skill,
+      project: x.project,
       chat: x.chat,
       exercise: x.id,
       series: "exercise:" + (root?.id || x.id),
       at: x.at,
       verified,
-      due: x.correct && root ? root.review_due : null,
+      due,
+      unverified,
+      selfChecked: x.grader_version === 2,
+      suggestion: x.coaching?.suggestion,
       reason: focus?.reason || x.reason || (x.correct ? "已答对" : "需要订正"),
-      status: !x.correct ? "wrong" : !independent && !x.hinted && !revised ? "pending" : "correct",
+      status: pending ? "pending" : !x.correct ? "wrong" : "correct",
       hinted: !!x.hinted,
       revised,
     });
   }
 
-  // The quick suggestions still share their original labels and entry points.
-  // The full planner can admit more than three tasks when the budget allows.
-  const quick = new Map(studyToday(owner, project, now).map((task) => [task.id, task]));
-  const tasks = [];
   for (const root of roots.values()) {
+    if (root.pending && (!root.last || root.last.at <= root.pending.at)) {
+      tasks.push(checkTask(root.pending));
+      continue;
+    }
     const current = root.last || root;
-    const due = root.last?.correct ? (root.review_due ?? current.at + day) : null;
+    const due = root.last?.correct ? current.due : null;
     const availableAt = Math.max(root.deferred_until || 0, root.resume ? 0 : due || 0);
     const action = root.resume ? "resume" : due ? "transfer" : "variant";
-    const quickTask = quick.get(root.id);
-    const title =
-      quickTask?.action === action
-        ? quickTask.title
-        : root.resume
-          ? "接着完成练习"
-          : due
-            ? "换个情境再验证"
-            : "用变式检验理解";
-    const reason = root.resume
-      ? "上次的练习还没有提交。"
+    const title = root.resume
+      ? "接着完成练习"
       : due
-        ? "上次已答对，今天换个情境独立验证。"
+        ? "换个情境再验证"
         : root.repeat
-          ? "原题已重做答对，试一题条件不同的变式。"
-          : current.focus
-            ? "上次卡在「" + current.focus.skill + "」这一步。"
-            : root.import_key && !root.last
-              ? "你收录了这道错题，试一题变式。"
-              : "最近一次作答需要订正。";
+          ? "用变式检验理解"
+          : "订正这道错题";
+    const coaching = !root.resume && !due ? current.coaching : null;
+    const reason = reviewReason(root, current, due, coaching);
     tasks.push({
       id: root.id,
       chat: root.chat,
@@ -183,6 +199,18 @@ function exerciseEvidence(owner, project, now) {
       skill: current.skill,
       evidence: root.prompt,
       note: root.mistake_note,
+      ...(coaching && {
+        practicePrompt:
+          coaching.practicePrompt +
+          (root.prompts?.size > 1 ? "请分成可分别核对的两步，先让我自己完成关键一步。" : ""),
+        focus: coaching.skill,
+        suggestion: coaching.suggestion,
+      }),
+      trace: root.trace || [],
+      repeated: coaching && root.prompts?.size > 1 ? root.prompts.size : 0,
+      ...(due && {
+        nextInterval: nextInterval(due, root.latest === current.id ? root.verified_at : current.verified_at),
+      }),
       action,
       title,
       reason,
@@ -196,7 +224,26 @@ function exerciseEvidence(owner, project, now) {
   return { tasks, evidence };
 }
 
-function collect(owner, project, now, experiments) {
+function checkTask(entry) {
+  return {
+    id: entry.id,
+    chat: entry.chat,
+    project: entry.project,
+    topic: entry.topic,
+    skill: entry.skill,
+    source: "exercise",
+    action: "confirm",
+    title: "核对本次作答",
+    minutes: 2,
+    reason: "作答已提交，请对照参考答案确认结果。",
+    evidence: entry.prompt,
+    at: entry.at,
+    unfinished: { id: entry.id, chat: entry.chat },
+    availableAt: 0,
+  };
+}
+
+function collect(owner, project, now, experiments, calendar) {
   const { tasks, evidence } = exerciseEvidence(owner, project, now);
   const unique = new Set(),
     latest = new Set(),
@@ -204,7 +251,7 @@ function collect(owner, project, now, experiments) {
   // Keep the full learning history, but a successful retry supersedes the
   // earlier failed task. The provider returns newest events first.
   for (const event of experiments(owner, true)) {
-    if (project && event.project !== project) continue;
+    if ((project && event.project !== project) || event.at > now) continue;
     if (unique.has(event.id) || !event.id || !["correct", "wrong", "pending"].includes(event.status))
       continue;
     unique.add(event.id);
@@ -235,6 +282,7 @@ function collect(owner, project, now, experiments) {
       title: revisit ? "换条件再验证" : event.status === "wrong" ? "重现实验并订正" : "核对实验判断",
       reason: revisit ? "已到复习时间，换一组条件试试。" : event.reason || "回到上次的实验，解释你的判断。",
       evidence: event.reason || event.title,
+      suggestion: recommendation(e),
       at: e.at,
       due: event.due,
       availableAt: event.due || 0,
@@ -242,15 +290,27 @@ function collect(owner, project, now, experiments) {
     });
   }
   const records = evidence.concat(history.reverse()).sort((a, b) => a.at - b.at);
+  const active = new Map(records.map((e) => [e.series, e]));
+  const blocked = new Set();
+  const issues = new Map();
+  for (const record of active.values()) {
+    const key = (skill) => JSON.stringify([record.project ?? null, skill]);
+    if (record.status === "wrong") issues.set(key(record.name), (issues.get(key(record.name)) || 0) + 1);
+    if (!independent(record)) {
+      for (const skill of record.prerequisites) blocked.add(key(skill));
+    }
+  }
   return {
     tasks: tasks.filter((t) => t.availableAt <= now),
     upcoming: tasks.filter((t) => t.availableAt > now).sort((a, b) => a.availableAt - b.availableAt),
-    skills: diagnose(records, now),
-    report: growth(records, now),
+    skills: diagnose(records, now, active),
+    blocked,
+    issues,
+    report: growth(records, now, calendar),
   };
 }
 
-function diagnose(evidence, now) {
+function diagnose(evidence, now, active) {
   const bySkill = new Map();
   for (const e of evidence) {
     const found = bySkill.get(e.name) || {
@@ -260,15 +320,18 @@ function diagnose(evidence, now) {
       prerequisites: e.prerequisites,
       tried: 0,
       wrong: 0,
+      open: 0,
       independent: 0,
       hinted: 0,
       verified: 0,
     };
-    const independent = e.status === "correct" && !e.hinted && !e.revised;
-    const verified = independent && !!e.verified;
+    const own = independent(e);
+    const verified = own && !!e.verified;
+    const current = active.get(e.series) === e;
     found.tried += Number(e.status !== "pending");
     found.wrong += Number(e.status === "wrong");
-    found.independent += Number(independent);
+    found.open += Number(current && e.status === "wrong");
+    found.independent += Number(own);
     found.hinted += Number(!!e.hinted);
     found.verified += Number(verified);
     const status =
@@ -276,15 +339,19 @@ function diagnose(evidence, now) {
         ? "需要订正"
         : e.status === "pending"
           ? "待确认"
-          : e.due && e.due <= now
+          : current && e.due && e.due <= now
             ? "复习到期"
             : verified
               ? "延迟迁移通过"
-              : independent
+              : own
                 ? "独立完成"
-                : e.hinted
-                  ? "提示后完成"
-                  : "订正后完成";
+                : e.selfChecked
+                  ? "本人核对"
+                  : e.unverified
+                    ? "历史作答"
+                    : e.hinted
+                      ? "提示后完成"
+                      : "订正后完成";
     found.history.unshift({
       at: e.at,
       status,
@@ -295,12 +362,15 @@ function diagnose(evidence, now) {
       reading: e.reading,
     });
     if (found.history.length > 3) found.history.pop();
+    // Keep the advice attached to an unresolved exercise even when a more
+    // recent, unrelated exercise on that skill was answered correctly.
+    if (found.open && !(current && e.status === "wrong")) continue;
     Object.assign(found, {
-      next: recommendation(e),
+      next: current ? recommendation(e) : "同一题已有后续作答，可回看当时的步骤。",
       exercise: e.exercise,
-      status,
+      status: current ? status : "有后续作答",
       at: e.at,
-      due: e.due || null,
+      due: current ? e.due || null : null,
       chat: e.chat,
       experiment: e.experiment,
       artifact: e.artifact,
@@ -311,39 +381,28 @@ function diagnose(evidence, now) {
   return [...bySkill.values()].sort((a, b) => b.at - a.at);
 }
 
-function daysUntil(target, now) {
-  if (!target) return null;
-  const today = new Date(now);
-  return Math.round(
-    (Date.parse(target) - Date.UTC(today.getFullYear(), today.getMonth(), today.getDate())) / day,
-  );
-}
-
-function distribute(input, config, now) {
+function distribute(input, config, now, calendar) {
   const { minutes, goal, targetDate, locks, weekdays = defaults.weekdays } = config;
   const { skills, report, upcoming = [] } = input;
-  const rest = !weekdays.includes(new Date(now).getDay());
-  const daysLeft = daysUntil(targetDate, now);
-  const blocked = new Set(
-    skills.flatMap((s) => (["需要订正", "待确认", "提示后完成"].includes(s.status) ? s.prerequisites : [])),
-  );
-  const prioritySkills = new Set(
-    skills.filter((s) => blocked.has(s.name) && s.status === "需要订正").map((s) => s.name),
-  );
+  const rest = !weekdays.includes(calendar.weekday());
+  const daysLeft = calendar.daysUntil(targetDate);
   const keywords = new Set(goal.toLowerCase().match(/[\u3400-\u9fff]{2,}|[a-z0-9]{2,}/g) || []);
   for (const word of [...keywords]) {
     for (const pair of word.matchAll(/(?=([\u3400-\u9fff]{2}))/gu)) keywords.add(pair[1]);
   }
   const terms = [...keywords];
   const urgent = daysLeft !== null && daysLeft >= 0 && daysLeft <= 3;
-  const today = new Date(now).toDateString();
+  const today = calendar.date;
   const order = new Map();
   locks.forEach((lock, i) => {
-    if (lock.day === today) order.set(lock.id, i);
+    if (lock.day === today || lock.day === new Date(today + "T12:00:00").toDateString())
+      order.set(lock.id, i);
   });
   const ranked = input.tasks
     .map((t) => {
-      const prerequisite = prioritySkills.has(t.skill);
+      const key = JSON.stringify([t.project ?? null, t.skill]);
+      const cases = input.issues.get(key) || 0;
+      const prerequisite = cases > 0 && input.blocked.has(key);
       const subject = subjectOf.get(t.skill) || "";
       const text = [subject, t.skill, t.topic].join(" ").toLowerCase();
       const match = terms.some((key) => text.includes(key));
@@ -353,12 +412,15 @@ function distribute(input, config, now) {
           ? urgent
             ? "与临近的学习目标相关。"
             : "与本次学习目标相关。"
-          : "";
+          : cases > 1 && t.action === "variant"
+            ? "「" + t.skill + "」有 " + cases + " 道题或实验待订正。"
+            : "";
       const index = order.get(t.id);
       const priority =
         (t.unfinished ? 200 : 0) +
         (prerequisite ? 100 : 0) +
         (match ? (urgent ? 50 : 25) : 0) +
+        (t.action === "variant" && (cases > 1 || t.repeated > 1) ? 10 : 0) +
         (t.action === "transfer" ? (urgent ? 15 : 5) : 0) +
         (t.due ? Math.min(14, Math.floor((now - t.due) / day)) : 0);
       const item = { ...t, locked: index !== undefined, reason: explanation + t.reason };
@@ -381,7 +443,7 @@ function distribute(input, config, now) {
       used += item.minutes;
     }
   }
-  const forecast = outlook({ backlog, upcoming, minutes, weekdays, used, items }, now);
+  const forecast = outlook({ backlog, upcoming, minutes, weekdays, used, items }, now, calendar);
   return {
     items,
     backlog,
@@ -445,8 +507,7 @@ function diff(previous, plan) {
   return changes;
 }
 
-function updateLocks(current, lock, now) {
-  const day = new Date(now).toDateString();
+function updateLocks(current, lock, day) {
   const locks = current.items.filter((t) => t.locked).map(({ id, minutes }) => ({ id, minutes, day }));
   if (!lock) return locks;
   const target = current.items.find((t) => t.id === lock.id) ?? current.backlog.find((t) => t.id === lock.id);
@@ -456,7 +517,8 @@ function updateLocks(current, lock, now) {
   return [...locks, { id: target.id, minutes: target.minutes, day }];
 }
 
-function handle(owner, project, body, experiments, now) {
+function handle(owner, project, body, experiments, now, zone) {
+  const calendar = studyCalendar(now, zone);
   if (
     project !== null &&
     (typeof project !== "string" ||
@@ -470,15 +532,17 @@ function handle(owner, project, body, experiments, now) {
   const revision = state?.revision || 0;
   const enabled = !!row("SELECT auto FROM users WHERE id=?", owner)?.auto;
   if (!enabled && body !== undefined) throw problem(409, "学习记忆已关闭，暂不安排学习");
-  const input = enabled ? collect(owner, project, now, experiments) : { tasks: [], skills: [] };
-  const current = distribute(input, enabled ? config : defaults, now);
+  const input = enabled ? collect(owner, project, now, experiments, calendar) : { tasks: [], skills: [] };
+  const current = distribute(input, enabled ? config : defaults, now, calendar);
   const view = {
     ...current,
     enabled,
     revision,
     canUndo: enabled && !!state?.previous,
     changes:
-      state?.previous && enabled ? diff(distribute(input, JSON.parse(state.previous), now), current) : [],
+      state?.previous && enabled
+        ? diff(distribute(input, JSON.parse(state.previous), now, calendar), current)
+        : [],
   };
   if (body === undefined) return view;
   const result = command.safeParse(body);
@@ -496,10 +560,10 @@ function handle(owner, project, body, experiments, now) {
     : {
         ...config,
         ...updates,
-        locks: updateLocks(current, lock, now),
+        locks: updateLocks(current, lock, calendar.date),
       };
   if (!undo && JSON.stringify(config) === JSON.stringify(next)) return view;
-  const plan = distribute(input, next, now);
+  const plan = distribute(input, next, now, calendar);
   if (plan.remaining < 0) throw problem(409, "锁定任务超过今日预算，请先解锁任务或增加分钟数");
   run(
     `INSERT INTO adaptive_preferences(owner,scope,settings,previous,revision,request_id,signature)
@@ -527,11 +591,18 @@ export function mountAdaptive(app, experiments = () => []) {
   app.get("/api/adaptive", (req, res) => {
     res
       .set("Cache-Control", "no-store")
-      .json(handle(req.user.id, req.query.project ?? null, undefined, experiments, Date.now()));
+      .json({
+        accountKey: req.user.id,
+        ...handle(req.user.id, req.query.project ?? null, undefined, experiments, Date.now(), req.query.tz),
+      });
   });
   app.put("/api/adaptive", (req, res) => {
-    res.json(
-      atomic(() => handle(req.user.id, req.query.project ?? null, req.body ?? null, experiments, Date.now())),
+    const { accountKey, ...command } = req.body ?? {};
+    if (accountKey !== undefined && accountKey !== req.user.id)
+      throw problem(409, "账号已经切换，请重新打开学习计划");
+    const result = atomic(() =>
+      handle(req.user.id, req.query.project ?? null, command, experiments, Date.now(), req.query.tz),
     );
+    res.json({ accountKey: req.user.id, ...result });
   });
 }

@@ -1,3 +1,8 @@
+import { preferenceConflicts, preferenceScope } from "../shared/study-memory.mjs";
+
+const singleRequest = /这次|这一次|本次|这道题|这题|本题|这个问题|今天先|暂时|临时|仅限|不要记|不必记|不用记|别保存|不要保存/;
+const styleWords = /图示|图解|图像|画图|分步|逐步|公式|简洁|简短/;
+
 // Persist explicit explanation preferences. Requests about a single exercise stay in chat history.
 export function preferredStyle(question) {
   const intent = question.match(/(?:以后|今后|我喜欢|我更喜欢|我偏好|我希望|请记住)([^。！？\n]{0,80})/);
@@ -7,10 +12,10 @@ export function preferredStyle(question) {
     .split(/[。！？；，,\n]/)
     .at(-1);
   const preference = intent[1].split(/[。！？；，,\n]/)[0];
-  if (/这次|本次|这道题|今天先|暂时/.test(lead + preference) && !/^(以后|今后)/.test(intent[0])) return null;
+  if (singleRequest.test(lead + preference) || preferenceScope(intent[1])) return null;
 
   const clause = intent[1].split(/改成|改用|而是|换成|希望用|更喜欢|改为/).at(-1);
-  const choice = clause.match(/图示|图解|图像|画图|分步|逐步|公式|简洁|简短/);
+  const choice = clause.match(styleWords);
   if (!choice || /不(?:要|喜欢|想|用)|别用/.test(clause.slice(0, choice.index))) return null;
   if (/图/.test(choice[0])) return "图示";
   if (/步/.test(choice[0])) return "分步";
@@ -21,15 +26,17 @@ export function explicitGuidance(question) {
   const match = question.match(
     /(?:^|[。！？])\s*(?:请记住|帮我记住|以后请|今后请)[，,:：\s]*([^。！？\n]{2,100})/,
   );
-  if (!match || /只限这次|仅这次|今天先|假如/.test(match[1])) return null;
+  if (!match || singleRequest.test(match[1]) || /假如/.test(match[1])) return null;
+  const scope = preferenceScope(match[1]);
   const subjects = [
-    ["hint", /提示|公布答案|给.{0,2}答案/],
+    ["hint", /提示|公布答案|给.{0,2}答案|告诉我答案|先让我(?:自己|独立)?(?:作答|回答|思考|试)/],
     ["units", /单位|量纲/],
     ["notation", /符号|公式|记号/],
     ["examples", /举例|例子|例题/],
+    ...(scope ? [["style", styleWords]] : []),
   ];
   const subject = subjects.find(([, pattern]) => pattern.test(match[1]));
-  return subject ? { key: "guidance:" + subject[0], value: match[1].trim() } : null;
+  return subject ? { key: "guidance:" + subject[0] + (scope ? ":" + scope : ""), value: match[1].trim() } : null;
 }
 export function studyTopic(question, reported) {
   if (
@@ -118,32 +125,35 @@ const filler = new Set([
 // follow-ups to the model, where the previous turns are available.
 const subjects = [
   [
-    /数学|几何|代数|微积分|求导|导数|定积分|圆锥曲线|三角函数|不等式|二项式|矩阵|棱锥|棱柱|勾股|概率论|函数图/,
+    /数学|几何|代数|微积分|求导|导数|定积分|圆锥曲线|椭圆|双曲线|二次函数|数列|多项式|三角函数|不等式|二项式|矩阵|棱锥|棱柱|勾股|概率论|函数图/,
     /数学|几何|代数|微积分/,
   ],
   [
-    /物理|力学|光学|电磁|电路|机械能|摩擦力|水压|液面|压强|磁场|电场|电阻|双缝|光电效应|弹簧|碰撞|牛顿|动量|折射|干涉|凸透镜|滑块|热力学/,
+    /物理|力学|光学|电磁|电路|机械能|摩擦力|水压|液面|压强|磁场|电场|电阻|双缝|光电效应|弹簧|碰撞|牛顿|动量|折射|干涉|凸透镜|滑块|热力学|平抛|斜抛|抛体|自由落体|受力分析/,
     /物理|力学|光学|电磁学/,
   ],
   [/生物|细胞|遗传|有丝分裂|叶绿体|光合作用/, /生物/],
   [/化学|溶液|化合价|氧化还原|化学键/, /化学/],
 ];
-function applies(value, topics) {
+const subfields = {
+  光学: /光学|光电效应|双缝|折射|反射|干涉|透镜|光程差/,
+  力学: /力学|机械能|摩擦力|弹簧|碰撞|牛顿|动量|滑块|平抛|斜抛|抛体|自由落体|受力分析/,
+  电磁学: /电磁|电路|电场|磁场|电阻/,
+  几何: /几何|圆锥曲线|椭圆|双曲线|棱锥|棱柱|勾股/,
+  代数: /代数|不等式|二项式|矩阵|多项式|方程|数列/,
+  微积分: /微积分|定积分|导数|求导|极限/,
+};
+function applies(value, topics, query) {
   if (!topics.length) return true;
-  const clause = String(value ?? "").match(
-    /^(?:当|讲解?|解释|遇到|做|学习|只在|每次讲|在|以后讲|讲授|解答)?(数学|物理|几何|微积分|光学|代数|力学|电磁学|生物|化学)(?:课|实验|问题|题目|题)?(?:时|中|上|方面|先|请|要|[，,：:])/,
-  );
-  return !clause || topics.some(([, label]) => label.test(clause[1]));
-}
-function rule(m) {
-  if (/^style(:|$)/.test(m.key)) return "style";
-  if (m.key.startsWith("guidance:")) return m.key.split(":").slice(0, 2).join(":");
+  const subject = preferenceScope(value);
+  return !subject || (topics.some(([, label]) => label.test(subject)) &&
+    (!subfields[subject] || subfields[subject].test(query)));
 }
 
 // Ordinary questions should not pull in the last unrelated exercise just
 // because it belongs to the same project. Preview and inference share this.
-export function selectMemories(memories, query, enabled, project) {
-  if (!enabled) return [];
+export function memorySelection(memories, query, enabled, project) {
+  if (!enabled) return { items: [], conflicts: [] };
   const words = keywords(query),
     term = normalized(query);
   const recall = /上次|我最近|接着学|继续复习|复习建议|学到哪里|回顾|接着讲|^继续[吧呀啊。！! ]*$/.test(query);
@@ -153,7 +163,7 @@ export function selectMemories(memories, query, enabled, project) {
   for (const m of memories) {
     if (m.paused || (m.expires_at && m.expires_at <= now) || (m.project && m.project !== project)) continue;
     const kind = memoryKind(m.key);
-    if (kind === "display" || (kind === "preference" && !applies(m.value, topics))) continue;
+    if (kind === "display" || (kind === "preference" && !applies(m.value, topics, query))) continue;
     const label = normalized(m.topic);
     const overlap = m.topic
       ? [...keywords(m.topic)].filter((w) => !filler.has(w) && (words.has(w) || term.includes(normalized(w))))
@@ -163,6 +173,7 @@ export function selectMemories(memories, query, enabled, project) {
     const local = !!m.project;
     const activity = kind === "review" || kind === "topic";
     if (activity && !recall && !matches) continue;
+    if (m.key.startsWith("guidance:study:") && m.topic && !matches && !recall) continue;
     let weight = activity
       ? kind === "review"
         ? 6
@@ -187,14 +198,13 @@ export function selectMemories(memories, query, enabled, project) {
   scored.sort((a, b) => b.weight - a.weight || b.m.updated - a.m.updated);
   const seen = new Set(),
     results = [];
-  const localRules = new Set(
-    scored
-      .filter((x) => x.m.project)
-      .map((x) => rule(x.m))
-      .filter(Boolean),
-  );
+  const preferences = scored.filter((x) => x.kind === "preference").map((x) => x.m);
+  const pairs = preferenceConflicts(preferences, { matchSubject: topics.length === 1 });
+  const local = new Set(preferences.filter((m) => m.project).map((m) => normalized(m.value)));
+  const skipped = new Set(pairs.map(({ other }) => other.key));
   for (const { m, kind, why } of scored) {
-    if (!m.project && localRules.has(rule(m))) continue;
+    if (skipped.has(m.key)) continue;
+    if (kind === "preference" && !m.project && local.has(normalized(m.value))) continue;
     const id =
       kind === "topic"
         ? kind + normalized(m.topic || m.value)
@@ -211,7 +221,18 @@ export function selectMemories(memories, query, enabled, project) {
     });
     if (results.length === 8) break;
   }
-  return results;
+  // The model never sees excluded records. Only the local preview receives
+  // revision-bound identifiers, not content from a second record or scope.
+  const chosen = new Set(results.map((m) => m.key));
+  const conflicts = pairs.filter(({ preferred }) => chosen.has(preferred.key)).slice(0, 8)
+    .map(({ preferred, other, name, reason }) => ({
+      preferred: preferred.key, preferredRevision: preferred.revision,
+      other: other.key, otherRevision: other.revision, name, reason,
+    }));
+  return { items: results, conflicts };
+}
+export function selectMemories(memories, query, enabled, project) {
+  return memorySelection(memories, query, enabled, project).items;
 }
 export function contextFor(memories, query, enabled, project) {
   return selectMemories(memories, query, enabled, project).map(({ why, ...record }) => record);

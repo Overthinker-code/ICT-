@@ -143,6 +143,52 @@ async function fixture(t) {
 test("学习记忆通过真实 HTTP 和独立临时库保存、带入回答和遗忘", { timeout: 45000 }, async (t) => {
   const { user, db, pauseAt, requests } = await fixture(t);
 
+  await t.test("作答顺序冲突的预览与实际上下文一致，排除、暂停和恢复后重新选择", async () => {
+    const { api, owner } = await user();
+    const ask = "先让我独立思考，给我一次作答机会。";
+    const direct = "先给出答案，之后再讲原理。";
+    const first = (await api("memory", "POST", { text: ask, pinned: true })).changedMemory;
+    const second = (await api("memory", "POST", { text: direct })).changedMemory;
+    const query = "讲讲这道题的思路。";
+    const check = async (want, excluded) => {
+      const result = await preview(api, query);
+      assert.deepEqual(keys(result.items), [want]);
+      const response = await chat(api, query);
+      assert.deepEqual(keys(response.messages.at(-1).recall), [want]);
+      assert.deepEqual(keys(requests.at(-1).context), [want]);
+      assert.ok(!JSON.stringify(requests.at(-1).context).includes(excluded));
+      return result;
+    };
+    const chosen = await check(first, direct);
+    assert.equal(chosen.conflicts[0].preferred, first);
+    assert.equal(chosen.conflicts[0].other, second);
+    assert.equal(chosen.conflicts[0].reason, "置顶偏好优先");
+    assert.ok(!JSON.stringify(chosen).includes(direct));
+    const muted = await api("memory/preview", "POST", { query, muted: [first] });
+    assert.deepEqual(keys(muted.items), [second]);
+    assert.equal(muted.conflicts, undefined);
+    assert.deepEqual(await preview(api, query), chosen);
+    await api(location(first), "PATCH", { accountKey: owner, paused: true, revision: 1 });
+    assert.equal((await check(second, ask)).conflicts, undefined);
+    await api(location(first), "PATCH", { accountKey: owner, paused: false, revision: 2 });
+    assert.equal((await check(first, direct)).conflicts[0].preferredRevision, 3);
+  });
+
+  await t.test("账号切换后，旧页面不得预览、修改或删除相同版本的同名偏好", async () => {
+    const { api: a, owner: prev } = await user(), { api: b, owner } = await user();
+    await chat(a, "以后我喜欢分步讲解。");
+    await chat(b, "以后我喜欢图示讲解。");
+    const before = record(await b("boot"), "style");
+    assert.equal(before.revision, record(await a("boot"), "style").revision);
+    assert.equal((await b("memory/style/history")).accountKey, owner);
+    const oldTab = { accountKey: prev, revision: before.revision };
+    await b("memory/preview", "POST", { ...oldTab, query: "讲解" }, 409);
+    await b("memory/style", "PATCH", { ...oldTab, text: "改成公式" }, 409);
+    await b("memory/style", "DELETE", oldTab, 409);
+    await b("memory/manage", "POST", { ...oldTab, keys: ["style"], action: "pause" }, 409);
+    assert.deepEqual(record(await b("boot"), "style"), before);
+  });
+
   await t.test("预览临时排除课题偏好，个人偏好重新参与排序，不修改真实记忆", async () => {
     const { api: a } = await user();
     const project=(await a("projects","POST",{name:"力学"})).id;

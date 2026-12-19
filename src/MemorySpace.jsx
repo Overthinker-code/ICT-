@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from "react";
 import {
   ArrowUpRight,
   Check,
+  ChevronDown,
   ChevronRight,
   Compass,
   Goal,
@@ -23,6 +24,7 @@ import {
 } from "lucide-react";
 import { Sheet } from "./Materials.jsx";
 import { api } from "./api.js";
+import { preferenceConflicts } from "../shared/study-memory.mjs";
 import "./memory-space.css";
 
 const options = [
@@ -98,7 +100,7 @@ function Badge({ item }) {
   );
 }
 
-function Editor({ item, seed, goal, scope, projects, save, close, busy, error }) {
+function Editor({ item, seed, goal, scope, projects, save, close, busy, error, preferences, refresh }) {
   const [kind, type] = useState(item ? kindOf(item) : goal ? "goal" : "preference");
   const [text, write] = useState(item?.value ?? seed ?? ""),
     [pin, setPin] = useState(!!item?.pinned);
@@ -107,6 +109,11 @@ function Editor({ item, seed, goal, scope, projects, save, close, busy, error })
   const field = useRef(null);
   const preference = kind === "preference",
     value = text.trim();
+  const [comparison, setComparison] = useState(false);
+  const candidate = { key: item?.key || "note:draft", value, project: project || null, pinned: pin, updated: Date.now() };
+  const conflict = preference && value && !item?.paused && !expired(item || {}) &&
+    preferenceConflicts([...preferences.filter((m) => m.key !== item?.key && (!m.project || m.project === project)), candidate])
+      .find(({ preferred, other }) => preferred === candidate || other === candidate);
   const changes = {
     ...(value !== item?.value && { text: value }),
     ...(project !== (item?.project ?? "") && { project: project || null }),
@@ -119,7 +126,7 @@ function Editor({ item, seed, goal, scope, projects, save, close, busy, error })
         className="mem-form"
         onSubmit={(e) => {
           e.preventDefault();
-          if (value && !busy) save(item ? changes : { kind: preference ? "note" : "goal", ...changes });
+          if (value && !busy && !comparison) save(item ? changes : { kind: preference ? "note" : "goal", ...changes });
         }}
       >
         {!item && (
@@ -203,13 +210,39 @@ function Editor({ item, seed, goal, scope, projects, save, close, busy, error })
           <input type="checkbox" checked={pin} onChange={(e) => setPin(e.target.checked)} />
           置顶并优先参考
         </label>
+        {conflict && (
+          <div className="mem-decision" role="status">
+            <b>{conflict.name}有不同要求</b>
+            <p>{display(conflict.other === candidate ? conflict.preferred : conflict.other)}</p>
+            <small>{conflict.reason}。保存后将优先参考{conflict.preferred === candidate ? "本次填写" : "原有偏好"}，两条都会保留。</small>
+          </div>
+        )}
         <small>只写学习需要的信息，请勿填写证件号、密码等隐私信息。</small>
         {error && <p role="alert">{error}</p>}
+        {item && error.includes("已经更新") && (
+          <button type="button" className="mem-link" disabled={busy} onClick={() => refresh(item, (current) => {
+            setPin(!!current.pinned);
+            choose(current.project || "");
+            setTTL("keep");
+            setComparison(true);
+          })}>比较最新内容</button>
+        )}
+        {comparison && (
+          <div className="mem-decision">
+            <b>最新版本 · 第 {item.revision} 版</b>
+            <p>{item.value}</p>
+            <small>上方保留了你的文字，范围、置顶和期限已同步为最新设置。</small>
+            <div className="mem-actions">
+              <button type="button" onClick={() => setComparison(false)}>继续编辑草稿</button>
+              <button type="button" onClick={() => { write(item.value); setComparison(false); }}>采用最新文字</button>
+            </div>
+          </div>
+        )}
         <footer>
           <button type="button" disabled={busy} onClick={close}>
             取消
           </button>
-          <button className="primary" disabled={busy || !value || !Object.keys(changes).length}>
+          <button className="primary" disabled={busy || comparison || !value || !Object.keys(changes).length}>
             {busy ? "正在保存…" : item ? "保存修改" : "保存"}
           </button>
         </footer>
@@ -218,7 +251,7 @@ function Editor({ item, seed, goal, scope, projects, save, close, busy, error })
   );
 }
 
-function Preview({ projects, scope, items, show, close }) {
+function Preview({ projects, scope, items, show, close, accountKey }) {
   const [query, setQuery] = useState(""),
     [project, choose] = useState(scope ?? "");
   const [result, setResult] = useState(null),
@@ -232,7 +265,7 @@ function Preview({ projects, scope, items, show, close }) {
     setError("");
     setResult(null);
     try {
-      const preview = await api("memory/preview", "POST", { query, project: project || null, muted: excluded });
+      const preview = await api("memory/preview", "POST", { query, project: project || null, muted: excluded, accountKey });
       setMuted(excluded);
       setResult(preview);
     } catch (err) {
@@ -316,6 +349,20 @@ function Preview({ projects, scope, items, show, close }) {
                     <p key={r.key}>这条记忆有更新，请刷新后重试。</p>
                   );
                 })}
+                {result.conflicts?.map((pair) => {
+                  const chosen = items.find((m) => m.key === pair.preferred && m.revision === pair.preferredRevision);
+                  const skipped = items.find((m) => m.key === pair.other && m.revision === pair.otherRevision);
+                  if (!chosen || !skipped) return null;
+                  return (
+                    <div className="mem-decision" key={pair.other}>
+                      <b>{pair.name} · {pair.reason}</b>
+                      <p>本次采用「{display(chosen)}」</p>
+                      <button type="button" onClick={() => show(skipped.key)}>
+                        <span>本次未采用「{display(skipped)}」</span><ChevronRight size={15} />
+                      </button>
+                    </div>
+                  );
+                })}
               </>
             )}
             <small>画布设置、当前对话和学习指令单独生效。实际提问时可以在输入框的「＋」中单独停用记忆。</small>
@@ -326,7 +373,7 @@ function Preview({ projects, scope, items, show, close }) {
   );
 }
 
-function Insight({ item: m, project, state, busy, resume, openGoal, edit, patch, remove, restore }) {
+function Insight({ item: m, project, state, busy, resume, openGoal, edit, patch, remove, restore, shadowed }) {
   const [data, setData] = useState(null),
     [error, setError] = useState("");
   const [reload, refresh] = useState(0);
@@ -336,7 +383,9 @@ function Insight({ item: m, project, state, busy, resume, openGoal, edit, patch,
     setData(null);
     api(endpoint(m) + "/history")
       .then((r) => {
-        if (!closed) setData(r);
+        if (closed) return;
+        if (r.accountKey !== state.accountKey) throw Error("账号已经切换，请重新打开学习记忆。");
+        setData(r);
       })
       .catch((e) => {
         if (!closed) setError(e.message);
@@ -357,7 +406,7 @@ function Insight({ item: m, project, state, busy, resume, openGoal, edit, patch,
         ? "已全局停用"
         : project?.archived
           ? "课题已归档"
-          : "使用中";
+          : shadowed ? "同类偏好优先" : "使用中";
   return (
     <article className="mem-details" aria-label="记忆详情">
       <header>
@@ -373,7 +422,9 @@ function Insight({ item: m, project, state, busy, resume, openGoal, edit, patch,
             ? "这条记录暂时不会用于讲解。"
             : !state.user.auto
               ? "启用自动学习记忆后才会参考这条记录。"
-              : types[kind][2]}
+              : shadowed
+                ? shadowed.reason + "，当前参考「" + display(shadowed.preferred) + "」。"
+                : types[kind][2]}
       </p>
       <div className="mem-actions">
         {editable(m) && (
@@ -510,10 +561,45 @@ function Switch({ title, checked, toggle, disabled, children }) {
     </div>
   );
 }
-function Suggestions({ list, studyActions, mutate }) {
-  return list?.map((s) => (
-    <details className="mem-advice" key={s.key}>
-      <summary>试试新的练习方式 · {s.topic}</summary>
+function PreferenceReview({ pairs, project, show, patch, busy }) {
+  if (!pairs.length) return null;
+  return (
+    <details className="mem-conflicts">
+      <summary>
+        <SlidersHorizontal size={16} />
+        <b>{pairs.length === 1 ? pairs[0].name + "有不同要求" : pairs.length + " 组偏好有不同要求"}</b>
+        <span>核对优先顺序</span><ChevronDown size={15} />
+      </summary>
+      {pairs.map(({ preferred, other, reason, name }) => (
+        <div key={other.key}>
+          <p>{project(other.project)?.name || "个人"} · {name} · {reason}。暂停一条后，可以在“已暂停”中恢复。</p>
+          {[preferred, other].map((m, i) => (
+            <div key={m.key} className="mem-choice">
+              <small>{i ? "暂不参考" : "优先参考"}</small>
+              <button onClick={() => show(m.key)}>{display(m)}<ChevronRight size={14} /></button>
+              <button disabled={busy} onClick={() => patch(m, { paused: true })}>
+                <Pause size={13} />暂停
+              </button>
+            </div>
+          ))}
+        </div>
+      ))}
+    </details>
+  );
+}
+
+function Suggestions({ list, studyActions, change, busy }) {
+  if (!list?.length) return null;
+  return (
+    <details className="mem-advice">
+      <summary>
+        <Lightbulb size={16} />
+        <b>{list.length === 1 ? "练习建议 · " + list[0].topic : list.length + " 条练习建议"}</b>
+        <span>查看依据</span><ChevronDown size={15} />
+      </summary>
+      {list.map((s) => (
+      <div key={s.key}>
+      {list.length > 1 && <b>{s.topic}</b>}
       <p>最近两道不同的题都在「{s.skill}」这一步遇到了困难，下次要先练这一步吗？</p>
       {s.examples.map((e) => (
         <button className="mem-link" key={e.id} onClick={() => studyActions.source(e)}>
@@ -522,15 +608,17 @@ function Suggestions({ list, studyActions, mutate }) {
       ))}
       <p>{s.value}</p>
       <div className="mem-actions">
-        <button onClick={() => mutate("study/guidance/" + s.key, "POST", { action: "accept" })}>
+        <button disabled={busy} onClick={() => change("study/guidance/" + s.key, "POST", { action: "accept" }, "已添加到学习偏好")}>
           采用这条偏好
         </button>
-        <button onClick={() => mutate("study/guidance/" + s.key, "POST", { action: "dismiss" })}>
+        <button disabled={busy} onClick={() => change("study/guidance/" + s.key, "POST", { action: "dismiss" }, "已忽略这条建议")}>
           忽略建议
         </button>
       </div>
+      </div>
+      ))}
     </details>
-  ));
+  );
 }
 
 export default function MemorySpace({
@@ -553,6 +641,9 @@ export default function MemorySpace({
     [busy, setBusy] = useState(false),
     [error, setError] = useState("");
   const project = (id) => projects.find((p) => p.id === id);
+  const preferences = user.auto ? memories.filter((m) => kindOf(m) === "preference" && !m.paused && !expired(m)
+    && (!m.project || projects.some((p) => p.id === m.project && active(p)))) : [];
+  const conflicts = preferenceConflicts(preferences, { separateProjects: true });
   const list = useRef(null);
   const contains = (m, c) =>
     c === "全部" || (c === "已暂停" ? m.paused : c === "已到期" ? expired(m) : kindName(m) === c);
@@ -602,7 +693,8 @@ export default function MemorySpace({
     setBusy(true);
     setError("");
     try {
-      if (await mutate(path, method, data, onSuccess, dialog ? setError : notify)) {
+      const payload = path.startsWith("memory") ? { ...data, accountKey: state.accountKey } : data;
+      if (await mutate(path, method, payload, onSuccess, dialog ? setError : notify)) {
         open(null);
         setBatch(null);
         if (message) notify(message);
@@ -611,8 +703,26 @@ export default function MemorySpace({
       setBusy(false);
     }
   }
+  async function compare(item, loaded) {
+    if (busy) return;
+    setBusy(true);
+    try {
+      await mutate("boot", "GET", undefined, (latest) => {
+        if (latest.accountKey !== state.accountKey) return;
+        const current = latest.memories.find((m) => m.key === item.key);
+        if (!current) return setError("这条记忆已不可用，请先复制草稿中的文字。");
+        setError("");
+        open({ type: "edit", item: current });
+        loaded(current);
+      }, setError);
+    } finally {
+      setBusy(false);
+    }
+  }
   const patch = (m, fields) =>
-    change(endpoint(m), "PATCH", { revision: m.revision, ...fields }, null, () => select(m.key));
+    change(endpoint(m), "PATCH", { revision: m.revision, ...fields },
+      fields.paused === true ? "已暂停，可在“已暂停”中恢复" : fields.paused === false ? "已恢复使用" : "已更新记忆",
+      () => select(m.key));
   const bulk = (action, entries) =>
     change(
       "memory/manage",
@@ -649,7 +759,12 @@ export default function MemorySpace({
           </button>
         </div>
       </div>
-      <Suggestions list={state.guidanceSuggestions} {...{ studyActions, mutate }} />
+      {user.auto && (conflicts.length > 0 || state.guidanceSuggestions?.length > 0) && (
+        <div className="mem-attention">
+          <PreferenceReview pairs={conflicts} {...{ project, show, patch, busy }} />
+          <Suggestions list={state.guidanceSuggestions} {...{ studyActions, change, busy }} />
+        </div>
+      )}
       <div className="mem-switches">
         <Switch
           title="自动学习记忆"
@@ -788,6 +903,7 @@ export default function MemorySpace({
                         {kindName(m)} · {project(m.project)?.name || "个人"}
                         {!!m.paused && " · 已暂停"}
                         {!!expired(m) && " · 已到期"}
+                        {conflicts.some(({ other }) => other.key === m.key) && " · 同类偏好优先"}
                       </small>
                     </span>
                     <small>{date(m.updated)}</small>
@@ -834,6 +950,7 @@ export default function MemorySpace({
                 key={current.key}
                 item={current}
                 project={project(current.project)}
+                shadowed={conflicts.find(({ other }) => other.key === current.key)}
                 {...{ state, busy, resume, openGoal, patch }}
                 edit={(item) => showModal({ type: "edit", item })}
                 remove={(item) => remove([item])}
@@ -845,7 +962,8 @@ export default function MemorySpace({
       )}
       {dialog?.type === "edit" && (
         <Editor
-          {...{ ...dialog, busy, close, projects, error }}
+          {...{ ...dialog, busy, close, projects, error, preferences }}
+          refresh={compare}
           scope={newScope}
           goal={filter === "学习目标" && !dialog.seed}
           save={(changes) =>
@@ -856,7 +974,7 @@ export default function MemorySpace({
         />
       )}
       {dialog?.type === "preview" && (
-        <Preview {...{ projects, show, close }} items={memories} scope={newScope} />
+        <Preview {...{ projects, show, close }} items={memories} scope={newScope} accountKey={state.accountKey} />
       )}
       {dialog?.type === "remove" && (
         <Sheet title="删除学习记忆" close={close}>

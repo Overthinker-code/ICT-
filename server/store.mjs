@@ -1,4 +1,5 @@
 import { activityTopic } from "./memory.mjs";
+import { addPracticeFocus, studySources, permittedSource, todayCandidates } from "./study-sources.mjs";
 import { chooseMethod, methodLabel } from "./methods.mjs";
 import { progress } from "./steps.mjs";
 import { DatabaseSync } from "node:sqlite";
@@ -322,40 +323,56 @@ export function available(id) {
   return registry().filter((s) => ids.includes(s.id));
 }
 // The newest graded variant determines the review state. Unanswered drafts do not count.
-const reviewEntries = `WITH variants AS (
-  SELECT id AS variant_id,review_of, correct, graded_at,
-    count(*) OVER (PARTITION BY review_of) AS tries,
-    row_number() OVER (PARTITION BY review_of ORDER BY graded_at DESC,rowid DESC) AS position
-  FROM exercises WHERE user=? AND review_of IS NOT NULL AND practice_kind!='repeat' AND submitted IS NOT NULL AND correct IS NOT NULL
-), entries AS (
+// An indexed lookup per root avoids scanning a materialized table of all
+// variants for every mistake on long notebooks. Ties retain insertion order.
+const reviewEntries = `WITH entries AS (
   SELECT e.id,e.user AS owner,e.chat,e.topic,e.prompt,e.submitted,e.gold,e.mistake_note AS note,e.created,e.review_due,e.verified_at,e.deferred_until,
-    (SELECT count(*) FROM exercises rep WHERE rep.review_of=e.id AND rep.practice_kind='repeat' AND rep.submitted IS NOT NULL) AS repeats,
+    (SELECT count(*) FROM exercises rep WHERE rep.user=e.user AND rep.review_of=e.id AND rep.practice_kind='repeat' AND rep.submitted IS NOT NULL) AS repeats,
     (SELECT rep.correct FROM exercises rep
        JOIN chats rc ON rc.id=rep.chat LEFT JOIN projects rp ON rp.id=rc.project
        WHERE rep.user=e.user AND rep.review_of=e.id AND rep.practice_kind='repeat'
          AND rep.submitted IS NOT NULL AND rep.correct IS NOT NULL AND rc.deleted=0 AND coalesce(rp.deleted,0)=0
        ORDER BY rep.graded_at DESC,rep.rowid DESC LIMIT 1) AS repeat_correct,
-    (c.deleted>0 OR COALESCE(p.deleted,0)>0) AS recycled,c.project,p.name AS project_name,COALESCE(v.tries,0) AS tries,v.correct AS last_correct,v.variant_id,
+    (c.deleted>0 OR COALESCE(p.deleted,0)>0) AS recycled,c.project,p.name AS project_name,
+    (SELECT count(*) FROM exercises a WHERE a.user=e.user AND a.review_of=e.id AND a.practice_kind!='repeat'
+       AND a.submitted IS NOT NULL AND a.correct IS NOT NULL) AS tries,v.correct AS last_correct,v.id AS variant_id,
     COALESCE(v.graded_at,e.graded_at,e.created) AS touched
   FROM exercises e JOIN chats c ON c.id=e.chat LEFT JOIN projects p ON p.id=c.project
-  LEFT JOIN variants v ON v.review_of=e.id AND v.position=1
+  LEFT JOIN exercises v ON v.rowid=(
+    SELECT x.rowid FROM exercises x WHERE x.user=e.user AND x.review_of=e.id AND x.practice_kind!='repeat'
+      AND x.submitted IS NOT NULL AND x.correct IS NOT NULL ORDER BY x.graded_at DESC,x.rowid DESC LIMIT 1)
   WHERE e.user=? AND e.correct=0 AND e.review_of IS NULL AND e.detached_variant=0
 )`;
-export function reviewBook(id, filter, query, page) {
-  const where = ` WHERE (?='all' OR (?='done')=COALESCE(last_correct,0))
+// The due queue is a subset of passed variants. Keep it separate from the
+// notebook totals and require the same active, permitted sources as the plan.
+const reviewQueue = reviewEntries + `, eligible AS (
+  SELECT entries.*, (last_correct=1 AND touched<=? AND EXISTS(
+      SELECT 1 ${studySources} WHERE e.user=entries.owner AND e.review_of=entries.id
+        AND e.id=entries.variant_id AND ${permittedSource}
+    )) AS review_eligible FROM entries
+), queue AS (
+  SELECT eligible.*, (review_eligible AND coalesce(review_due,touched+86400000)<=?
+    AND coalesce(deferred_until,0)<=?) AS review_ready FROM eligible
+)`;
+export function reviewBook(id, filter, query, page, now = Date.now()) {
+  const where = `(?='all' OR CASE WHEN ?='due' THEN review_ready ELSE (?='done')=COALESCE(last_correct,0) END)
  AND instr(lower(prompt||' '||topic||' '||COALESCE(project_name,'')||' '||note),lower(?))>0`;
-  const args = [id, id, filter, filter, query],
+  const args = [id, now, now, now, filter, filter, filter, query],
     size = 12;
-  const count = row(
-    reviewEntries + " SELECT count(*) AS n FROM entries" + where,
+  const { count, dueCount, nextDue } = row(
+    reviewQueue + ` SELECT count(*) FILTER (WHERE ${where}) AS count,
+      count(*) FILTER (WHERE review_ready) AS dueCount,
+      min(max(coalesce(review_due,touched+86400000),coalesce(deferred_until,0)))
+        FILTER (WHERE review_eligible AND NOT review_ready) AS nextDue FROM queue`,
     ...args,
-  ).n;
+  );
   const current = Math.min(page, Math.max(1, Math.ceil(count / size)));
   const items = rows(
-    reviewEntries +
-      ` SELECT entries.*, (SELECT json_object('id',x.id,'chat',x.chat) FROM exercises x JOIN chats xc ON xc.id=x.chat LEFT JOIN projects xp ON xp.id=xc.project WHERE xc.deleted=0 AND coalesce(xp.deleted,0)=0 AND x.user=entries.owner AND x.review_of=entries.id AND x.submitted IS NULL ORDER BY x.created DESC,x.rowid DESC LIMIT 1) AS unfinished FROM entries` +
+    reviewQueue +
+      ` SELECT entries.*, (SELECT json_object('id',x.id,'chat',x.chat) FROM exercises x JOIN chats xc ON xc.id=x.chat LEFT JOIN projects xp ON xp.id=xc.project WHERE xc.deleted=0 AND coalesce(xp.deleted,0)=0 AND x.user=entries.owner AND x.review_of=entries.id AND x.submitted IS NULL ORDER BY x.created DESC,x.rowid DESC LIMIT 1) AS unfinished FROM queue entries WHERE ` +
       where +
-      " ORDER BY touched DESC,id LIMIT ? OFFSET ?",
+      (filter === "due" ? " ORDER BY coalesce(review_due,touched+86400000),id" : " ORDER BY touched DESC,id") +
+      " LIMIT ? OFFSET ?",
     ...args,
     size,
     (current - 1) * size,
@@ -364,7 +381,7 @@ export function reviewBook(id, filter, query, page) {
     ...item,
     reference: JSON.parse(gold),
   }));
-  return { items, count, page: current, pages: Math.ceil(count / size) };
+  return { items, count, dueCount, nextDue, page: current, pages: Math.ceil(count / size) };
 }
 export function dashboard(id) {
   const u = row("SELECT name,auto,instructions,track_topics FROM users WHERE id=?", id),
@@ -411,7 +428,6 @@ export function dashboard(id) {
       reviewEntries +
         " SELECT count(*) AS total,count(CASE WHEN COALESCE(last_correct,0)=0 THEN 1 END) AS pending FROM entries",
       id,
-      id,
     ),
     attempts: rows(
       `SELECT e.id,e.chat,e.topic,e.prompt,e.correct,e.created,e.practice_kind,e.graded_at
@@ -444,29 +460,8 @@ export function correctionFocus(owner, id) {
     }));
 }
 export function studyToday(owner, project = null, now = Date.now()) {
-  const candidates = rows(
-    reviewEntries +
-      `
-    SELECT entries.*,
-      (SELECT json_object('id',x.id,'chat',x.chat) FROM exercises x JOIN chats xc ON xc.id=x.chat
-       LEFT JOIN projects xp ON xp.id=xc.project
-       WHERE x.user=entries.owner AND x.review_of=entries.id AND x.submitted IS NULL
-         AND xc.deleted=0 AND xc.archived=0 AND coalesce(xp.deleted+xp.archived,0)=0
-       ORDER BY x.created DESC LIMIT 1) AS unfinished
-    FROM entries JOIN users u ON u.id=entries.owner
-    JOIN chats active ON active.id=entries.chat LEFT JOIN projects ap ON ap.id=entries.project
-    JOIN exercises origin ON origin.id=entries.id JOIN messages m ON m.id=origin.message
-    WHERE u.auto=1 AND m.can_learn=1 AND entries.recycled=0 AND active.archived=0 AND coalesce(ap.archived,0)=0
-      AND (? IS NULL OR entries.project=?) AND coalesce(entries.deferred_until,0)<=?
-      AND (unfinished IS NOT NULL OR coalesce(entries.last_correct,0)=0 OR coalesce(entries.review_due,entries.touched+86400000)<=?)
-    ORDER BY (unfinished IS NOT NULL) DESC, (entries.review_due IS NOT NULL) DESC, entries.touched DESC,entries.id LIMIT 24`,
-    owner,
-    owner,
-    project,
-    project,
-    now,
-    now,
-  );
+  const candidates = todayCandidates(rows, owner, project, now);
+  addPracticeFocus(rows, owner, candidates.filter((r) => !r.unfinished), now);
   const seen = new Set(),
     items = [];
   for (const r of candidates) {
@@ -478,10 +473,11 @@ export function studyToday(owner, project = null, now = Date.now()) {
       : r.last_correct
         ? "transfer"
         : "variant";
-    const focus =
-      action === "variant" ? correctionFocus(owner, r.variant_id ?? r.id) : [];
+    const focus = r.coaching;
     items.push({
       id: r.id,
+      source: "exercise",
+      ...(focus && { practicePrompt: r.practicePrompt, suggestion: focus.suggestion }),
       chat: r.chat,
       project: r.project,
       topic: r.topic,
@@ -502,8 +498,8 @@ export function studyToday(owner, project = null, now = Date.now()) {
             ? "上次已答对，到了独立验证的时间。"
             : r.repeat_correct === 1
               ? "原题已重做答对。试一道条件不同的题，看看能否独立做出来。"
-            : focus.length
-              ? "上次「" + focus[0].skill + "」这一步需要订正。"
+            : focus
+              ? "上次需要核对「" + focus.skill + "」。"
               : "最近一次相关作答有误。",
       minutes: action === "transfer" || r.repeat_correct === 1 ? 3 : 2,
       evidence: r.prompt,
@@ -518,24 +514,26 @@ function skillEvidence(owner) {
   return rows(
     `SELECT e.topic, count(*) AS tried, sum(a.status='correct') AS passed,
     sum(a.status='correct' AND a.hinted=0 AND a.grader_version=1 AND NOT EXISTS(SELECT 1 FROM step_entries se WHERE se.exercise=e.id AND se.status!='correct')) AS independent,max(a.at) AS updated
-    FROM exercise_attempts a JOIN exercises e ON e.id=a.exercise JOIN chats c ON c.id=e.chat
-    JOIN messages m ON m.id=e.message JOIN users u ON u.id=e.user LEFT JOIN projects p ON p.id=c.project
-    WHERE e.user=? AND a.owner=e.user AND e.import_key IS NULL AND a.status!='check' AND m.can_learn=1 AND u.auto=1 AND c.deleted=0 AND coalesce(p.deleted,0)=0
+    ${studySources} JOIN exercise_attempts a ON a.exercise=e.id AND a.owner=e.user
+    WHERE e.user=? AND e.import_key IS NULL AND a.status IN ('wrong','correct')
+      AND a.kind NOT IN ('manual','repeat') AND a.at<=? AND ${permittedSource}
     GROUP BY e.topic ORDER BY updated DESC LIMIT 8`,
     owner,
+    Date.now(),
   );
 }
 
 // Offer a change in teaching style only after two separate, unassisted attempts.
 export function guidanceSuggestions(owner) {
   const attempts = rows(
-    `SELECT e.id,e.plan,e.topic,c.project,e.chat,e.message,e.prompt,a.status,a.reason FROM exercise_attempts a
-    JOIN exercises e ON e.id=a.exercise JOIN chats c ON c.id=e.chat JOIN messages m ON m.id=e.message
-    JOIN users u ON u.id=e.user LEFT JOIN projects p ON p.id=c.project
-    WHERE a.owner=? AND u.auto=1 AND m.can_learn=1 AND c.deleted=0 AND c.archived=0 AND coalesce(p.archived+p.deleted,0)=0
+    `SELECT e.id,e.plan,e.topic,c.project,e.chat,e.message,e.prompt,a.status,a.reason
+    ${studySources} JOIN exercise_attempts a ON a.exercise=e.id AND a.owner=e.user
+    WHERE e.user=? AND a.at<=? AND ${permittedSource}
+      AND e.import_key IS NULL AND NOT EXISTS (SELECT 1 FROM step_entries se WHERE se.exercise=e.id GROUP BY se.part HAVING count(*)>1)
       AND a.kind NOT IN ('manual','repeat') AND a.hinted=0 AND a.grader_version=1 AND a.status IN ('wrong','correct')
     ORDER BY a.at DESC,e.rowid DESC LIMIT 80`,
     owner,
+    Date.now(),
   );
   const logs = new Map();
   for (const record of rows(
@@ -598,7 +596,7 @@ export function guidanceSuggestions(owner) {
       decided.add(key);
       if (
         group.every((r) => r.status === "wrong") &&
-        group[0].prompt !== group[1].prompt
+        new Set(group.map((r) => r.prompt.normalize("NFKC").replace(/\s+/g, ""))).size === 2
       )
         suggestions.push({
           key,

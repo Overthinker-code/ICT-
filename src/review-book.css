@@ -534,3 +534,32 @@
 }
 .mistake-next { background:#f5f8f7; border-radius:12px; padding:14px; line-height:1.55; }
 .mistake-next p { color:#526a63; margin:5px 0; }
+
+.review-book .book-focus {
+  display: flex;
+  align-items: center;
+  gap: 6px 9px;
+  flex-wrap: wrap;
+  color: #267765;
+  line-height: 1.65;
+  font-size: 13px;
+  margin: 8px 0 12px;
+}
+.review-book .book-focus b { font-weight: 550; }
+.review-book .book-focus span { color: var(--profile-sub); }
+.review-book .book-focus[data-due="true"], .review-book .book-focus[data-due="true"] time { color: #83491b; }
+.review-book .book-note-conflict {
+  margin: 10px 0;
+  padding: 12px 16px;
+  font-size: 13px;
+  border-radius: 10px;
+  line-height: 1.7;
+  color: #71461f;
+  background: #fff8ed;
+}
+.book-note-conflict p { margin-block: 6px; overflow-wrap: anywhere; white-space: pre-wrap; }
+.book-note-conflict button { color: var(--profile-accent); margin-right: 14px; padding: 6px 0; }
+.review-book .mistake-cause-filter { margin-block: 10px 3px; }
+@media print {
+  .review-book .book-focus, .review-book .book-note-conflict, .review-book .mistake-cause-filter { display: none; }
+}

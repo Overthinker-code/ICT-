@@ -389,12 +389,6 @@
 .mem-versions p {
   margin: 0 0 5px;
 }
-.mem-advice {
-  padding: 15px;
-  background: #fff7ec;
-  border-radius: 14px;
-  margin: 15px 0;
-}
 .mem-advice .mem-actions {
   margin-top: 10px;
 }
@@ -640,4 +634,74 @@
   font-size: 13px;
   padding: 7px 8px;
   background: var(--profile-faint, #f5f8f7);
+}
+
+.mem-attention {
+  margin-top: 17px;
+  display: grid;
+  gap: 12px;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.mem-attention > :is(:only-child, [open]) { grid-column: 1/-1; }
+.mem-attention details, .mem-decision {
+  margin: 0;
+  font-size: 13px;
+  border-radius: 12px;
+  background: #f3f8f5;
+  border: 1px solid #dceae3;
+  color: #234741;
+  overflow-wrap: anywhere;
+}
+.mem-attention summary, .mem-choice button, .mem-decision .mem-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.mem-attention summary {
+  padding: 13px 15px;
+  list-style: none;
+  cursor: pointer;
+  color: var(--profile-accent);
+}
+.mem-attention summary::-webkit-details-marker { display: none; }
+.mem-attention summary b { font-weight: 580; font-size: 14px; }
+.mem-attention summary svg { flex: none; }
+.mem-attention summary span { margin-left: auto; white-space: nowrap; }
+.mem-attention [open] summary svg:last-child { transform: rotate(180deg); }
+.mem-attention details > div {
+  margin-inline: 16px;
+  padding: 10px 0;
+  border-top: 1px solid var(--profile-border);
+}
+.mem-attention .mem-advice { background: #fff9ef; border-color: #f0e6d5; }
+.mem-attention .mem-advice summary { color: #805626; }
+.mem-space .mem-conflicts p { margin: 0 0 6px; font-size: 13px; }
+.mem-choice {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 12px;
+}
+.mem-choice button {
+  min-height: 34px;
+  padding-block: 5px;
+  color: var(--profile-accent);
+  text-align: left;
+  font-size: 13px;
+}
+.mem-choice button svg { flex: none; }
+.mem-choice button:hover { text-decoration: underline; text-underline-offset: 3px; }
+.mem-decision { padding: 12px 14px; margin: 10px 0; }
+.mem-form .mem-decision p { line-height: 1.7; font-size: 13px; margin: 4px 0; }
+.mem-form .mem-decision button { color: #0a6258; font-size: 13px; padding: 5px 0; }
+.mem-form .mem-decision .mem-actions button { padding: 7px 10px; }
+.mem-form .mem-decision .mem-actions { margin-top: 10px; }
+@container (max-width: 760px) {
+  .mem-attention { grid-template-columns: minmax(0, 1fr); gap: 8px; }
+}
+@container (max-width: 430px) {
+  .mem-attention summary { padding: 12px; gap: 7px; }
+  .mem-attention summary span { display: none; }
+  .mem-attention summary svg:last-child { margin-left: auto; }
+  .mem-choice { gap: 6px; }
 }

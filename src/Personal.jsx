@@ -527,7 +527,12 @@ function AccountProfile({
         />
       ) : tab === 4 ? (
         <section className="study-plan-page" aria-label="学习计划和进展">
-          <LearningPath key={state.accountKey} {...{state, goal, actions:studyActions, openFigure, notify}} />
+          <LearningPath
+            key={state.accountKey}
+            {...{ state, goal, actions: studyActions, openFigure, notify }}
+            openMemory={() => select(0)}
+            openBook={() => select(1)}
+          />
         </section>
       ) : tab === 0 ? (
         <MemorySpace
@@ -548,6 +553,7 @@ function AccountProfile({
           <ExperimentHistory key={state.accountKey} openFigure={openFigure}/>
           <MistakeBook
             accountKey={state.accountKey}
+            enabled={state.user.auto}
             openRecall={recall}
             attemptIndex={new Map(state.attempts.map((a) => [a.id, a]))}
             counts={state.reviewCounts}

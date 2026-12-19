@@ -74,6 +74,8 @@ await offline("D", async (base) => {
     );
     assert.equal((await api("adaptive")).items.length, 3);
     await profile();
+    await page.locator(".profile-nav").getByRole("button", { name: "学习计划", exact: true }).click();
+    await page.getByRole("region", { name: "学习计划和进展" }).waitFor();
     const task = page.getByRole("button", { name: "回到实验" }).first();
     await task.waitFor();
     await capture("plan");
@@ -124,7 +126,18 @@ await offline("D", async (base) => {
     await page.goto(base + "/?chat=" + series.id);
     await pane.or(open).first().waitFor();
     if (!(await pane.isVisible())) await open.click();
+    // The iframe publishes the chosen term asynchronously. Check the actual
+    // update before opening assessment, without relying on a fixed delay.
+    await page.locator(".experiment-stage iframe").evaluate((element) => {
+      const source = element.contentWindow;
+      window.addEventListener("message", function updated(e) {
+        if (e.source !== source || e.data?.type !== "learning:config" || e.data.values?.periodIndex !== 1) return;
+        window.removeEventListener("message", updated);
+        window.firstTermApplied = true;
+      });
+    });
     await frame.getByRole("button", { name: "只看首项" }).click();
+    await page.waitForFunction(() => window.firstTermApplied === true);
     await click("复核当前实验");
     await pane.getByText(/项数从 1 调到/).waitFor();
     await capture("sequence");
@@ -141,10 +154,7 @@ await offline("D", async (base) => {
     await api("memory", { text: "我喜欢先用具体例子，再讲物理公式", pinned: true });
     await page.reload();
     await profile();
-    await page
-      .getByRole("button", { name: /学习记忆/ })
-      .first()
-      .click();
+    await page.locator(".profile-nav").getByRole("button", { name: "学习记忆", exact: true }).click();
     await page.getByRole("button", { name: "试问一句" }).click();
     await page.locator(".mem-form textarea").fill("双缝干涉的条纹间距和波长有什么关系？");
     await page.getByRole("button", { name: "查看会用到的记忆" }).click();

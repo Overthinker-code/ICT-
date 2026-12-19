@@ -386,15 +386,28 @@ function ActivityWeek({ goal, mutate }) {
   const [version, retry] = useState(0);
   useEffect(() => {
     let current = true;
-    api("study/week")
+    const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+    const sum = (counts) => counts.reduce((total, n) => total + n, 0);
+    api("study/activity" + (zone ? "?tz=" + encodeURIComponent(zone) : ""))
       .then((data) => {
-        if (current) setResult(data);
+        if (!current) return;
+        if (data.days?.length !== 7 || data.days.some((d) => d.questions?.length !== 24 || d.attempts?.length !== 24))
+          throw Error("学习记录暂时不完整");
+        setResult({ days: data.days.map(({ date, questions, attempts }) => ({
+          start: new Date(date + "T12:00:00").getTime(),
+          questions: sum(questions),
+          attempts: sum(attempts),
+        })) });
       })
       .catch((err) => {
         if (current) setResult({ error: err.message });
       });
+    const tomorrow = new Date();
+    tomorrow.setHours(24, 0, 0, 0);
+    const timer = setTimeout(() => retry((n) => n + 1), tomorrow.getTime() - Date.now() + 100);
     return () => {
       current = false;
+      clearTimeout(timer);
     };
   }, [version]);
   if (!result) return <p role="status">正在读取学习记录…</p>;
@@ -412,12 +425,13 @@ function ActivityWeek({ goal, mutate }) {
         </button>
       </p>
     );
-  return <Week days={result.days} goal={goal} mutate={mutate} />;
+  return <Week key={result.days[6].start} days={result.days} goal={goal} mutate={mutate} />;
 }
 
 function PracticeTrail({ state, resume }) {
   const [all, setAll] = useState(false);
-  const chats = new Map(state.chats.filter((c) => !c.deleted).map((c) => [c.id, c]));
+  const projects = new Set(state.projects.filter((p) => !p.deleted && !p.archived).map((p) => p.id));
+  const chats = new Map(state.chats.filter((c) => !c.deleted && !c.archived && (!c.project || projects.has(c.project))).map((c) => [c.id, c]));
   const rows = state.attempts.filter((a) => chats.has(a.chat));
   if (!rows.length) return null;
   return (
@@ -476,9 +490,12 @@ export default function StudyHome({
     (m) => !m.paused && (!m.project || projects.has(m.project)) && (!m.expires_at || m.expires_at > Date.now()),
   ).length;
   const populated = latest || count.total > 0;
+  const hasPractice = state.today.length > 0 || count.pending > 0;
+  const preview = <LearningPath key={state.accountKey} {...{ state, goal, actions, openFigure, notify }} openPlan={() => select(4)} />;
   return (
     <div className="study-home">
       <div className="home-next">
+        {hasPractice && preview}
         <GoalLine {...{ goal, state, resume, openGoal, manageGoals }} />
         {latest && (
           <button className="home-resume" onClick={() => resume(latest)}>
@@ -490,7 +507,7 @@ export default function StudyHome({
             <ArrowUpRight size={17} />
           </button>
         )}
-        <LearningPath key={state.accountKey} {...{ state, goal, actions, openFigure, notify }} />
+        {!hasPractice && preview}
         {populated && <FigureShelf {...{ openFigure, openLibrary, notify }} />}
         {populated ? (
           <details className="more-starters">
