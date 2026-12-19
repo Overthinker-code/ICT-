@@ -222,7 +222,9 @@ export function sectionLesson(query) {
   const hint=vertices[4]==="A1"?"图中 $A',B',C',D'$ 依次记作 $A_1,B_1,C_1,D_1$。":"图中的 $A',B',C',D'$ 依次对应 $E,F,G,H$。";
   const interior=keys.filter(k=>!index.includes(k));
   const side=radical(vec.norm(vec.sub(section[1],section[0])));
-  const areaWork=polygon==="等边三角形" && side
+  const areaWork=polygon==="正六边形" && side
+    ?"按图中顺序，六条边长均为 $a="+side+"$。将相邻两条有向边作点积，六组结果都是 $a^2/2$，故相邻边转角均为 $60^\\circ$。连接中心与六个顶点，得到六个全等的等边三角形，所以 $S=6\\times\\frac{\\sqrt{3}}{4}\\,a^2"+result+"$。"
+    :polygon==="等边三角形" && side
     ?"在相应的面内用勾股定理，三条边长均为 $"+side+"$。因此 $S=\\frac{\\sqrt{3}}4\\,a^2"+result+"$，其中 $a$ 为截面边长。"
     :index.length===3
       ?"从同一顶点出发，两条边向量的叉积为 $\\overrightarrow{"+index[0]+index[1]+"}\\times\\overrightarrow{"+index[0]+index[2]+"}="+tuple(fan)+"$。取它的长度的一半，得 $S"+result+"$。"

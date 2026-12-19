@@ -1,5 +1,6 @@
 // Keep independent reference checks separate from the rendering solvers.
 // Rules identify what was checked; a skipped model is never a verified result.
+import { sectionProof } from "./section-proof.mjs";
 import { checkStatisticsFrame } from "./statistics-audit.mjs";
 import { checkDiscreteFrame } from "./discrete-audit.mjs";
 import { checkAffineFrame } from "./affine-audit.mjs";
@@ -267,12 +268,14 @@ function sectionCheck(p, m, kind, section) {
   metric("截面积", slice ? m.area : m.sectionArea, area, error * perimeter);
   if (slice && poly.length > 2) metric("周长", m.perimeter, perimeter, error);
   if (slice && poly.length < 3) absent("退化截面周长", m.perimeter);
-  return result(
+  const report = result(
     "长方体与平面相交",
     "投影裁剪与顶点数",
     "投影面积换算",
     ...(section ? ["顶点坐标与顺序"] : []),
   );
+  if (kind === "solid_section") report.polygon = sectionProof(dims, normal, section ?? vertices);
+  return report;
 }
 
 // Independent quadrature: compare fourth- and fifth-order Gauss rules on

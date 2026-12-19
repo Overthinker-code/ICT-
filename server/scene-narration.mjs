@@ -16,6 +16,8 @@ const coreGuide = [
 
 export function narrationGuide(verified, guide = coreGuide) {
   if (!verified?.verification?.checked) return "";
+  if (verified.type === "solid_section" && verified.verification.polygon)
+    return guide+"按截面边界顺序使用 polygon.vertices。判断正多边形要同时核对边长平方 sideSquared 与相邻有向边的转角余弦 turnCos，不能仅凭共圆。举相邻向量算一次，再交代其余边。每个棱内交点属于一条不同的棱。若问移动截面，sweep.offsets 是平面常数经过各顶点的临界值，at 为恰好经过时的交点数，between 为相邻临界值间的交点数，分清临界点和开区间。";
   if (verified.type === "discreteScene") {
     const advice = {
       switches:"采样编号从1起，states[0]是采样前状态，states[i]对应第i次。首次输出不同的编号取firstDifferentSample.sample。activated和released直接给出跃迁编号。按跃迁次数计数，区分保持和再次接通。",
