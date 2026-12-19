@@ -1,4 +1,4 @@
-import { binaryDetail, intervalText, scheduleDetail, sliceText } from "../labs/trace-steps-model.mjs";
+import { binaryDetail, intervalText, readyIntervals, scheduleDetail, sliceText } from "../labs/trace-steps-model.mjs";
 import { tableDetail } from "../labs/trace-dp.mjs";
 
 // The shared cursor is replay state. The specialized steps view hides the
@@ -226,6 +226,12 @@ function scheduleEvidence(model,cursor) {
     const {cursor,time,queue,slice}=model.frame({cursor:i+1});
     return {cursor,time,queue,slice};
   });
+  const waiting=final.rows.map(row=>{
+    const spans=readyIntervals(slices,row);
+    if(spans.reduce((n,t)=>n+Math.round(t.duration*1000),0)!==Math.round(row.wait*1000))
+      throw new Error("就绪区间与周转时间复算不一致。");
+    return {job:row.name,intervals:spans.map(t=>[t.from,t.to]),wait:row.wait};
+  });
   const waits=final.rows.map(r=>r.name+" 等待 "+r.finish+" − "+r.arrival+" − "+r.burst+" = "+r.wait+s.unit).join("，");
   const totalWait=final.rows.reduce((sum,r)=>sum+Math.round(r.wait*1000),0)/1000;
   const average=totalWait+" ÷ "+final.rows.length;
@@ -239,8 +245,8 @@ function scheduleEvidence(model,cursor) {
   const observations=total<=24 ? all : all.map(({cursor,time,slice})=>({cursor,time,job:slice?.job??null}));
   const initial={...all[cursor-1],rows:model.frame({cursor}).rows};
   const law="单核、无阻塞、无切换耗时。新到任务按到达时刻排在队尾，同刻按输入次序，片尾到达排在旧任务回队之前。"+
-    "每次出队重新分配完整时间片。等待为周转减运行，响应为首次开始减到达。只对照实际片段，假设队列不能当作实际结果。";
-  return {source:s,initial,observations,final,answer,law,arrivals,transitions,averageText};
+    "每次出队重新分配完整时间片。等待为周转减运行，响应为首次开始减到达。按 waiting 中的左闭右开区间列出各任务实际等待段，不计入自身运行时间。假设队列不能当作实际结果。";
+  return {source:s,initial,observations,final,answer,law,arrivals,waiting,transitions,averageText};
 }
 
 export function stepGuidance(model,frame) {

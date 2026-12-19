@@ -4,6 +4,7 @@ import {
   predicateText,
   binaryDetail,
   scheduleDetail,
+  readyIntervals,
   sliceText,
 } from "./trace-steps-model.mjs";
 import { stepStyles } from "./trace-steps-style.mjs";
@@ -290,19 +291,16 @@ function timing(panel, model, f, go, pick, active) {
     const trackRow = track(row.name, "", row.name);
     // Paint only the actual ready intervals. In particular, a translucent
     // future execution block must not also show the stripes for waiting.
-    let since = row.arrival;
+    for (const { from, to } of readyIntervals(slices, row)) {
+      if (from < f.time) place(add(trackRow, "st-wait"), from, Math.min(to, f.time));
+      if (to > f.time) place(add(trackRow, "st-wait st-future"), Math.max(f.time, from), to);
+    }
     for (const e of slices)
       if (e.job === row.name) {
-        if (e.start > since) {
-          const until = Math.min(e.start, f.time);
-          if (until > since) place(add(trackRow, "st-wait"), since, until);
-          if (e.start > f.time) place(add(trackRow, "st-wait st-future"), Math.max(f.time, since), e.start);
-        }
         const block = add(trackRow, "st-running" + (e.end > f.time ? " st-future" : ""));
         block.title = sliceText(e) + unit;
         jobColor(block, color(e.job));
         place(block, e.start, e.end);
-        since = e.end;
       }
   }
   const cursor = add(scale, "st-now");
@@ -378,6 +376,21 @@ function scheduleBoard(panel, model, f, go, pick, active) {
         "时刻 − 到达时刻 − 已运行时长" +
         (complete ? "　·　周转 " + row.turnaround + unit + "　·　首次响应 " + row.response + unit : ""),
     );
+    const spans = readyIntervals(model.slices, row, f.time);
+    if (spans.length) {
+      const group = add(box, "st-ready");
+      add(group, "", "等待区间" + unit, "span");
+      for (const { from, to, duration, dispatch } of spans) {
+        const label = from + " – " + to + "    (" + duration + ")";
+        if (dispatch === null) add(group, "st-current-wait", label + " · 等待中", "span");
+        else {
+          const hint = "定位到 " + row.name + " 在 " + to + unit + " 开始运行前，已等待 " + duration + unit + "（本段）";
+          const button = action(group, "", hint, label, "ready" + dispatch, () => go(dispatch));
+          button.title = hint;
+          pressed(button, f.cursor === dispatch);
+        }
+      }
+    }
   }
   if (f.time === final.time) {
     const avg = Number(final.meanWait.toPrecision(4));

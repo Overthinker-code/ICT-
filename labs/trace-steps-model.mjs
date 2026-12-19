@@ -126,6 +126,26 @@ const ticks = (x) => Math.round(x * scale);
 const asTime = (x) => (x == null ? null : x / scale);
 const validTime = (x) => Number.isFinite(x) && x >= 0 && x <= 1e6 && asTime(ticks(x)) === x;
 
+// In this single-core, non-blocking model every gap after arrival and
+// before the next dispatch is ready time. Frames start at 1 before slice 0.
+export function readyIntervals(slices, row, through = Infinity) {
+  const spans = [];
+  let since = row.arrival;
+  for (const [i, slice] of slices.entries()) {
+    if (since >= through) break;
+    if (slice.job !== row.name) continue;
+    const until = Math.min(through, slice.start);
+    if (until > since)
+      spans.push({
+        from: since, to: until,
+        duration: asTime(ticks(until) - ticks(since)),
+        dispatch: slice.start <= through ? i + 1 : null,
+      });
+    since = slice.end;
+  }
+  return spans;
+}
+
 function schedulerSource(raw) {
   need(
     ownKeys(raw, ["kind", "jobs", "quantum", "unit", "at"]),

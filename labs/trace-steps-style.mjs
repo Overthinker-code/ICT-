@@ -39,6 +39,11 @@ export const stepStyles = `
 .st-work{padding:10px 12px;display:grid;gap:3px;line-height:1.55}
 .st-work strong{color:#185d54;font-size:15px}
 .st-work .st-sub{font-size:13px}
+.st-ready{display:flex;align-items:center;flex-wrap:wrap;gap:5px;margin-top:4px;color:#506974;font-size:12px;max-height:116px;overflow:auto}
+.st-ready>span:first-child{margin-right:3px}
+.st-panel .st-ready button,.st-current-wait{background:#f4f8f7;border:1px solid #d9e6e3;color:#234f4b;border-radius:6px;font:inherit;padding:3px 7px;line-height:1.55}
+.st-panel .st-ready button:hover,.st-panel .st-ready button[aria-pressed=true]{background:#d8eee8;border-color:#629d8f;color:#0c5446}
+.st-current-wait{border-style:dashed}
 .st-key{justify-content:space-between;margin-bottom:8px}
 .st-key b{font-size:14px}
 .st-scroll{overflow-x:auto;overflow-y:hidden;padding:3px 2px;scrollbar-width:thin}

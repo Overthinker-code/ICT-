@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { composeSteps } from "./trace-steps.mjs";
 import { stepPresentation, stepGuidance } from "./trace-step-evidence.mjs";
-import { stepsModel } from "../labs/trace-steps-model.mjs";
+import { readyIntervals, stepsModel } from "../labs/trace-steps-model.mjs";
 import { readConceptScene } from "./concept-artifact.mjs";
 import { auditSteps } from "./trace-steps-audit.mjs";
 
@@ -127,4 +127,37 @@ test("到达较晚、空闲与小数时间片有序。长时间线保留片中�
   assert.equal(values.completed.value,3);
   assert.match(e.answer,/平均等待.*÷ 3/);
   assert.ok(e.final.idle>0);
+});
+
+test("甘特图等待斜纹、各次出队与讲解共享区间，空闲和自身运行从不计入",()=>{
+  const source={kind:"roundrobin",unit:"ms",quantum:2,jobs:[["J",5,1],["K",3,3],["L",1,4]]};
+  const {evidence}=lesson(source);
+  assert.deepEqual(evidence.waiting,[
+    {job:"J",intervals:[[3,5],[7,9]],wait:4},
+    {job:"K",intervals:[[5,8]],wait:3},
+    {job:"L",intervals:[[4,7]],wait:3},
+  ]);
+  const model=stepsModel(source);
+  assert.deepEqual(readyIntervals(model.slices,model.final.rows[0],4),[{from:3,to:4,duration:1,dispatch:null}]);
+  for(const piece of readyIntervals(model.slices,model.final.rows[0]))
+    assert.equal(model.frame({cursor:piece.dispatch}).time,piece.to);
+});
+
+test("每个回放点独立按周转时间核算已等待区间，覆盖分数时刻、同刻到达、片尾及后续空闲",()=>{
+  for(let i=0;i<52;i++){
+    const model=stepsModel({kind:"roundrobin",unit:"s",quantum:(1+i%7)/10,
+      jobs:[["甲",1.2,i%2],["乙",.77,(3*i%11)/10],["丙",.83,(i%6)/10],["丁",.2,7]]});
+    for(let cursor=1;cursor<=model.total;cursor++){
+      const {time,rows}=model.frame({cursor});
+      for(const r of rows){
+        const spans=readyIntervals(model.slices,r,time);
+        assert.equal(spans.reduce((acc,x)=>acc+Math.round(x.duration*1000),0),Math.round((r.wait??0)*1000));
+        for(const x of spans){
+          assert.ok(x.from>=r.arrival && x.to<=time && x.to>x.from);
+          assert.equal(model.slices.some(e=>e.job===r.name && e.start<x.to && e.end>x.from),false);
+          if(x.dispatch!==null) assert.equal(model.frame({cursor:x.dispatch}).queue[0],r.name);
+        }
+      }
+    }
+  }
 });
