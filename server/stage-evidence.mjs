@@ -1,3 +1,4 @@
+import { beamCaption, fmtLens } from "../labs/stage-imaging-model.mjs";
 import { sliderCrankEvidence } from "./stage-linkage.mjs";
 import { verifiedWindow, windowComparisons } from "./stage-accumulation.mjs";
 import { layerEvidence } from "./stage-layers.mjs";
@@ -166,7 +167,11 @@ export function stageEvidence(lab) {
     evidence.accumulation={source,maximum,minimum,events,derivative,peak,decomposition,comparison};
   }
   if(input.helix) evidence.helix=input.helix;
-  if(input.imaging){
+  if(input.imaging?.parallel){
+    const {screen,focal,unit,diameter,brightness,fixedScreen}=input.imaging;
+    evidence.imaging={parallel:true,screen,focal,unit,fixedScreen,brightness,
+      ...(diameter!=null&&{diameter}),heightRatio:rounded((focal-screen)/focal)};
+  } else if(input.imaging){
     const {object,screen,sharp,unit,focal}=input.imaging;
     evidence.imaging={object,screen,sharp,unit,focal};
   }
@@ -244,6 +249,11 @@ export function stageOpening(input, evidence) {
     return name+"最大为 "+f(p.maximum.value)+"，在 "+at.join(" 或 ")+all+" 时取得。"+why;
   }
   if(input.helix) return input.helix.law+" 拖动主图旋转视角，停在一圈处对比横向投影与轴向位移。";
+  if(input.imaging?.parallel) {
+    const p=input.imaging;
+    return "平行光沿主轴入射。焦距 "+fmtLens(p.focal)+" "+p.unit+"，镜屏距 "+fmtLens(p.screen)+" "+p.unit+"。"+
+      beamCaption(p,evidence.initial.read)+(p.fixedScreen?"保持屏位，调节入射光强对照。":"拖动光屏到焦平面前后对照。");
+  }
   if(input.imaging) return input.imaging.law+"平移蓝色透镜，观察从同一个物点发出的光能否在屏上重合。";
   if(input.quotient) return input.quotient.law+"拖动蓝色探针，直接对照原分母与函数值。";
   if (input.levels) return levelStatus(input.levels,stageCompiler(input).frame())+"沿纵向拖动横线，在空心点和折点处分别观察交点数的变化。";

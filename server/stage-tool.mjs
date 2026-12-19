@@ -4,7 +4,7 @@ import { alignWindow, alignProjections } from "./stage-origin.mjs";
 import { compileLayers, layersGuide } from "./stage-layers.mjs";
 import { compileAccumulation, accumulationGuide } from "./stage-accumulation.mjs";
 import { compileHelix, helixGuide } from "./stage-helix.mjs";
-import { compileImaging, imagingGuide } from "./stage-imaging.mjs";
+import { alignBeam, compileImaging, imagingGuide } from "./stage-imaging.mjs";
 import { compileQuotient, quotientGuide } from "./stage-quotient.mjs";
 import {compileRig,rigSchemas} from "./rigging-input.mjs";
 import { prepareRigging } from "./stage-rigging.mjs";
@@ -182,6 +182,8 @@ function resolveProtocol(raw, previous, question) {
   const types = [...Object.keys(specializations), "rolling", "optics"].filter((k) => raw[k] != null);
   if (types.length > 1) throw Error("请只选一种装配约束。");
   const [type] = types;
+  if(type==="imaging" && raw.imaging?.parallel===true)
+    return compileImaging(alignBeam(raw.imaging,question),spatialUnit(raw.unit));
   if(type==="helix"){
     const lab=compileHelix(raw.helix,spatialUnit(raw.unit),question);
     const turns=previous?.input?.helix && previous.state?.turn;
@@ -430,6 +432,7 @@ export function composeStage(args, previous, question = "") {
     input.accumulation ? "移动积分 · 已核对每段面积和两端变化率" :
     input.rigging ? (input.rigging.kind==="pulley"?"定滑轮 · 已核对张力、位移和绳长":"压板 · 已核对接触位置、受力和力矩") :
     input.helix ? (input.helix.field?"磁场中的回旋":"空间螺线")+" · 已核对半径、螺距与旋向" :
+    input.imaging?.parallel ? "平行光束 · 已核对光线交点、亮度与光斑直径比" :
     input.imaging ? "薄透镜成像 · 已复核光心与边缘射线在屏上的交点" :
     input.quotient ? "分母零点 · "+(input.quotient.cancelled?"可去间断点":"竖直渐近线")+" · 已核对轴截点" :
     input.levels ? input.levels.edges.length+" 条线段 · "+input.levels.heights.length+" 个分界高度 · 已逐段核对交点" :

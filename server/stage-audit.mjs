@@ -128,6 +128,9 @@ export function checkStageFrame(input, p, m) {
   if(input.trends && (Object.keys(m).length!==Object.keys(visible).length||
     Object.keys(visible).some(k=>m[k]!==visible[k])))fail("trends","提交的观测序号、原始读数或对应的差值与时序不一致。");
   if(input.slider && Object.keys(m).some(k=>!Object.hasOwn(visible,k)))fail("slider","越界状态不能报告高度或标记坐标。");
+  if(input.imaging?.parallel && (Object.keys(m).some(k=>!Object.hasOwn(visible,k)) ||
+    (input.imaging.fixedScreen && Object.hasOwn(p,"screenAt"))))
+    fail("imaging","平行光束只可提交实际可调的参数和屏上几何读数。未给束径时，只能记录直径比。");
   if(input.imaging && Object.keys(m).some(k=>!Object.hasOwn(visible,k)))
     fail("imaging","物在焦面时没有有限的像距或放大率。");
   if(input.quotient && Object.keys(m).some(k=>!Object.hasOwn(visible,k)))
@@ -349,7 +352,7 @@ export function scanStage(input, defaults) {
     ...(input.layers ? ["图层顺序、透过权重和合成通道"] : []),
     ...(input.accumulation ? ["原折线裁剪面积、过零点、两端变化率"] : []),
     ...(input.helix ? [input.helix.field?"磁力方向、等速回旋、轴向位移与周期":"半径、旋向、周期和轴向位移"] : []),
-    ...(input.imaging ? ["光心射线、平行入射光与物像共轭"] : []),
+    ...(input.imaging ? [input.imaging.parallel ? "平行束边缘光线、焦面、屏上直径比及入射光强" : "光心射线、平行入射光与物像共轭"] : []),
     ...(input.quotient ? ["原分母定义域、截距及交叉相乘"] : []),
     ...(input.levels ? ["横线交点、孤立值与开闭端点"] : []),
     ...(input.intersections ? ["实根个数、交点坐标与退化方程"] : []),

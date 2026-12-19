@@ -1,3 +1,4 @@
+import { unsupportedBeam } from "./stage-imaging.mjs";
 import { unsupportedSchedule } from "./schedule-source.mjs";
 import { orderedCoordinates } from "./stage-origin.mjs";
 import { declaredChain, interceptTriangle } from "./affine-input.mjs";
@@ -138,6 +139,10 @@ const contracts = [
     /螺旋|螺距|平行.{0,38}垂直|垂直.{0,38}平行|helical|helix/i,
     /带电|电[荷量]|粒子|质子|电子|charged|particle/i,/\d/],
   ["helix",/螺旋线|空间螺线|helix/i,/螺距|pitch/i,/半径|radius/i,/周期|period/i,/\d/],
+  ["imaging:parallel",
+    /凸透镜|会聚透镜|正透镜|converging lens|convex lens/i,
+    /平行光|平行(?:于)?(?:主光轴|光轴|主轴)|准直(?:光|束)|collimated (?:beam|light)|parallel (?:beam|light|rays)/i,
+    /屏|墙|幕布|screen|wall/i, /焦距|焦点|聚焦|会聚|光斑|focal|focus|spot/i, /\d/],
   [
     "imaging",
     /凸透镜|会聚透镜|正透镜|converging lens|convex lens/i,
@@ -364,7 +369,8 @@ const incompatible = {
   "discrete:mixture": /反应|蒸发|扩散|摩尔|密度|饱和|沉淀|收缩|速率|连续流|每(?:秒|分钟|小时)|流量|diffus|reaction|evaporat|mol\b/i,
   accumulation:/二次|三次|抛物|正弦|平方|根号|椭圆|跳跃|断点|不连续|空心|(?:x|t)\s*\^|sin|cos|exp\s*\(|discontinuous/i,
   helix:/非匀强|非均匀|变化磁场|交变磁场|(?<!无|忽略)电场|电磁感应|相对论|重力场|non.uniform|electric field|relativistic/i,
-  imaging:/凹透镜|厚透镜|组合透镜|两个?透镜|透镜组|色散|像差|非近轴|凹面镜|移动(?:物体|光屏)|concave|thick lens|two lenses/i,
+  "imaging:parallel":unsupportedBeam,
+  imaging:/^(?![\s\S]*(?:物距|物屏|蜡烛))[\s\S]*(?:平行光|平行(?:于)?(?:主光轴|光轴|主轴)|准直(?:光|束)|collimated (?:beam|light)|parallel (?:beam|light|rays))|凹透镜|厚透镜|组合透镜|两个?透镜|透镜组|色散|像差|非近轴|凹面镜|移动(?:物体|光屏)|concave|thick lens|two lenses/i,
   layers:/伽马校正|光谱|滤光片|正片叠底|滤色模式|非线性空间|sRGB.{0,6}(直接|编码)|multiply mode|screen mode/i,
   "trace:topo": /加权|带权|最短路|路径数|路径条数|工期分别|学分上限|(?:每学期|每轮|每天|同时)(?:最多|至多|只能|限|不超过)(?:选修|修|选|学|做|完成|执行|开)?\s*(?:[2-9]\d*|1\d+|[两二三四五六七八九十])|weighted|different durations|capacity limit/i,
   "trace:sparse":/逆序|降序|无序|重复下标|复向量|complex vector|descending|unsorted/i,
@@ -466,6 +472,8 @@ export function stagePrompt(focus) {
   if(field==="springBed")return "用 compose_scene 的 springBed。按同一长度单位传最大下压量 stroke、每支弹簧的初始间隙 gaps 与每单位压缩量对应的弹力增量 rates。两个数组严格从左至右排列，初始刚好接触时填 0。";
   if (field === "helix")
     return "用 compose_scene 的 helix 传题面原始数据。磁场题只给 mass、charge、field、parallel、perpendicular，留原单位或换 SI 数值，保留电荷与轴向符号。仅纯几何题给 radius、pitch、period、hand。";
+  if (field === "imaging" && focus.kind === "parallel")
+    return "用 compose_scene 的 imaging:{parallel:true,focal:正焦距,screen:透镜到屏或墙的距离}，外层 unit 为统一长度单位。明确固定镜屏距离或只许调亮度时加 fixedScreen:true。只在明确给出入射束径时加 diameter。不要虚构物距或光束直径。";
   if (field === "imaging")
     return "用 compose_scene 的 imaging 录入物与屏的固定坐标，长度单位给外层 unit。给的是清晰位置就传 positions 数组，由它们反求焦距。不要把尝试位置当作清晰位置。";
   if (field === "projections")
@@ -585,7 +593,12 @@ export function focusedDefinitions(focus, definitions, functions) {
   }
   if(protocol==="imaging"){
     const length={type:"number"};
-    properties.imaging={...properties.imaging,required:["object","screen"],additionalProperties:false,
+    properties.imaging=focus.kind==="parallel" ? {
+      type:"object",required:["parallel","focal","screen"],additionalProperties:false,
+      properties:{parallel:{type:"boolean",enum:[true]},focal:length,screen:{...length,description:"透镜到屏的轴向距离"},
+        diameter:{...length,description:"仅限题设给出的入射束径"},fixedScreen:{type:"boolean"},
+        brightness:{type:"number",minimum:0.1,maximum:3}},
+    } : {...properties.imaging,required:["object","screen"],additionalProperties:false,
       properties:{object:length,screen:length,lens:length,focal:length,positions:{type:"array",items:length,minItems:1,maxItems:2}}};
   }
   if(protocol==="trace" && ["knapsack","border"].includes(focus.kind)){

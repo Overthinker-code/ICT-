@@ -1,5 +1,5 @@
 import { scanScene, horizontalDrag } from "./stage-scan.mjs";
-import { fmtLens, imagingStatus, atScreen } from "./stage-imaging-model.mjs";
+import { fmtLens, imagingStatus, atScreen, beamCaption } from "./stage-imaging-model.mjs";
 import { el, stroke, text, pill, ink, muted, line, sea, blue, gold, light } from "./figure.mjs";
 const axis = 159,
   left = 36,
@@ -209,6 +209,7 @@ function drawBench(host, p, min, max, change) {
 }
 export function imagingScene(lab) {
   const p = lab.scene.input.imaging;
+  if (p.parallel) return parallelScene(lab, p);
   return scanScene(lab, {
     play: "扫描光具座",
     seconds: 12,
@@ -216,4 +217,118 @@ export function imagingScene(lab) {
     mount: (stage, move, { min, max }) => drawBench(stage, p, min, max, move),
     caption: (z) => imagingStatus(p, z),
   });
+}
+
+function parallelScene(lab, p) {
+  const fixed = p.fixedScreen;
+  const power = lab.scene.input.controls.find(c => c.key === "brightness");
+  return scanScene(lab, {
+    play: fixed ? "逐渐增亮" : "移动光屏",
+    seconds: fixed ? 5 : 10,
+    tolerance: fixed ? 1e-10 : p.focal * 8 * Number.EPSILON,
+    mount: (stage, move, driver) => drawParallel(stage, p, lab.state, driver, move),
+    caption: (_, r) => beamCaption(p, r),
+    extras: () => {
+      if (!fixed) lab.control(power.key, power.label, power.min, power.max, 0.01, power.unit);
+    },
+  });
+}
+
+function drawParallel(stage, p, state, driver, move) {
+  const x = 150, y = 144, end = 490, bench = 249, cx = 618;
+  const max = p.fixedScreen ? Math.max(p.screen, p.focal) : driver.max;
+  const X = z => x + (end - x) * (z / max);
+  const xf = X(p.focal), scale = Math.max(1, max / p.focal - 1);
+  const height = 75 / scale, radius = 57 / scale;
+  const s = el(stage, "svg", {
+    viewBox: "0 0 708 337", role: "group",
+    "aria-label": "沿主轴平行入射的光经薄凸透镜折射，右侧是光屏正视图。" +
+      (p.fixedScreen ? "镜屏距离固定。" : "拖动青色光屏，观察光斑变化。"),
+  });
+  s.style.cssText = "display:block;width:100%;height:auto;max-height:72vh;touch-action:pan-y;user-select:none;-webkit-user-select:none";
+  pill(s, 8, 7, 518, 322, "#f8fbfb", line, 13);
+  pill(s, 535, 7, 166, 322, "#edf4f2", "none", 13);
+  text(s, 25, 28, "平行入射 · 近轴光路", ink, 16, 670, "start");
+  text(s, 507, 28, "f = " + fmtLens(p.focal) + " " + p.unit, muted, 15, 570, "end", 146);
+  text(s, cx, 28, "光屏正视图", ink, 16, 670);
+  const screenBg = "#18343d";
+  pill(s, 546, 48, 144, 192, screenBg, "none", 9);
+  stroke(s, 555, y, 681, y, "#41616b", 1).setAttribute("stroke-dasharray", "4 4");
+  stroke(s, cx, 57, cx, 230, "#41616b", 1).setAttribute("stroke-dasharray", "4 4");
+  stroke(s, 22, y, 511, y, "#94acae", 1).setAttribute("stroke-dasharray", "5 4");
+  stroke(s, x, bench, end, bench, "#6f8e92", 2);
+  for (let i = 0; i <= 20; i++) {
+    const loc = x + (end - x) * i / 20;
+    stroke(s, loc, bench + 1, loc, bench + (i % 5 ? 6 : 9), line, 1.3);
+  }
+  stroke(s, xf, bench - 7, xf, bench + 8, gold, 2);
+  text(s, xf, bench + 22, "F", gold, 16, 680);
+  text(s, x, bench + 22, "O", blue, 16, 680);
+  text(s, 22, bench + 19, "薄凸透镜", blue, 15, 630, "start");
+  // The drawn lens has finite thickness only as a visual marker. All ray
+  // deflections take place at the same principal plane.
+  const body = el(s, "path", {
+    d: "M150 49 Q125 144 150 239 Q175 144 150 49Z",
+    fill: "#d4edf6", stroke: "#5e92af", "stroke-width": 1.5,
+  });
+  stroke(s, x, 49, x, bench, blue, 1.3);
+  const beam = el(s, "g"), panel = el(s, "g"), info = el(s, "g");
+  if (!p.fixedScreen) {
+    const target = pill(s, x - 5, 40, end - x + 17, 239, "transparent", "none", 0);
+    target.setAttribute("data-screen-drag", "");
+    horizontalDrag(s, target, at => {
+      const z = Math.max(driver.min, Math.min(driver.max, max * (at - x) / (end - x)));
+      move(Math.abs(at - xf) <= 5 ? p.focal : +z.toPrecision(8));
+    });
+  }
+  return (_, r) => {
+    for (const g of [beam, panel, info]) g.replaceChildren();
+    const xs = X(r.screenGap);
+    // Switch to the thin optical plane when there is no room between it
+    // and the screen for a curved glass symbol.
+    body.setAttribute("opacity", Math.max(0, Math.min(1, (xs - x - 13) / 8)));
+    const factor = -r.offset / p.focal;
+    const intensity = state.brightness;
+    const alpha = 0.16 + 0.84 * intensity / 3;
+    const display = el(beam, "g", { opacity: alpha, "data-beam": "rays" });
+    el(display, "polygon", {
+      points: [[25, y - height], [x, y - height], [xs, y - height * factor],
+        [xs, y + height * factor], [x, y + height], [25, y + height]].map(t => t.join(",")).join(" "),
+      fill: "#f7b342", "fill-opacity": 0.32,
+    });
+    for (const h of [-1, -0.5, 0, 0.5, 1]) {
+      const start = y - h * height, hit = y - h * height * factor;
+      const color = Math.abs(h) === 1 ? "#b36019" : "#d98919";
+      stroke(display, 25, start, x, start, color, 2.3);
+      el(display, "path", {d: "M75 " + (start - 4) + "l9 4-9 4Z", fill:color});
+      const ray = stroke(display, x, start, xs, hit, color, 2.3);
+      ray.setAttribute("data-ray", h);
+    }
+    stroke(info, xf, y + 6, xf, bench - 10, "#a48454", 1).setAttribute("stroke-dasharray", "3 5");
+    el(info, "circle", { cx: xf, cy: y, r: 3.6, fill: "white", stroke: gold, "stroke-width": 2 });
+    stroke(info, xs, 59, xs, bench, clear, Math.min(5, xs - x)).setAttribute("data-screen", "");
+    if (!p.fixedScreen) {
+      pill(info, xs - 15, bench - 11, 30, 21, clear, "white", 7);
+      for (const dx of [-4, 0, 4]) stroke(info, xs + dx, bench - 4, xs + dx, bench + 4, "white", 1.1);
+    }
+    text(info, Math.max(xs, x + 13), 48, "屏", clear, 14, 680);
+    text(info, 26, 304, (p.fixedScreen ? "屏位固定" : "拖动光屏") +
+      "  ·  w = " + fmtLens(r.screenGap) + " " + p.unit, clear, 15, 630, "start", 273);
+    text(info, 505, 304, "入射光强 × " + fmtLens(intensity), muted, 15, 550, "end", 177);
+    // Tone-map incident irradiance / area ratio for a uniform circular beam.
+    // A geometric point is marked symbolically, without claiming finite irradiance.
+    const power = r.focused ? alpha : intensity / (intensity + r.spotRatio ** 2);
+    el(panel, "circle", {
+      cx, cy: y, r: r.focused ? 3.1 : radius * r.spotRatio, fill: "#ffdc7a",
+      "fill-opacity": 0.12 + 0.88 * power, "data-spot": r.focused ? "point" : "disk",
+    });
+    el(panel, "circle", {
+      cx, cy: y, r: radius, fill: "none", stroke: "#dceef0", "stroke-width": 1.1, "stroke-dasharray": "4 4",
+    });
+    text(panel, cx, 222, "虚线为入射束径", "#dce7eb", 13, 510);
+    text(panel, cx, 266, r.focused ? "焦平面 · 点" : r.offset < 0 ? "焦前 · 收拢" : "焦后 · 发散",
+      r.focused ? clear : gold, 16, 680);
+    text(panel, cx, 301, p.diameter ? "直径 " + fmtLens(r.spotWidth) + " " + p.unit :
+      "束径比 " + fmtLens(r.spotRatio), ink, 15, 630, "middle", 146);
+  };
 }

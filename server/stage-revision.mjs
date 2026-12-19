@@ -215,6 +215,12 @@ export function reviseStage(prior, change, question) {
       }
       if(k==="helix")return composeStage({title,helix:{...input.helix.source,...patch},unit:input.unit},prior,question);
       if(k==="imaging"){
+        if(input.imaging.parallel) {
+          const base=input.imaging;
+          const next={...base.source,screen:state?.screenAt??base.screen,
+            brightness:state?.brightness??base.brightness,...patch};
+          return composeStage({title,imaging:next,unit:input.unit},prior,question);
+        }
         const {object,screen,focal}=input.imaging;
         const next={object,screen,...(!patch.positions&&{focal}),...patch};
         if(!Object.hasOwn(patch,"lens")&&state?.lens>next.object&&state.lens<next.screen)next.lens=state.lens;

@@ -6,7 +6,10 @@ export function atScreen(p, x, h) {
   const slope = (h - 1) / (x - p.object) - h / p.focal;
   return h + (p.screen - x) * slope;
 }
-export function imagingTerms(p, { lens: x }) {
+export const beamKeys = ["beamPlane", "beamFraction", "beamSigned", "beamFocus", "beamDelta"];
+export function imagingTerms(p, state) {
+  if (p.parallel) return beamTerms(p, state);
+  const x = state.lens;
   const u = x - p.object,
     w = p.screen - x,
     d = u - p.focal;
@@ -39,4 +42,30 @@ export function imagingStatus(p, x) {
       : "若移开光屏，光线还需前进 " + fmtLens(v - w) + " " + p.unit + " 才会聚。") +
     explain
   );
+}
+
+// Parallel to the principal axis. Normalise incident height by the beam
+// radius so that missing aperture data never implies a physical spot size.
+export function beamTerms(p, { screenAt }) {
+  const z = p.fixedScreen ? p.screen : screenAt;
+  const delta = z - p.focal;
+  const focus = Math.abs(delta) <= 8 * Number.EPSILON * Math.max(z, p.focal);
+  const signed = focus ? 0 : -delta / p.focal;
+  return {
+    beamPlane: z,
+    beamFraction: Math.abs(signed),
+    beamSigned: signed,
+    beamFocus: Number(focus),
+    beamDelta: focus ? 0 : delta,
+  };
+}
+export function beamCaption(p, r) {
+  const d = fmtLens(Math.abs(r.offset)) + " " + p.unit;
+  const status = r.focused
+    ? "光屏正好在后焦面。理想光线在屏上交于一点。"
+    : (r.offset < 0
+        ? "屏在焦点前 " + d + "，光束仍在收拢。"
+        : "屏在焦点后 " + d + "，光束已交叉、再展开。") +
+      "光斑直径为入射束径的 " + fmtLens(r.spotRatio) + " 倍。";
+  return status + "改变入射光强只改变明暗，焦点和光斑宽度不变。";
 }

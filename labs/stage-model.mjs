@@ -1,5 +1,5 @@
 import {accumulationKeys,accumulationTerms} from "./stage-accumulation-model.mjs";
-import {imagingKeys,imagingTerms,imagingReadings} from "./stage-imaging-model.mjs";
+import {imagingKeys,beamKeys,imagingTerms,imagingReadings} from "./stage-imaging-model.mjs";
 import {quotientKeys,quotientTerms,quotientReadings} from "./stage-quotient-model.mjs";
 import {trendsKeys,trendsTerms} from "./stage-trends-model.mjs";
 import {levelKeys,levelTerms,levelReadings} from "./stage-levels.mjs";
@@ -111,7 +111,7 @@ export function stageCompiler(input, observeCall) {
   const keys = new Set(controls.map((k) => k.key));
   test(keys.has(input.driver), "driver 须引用一个控件。");
   const driver = controls.find((c) => c.key === input.driver);
-  for(const [family,termsFor,keys] of [[input.layers,layerTerms,layerKeys],[input.accumulation,accumulationTerms,accumulationKeys],[input.imaging,imagingTerms,imagingKeys],[input.quotient,quotientTerms,quotientKeys],[input.trends,trendsTerms,trendsKeys],[input.levels,levelTerms,levelKeys],[input.intersections,intersectionTerms,intersectionKeys]]){
+  for(const [family,termsFor,keys] of [[input.layers,layerTerms,layerKeys],[input.accumulation,accumulationTerms,accumulationKeys],[input.imaging,imagingTerms,input.imaging?.parallel?beamKeys:imagingKeys],[input.quotient,quotientTerms,quotientKeys],[input.trends,trendsTerms,trendsKeys],[input.levels,levelTerms,levelKeys],[input.intersections,intersectionTerms,intersectionKeys]]){
     if(!family)continue;
     for (const key of keys){safeName(key);names[key]=true;}
     operations.push(s=>{
