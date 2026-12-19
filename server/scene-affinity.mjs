@@ -1,3 +1,4 @@
+import { unsupportedSchedule } from "./schedule-source.mjs";
 import { orderedCoordinates } from "./stage-origin.mjs";
 import { declaredChain, interceptTriangle } from "./affine-input.mjs";
 import { discretePrompt, discreteSchema } from "./discrete-schema.mjs";
@@ -370,7 +371,7 @@ const incompatible = {
   "trace:binary": /旋转数组|无序|浮点二分|二分图|rotated|unsorted/i,
   "trace:knapsack": /分数背包|必须装满|恰好装满|可分割|多维背包|写.{0,3}(?:代码|程序)|fractional/i,
   "trace:border": /格点|顶点|交点|周长|行走|最短路|路径|障碍|对角线|填充核|卷积|坐标轴/i,
-  "trace:roundrobin":/多核|双核|优先级|多级反馈|阻塞|上下文切换(?:需要|耗时)|priority|multi.?core/i,
+  "trace:roundrobin": {test:unsupportedSchedule},
   "trace:dijkstra":/负权边|负环|有负边|含负权|bellman|floyd|negative edge|negative cycle|有向无环图计数/i,
   "trace:paths": /斜走|向上走|对角线|向左走|加权|传送门|骑士|环绕|diagonal|weighted/i,
   "trace:lcs": /连续子串|编辑距离|最长公共子串|三条|三个序列|substring|edit distance/i,
@@ -404,6 +405,14 @@ export function sceneAffinity(query, { editing = false, priorQuery = "" } = {}) 
     return { method: "compose_scene", protocol: "affine", kind: "triangle" };
   if (editing && (partialChange.test(q) || follow || /更新刚才|封住|设为障碍|去掉障碍|沿用.{0,10}(?:状态|步骤|刚才|原来|队列|数组|上次|实验|堆)|接着.{0,5}(?:上步|上次|上一|刚才)|保留.{0,8}按钮|追加操作/.test(q)))
     return { method: "revise_scene" };
+  // Axis-aligned boxes and an explicit Cartesian plane have a native
+  // subject solver. Prefer it to freehand spatial construction, but do not
+  // infer a coordinate system from a diagram or a general solid.
+  if (/长方体|正方体|立方体|cuboid|\bcube\b/i.test(q) &&
+      /截面|截平面|平面.*截|section|slice/i.test(q) &&
+      /[xyz]\s*(?:[+-]\s*(?:\d+(?:\.\d+)?\s*\*?\s*)?[xyz]\s*){1,2}=/.test(q) &&
+      !/投影面积|斜棱柱|旋转后|坐标变换|中点|二面角|球体|椭球|[xyz]\s*\^/.test(q))
+    return { method:"math_build",protocol:"solid_section" };
   const hits = new Set(
     contracts.flatMap(([method, ...tests]) =>
       tests.every((test) => test.test(q)) &&
@@ -442,6 +451,8 @@ export function sheetAffinity(question, source) {
 }
 export function stagePrompt(focus) {
   if (!focus?.method) return "";
+  if (focus.protocol === "solid_section")
+    return "仅调用 math_build 的 solid_section，按 x、y、z 方向传尺寸和截平面方程的系数。offset 取题目要求观察的初值。截面的边、形状和面积由求解器给出。";
   if (focus.method === "revise_scene")
     return "这次修改刚才的实验。请沿用 version 和原输入，只发变化项，按用户选中的状态继续。若沿用离散过程追加操作，discrete.append 只含新增的操作数组，禁止截断原操作。";
   const field = focus.protocol;
@@ -485,7 +496,7 @@ export function stagePrompt(focus) {
   if(focus.kind==="binary")return "用 compose_scene 的 trace，kind=binary。items 保持原顺序和重复值，order 为升序 asc 或降序 desc。target 是第一个目标，多个目标时 targets 按原顺序给全部目标（含第一个）。op=lower 是升序首个 ≥ 或降序首个 ≤，upper 是升序首个 > 或降序首个 <，equal 是相等即停。interval=halfOpen 为左闭右开，closed 为闭区间。base 是下标起点。";
   if(focus.kind==="knapsack")return "用 compose_scene 的 trace，kind=knapsack。capacity 为整数容量，unit 是重量单位，items 按原顺序传 [名称,重量,价值] 三元组。只传原始物品，不给结果或表格。程序对照一维正序和逆序，独立检查首次分歧。";
   if(focus.kind==="border")return "用 compose_scene 的 trace，kind=border。shape 是 [小方格行数,小方格列数]，横向是列数，竖向是行数。thickness 为从外往内着色的圈数，默认 1，不填已算出的格数。";
-  if(focus.kind==="roundrobin")return "用 compose_scene 的 trace，kind=roundrobin。jobs 每项按原队列写 [名称,运行时长] 或 [名称,运行时长,到达时间]。quantum 是完整时间片长度，unit 给出时间单位。由调度器逐步出队。";
+  if(focus.kind==="roundrobin")return "只交 title 与 trace，kind=roundrobin。trace.jobs 每项按原队列写 [名称,运行时长] 或 [名称,运行时长,到达时间]，原题先报到达时间时交换两列。quantum 是完整时间片长度，unit 给出时间单位。由调度器逐步出队。";
   if(focus.kind==="dijkstra")return "用 compose_scene 的 trace，kind=dijkstra。把原图所有边按原顺序录成三元组 [起点,终点,数值权重]，指定起点 source、终点 target 和有向与否。不要编写最短路或距离序列。";
   if (focus.kind === "lcs") return "使用 trace 的 lcs，a、b 按题目顺序原样传入，不传递推表或结果。";
   return (
@@ -522,10 +533,20 @@ export function focusedDefinitions(focus, definitions, functions) {
   if (!focus?.method) return definitions;
   const match = definitions.find((d) => {
     const item = functions.get(d.function.name);
-    return item?.server === "visual" && item.name === focus.method;
+    return item?.server === (focus.method==="math_build"?"math":"visual") && item.name === focus.method;
   });
   if (!match) return definitions;
   if (focus.method === "revise_scene") return [match];
+  if (focus.method==="math_build" && focus.protocol==="solid_section") {
+    const fields=["width","depth","height","nx","ny","nz","offset"];
+    const shape={type:"object",required:fields,additionalProperties:false,
+      properties:Object.fromEntries(fields.map(key=>[key,{type:"number"}]))};
+    return [{...match,function:{...match.function,
+      description:"从原点出发的长方体，尺寸按 x、y、z 轴给出。截平面 nx*x+ny*y+nz*z=offset。初值采用题目指定的位置。",
+      parameters:{type:"object",additionalProperties:false,required:["type","parameters","output"],
+        properties:{type:{type:"string",enum:["solid_section"]},parameters:shape,output:{type:"string",enum:["canvas"]}}}
+    }}];
+  }
   const { protocol } = focus;
   const schema = match.function.parameters;
   if (!Object.hasOwn(schema?.properties ?? {}, protocol)) return definitions;

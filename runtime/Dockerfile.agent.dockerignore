@@ -74,6 +74,7 @@
 !server/affine-input.mjs
 !server/linear-input.mjs
 !server/scene-affinity.mjs
+!server/schedule-source.mjs
 !server/scene-narration.mjs
 !server/trace-audit.mjs
 !server/affine-audit.mjs

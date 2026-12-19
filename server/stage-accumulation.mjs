@@ -249,3 +249,34 @@ export function verifiedWindow(p, start) {
     difference: f(2 * w.negative),
   };
 }
+
+// A learner may compare two off-centre settings with the same reading.
+// Include the closest pair reflected about an isolated optimum and the
+// original breakpoint events. Evaluate each comparison before narrating it.
+export function windowComparisons(p) {
+  const [u, end] = p.maximum.intervals[0];
+  const zeros = p.nodes.filter(([,y])=>y===0).map(([x])=>partLabel(x));
+  const marked = new Set([u,end,p.low,p.high]);
+  const event = p.events.filter(x=>Math.abs(x-u)>p.xtol)
+    .sort((a,b)=>Math.abs(a-u)-Math.abs(b-u));
+  if (u===end) {
+    const near = event.find(x=>2*u-x>=p.low-p.xtol&&2*u-x<=p.high+p.xtol);
+    if (near!==undefined) {
+      marked.add(near);
+      const mirror=Math.min(p.high,Math.max(p.low,2*u-near));
+      if(!p.events.some(x=>Math.abs(x-mirror)<=p.xtol)) marked.add(mirror);
+    }
+  }
+  for(const x of event) {
+    if(marked.size>=10)break;
+    marked.add(x);
+  }
+  const samples=[...marked].sort((a,b)=>a-b).map(start=>{
+    const data=accumulationTerms(p,{start});
+    const {endX,leftHeight,rightHeight,marginal,oriented,magnitude,areaNow}=data;
+    verifyAccumulation(p,{vars:{start},measurements:{left:leftHeight,right:rightHeight,
+      rate:marginal,integral:areaNow,companion:p.absolute?oriented:magnitude}});
+    return [start,endX,leftHeight,rightHeight,marginal,oriented,magnitude].map(partLabel);
+  });
+  return {zeroNodes:zeros,columns:["u","end","leftHeight","rightHeight","rate","signed","absolute"],samples};
+}

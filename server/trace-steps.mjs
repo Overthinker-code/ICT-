@@ -3,6 +3,7 @@ import {
   isTableStep,
   stepsModel,
 } from "../labs/trace-steps-model.mjs";
+import { declaredSchedule, unsupportedSchedule } from "./schedule-source.mjs";
 import { stepsLandmarks } from "./trace-steps-audit.mjs";
 import { buildConceptArtifact } from "./concept-artifact.mjs";
 import { stepGuidance, stepPresentation } from "./trace-step-evidence.mjs";
@@ -170,12 +171,21 @@ function schedulingFacts(q) {
 function resolveSchedule(raw, q) {
   const facts = schedulingFacts(q);
   must(
-    !/(?:切换|调度)(?:一次|需要|开销|耗时|成本|时间|需|用时){1,3}\s*(?:为|是)?\s*(?:[1-9]|0\.\d*[1-9])|多核|双核|多级反馈|带优先级/.test(
-      q,
-    ),
+    !unsupportedSchedule(q),
     "此演示只支持单核、无切换开销、无阻塞的时间片轮转。",
   );
   let candidate = raw;
+  const rows=declaredSchedule(q);
+  if (rows && raw.kind==="roundrobin" && Array.isArray(raw.jobs)) {
+    must(raw.jobs.length===rows.length && raw.jobs.every((job,i)=>Array.isArray(job)&&
+      job.length===3 && job[0]===rows[i][0]),"请逐项按原题的顺序、名称、运行时长和到达时间录入任务。");
+    // Correct only an entire swapped pair of columns. No missing or
+    // otherwise different values are silently filled by the verifier.
+    const matches=reverse=>rows.every(([,duration,arrival],i)=>raw.jobs[i][1]===(reverse?arrival:duration)
+      && raw.jobs[i][2]===(reverse?duration:arrival));
+    must(matches(false)||matches(true),"请按原题逐项核对到达时间和运行时长。");
+    if(!matches(false))candidate={...raw,jobs:rows};
+  }
   if (raw.kind === "series") {
     must(
       facts.names &&

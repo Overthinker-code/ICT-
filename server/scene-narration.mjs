@@ -46,7 +46,7 @@ export function narrationGuide(verified, guide = coreGuide) {
   if (verified.type === "dynamicScene" && verified.evidence?.slider)
     return guide+"引用 fullTravel 中的两个端点和范围。observations 是选取的试验位置，不能代替端点。两端只沿非负坐标轴移动，轨迹必须注明范围。分点在杆内部时，利用半轴长度和参数区间判断是四分之一圆弧还是四分之一椭圆弧。距离原点变化只能排除以原点为圆心，不能单独排除其他圆。";
   if (verified.type === "dynamicScene" && verified.evidence?.accumulation)
-    return guide+"固定宽度积分。优先逐段引用 derivative 中的 right、left 和 rightMinusLeft，前两者已代入端点，变量都是 u，不要再次平移。峰值见 maximum 及 peak。companion 是另一种累计量，mode=signed 时 integral 是位移或定积分，companion 是路程或几何面积；absolute 时反过来。先用两端高度差与 A′ 的正负找极值。decomposition 是第一处最优窗口，strips 按折点和零点切开，每行依次为横坐标起止、高度起止、有向面积。用这几块复核，不跨折点硬套同一条直线。上方面积 P、下方面积大小 N 均为非负，位移 P−N，路程 P+N，两者相差 2N。不要重新猜测折点或扩大非负区间。intervals 的每一对表示左端点 u 的最优区间，两个值相同为单点。区分几何面积与带符号积分。";
+    return guide+"固定宽度积分。优先逐段引用 derivative 中的 right、left 和 rightMinusLeft，前两者已代入端点，变量都是 u，不要再次平移。峰值见 maximum 及 peak。companion 是另一种累计量，mode=signed 时 integral 是位移或定积分，companion 是路程或几何面积；absolute 时反过来。先用两端高度差与 A′ 的正负找极值。decomposition 是第一处最优窗口，strips 按折点和零点切开，每行依次为横坐标起止、高度起止、有向面积。用这几块复核，不跨折点硬套同一条直线。上方面积 P、下方面积大小 N 均为非负，位移 P−N，路程 P+N，两者相差 2N。不要重新猜测折点或扩大非负区间。intervals 的每一对表示左端点 u 的最优区间，两个值相同为单点。区分几何面积与带符号积分。若介绍拖动对照，只用 comparison.samples 的已验证窗口。逐行核对两端坐标和原函数值，分清窗口的面积与变化率。两组读数相同时说明为何相同，不能以位置不同推断面积不同。过零以 zeroNodes 和相邻符号为准。";
   if (verified.type === "dynamicScene" && verified.evidence?.imaging)
     return guide+"在光屏清晰位置，代入物距 u 和镜屏距 w，求 f = uw / (u+w)。一般位置 w 并不是像距 v。按 imaging.sharp 列出全部清晰位置与有向放大率 β=−v/u。物在焦面上时不报有限的像距或放大率。";
   if (verified.type === "dynamicScene" && verified.evidence?.quotient)

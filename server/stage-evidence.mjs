@@ -1,4 +1,4 @@
-import { verifiedWindow } from "./stage-accumulation.mjs";
+import { verifiedWindow, windowComparisons } from "./stage-accumulation.mjs";
 import { layerEvidence } from "./stage-layers.mjs";
 import { layerStatus } from "../labs/stage-layers-model.mjs";
 import { affineLabel, accumulationCaption,accumulationTerms,partLabel } from "../labs/stage-accumulation-model.mjs";
@@ -148,7 +148,8 @@ export function stageEvidence(lab) {
     })):undefined;
     const peak=accumulationTerms(input.accumulation,{start:maximum.intervals[0][0]});
     const decomposition=verifiedWindow(input.accumulation,maximum.intervals[0][0]);
-    evidence.accumulation={source,maximum,minimum,events,derivative,peak,decomposition};
+    const comparison=windowComparisons(input.accumulation);
+    evidence.accumulation={source,maximum,minimum,events,derivative,peak,decomposition,comparison};
   }
   if(input.helix) evidence.helix=input.helix;
   if(input.imaging){
