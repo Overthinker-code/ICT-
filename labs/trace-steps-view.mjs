@@ -33,6 +33,21 @@ const head = (panel, title, legend, counter) => {
 const cells = (row, values, bold = -1) =>
   values.forEach((x, i) => add(row, "", show(x), i === bold ? "b" : "span"));
 function searchBoard(panel, model, f, go) {
+  if (model.runs) {
+    const group = add(panel, "st-targets");
+    group.setAttribute("role", "group");
+    group.setAttribute("aria-label", "选择查找目标");
+    add(group, "", "切换目标", "span");
+    for (const [i, run] of model.runs.entries()) {
+      const label = "目标 " + run.source.target;
+      const button = action(group, "st-target", label + "，从完整区间开始",
+        label, "target" + i, () => go(run.start));
+      pressed(button, i + 1 === f.query);
+    }
+    const run = model.runs[f.query - 1];
+    const local = { ...run, frame: ({ cursor }) => model.frame({ cursor: run.start + cursor - 1 }) };
+    return searchBoard(panel, local, { ...f, cursor: f.step }, cursor => go(run.start + cursor - 1));
+  }
   const { source: s, final, total } = model;
   const closed = s.interval === "closed",
     n = s.items.length,
@@ -45,7 +60,7 @@ function searchBoard(panel, model, f, go) {
   head(
     panel,
     "二分查找 · " + predicateText(s),
-    "下标从 " + s.base + " 起　·　" + mode + "　·　中点向下取整",
+    (s.order === "desc" ? "降序" : "升序") + "　·　下标从 " + s.base + " 起　·　" + mode + "　·　中点向下取整",
     counter,
   );
   const board = add(panel, "st-board");
@@ -171,7 +186,7 @@ function searchBoard(panel, model, f, go) {
   return s.op === "lower"
     ? "相等只能证明当前位置符合条件。继续向左检查，才能确定它是不是第一个。"
     : s.op === "upper"
-      ? "只有严格大于目标的值才符合条件。遇到相等的值，左边界也要右移。"
+      ? "只有严格" + (s.order === "desc" ? "小于" : "大于") + "目标的值才符合条件。遇到相等的值，左边界也要右移。"
       : "相等即停只保证命中，不保证命中第一次出现的位置。";
 }
 function opSymbol(a, b) {
@@ -389,16 +404,19 @@ export function stepsScene(lab, model) {
   stage.append(element("style", stepStyles));
   const panel = add(stage, "st-panel");
   const stop =
-    total > 1 ? animate("逐步播放", "cursor", total, 1.02, { min: 1, once: true, discrete: true }) : () => {};
+    total > 1 ? animate(model.runs ? "依次播放" : "逐步播放", "cursor", total, 1.02, { min: 1, once: true, discrete: true }) : () => {};
   const go = (cursor) => {
     stop();
     set({ cursor: Math.min(total, Math.max(1, cursor)) });
   };
-  const first = total > 1 ? button("回到开始", () => go(1)) : null;
+  const run = () => model.runs?.findLast(r => r.start <= state.cursor);
+  const start = () => run()?.start ?? 1;
+  const end = () => start() + (run()?.total ?? total) - 1;
+  const first = total > 1 ? button("回到开始", () => go(start())) : null;
   const prev = total > 1 ? button("上一步", () => go(state.cursor - 1)) : null;
   const next = total > 1 ? button("下一步", () => go(state.cursor + 1)) : null;
-  const last = total > 1 ? button("看结果", () => go(total)) : null;
-  if (total > 9) control("cursor", "回放位置", 1, total, 1);
+  const last = total > 1 ? button("看结果", () => go(end())) : null;
+  if (total > 9) control("cursor", model.runs ? "全部进度" : "回放位置", 1, total, 1);
   const initial = s.jobs?.[0]?.[0];
   let active = initial;
   const pick = (name) => {
@@ -440,8 +458,8 @@ export function stepsScene(lab, model) {
           .find((n) => n.dataset.focus === focused)
           ?.focus({ preventScroll: true });
       if (total > 1) {
-        first.disabled = prev.disabled = state.cursor === 1;
-        next.disabled = last.disabled = state.cursor === total;
+        first.disabled = prev.disabled = state.cursor === start();
+        next.disabled = last.disabled = state.cursor === end();
       }
       return frame.read;
     },

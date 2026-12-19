@@ -4,9 +4,10 @@ import { traceModel } from "../labs/trace-model.mjs";
 import { auditTrace, checkTraceFrame, traceLandmarks } from "./trace-audit.mjs";
 import { verifyStepsFrame } from "./trace-steps-audit.mjs";
 import { resolveSteps } from "./trace-steps.mjs";
-import { composeStage } from "./stage-tool.mjs";
+import { composeStage, stageTool } from "./stage-tool.mjs";
 import { reviseStage } from "./stage-revision.mjs";
 import { readConceptScene } from "./concept-artifact.mjs";
+import { sceneAffinity, focusedDefinitions, stagePrompt } from "./scene-affinity.mjs";
 
 const bin = { kind: "binary", items: [-8, -1, -1, -1, 3, 8, 15], target: -1 };
 const rr = {
@@ -334,4 +335,103 @@ test("composed scenes and followups are rederived from the raw algorithm inputs"
     } else assert.equal(evidence.observations.length, 13);
     assert.equal(reviseStage(prior, { trace: { items: [8, 0] }, version: "v1" }, "").error, true);
   }
+});
+
+test("降序二分与线性查找一致，混合负值和重复值，每个目标都重新比较整个区间",()=>{
+  const targets = [2, 0, -1, 7, -2];
+  for (const n of [0,1,2,3,6,13,32,64]) for(const order of ["asc","desc"])
+    for(const interval of ["closed","halfOpen"]) for (const base of [0,1])
+      for (const op of ["lower","upper","equal"]) {
+        const items=Array.from({length:n},(_,i)=>Math.floor(4*i/n)-2);
+        if(order==="desc")items.reverse();
+        const {model,input,at}=verify({kind:"binary",items,order,targets,op,base,interval});
+        assert.deepEqual(model.source.items,items);
+        assert.equal(model.runs.length,targets.length);
+        for(const [index,target] of targets.entries()){
+          const run=model.runs[index];
+          const want=items.findIndex(value=>op==="equal" ? value===target
+            : order==="desc" ? op==="upper"?value<target:value<=target
+              : op==="upper"?value>target:value>=target);
+          const first=at(run.start), end=at(run.start+run.total-1);
+          assert.equal(first.lo,base);
+          assert.equal(first.hi,n+base-(interval==="closed"?1:0));
+          assert.equal(first.read.query,index+1);
+          assert.equal(first.read.target,target);
+          assert.equal(first.step,1);
+          assert.ok(end.done);
+          assert.equal(end.mid,undefined);
+          assert.equal(end.read.value,undefined);
+          assert.equal(end.read.comparisons,run.total-1);
+          if(op==="equal"&&want>=0)assert.equal(items[end.read.position-base],target);
+          else assert.equal(end.read.position,want>=0?want+base:op==="equal"?undefined:n+base);
+          if(want<0)assert.ok(!Object.hasOwn(end.read,"item"));
+          assert.deepEqual(model.final.queries[index],{target,...run.final});
+        }
+        const cursor=model.runs[1].start, f=at(cursor);
+        assert.throws(()=>checkTraceFrame(input,{cursor},{...f.read,target:targets[0]}));
+        assert.throws(()=>verifyStepsFrame(input,{cursor},{...f,query:1}));
+      }
+});
+
+test("严格与非严格边界、题面目标列表、首目标批量恢复和专用规划协议",()=>{
+  const q="分数从高到低 [15,8,8,8,6,-1]，下标从 1 算。二分找首个严格低于门槛的位置。起始 [1,7)，门槛 8 和门槛 -1。找不到就返回 7。";
+  const focus=sceneAffinity(q);
+  assert.equal(focus.kind,"binary");
+  assert.match(stagePrompt(focus),/降序.*targets/);
+  const definitions=[{type:"function",function:{name:stageTool.name,parameters:stageTool.inputSchema}}];
+  const schema=focusedDefinitions(focus,definitions,new Map([[stageTool.name,stageTool]]))[0].function.parameters;
+  assert.deepEqual(schema.properties.trace.properties.order.enum,["asc","desc"]);
+  assert.equal(schema.properties.trace.properties.targets.maxItems,5);
+  const source=resolveSteps({kind:"series"},q);
+  assert.equal(source.op,"upper");
+  assert.equal(source.order,"desc");
+  assert.equal(source.base,1);
+  assert.deepEqual(source.targets,[8,-1]);
+  const result=composeStage({title:"边界位置",trace:{kind:"binary",items:source.items,target:8}},null,q);
+  assert.equal(result.error,undefined,result.summary);
+  const {evidence}=result.verified;
+  assert.deepEqual(evidence.final.queries.map(row=>row.position),[5,7]);
+  assert.match(evidence.answer,/目标 8.*下标.*目标 -1.*没有满足条件/s);
+  assert.match(evidence.law,/降序.*首个 <.*排除中点和左侧/);
+  const rows=evidence.observations;
+  assert.deepEqual(rows.filter(f=>f.step===1).map(f=>f.interval),["[1, 7)","[1, 7)"]);
+  assert.equal(rows[0].move,"lo");
+  assert.equal(rows.at(-1).mid,undefined);
+  assert.equal(result.lessonTargets.length<=5,true);
+  const inclusive=resolveSteps({kind:"series"},q.replace("严格低于","不高于"));
+  assert.equal(inclusive.op,"lower");
+  assert.deepEqual(traceModel(inclusive).final.queries.map(row=>row.position),[2,6]);
+  for(const bad of [
+    {order:"asc"}, {op:"lower"}, {target:6}, {targets:[8,0]}, {items:source.items.toReversed()}, {base:0}
+  ])assert.throws(()=>resolveSteps({...source,...bad},q));
+  for (const q2 of [q.replace("返回 7","返回 6"),q.replace("严格低于","严格大于"),q.replace("1,7","1,6")])
+    assert.throws(()=>resolveSteps({kind:"series"},q2));
+  const asc=resolveSteps({kind:"series"},"二分找第一个不小于目标值的下标。数组 [0,3,3,5]，目标值分别为 3、4 和 7。");
+  assert.deepEqual(traceModel(asc).final.queries.map(row=>row.position),[1,3,4]);
+  assert.equal(sceneAffinity("在无序数组中二分查找下标 5")?.kind,undefined);
+});
+
+test("带多个查找目标的归档支持单个目标替换及批量修订，拒绝注入历史和无效目标",()=>{
+  const source={kind:"binary",order:"desc",items:[20,15,10,8,2],targets:[17,8,2],op:"upper"};
+  const created=composeStage({title:"降序查询",trace:source});
+  assert.ok(created.html,created.summary);
+  const loaded=readConceptScene(created.html);
+  const prior={...loaded,state:{cursor:6},version:"v3"};
+  const edit=trace=>reviseStage(prior,{trace,version:"v3"},"沿用原数组。");
+  const one=edit({target:10});
+  assert.equal(one.error,undefined,one.summary);
+  assert.equal(one.verified.evidence.final.position,3);
+  assert.equal(one.verified.evidence.source.targets,undefined);
+  const batch=edit({targets:[22,1]});
+  assert.equal(batch.error,undefined,batch.summary);
+  assert.deepEqual(batch.verified.evidence.final.queries.map(x=>x.position),[0,5]);
+  assert.equal(batch.verified.evidence.initial.step,1);
+  assert.equal(batch.verified.evidence.initial.target,22);
+  for (const patch of [
+    {order:"down"}, {target:3}, {targets:[3,NaN]}, {targets:[]}, {targets:[2,2]}, {targets:[1,2,3,4,5,6]},
+    {targets:["3"]}, {items:[3,1,2]}, {queries:[{position:8}]}, {at:999},
+  ])assert.throws(()=>traceModel({...source,...patch}));
+  const altered=structuredClone(loaded.input);
+  altered.controls[0].max=2;
+  assert.equal(auditTrace(altered,loaded.defaults).ok,false);
 });

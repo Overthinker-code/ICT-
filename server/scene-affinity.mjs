@@ -137,7 +137,7 @@ const contracts = [
   [
     "trace:binary",
     /二分(?:查找|搜索)?|lower[_ ]bound|upper[_ ]bound|binary search/i,
-    /数组|下标|索引|左闭|右开|边界|第一个(?:不小于|大于)|首个|sorted|index|array/i,
+    /数组|下标|索引|左闭|右开|边界|第一个(?:不小于|不大于|大于|小于|严格低于)|首个|sorted|index|array/i,
     /\d/,
   ],
   [
@@ -347,7 +347,7 @@ const incompatible = {
   imaging:/凹透镜|厚透镜|组合透镜|两个?透镜|透镜组|色散|像差|非近轴|凹面镜|移动(?:物体|光屏)|concave|thick lens|two lenses/i,
   layers:/伽马校正|光谱|滤光片|正片叠底|滤色模式|非线性空间|sRGB.{0,6}(直接|编码)|multiply mode|screen mode/i,
   "trace:sparse":/逆序|降序|无序|重复下标|复向量|complex vector|descending|unsorted/i,
-  "trace:binary": /降序|递减|旋转数组|无序|浮点二分|二分图|descending|rotated/i,
+  "trace:binary": /旋转数组|无序|浮点二分|二分图|rotated|unsorted/i,
   "trace:roundrobin":/多核|双核|优先级|多级反馈|阻塞|上下文切换(?:需要|耗时)|priority|multi.?core/i,
   "trace:dijkstra":/负权边|负环|有负边|含负权|bellman|floyd|negative edge|negative cycle|有向无环图计数/i,
   "trace:paths": /斜走|向上走|对角线|向左走|加权|传送门|骑士|环绕|diagonal|weighted/i,
@@ -455,7 +455,7 @@ export function stagePrompt(focus) {
     return "用 compose_scene 的 chain 表示两个转动关节，lengths 按从基点到目标的次序。若目标受直线导轨约束必须给 rail 的两个端点，不可换成二维自由拖动；names 依次是固定点、中间铰点、目标点。";
   if (focus.kind === "paths")
     return "使用 trace 的 paths，shape 是格点的行列数；题中若按方格计数则两维各加一。从左上到右下，不传计数结果。";
-  if(focus.kind==="binary")return "用 compose_scene 的 trace，kind=binary。原顺序输入升序数组 items、目标值 target。op=lower 是首个不小于，upper 是首个大于，equal 是相等即停。interval=halfOpen 为左闭右开，closed 为闭区间。base 是下标起点。";
+  if(focus.kind==="binary")return "用 compose_scene 的 trace，kind=binary。items 保持原顺序和重复值，order 为升序 asc 或降序 desc。target 是第一个目标，多个目标时 targets 按原顺序给全部目标（含第一个）。op=lower 是升序首个 ≥ 或降序首个 ≤，upper 是升序首个 > 或降序首个 <，equal 是相等即停。interval=halfOpen 为左闭右开，closed 为闭区间。base 是下标起点。";
   if(focus.kind==="roundrobin")return "用 compose_scene 的 trace，kind=roundrobin。jobs 每项按原队列写 [名称,运行时长] 或 [名称,运行时长,到达时间]。quantum 是完整时间片长度，unit 给出时间单位。由调度器逐步出队。";
   if(focus.kind==="dijkstra")return "用 compose_scene 的 trace，kind=dijkstra。把原图所有边按原顺序录成三元组 [起点,终点,数值权重]，指定起点 source、终点 target 和有向与否。不要编写最短路或距离序列。";
   if (focus.kind === "lcs") return "使用 trace 的 lcs，a、b 按题目顺序原样传入，不传递推表或结果。";
@@ -529,7 +529,8 @@ export function focusedDefinitions(focus, definitions, functions) {
     const binary=focus.kind==="binary",num={type:"number"};
     properties.trace={type:"object",required:binary?["kind","items","target"]:["kind","jobs","quantum"],additionalProperties:false,properties:{
       kind:{type:"string",enum:[focus.kind]},
-      ...(binary?{items:{type:"array",items:num},target:num,op:{type:"string",enum:["lower","upper","equal"]},base:{type:"integer",enum:[0,1]},interval:{type:"string",enum:["halfOpen","closed"]}}:
+      ...(binary?{items:{type:"array",items:num,maxItems:64},target:num,targets:{type:"array",items:num,minItems:1,maxItems:5},
+        order:{type:"string",enum:["asc","desc"]},op:{type:"string",enum:["lower","upper","equal"]},base:{type:"integer",enum:[0,1]},interval:{type:"string",enum:["halfOpen","closed"]}}:
         {jobs:{type:"array",items:{type:"array",items:{},minItems:2,maxItems:3}},quantum:num,unit:{type:"string"}})
     }};
   }

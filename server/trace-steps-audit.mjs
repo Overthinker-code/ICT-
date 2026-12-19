@@ -26,12 +26,16 @@ const rules = (kind) =>
 // different midpoint on even-length subarrays.
 function searchCertificate(s) {
   const { items, base, target, op } = s,
-    closed = s.interval === "closed";
+    closed = s.interval === "closed", descending = s.order === "desc";
+  const ordered = descending ? [...items].reverse() : items;
+  insist(ordered.every((x, i) => i === 0 || ordered[i - 1] <= x), "原始顺序须符合指定的查找方向。");
   const all = items.map((_, i) => i + base);
   let pool = all,
     left = base,
     right = base + items.length - (closed ? 1 : 0);
-  const satisfies = (x) => (op === "upper" ? x > target : op === "lower" ? x >= target : x === target);
+  const satisfies = (x) => op === "equal" ? x === target :
+    descending ? (op === "upper" ? x < target : x <= target) :
+      (op === "upper" ? x > target : x >= target);
   const linear = items.findIndex(satisfies);
   const boundary = base + (linear < 0 ? items.length : linear);
   const frames = [];
@@ -40,12 +44,9 @@ function searchCertificate(s) {
     const cursor = frames.length + 1;
     const mid = pool[Math.trunc((pool.length - (closed ? 1 : 0)) / 2)],
       value = items[mid - base];
-    const move =
-      op === "equal" && value === target
-        ? "hit"
-        : (op === "upper" ? value <= target : value < target)
-          ? "lo"
-          : "hi";
+    // For bound searches use only the independently known linear boundary.
+    const move = op !== "equal" ? (mid < boundary ? "lo" : "hi") :
+      value === target ? "hit" : (descending ? value > target : value < target) ? "lo" : "hi";
     const read = { lo: left, hi: right, width: pool.length, mid, value, comparisons: cursor, done: 0 };
     const lo = left,
       hi = right;
@@ -86,6 +87,27 @@ function searchCertificate(s) {
   if (index !== null) read.item = item;
   frames.push({ cursor: frames.length + 1, lo: left, hi: right, done: true, read });
   return { frames, final };
+}
+
+function searchCertificates(model) {
+  const { source, runs } = model;
+  if (!source.targets) return searchCertificate(source);
+  insist(runs?.length === source.targets.length, "目标数量与查找轮次不符。");
+  const frames = [], queries = [];
+  let comparisons = 0;
+  for (const [i, target] of source.targets.entries()) {
+    const ref = searchCertificate({ ...source, target });
+    const run = runs[i];
+    insist(run.start === frames.length + 1 && run.total === ref.frames.length &&
+      run.source.target === target && match(run.final, ref.final), "每次切换必须按指定目标从完整区间重新查找。");
+    queries.push({ target, ...ref.final });
+    comparisons += ref.final.comparisons;
+    for (const f of ref.frames) {
+      const step = f.cursor;
+      frames.push({ ...f, step, cursor: frames.length + 1, query: i + 1, read: { ...f.read, query: i + 1, target } });
+    }
+  }
+  return { frames, final: { queries, comparisons } };
 }
 
 // This reference never enqueues or dequeues. For each dispatch choose the
@@ -210,8 +232,17 @@ export function stepsLandmarks(model) {
   };
   add(source.at);
   if (source.kind === "binary") {
+    if (model.runs) {
+      for (const run of model.runs) {
+        add(run.start);
+        add(run.start + run.total - 1);
+      }
+    }
     const first = Array.from({ length: total - 1 }, (_, i) => i + 1).find(
-      (cursor) => model.frame({ cursor }).value === source.target,
+      cursor => {
+        const f = model.frame({ cursor });
+        return f.value === (f.read.target ?? source.target);
+      },
     );
     add(first);
     add(total - 1);
@@ -232,7 +263,7 @@ function independently(input, model) {
     "回放控件及关键帧必须与原始数据相符。",
   );
   const reference =
-    model.source.kind === "binary" ? searchCertificate(model.source) : scheduleCertificate(model.source);
+    model.source.kind === "binary" ? searchCertificates(model) : scheduleCertificate(model.source);
   insist(
     reference.frames.length === model.total &&
       match(reference.final, model.final) &&

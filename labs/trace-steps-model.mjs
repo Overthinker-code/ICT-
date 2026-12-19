@@ -7,36 +7,48 @@ const need = (ok, message) => {
 const ownKeys = (raw, keys) => Object.keys(raw).every((k) => keys.includes(k));
 const finite = (x) => Number.isFinite(x) && Math.abs(x) <= 1e12;
 export const intervalText = (s, row) => "[" + row.lo + ", " + row.hi + (s.interval === "closed" ? "]" : ")");
-export const predicateText = (s) =>
-  (s.op === "lower" ? "首个 ≥ " : s.op === "upper" ? "首个 > " : "等于 ") + s.target;
+export function predicateText(s) {
+  if (s.op === "equal") return "等于 " + s.target;
+  const desc = s.order === "desc";
+  const op = s.op === "lower" ? (desc ? "≤" : "≥") : (desc ? "<" : ">");
+  return "首个 " + op + " " + s.target;
+}
 
 function binarySource(raw) {
   need(
-    ownKeys(raw, ["kind", "items", "target", "op", "base", "interval", "at"]),
+    ownKeys(raw, ["kind", "items", "target", "targets", "order", "op", "base", "interval", "at"]),
     "二分只需原数组、目标、下标起点、区间约定和比较方式。左右边界、中点和结果由程序逐轮推导。",
+  );
+  const { targets, target = targets?.[0], order = "asc", op = "lower", base = 0, interval = "halfOpen", at } = raw;
+  if (targets !== undefined) need(
+    Array.isArray(targets) && targets.length >= 1 && targets.length <= 5 &&
+      Array.from(targets).every(finite) && new Set(targets).size === targets.length && targets[0] === target,
+    "targets 按题目顺序给出 1 至 5 个不同的数值目标，target 为其中第一项。",
   );
   need(
     Array.isArray(raw.items) &&
       raw.items.length <= 64 &&
       Array.from(raw.items).every(finite) &&
-      finite(raw.target),
+      finite(target),
     "请给出至多 64 个有限数和数值目标，绝对值不超过 10¹²。",
   );
+  need(["asc", "desc"].includes(order), "order 应为 asc 或 desc。");
   need(
-    raw.items.every((x, i) => !i || x >= raw.items[i - 1]),
-    "二分要求数组已按非降序排列。原下标需要保留，请先核对输入顺序。",
+    raw.items.every((x, i) => !i || (order === "desc" ? x <= raw.items[i - 1] : x >= raw.items[i - 1])),
+    "二分须保留有序数组原顺序和下标。递增用 order=asc，递减用 order=desc，允许相邻重复。",
   );
-  const { target, op = "lower", base = 0, interval = "halfOpen", at } = raw;
   need([0, 1].includes(base), "下标起点 base 应为 0 或 1。");
   need(
     ["lower", "upper", "equal"].includes(op),
-    "op 可选 lower（首个不小于）、upper（首个大于）或 equal（相等即停）。",
+    "op 可选 lower（升序首个 ≥、降序首个 ≤）、upper（升序首个 >、降序首个 <）或 equal（相等即停）。",
   );
   need(["halfOpen", "closed"].includes(interval), "interval 可选 halfOpen（左闭右开）或 closed（闭区间）。");
   return {
     kind: "binary",
     items: [...raw.items],
     target,
+    ...(targets?.length > 1 && { targets: [...targets] }),
+    ...(order === "desc" && { order }),
     op,
     base,
     interval,
@@ -55,8 +67,8 @@ function search(s) {
     const mid = Math.floor((lo + hi) / 2),
       value = items[mid - base];
     const equal = value === target,
-      less = value < target;
-    const move = equal && op === "equal" ? "hit" : less || (equal && op === "upper") ? "lo" : "hi";
+      before = s.order === "desc" ? value > target : value < target;
+    const move = equal && op === "equal" ? "hit" : before || (equal && op === "upper") ? "lo" : "hi";
     const nextLo = move === "lo" ? mid + 1 : lo,
       nextHi = move === "hi" ? mid - closed : hi;
     const cursor = frames.length + 1;
@@ -86,6 +98,25 @@ function search(s) {
   };
   frames.push({ cursor: frames.length + 1, lo, hi, done: true, read });
   return { frames, final };
+}
+
+// One global cursor keeps recorded states/cues compatible with the original
+// replay protocol. Each target starts a fresh search at the full interval.
+function searches(source) {
+  if (!source.targets) return search(source);
+  const { targets, at, ...shared } = source;
+  const frames = [], queries = [];
+  const runs = targets.map((target, i) => {
+    const s = { ...shared, target }, start = frames.length + 1;
+    const result = search(s);
+    queries.push({ target, ...result.final });
+    for (const step of result.frames) frames.push({
+      ...step, cursor: frames.length + 1, query: i + 1, step: step.cursor,
+      read: { ...step.read, target, query: i + 1 },
+    });
+    return { source: s, start, total: result.frames.length, final: result.final };
+  });
+  return { frames, runs, final: { queries, comparisons: frames.length - queries.length } };
 }
 
 const scale = 1000;
@@ -246,6 +277,10 @@ function fields(s) {
     quantities[key] = { label, unit };
   }
   if (s.kind === "binary") {
+    if (s.targets) {
+      add("query", "当前查询");
+      add("target", "目标值");
+    }
     for (const [key, label] of Object.entries({
       lo: "左边界",
       hi: "右边界",
@@ -276,7 +311,7 @@ export function stepsModel(raw) {
   need(isStepTrace(raw?.kind), "需要二分查找或时间片轮转的原始数据。");
   const binary = raw.kind === "binary";
   const source = binary ? binarySource(raw) : schedulerSource(raw);
-  const { frames, final, slices } = binary ? search(source) : schedule(source);
+  const { frames, final, slices, runs } = binary ? searches(source) : schedule(source);
   const total = frames.length,
     value = source.at ?? (binary ? 1 : total);
   need(Number.isInteger(value) && value >= 1 && value <= total, "观察步 at 应在 1 至 " + total + " 之间。");
@@ -288,6 +323,7 @@ export function stepsModel(raw) {
     quantities: fields(source),
     final,
     slices,
+    ...(runs && { runs }),
     frame(state) {
       const cursor = state?.cursor;
       need(
@@ -319,7 +355,7 @@ export function binaryDetail(s, f, final) {
   if (f.move === "lo")
     return (
       text +
-      (equality ? "要严格大于目标，等值也需排除。" : "排除中点及其左侧。") +
+      (equality ? "要严格" + (s.order === "desc" ? "小于" : "大于") + "目标，排除中点及其左侧。" : "排除中点及其左侧。") +
       "令 lo = mid + 1 = " +
       f.nextLo +
       "。"

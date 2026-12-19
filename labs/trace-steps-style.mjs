@@ -2,6 +2,12 @@
 export const stepStyles = `
 .stage[data-panel=algorithm]{display:grid;grid-template-columns:minmax(0,1fr);gap:0;background:#f7faf9;color:#223d4a;font-variant-numeric:tabular-nums}
 .st-panel{display:grid;grid-template-columns:minmax(0,1fr);gap:11px}
+.st-targets{display:flex;align-items:center;flex-wrap:wrap;gap:7px;color:#526b76;font-size:13px}
+.st-targets span{margin-right:3px}
+.st-targets .st-target{font:inherit;font-weight:600;color:#23545a;padding:6px 13px;border-radius:9px;border:1px solid #c9dddd;background:white;cursor:pointer;font-variant-numeric:tabular-nums}
+.st-targets .st-target[aria-pressed=true]{background:#166c61;border-color:#166c61;color:white}
+.st-targets .st-target:hover{border-color:#166c61}
+.st-targets .st-target:focus-visible{outline:2px solid #217675;outline-offset:2px}
 .st-flex,.st-head,.st-queue,.st-note,.st-key{display:flex;gap:7px;align-items:center;flex-wrap:wrap}
 .st-head{justify-content:space-between}
 .st-head strong{font-size:17px;line-height:1.32;letter-spacing:.1px}

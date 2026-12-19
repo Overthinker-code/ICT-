@@ -10,7 +10,7 @@ import { stepsLandmarks } from "./trace-steps-audit.mjs";
 import { buildConceptArtifact } from "./concept-artifact.mjs";
 
 export const stepsGuide =
-  "二分 trace:{kind:'binary',items:非降序数组,target,op:'lower'首个≥或'upper'首个>或'equal'命中即停,base:0或1,interval:'halfOpen'左闭右开或'closed'闭区间}，中点向下取整。单核时间片轮转 trace:{kind:'roundrobin',jobs:[[名称,运行时长,到达时刻可省默认0],…],quantum:时间片,unit}，最多10个任务128个运行片段。两者只给原始数据，不用预估走势。";
+  "二分 trace:{kind:'binary',items:原数组,order:'asc'升序或'desc'降序,target:首个目标,targets:可选全部目标,op:'lower'首个≥(降序≤)或'upper'首个>(降序<)或'equal'命中即停,base:0或1,interval:'halfOpen'左闭右开或'closed'闭区间}，中点向下取整。单核时间片轮转 trace:{kind:'roundrobin',jobs:[[名称,运行时长,到达时刻可省默认0],…],quantum:时间片,unit}，最多10个任务128个运行片段。两者只给原始数据，不用预估走势。";
 const must = (ok, detail) => {
   if (!ok) throw new RangeError(detail);
 };
@@ -21,6 +21,7 @@ const normalize = (q) =>
     .normalize("NFKC")
     .replace(/[−–]/g, "-")
     .replace(/\\(?:geq?|geqslant)\b|>=/g, "≥")
+    .replace(/\\(?:leq?|leqslant)\b|<=/g, "≤")
     .replace(/[$\x60]/g, "");
 const sameSequence = (a, b) => a.length === b.length && a.every((x, i) => x === b[i]);
 const split = (list) => list.split(/\s*[,、]\s*/u);
@@ -35,17 +36,17 @@ function binaryFacts(q) {
   const groups = [...q.matchAll(/\[([^\[\]]{0,1024})\]/gu)];
   const candidates = groups.filter((m) => {
     const prefix = q.slice(Math.max(0, m.index - 16), m.index);
-    if (/区间|范围|边界|interval/i.test(prefix) && !/(?:数组|序列|items|列表)[^,。]{0,8}$/i.test(prefix))
+    if (/区间|范围|边界|interval|起始|初始|目标|门槛|阈值|targets?/i.test(prefix) && !/(?:数组|序列|items|列表)[^,。]{0,8}$/i.test(prefix))
       return false;
     return !m[1].trim() || split(m[1]).every((x) => new RegExp("^" + numeric + "$").test(x.trim()));
   });
   if (candidates.length === 1)
     facts.items = candidates[0][1].trim() ? split(candidates[0][1]).map(Number) : [];
   const bound = q.match(
-    /(?:初始区间|起始区间|搜索区间|下标范围|左闭右开|闭区间|interval)[^[]*?\[\s*(\d+)\s*,\s*(-?\d+)\s*([\])])/iu,
+    /(?:(?:初始|起始)(?:区间)?|搜索区间|下标范围|左闭右开|闭区间|interval)(?:\s*为)?\s*(?:左闭右开|闭区间)?\s*[:=]?\s*\[\s*(\d+)\s*,\s*(-?\d+)\s*([\])])/iu,
   );
   const base = q.match(
-    /(?:下标|索引|编号)\s*(?:从|起点为|以)?\s*([01])\s*(?:起|开始|计|到|至|为起点)|\b([01])[- ]based\b/i,
+    /(?:下标|索引|编号)\s*(?:从|起点为|以)?\s*([01])\s*(?:起|开始|算|计|到|至|为起点)|\b([01])[- ]based\b/i,
   );
   if (bound) {
     facts.base = Number(bound[1]);
@@ -58,25 +59,36 @@ function binaryFacts(q) {
     if (/左闭右开|半开区间|half.?open/i.test(q)) facts.interval = "halfOpen";
     else if (/闭区间|左右闭|closed interval/i.test(q)) facts.interval = "closed";
   }
-  const lower =
-    /(?:第一(?:个|处)|首个|最左|第一个满足)[^,。?]{0,12}(?:不小于|大于等于|≥|不少于)|lower[_ ]?bound/i.test(
-      q,
-    );
-  const upper =
-    /(?:第一(?:个|处)|首个|最左|第一个满足)[^,。?]{0,12}(?:大于(?!等于)|严格超过|>)|upper[_ ]?bound/i.test(q);
-  if (lower !== upper) facts.op = lower ? "lower" : "upper";
-  else if (
-    !lower &&
-    /(?:只要|要求|允许)(?:找到)?(?:相等|命中|匹配)(?:即|就)(?:停|退出|返回)|任意一个匹配/.test(q)
-  )
+  const asc = /(?<![非不])升序|非降序|从低到高|从小到大|非递减|(?<![非不])递增|ascending/i.test(q);
+  const desc = /(?<![非不])降序|非升序|从高到低|从大到小|非递增|(?<![非不])递减|descending/i.test(q);
+  if (asc !== desc) facts.order = desc ? "desc" : "asc";
+  else if (facts.items?.length > 1 && facts.items[0] !== facts.items.at(-1))
+    facts.order = facts.items[0] > facts.items.at(-1) ? "desc" : "asc";
+  const relation = /(?:第一(?:个|处|项)|首个|最左|first\b)[^,。?;]{0,15}?(不小于|不少于|不低于|不大于|不超过|不高于|大于等于|小于等于|大于或等于|小于或等于|大于|超过|高于|小于|低于|少于|≥|≤|>|<)/iu.exec(q);
+  if (relation) {
+    const comparator = relation[1];
+    const direction = /^(?:不大于|不超过|不高于|小于|低于|少于|≤|<)/.test(comparator) ? "desc" : "asc";
+    must(facts.order === undefined || direction === facts.order,
+      "查找方向与数组次序不符。升序边界查找用 ≥ 或 >，降序用 ≤ 或 <，不能颠倒原下标。");
+    facts.order = direction;
+    facts.op = /^不|等于|≥|≤/.test(comparator) ? "lower" : "upper";
+  } else if (/lower[_ ]?bound/i.test(q)) facts.op = "lower";
+  else if (/upper[_ ]?bound/i.test(q)) facts.op = "upper";
+  else if (/(?:只要|要求|允许)(?:找到)?(?:相等|命中|匹配)(?:即|就)(?:停|退出|返回)|任意一个匹配/.test(q))
     facts.op = "equal";
-  const target = new RegExp(
-    "(?:不小于|不少于|大于等于|≥|大于|严格超过|>|目标(?:值)?|target|查找值|要找)\\s*(?:为|是|=|:|改为|改成)?\\s*(" +
-      numeric +
-      ")",
-    "iu",
-  ).exec(q);
-  if (target) facts.target = Number(target[1]);
+  const key = "(?:门槛(?:值)?|阈值|目标(?:值)?|targets?|查找值|要找)";
+  const values = new RegExp(key + "\\s*(?:分别|依次)?\\s*(?:为|是|=|:|改为|改成|取)?\\s*\\[?\\s*(" +
+    numeric + "(?:\\s*(?:[,、和跟及与]|and)\\s*(?:" + key + ")?\\s*" + numeric + ")*)", "giu");
+  const found = [...q.matchAll(values)].flatMap(m => m[1].match(new RegExp(numeric, "g")).map(Number));
+  if (!found.length && relation) {
+    const direct = new RegExp("^\\s*(" + numeric + ")").exec(q.slice(relation.index + relation[0].length));
+    if (direct) found.push(Number(direct[1]));
+  }
+  const targets = [...new Set(found)];
+  if (targets.length) facts.target = targets[0];
+  if (targets.length > 1) facts.targets = targets;
+  const absent = /(?:找不到|未找到|不存在|未命中)(?:时|就|则|要|\s)*返回\s*(-?\d+)(?![\d.])/.exec(q);
+  if (absent) facts.absent = Number(absent[1]);
   return facts;
 }
 function resolveSearch(raw, q) {
@@ -87,9 +99,13 @@ function resolveSearch(raw, q) {
   )
     throw Error("二分过程请用 trace.kind=binary 并输入原始有序数组、目标值和查找方式。");
   must(!/中点[^,。]{0,6}向上取整|右闭左开|左开右闭/.test(q), "当前二分支持左闭右开或闭区间，中点向下取整。");
-  const { end, ...given } = facts;
+  const { end, absent, ...given } = facts;
   const candidate = raw.kind === "series" ? { kind: "binary", ...given } : { ...given, ...raw };
   const s = stepsModel(candidate).source;
+  if (given.order) must((s.order ?? "asc") === given.order, "请保留题设的原始排序方向。");
+  if (given.targets) must(sameSequence(given.targets, s.targets ?? []), "请按原题顺序保留每一个查询目标。");
+  if (absent !== undefined && s.op !== "equal")
+    must(absent === s.base + s.items.length, "当前边界查找未找到时返回末后位置，不能替换成其他哨兵。");
   if (facts.items) must(sameSequence(facts.items, s.items), "请按原顺序保留有序数组，包括所有重复值。");
   for (const key of ["target", "op", "base", "interval"])
     if (given[key] !== undefined)
@@ -229,6 +245,10 @@ export function updateSteps(prior, patch, question = "") {
     "请沿用原算法，只给需要改变的原始数据或回放位置。",
   );
   const out = { ...s, ...patch };
+  if (s.kind === "binary") {
+    if (Object.hasOwn(patch, "target") && !Object.hasOwn(patch, "targets")) delete out.targets;
+    if (Object.hasOwn(patch, "targets") && !Object.hasOwn(patch, "target")) delete out.target;
+  }
   if (!Object.hasOwn(patch, "at")) delete out.at;
   return resolveSteps(out, question);
 }
@@ -237,18 +257,25 @@ function binaryEvidence(model, cursor) {
   const { source: s, final, total } = model;
   const observations = Array.from({ length: total }, (_, i) => {
     const { read, ...frame } = model.frame({ cursor: i + 1 });
-    return { ...frame, interval: intervalText(s, frame) };
+    return { ...frame, ...(s.targets && { target: read.target }), interval: intervalText(s, frame) };
   });
-  const trace = observations.filter((f) => !f.done).map((f) => f.mid);
-  const lead = trace.length ? "依次检查下标 " + trace.join("、") + "。" : "数组为空，没有读取中点。";
-  const answer = lead + binaryDetail(s, observations.at(-1), final);
+  const answer = (model.runs ?? [{ source:s, start:1, total, final }]).map(run => {
+    const rows = observations.slice(run.start - 1, run.start + run.total - 1);
+    const trace = rows.filter(f => !f.done).map(f => f.mid);
+    const lead = trace.length ? "依次检查下标 " + trace.join("、") + "。" : "数组为空，没有读取中点。";
+    return (model.runs ? "目标 " + run.source.target + "，" : "") + lead +
+      binaryDetail(run.source, rows.at(-1), run.final);
+  }).join("\n");
+  const desc = s.order === "desc";
   const method =
     s.op === "lower"
-      ? "找首个 ≥ 目标的下标，等于目标时继续收紧右界。"
+      ? "找首个 " + (desc ? "≤" : "≥") + " 目标的下标，等于目标时继续收紧右界。"
       : s.op === "upper"
-        ? "找首个 > 目标的下标，等于目标时仍要右移左界。"
+        ? "找首个 " + (desc ? "<" : ">") + " 目标的下标，等于目标时排除中点和左侧，右移左界。"
         : "命中即停，未命中时位置为 null。";
   const law =
+    (model.runs ? "切换目标时从完整区间重新开始，每个目标单独计数。" : "") +
+    (desc ? "数组按降序排列。" : "数组按升序排列。") +
     method +
     (s.interval === "closed" ? "闭区间，lo > hi 时为空。" : "左闭右开，hi 不包含在区间内，lo = hi 时为空。") +
     "中点向下取整。边界查找允许返回数组末尾之后的位置，不能将该位置当下标读取。";
@@ -295,20 +322,24 @@ export function composeSteps(title, raw, question = "") {
     defaults = { cursor: controls[0].value },
     landmarks = stepsLandmarks(model);
   const at = (cursor) => model.frame({ cursor });
+  const explain = frame => {
+    if (!binary) return scheduleDetail(source, frame);
+    const run = model.runs?.[frame.query - 1];
+    return run ? (frame.done ? "目标 " + run.source.target + "，" : "") + binaryDetail(run.source, frame, run.final)
+      : binaryDetail(source, frame, final);
+  };
   const steps = landmarks.map((cursor, i) => {
     const f = at(cursor);
     const label = binary
       ? f.done
         ? "结束"
-        : "比较 " + cursor
+        : "比较 " + (f.step ?? cursor)
       : f.slice
         ? (f.slice.job ?? "空闲") + " · " + f.time + source.unit
         : "初始队列";
-    return ["stop" + i, label, binary ? binaryDetail(source, f, final) : scheduleDetail(source, f)];
+    return ["stop" + i, (model.runs ? f.read.target + " · " : "") + label, explain(f)];
   });
-  const opening = binary
-    ? binaryDetail(source, at(defaults.cursor), final)
-    : scheduleDetail(source, at(defaults.cursor));
+  const opening = explain(at(defaults.cursor));
   const lab = {
     kind: "traceScene",
     title,
@@ -327,7 +358,7 @@ export function composeSteps(title, raw, question = "") {
     detail: { guidance },
   }));
   result.displaySummary = binary
-    ? source.items.length + " 个元素 · 比较 " + final.comparisons + " 次"
+    ? source.items.length + " 个元素 · " + (model.runs ? model.runs.length + " 个目标 · 共" : "") + "比较 " + final.comparisons + " 次"
     : source.jobs.length + " 个任务 · " + (total - 1) + " 个时间段 · 总时长 " + final.time + source.unit;
   result.verified = {
     type: lab.kind,
