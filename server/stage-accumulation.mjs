@@ -1,7 +1,12 @@
 import { fail, same } from "./experiment-rules.mjs";
-import { accumulationCaption, accumulationTerms } from "../labs/stage-accumulation-model.mjs";
+import {
+  accumulationCaption,
+  accumulationTerms,
+  windowProof,
+  partLabel,
+} from "../labs/stage-accumulation-model.mjs";
 export const accumulationGuide =
-  "固定宽度的移动积分、覆盖面积或移动累计量。连续分段直线只录入 accumulation:{vertices:[[x,y],…],width:区间宽度,mode:'signed'积分或'absolute'几何面积,start?:左界初值,range?:左界范围[最小,最大]}。含绝对值的一次式可化为折线，必须包括定义域端点与全部折点。系统求极值，勿填答案。";
+  "固定宽度的移动积分、覆盖面积或移动累计量。连续分段直线只录入 accumulation:{vertices:[[x,y],…],width:区间宽度,mode:'signed'积分或'absolute'几何面积,signal?:'velocity'速度图,start?:左界初值,range?:左界范围[最小,最大]}。含绝对值的一次式可化为折线，必须包括定义域端点与全部折点。系统求极值，勿填答案。";
 const real = (x) => Number.isFinite(x) && Math.abs(x) <= 1e5;
 const pair = (v) => Array.isArray(v) && v.length === 2 && real(v[0]) && real(v[1]);
 function need(ok, why) {
@@ -212,4 +217,35 @@ export function verifyAccumulation(p, shot) {
     r.integral <= p.maximum.value + p.atol && r.integral >= p.minimum.value - p.atol,
     "累积量超过了已求出的极值范围。",
   );
+}
+
+// Check the partition against the original, unsplit lines before presenting
+// it. A correct integral alone would not detect an omitted negative lobe.
+export function verifiedWindow(p, start) {
+  const w = windowProof(p, start);
+  const terms = accumulationTerms(p, { start });
+  verifyAccumulation(p, {
+    vars: { start },
+    measurements: {
+      left: terms.leftHeight,
+      right: terms.rightHeight,
+      rate: terms.marginal,
+      integral: p.absolute ? w.magnitude : w.oriented,
+      companion: p.absolute ? w.oriented : w.magnitude,
+    },
+  });
+  const f = partLabel;
+  const values = [w.start, w.end, w.positive, w.negative, w.oriented, w.magnitude];
+  const [a, b, pos, neg, net, total] = values.map(f);
+  return {
+    u: a,
+    end: b,
+    columns: ["from", "to", "heightFrom", "heightTo", "signedArea"],
+    strips: w.cuts.map((d) => [d.from, d.to, d.left, d.right, d.signed].map(f)),
+    above: pos,
+    belowMagnitude: neg,
+    signed: net,
+    absolute: total,
+    difference: f(2 * w.negative),
+  };
 }

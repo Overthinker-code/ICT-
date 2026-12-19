@@ -2,6 +2,8 @@ import { horizontalDrag, scanScene } from "./stage-scan.mjs";
 import { el, stroke, text, pill, ink, muted, line, sea, blue, gold } from "./figure.mjs";
 import {
   affineLabel,
+  windowProof,
+  partLabel,
   accumulationCaption,
   accumulationTerms,
   numberLabel,
@@ -43,7 +45,7 @@ function graph(stage, p, move) {
     Y = (y) => 253 - ((y - bottom) / (top - bottom)) * 168;
   const U = (x) => 463 + ((x - low) / (high - low)) * 222,
     A = (a) => 253 - ((a - min) / (max - min)) * 168;
-  const label = numberLabel;
+  const label = partLabel;
   const tick = (n) => (label(n).length <= 4 ? label(n) : String(+n.toPrecision(3)).replace("-", "−"));
   for (const [a, b, z, t, y] of [
     [44, 383, Y(0), velocity ? "v (t)" : "f (x)", top],
@@ -103,7 +105,9 @@ function graph(stage, p, move) {
     select(x - offset, X);
   });
   horizontalDrag(svg, probe, (px) => select(low + ((px - 463) / 222) * (high - low), U));
-  return (x, r) => {
+  const pieces = [];
+  const paintAt = (x, r) => {
+    pieces.length = 0;
     now = x;
     paint.replaceChildren();
     shade.replaceChildren();
@@ -114,7 +118,7 @@ function graph(stage, p, move) {
       const [a, b] = slice[i - 1],
         [c, d] = slice[i];
       const color = b + d < 0 ? "#ea9864" : "#3bb59e";
-      el(paint, "polygon", {
+      const piece = el(paint, "polygon", {
         points: series([
           [X(a), Y(0)],
           [X(a), Y(b)],
@@ -124,6 +128,7 @@ function graph(stage, p, move) {
         fill: color,
         "fill-opacity": 0.5,
       });
+      pieces.push(piece);
     }
     for (const [u, y, c] of [
       [x, r.left, blue],
@@ -151,6 +156,133 @@ function graph(stage, p, move) {
       "middle",
       233,
     );
+  };
+  function highlight(i) {
+    pieces.forEach((piece, k) => {
+      piece.setAttribute("fill-opacity", i == null ? ".5" : i === k ? ".84" : ".21");
+      piece.setAttribute("stroke", k === i ? ink : "none");
+      piece.setAttribute("stroke-width", "1.4");
+    });
+  }
+  return { paintAt, highlight };
+}
+
+// The expandable breakdown shares the graph's exact zero crossings. Defer
+// formatting the rows until requested, so scrubbing stays inexpensive.
+function breakdown(stage, p, highlight) {
+  const root = document.createElement("details");
+  root.className = "window-breakdown";
+  root.style.cssText =
+    "margin:6px 0 0;text-align:left;border-bottom:1px solid #d5e5e3;color:#294d4e;font-size:13px;line-height:1.5;font-variant-numeric:tabular-nums";
+  stage.append(root);
+  const label = document.createElement("summary");
+  label.style.cssText = "cursor:pointer; padding:8px 2px; font-weight:620";
+  const host = document.createElement("div");
+  root.append(label, host);
+  const velocity = p.source.signal === "velocity";
+  const signal = velocity ? "位移" : "定积分",
+    distance = velocity ? "路程" : "几何面积";
+  const f = partLabel;
+  const relation = (...nums) =>
+    nums.every((x) => {
+      const displayed = f(x).replace("−", "-");
+      return displayed.includes("/") || +displayed === x;
+    })
+      ? " = "
+      : " ≈ ";
+  let current,
+    selected = null,
+    rows = [];
+  const choose = (i) => {
+    highlight(i);
+    rows.forEach((b, k) => {
+      b.style.background = i === k ? "#e5f3ef" : "transparent";
+      b.setAttribute("aria-pressed", String(k === selected));
+    });
+  };
+  const draw = () => {
+    host.replaceChildren();
+    rows = [];
+    selected = null;
+    highlight(null);
+    if (!root.open || current == null) return;
+    const { positive, negative, oriented, magnitude, cuts } = windowProof(p, current);
+    const note = document.createElement("div");
+    note.style.cssText = "color:#55716d;font-size:12px;padding:2px 0 6px";
+    note.textContent = "按折点与过零点分段。选中一行，在左图中核对该段。";
+    host.append(note);
+    const list = document.createElement("div");
+    list.style.cssText = "max-height:170px;overflow:auto;overscroll-behavior:contain";
+    host.append(list);
+    const toText = (x) => (x < 0 ? "(" + f(x) + ")" : f(x));
+    for (const [i, part] of cuts.entries()) {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.style.cssText =
+        "display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:2px 10px;cursor:pointer;width:100%;padding:5px 8px;font:inherit;color:inherit;background:transparent;border:0;border-left:4px solid " +
+        (part.signed < 0 ? "#d88a50" : "#29a391") +
+        ";border-radius:4px;margin:2px 0";
+      const range = document.createElement("span");
+      range.textContent = "[" + f(part.from) + ", " + f(part.to) + "]";
+      const formula = document.createElement("span");
+      formula.textContent =
+        "(" +
+        f(part.left) +
+        " + " +
+        toText(part.right) +
+        ") × " +
+        f(part.to - part.from) +
+        " ÷ 2" +
+        relation(part.left, part.right, part.to - part.from, part.signed) +
+        f(part.signed);
+      b.append(range, formula);
+      b.onpointerenter = () => choose(i);
+      b.onpointerleave = () => choose(selected);
+      b.onfocus = () => choose(i);
+      b.onblur = () => choose(selected);
+      b.onclick = () => {
+        selected = selected === i ? null : i;
+        choose(selected);
+      };
+      b.setAttribute("aria-pressed", "false");
+      rows.push(b);
+      list.append(b);
+    }
+    const totals = document.createElement("div");
+    totals.style.cssText = "display:flex;gap:5px 18px;flex-wrap:wrap;font-weight:600;padding:7px 0";
+    for (const [key, op, value] of [
+      [signal, "−", oriented],
+      [distance, "+", magnitude],
+    ]) {
+      const out = document.createElement("span");
+      out.textContent =
+        key +
+        "　" +
+        f(positive) +
+        " " +
+        op +
+        " " +
+        f(negative) +
+        relation(positive, negative, value) +
+        f(value);
+      totals.append(out);
+    }
+    host.append(totals);
+    if (negative > p.atol) {
+      const diff = document.createElement("div");
+      diff.style.cssText = "color:#8b4e1c;padding:0 0 8px";
+      diff.textContent =
+        "横轴下方的 " + f(negative) + " 从减项变为加项，两种读数相差 " + f(2 * negative) + "。";
+      host.append(diff);
+    }
+  };
+  root.ontoggle = draw;
+  return (u, signed, absolute) => {
+    if (current !== u) {
+      current = u;
+      label.textContent = "分段核算　" + signal + " " + f(signed) + "　" + distance + " " + f(absolute);
+      if (root.open) draw();
+    } else if (root.open) choose(selected);
   };
 }
 function proofPanel(stage, p, move) {
@@ -216,11 +348,19 @@ export function accumulationScene(lab) {
   return scanScene(lab, {
     play: "平移窗口",
     mount: (stage, move) => {
-      const plot = graph(stage, p, move),
-        proof = proofPanel(stage, p, move);
+      const { paintAt, highlight } = graph(stage, p, move),
+        proof = proofPanel(stage, p, move),
+        explain = breakdown(stage, p, highlight);
       return (u, readings) => {
-        plot(u, readings);
+        paintAt(u, readings);
         proof(u);
+        const { integral, companion } = readings;
+        if (Number.isFinite(companion))
+          explain(u, p.absolute ? companion : integral, p.absolute ? integral : companion);
+        else {
+          const { oriented, magnitude } = accumulationTerms(p, { start: u });
+          explain(u, oriented, magnitude);
+        }
       };
     },
     caption: (x) => accumulationCaption(p, x),

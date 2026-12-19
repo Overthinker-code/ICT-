@@ -25,23 +25,50 @@ export function crop(points, x0, x1) {
     [x1, heightAt(points, x1)],
   ];
 }
-export function accumulationTerms(p, { start }) {
-  const endX = start + p.width;
-  const segments = crop(p.nodes, start, endX);
-  let oriented = 0,
-    magnitude = 0;
-  const weight = (y) => (p.absolute ? Math.abs(y) : y);
-  for (let i = 1; i < segments.length; i++) {
-    const [a, y] = segments[i - 1],
-      [b, z] = segments[i];
-    const area = ((b - a) * (y + z)) / 2;
-    // The compiler splits every zero crossing; each trapezoid has one sign.
-    oriented += area;
-    magnitude += Math.abs(area);
+// Recover short fractions on exact ticks only. A measurement from a drag
+// should not jump to a nearby classroom fraction just to look cleaner.
+export function partLabel(n) {
+  if (!Number.isFinite(n) || Number.isInteger(n)) return String(n).replace("-", "−");
+  for (let d = 2; d <= 120; d++) {
+    const m = Math.round(n * d);
+    if (m && Number.isSafeInteger(m) && Math.abs(n - m / d) <= 16 * Number.EPSILON * Math.abs(n))
+      return String(m).replace("-", "−") + "/" + d;
   }
-  const leftHeight = segments[0][1],
-    rightHeight = segments.at(-1)[1];
-  const marginal = weight(rightHeight) - weight(leftHeight);
+  return numberLabel(n);
+}
+export function windowProof(p, start, detail = true) {
+  const end = start + p.width;
+  const points = crop(p.nodes, start, end);
+  const cuts = detail ? [] : null;
+  let positive = 0,
+    negative = 0;
+  for (let i = 1; i < points.length; i++) {
+    const [a, l] = points[i - 1],
+      [b, r] = points[i];
+    if (b <= a) continue;
+    const signed = ((b - a) * (l + r)) / 2;
+    cuts?.push({ from: a, to: b, left: l, right: r, signed });
+    if (signed > 0) positive += signed;
+    else negative -= signed;
+  }
+  return {
+    start,
+    end,
+    cuts,
+    leftHeight: points[0][1],
+    rightHeight: points.at(-1)[1],
+    positive,
+    negative,
+    oriented: positive - negative,
+    magnitude: positive + negative,
+  };
+}
+export function accumulationTerms(p, { start }) {
+  const { end: endX, oriented, magnitude, leftHeight, rightHeight } = windowProof(p, start, false);
+  const weight = (y) => (p.absolute ? Math.abs(y) : y);
+  const raw = weight(rightHeight) - weight(leftHeight);
+  const roundoff = 16 * Number.EPSILON * Math.max(Math.abs(leftHeight), Math.abs(rightHeight));
+  const marginal = Math.abs(raw) <= roundoff ? 0 : raw;
   return {
     endX,
     leftHeight,

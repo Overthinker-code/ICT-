@@ -1,6 +1,7 @@
+import { verifiedWindow } from "./stage-accumulation.mjs";
 import { layerEvidence } from "./stage-layers.mjs";
 import { layerStatus } from "../labs/stage-layers-model.mjs";
-import { affineLabel, accumulationCaption,accumulationTerms,numberLabel } from "../labs/stage-accumulation-model.mjs";
+import { affineLabel, accumulationCaption,accumulationTerms,partLabel } from "../labs/stage-accumulation-model.mjs";
 import { levelStatus, sliceGraph } from "../labs/stage-levels.mjs";
 import { compactArrangements } from "../labs/stage-projections-model.mjs";
 import { projectionEvidence, projectionOpening } from "./stage-projections.mjs";
@@ -133,7 +134,8 @@ export function stageEvidence(lab) {
       u:[from,to],left:affineLabel(left),right:affineLabel(right),rightMinusLeft:affineLabel(derivative)
     })):undefined;
     const peak=accumulationTerms(input.accumulation,{start:maximum.intervals[0][0]});
-    evidence.accumulation={source,maximum,minimum,events,derivative,peak};
+    const decomposition=verifiedWindow(input.accumulation,maximum.intervals[0][0]);
+    evidence.accumulation={source,maximum,minimum,events,derivative,peak,decomposition};
   }
   if(input.imaging){
     const {object,screen,sharp,unit,focal}=input.imaging;
@@ -183,12 +185,18 @@ const pair = (xy) => "(" + xy.map(fmt).join(", ") + ")";
 export function stageOpening(input, evidence) {
   if(input.layers) return layerStatus(input.layers,stageCompiler(input).defaults);
   if (input.accumulation) {
-    const p=input.accumulation, f=numberLabel;
+    const p=input.accumulation, f=partLabel;
     const at=p.maximum.intervals.slice(0,5).map(([a,b])=>a===b?"u = "+f(a):f(a)+" ≤ u ≤ "+f(b));
     const all=p.maximum.intervals.length>5?"等位置":"";
     const name=input.readings[0].label;
-    return name+"最大为 "+f(p.maximum.value)+"，在 "+at.join(" 或 ")+all+" 时取得。"+
-      "窗口向右移动时，右侧多进来一条，左侧少掉一条。图下方可以逐段核对两端的差。";
+    const d=evidence?.accumulation?.decomposition;
+    const signs=d && d.belowMagnitude!=="0";
+    const velocity=p.source.signal==="velocity";
+    const why=signs?
+      "看区间 ["+d.u+", "+d.end+"]。横轴上方面积为 "+d.above+"，下方面积为 "+d.belowMagnitude+"。"+
+      "两部分相减得到"+(velocity?"位移":"定积分")+" "+d.signed+"，相加得到"+(velocity?"路程":"几何面积")+" "+d.absolute+"。":
+      "窗口向右移动时，右侧多进来一条，左侧少掉一条。";
+    return name+"最大为 "+f(p.maximum.value)+"，在 "+at.join(" 或 ")+all+" 时取得。"+why;
   }
   if(input.imaging) return input.imaging.law+"平移蓝色透镜，观察从同一个物点发出的光能否在屏上重合。";
   if(input.quotient) return input.quotient.law+"拖动蓝色探针，直接对照原分母与函数值。";

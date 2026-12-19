@@ -178,3 +178,85 @@ test("逐段导数积分与直接裁剪面积在非对称斜率、过零、平�
     }
   }
 });
+
+test("峰值分段保留速度折点和两侧负面积，交给讲解的分段与复算一致", () => {
+  const a = composeStage({
+    title,
+    accumulation: {
+      signal: "velocity",
+      mode: "signed",
+      vertices: [
+        [0, -2],
+        [2, 0],
+        [3, 2],
+        [5, -2],
+      ],
+      width: 3,
+    },
+  });
+  const { decomposition: q } = a.verified.evidence.accumulation;
+  assert.deepEqual(q.strips, [
+    ["4/3", "2", "−2/3", "0", "−2/9"],
+    ["2", "3", "0", "2", "1"],
+    ["3", "4", "2", "0", "1"],
+    ["4", "13/3", "0", "−2/3", "−1/9"],
+  ]);
+  assert.deepEqual([q.signed, q.absolute, q.difference], ["5/3", "7/3", "2/3"]);
+  assert.match(a.summary, /u = 4\/3/);
+  assert.match(a.summary, /路程 7\/3/);
+});
+
+test("任意窗口的分段总和等于原折线复算，正负互换时两者之差等于负面积两倍", async () => {
+  const { verifiedWindow } = await import("./stage-accumulation.mjs");
+  const { windowProof, partLabel } = await import("../labs/stage-accumulation-model.mjs");
+  assert.notEqual(partLabel(1 / 3 + 1e-8), "1/3");
+  assert.notEqual(partLabel(1e-13), "0");
+  for (let k = 1; k <= 31; k++) {
+    const vertices = Array.from({ length: 9 }, (_, i) => [(i - 3) / 2, Math.sin(i * k + 1) * 3]);
+    for (const mode of ["signed", "absolute"]) {
+      const { accumulation: p } = compileAccumulation({ vertices, mode, width: 1 + k / 20 });
+      for (let i = 0; i <= 36; i++) {
+        const u = p.low + ((p.high - p.low) * i) / 36;
+        const z = windowProof(p, u);
+        assert.ok(z.cuts.length > 0);
+        assert.equal(z.cuts[0].from, u);
+        assert.equal(z.cuts.at(-1).to, u + p.width);
+        for (const [j, s] of z.cuts.entries()) {
+          assert.ok(s.to > s.from && s.left * s.right >= -1e-12);
+          if (j > 0) assert.equal(z.cuts[j - 1].to, s.from);
+        }
+        assert.ok(Math.abs(z.magnitude - z.oriented - 2 * z.negative) < 1e-12);
+        assert.equal(verifiedWindow(p, u).strips.length, z.cuts.length);
+      }
+    }
+  }
+});
+
+test("端点读数吻合但漏掉内部转折时拒绝展示错误分段", async () => {
+  const { verifiedWindow } = await import("./stage-accumulation.mjs");
+  const { accumulation: p } = compileAccumulation({
+    vertices: [
+      [0, -2],
+      [1, 3],
+      [2, -2],
+      [3, 2],
+    ],
+    width: 2,
+    mode: "signed",
+  });
+  assert.throws(
+    () =>
+      verifiedWindow(
+        {
+          ...p,
+          nodes: [
+            [0, -2],
+            [2, -2],
+            [3, 2],
+          ],
+        },
+        0,
+      ),
+    /累计读数/,
+  );
+});
