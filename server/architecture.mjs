@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { shortAnswerRequested } from "./subject-tools.mjs";
+import { attentionExample, decoderRows } from "../labs/architecture.mjs";
 
 // The representation depends on what the learner is asking to see. A reference
 // to a module in a system question is not a request to tune that module.
@@ -60,6 +61,15 @@ const topics={
   decoder:["overview","embed","masked","mix","block","output"],
   encoder:["overview","embed","encode","mix","block","feature"]
 };
+function requestedRow(question) {
+  const numbers=new Set();
+  for(const [,n] of question.normalize("NFKC").matchAll(/第\s*([一二三四1-4])\s*行/g))
+    numbers.add(Number(n)||"一二三四".indexOf(n)+1);
+  if(/首行|第一行|预测(?:首词|第一个词)/.test(question))numbers.add(1);
+  if(/末行|最后一行/.test(question))numbers.add(4);
+  // A comparison between several rows has no single requested start.
+  return numbers.size===1?[...numbers][0]-1:1;
+}
 export function transformerLesson(q, previous) {
   const revisit=previous?.kind==="transformer" && !transformer.test(q);
   const type=encoder.test(q)&&!decoder.test(q)?"encoder":decoder.test(q)&&!encoder.test(q)&&!/原论文|原版|原始架构/.test(q)?"decoder":
@@ -98,11 +108,12 @@ export function transformerLesson(q, previous) {
     encoder:"BERT 类模型用双向自注意力读完整个输入。它先为每个位置形成上下文表示，后续任务再利用这些表示。"
   }[type];
   const mode = focus==="cross"?2:focus==="masked"||type==="decoder"?1:0;
+  const row=requestedRow(q);
   return {
     kind:"transformer",title:header,
     input:{variant:type,focus,keys:timeline,modules:topics[type],source:["我","喜欢","读","书"],target:["I","like","reading","books"]},
     defaults:{panel:focus==="overview"||focus==="embed"||focus==="block"||focus==="feature"?0:focus==="output"?2:1,
-      module:topics[type].indexOf(focus),mode,row:1,column:1,head:0,mask:1,token:1,scale:1},
+      module:topics[type].indexOf(focus),mode,row,column:Math.min(row,1),head:0,mask:1,token:row,scale:1},
     quantities:{},opening:focus==="overview"?opening:statements[focus][1],
     steps:timeline.map(key=>[key,...statements[key]]),
   };
@@ -153,6 +164,73 @@ export function networkLesson(spec) {
 }
 
 
+// Compare the decoder's displayed inputs against an independent shift of the
+// unmodified targets. Scores, not rounded weights, determine visibility.
+export function decoderEvidence(input) {
+  if (input?.variant!=="classic" || ![input.target,input.source].every(words=>
+    Array.isArray(words)&&words.length===4&&Array.from(words).every(w=>typeof w==="string"&&w.trim()))) return;
+  const rows=decoderRows(input);
+  const causal=attentionExample(1,0,1,0), cross=attentionExample(2,0,1,0);
+  for(const [i,{position,prefix,next}] of rows.entries()) {
+    if(position!==i+1 || prefix.length!==i+1 || prefix[0]!=="⟨s⟩" || next!==input.target[i] ||
+       prefix.slice(1).some((token,j)=>token!==input.target[j]) ||
+       causal[i].weights.some((w,j)=>j>i?w!==0||causal[i].scores[j]!==-Infinity:w!==1/(i+1)) ||
+       cross[i].weights.some(w=>w!==1/input.source.length)) return;
+  }
+  return rows;
+}
+
+function rowFact({position,prefix,next}) {
+  return "第 "+position+" 行的目标前缀是「"+prefix.join("、")+"」，待预测词是「"+next+"」。";
+}
+
+// The planner supplies the example and the explanation. Bind its numerical
+// demonstration to the selected row so changing the example cannot leave an
+// old prefix, a target in the input, or an incorrect number of visible keys.
+function maskLesson(rows,index,reason) {
+  const row=rows[index];
+  const n=row.position;
+  const why=reason.split(/(?<=[。！？])/u).find(line=>
+    /防止|避免|阻止|不能|不可|不让|否则|才不会/.test(line) &&
+    /未来|训练|偷看|答案|前缀|自回归|泄漏|泄露/.test(line) &&
+    !/[a-z0-9⟨⟩]|第[一二三四]|看到|读到|读入|允许|输入|百分/i.test(line));
+  return (why?why.replace(/([^。！？])$/,"$1。"):"训练时把译文右移一位，并用因果掩码防止解码器提前读到答案。")+rowFact(row)+
+    "开启因果掩码，把 Q 的倍率调到 0，前 "+n+" 列各占 "+(n===1?"100%":"1/"+n)+"。";
+}
+
+// Guard concrete target-prefix claims in other paragraphs too. Only a
+// named prediction with an explicit list of visible tokens is rewritten.
+// Distinguish duplicate tokens by position whenever the row is specified.
+export function alignDecoderText(text,rows) {
+  if(!rows?.length)return text;
+  const words=s=>s.toLowerCase().match(/[a-z]+(?:['’-][a-z]+)*/g)??[];
+  const tokens=rows.map(row=>row.next.toLowerCase());
+  return text.split(/(?<=[。！？\n])/u).map(line=>{
+    // A diagnostic with the mask disabled, or a statement about the next
+    // iteration, is allowed to mention that token as an input.
+    if (/(?:关闭|关掉|去掉|移除|解除|不开|没有|不用).{0,5}掩码|掩码(?:已关|关闭)|下一(?:行|步|轮)|(?:预测|生成).{0,16}(?:之后|以后|后[，,])/.test(line)) return line;
+    const action=line.match(/(?:预测|生成|译出|输出)(?:目标词|下一个词|单词|词元|出|的)?[\s「“"'*]*([a-z]+(?:['’-][a-z]+)*)/i);
+    if(!action)return line;
+    const byWord=rows.filter((_,i)=>tokens[i]===action[1].toLowerCase());
+    const ordinal=line.match(/第\s*([1-4一二三四])\s*(?:行|步)/)?.[1];
+    const row=ordinal?rows[(Number(ordinal)||"一二三四".indexOf(ordinal)+1)-1]:byWord.length===1?byWord[0]:null;
+    if(!row||!byWord.length)return line;
+    const access=line.match(/(?<![不未无没])(?:只能看|只允许看|只看|能看到|可见(?:的词)?[为是有]?|读到|只能读|前缀(?:是|为|包括)|输入(?:是|为|包括))([^。！？；\n]*)/);
+    if(!access)return line;
+    const visible=access[1].split(/但|无法|不能|不可见|不会|看不到|遮住|屏蔽|预测|生成|未来|[；。]/)[0];
+    const seen=words(visible).filter(w=>tokens.includes(w));
+    const remaining=row.prefix.slice(1).map(w=>w.toLowerCase());
+    // Consume occurrences, not distinct spellings.
+    const outside=seen.some(w=>{
+      const at=remaining.indexOf(w);
+      if(at<0)return true;
+      remaining.splice(at,1);
+      return false;
+    });
+    return outside||!byWord.includes(row)?(line.match(/^\s*[@＠]\d+[.、:：]?\s*/)?.[0]??"")+rowFact(row):line;
+  }).join("");
+}
+
 // The model chooses the route through the actual figure and a running example.
 // Widget functions remain local. New queries never look up a stored response.
 // Some providers return a whitespace-delimited sentence. Accept only an
@@ -177,7 +255,7 @@ export function directedTransformer(lab,spec) {
   const {focus,variant}=lab.input;
   if (!selected.includes(focus) || selected.some(key=>!available.has(key)) || new Set(selected).size!==selected.length)
     return null;
-  if(variant==="classic" && (!source || !target))return null;
+  if(variant==="classic" && (!source || !target || [...source,...target].some(t=>/^(?:⟨s⟩|\[?BOS\]?|起始符)$/i.test(t))))return null;
   if (selected[0]!==focus) {
     const i=selected.indexOf(focus);
     steps.unshift(...steps.splice(i,1));
@@ -186,26 +264,30 @@ export function directedTransformer(lab,spec) {
   if (focus==="overview" && (steps.length<4 || variant==="classic" &&
     !["encode","masked","cross","output"].every(key=>available.has(key) && selected.includes(key))))return null;
   if ([opening,...steps.map(s=>s.text)].some(t=>/[<>]|#canvas-|```|\[看图\]|\]\(|@\d/.test(t)))return null;
-  return {...lab,opening,steps:steps.map(({key,text})=>{
+  const input={...lab.input,keys:selected,...(variant==="classic"?
+    {source,target:target.map((word,i)=>i===0||word==="i"?word[0].toUpperCase()+word.slice(1):word)}:{})};
+  const rows=decoderEvidence(input);
+  if(variant==="classic"&&!rows)return null;
+  return {...lab,input,opening:alignDecoderText(opening,rows),steps:steps.map(({key,text})=>{
       const label=available.get(key);
       const content=text.startsWith(label)?text.slice(label.length).replace(/^[：:，。？?\s]+/,""):text;
-      return [key,label,content||text];
-    }),
-    input:{...lab.input,keys:selected,...(variant==="classic"&&source&&target?
-      {source,target:target.map((word,i)=>i===0||word==="i"?word[0].toUpperCase()+word.slice(1):word)}:{})}};
+      return [key,label,rows&&key==="masked"?maskLesson(rows,lab.defaults.row,content):alignDecoderText(content||text,rows)];
+    })};
 }
 export function architectureBrief(lab) {
   const classic=lab.input.variant==="classic";
   return "根据本轮提问设计可实际操作的 Transformer 图解课。只返回 JSON {"+
     (classic?'source:["中文词1","中文词2","中文词3","中文词4"],target:["Word1","word2","word3","word4"],':"")+"opening,steps:[{key,text}]}。"+
     (classic?"只设计一句话及其译文。每个数组元素只放一个词，禁止放整句、标点、空格或起始符。source 是中文原句的四个分词，target 是对应英文译文的四个单词，仅句首单词首字母大写，其余普通词用小写。选择贴合提问的自然表达，重复提问时换一个例句和切入点，未指定例句时用复数主语、频率副词、及物动词、复数名词宾语，各占一格，词长不超过9。英译句法正确，主谓一致。讲解用这同一句话，须区分已读前缀和待预测的下一个词。原版有编码器和解码器两路，不能说两个自注意力都能看全句。":"")+
+    (classic?"目标右移一位。输入依次为起始符、target[0]、target[1]、target[2]，各行预测 target 同一行的词。masked 的 text 仅用一句讲清训练时为何防止偷看答案。具体行号、词表和权重由画布复算补充。":"")+
     "opening 用易懂的两句话直接回答主要问题。每项 text 约45至85字，讲清一个具体变化及其原因。别写成操作手册，别重复标题和开场白。"+
     "必须以 "+lab.input.focus+" 开始，每个 key 最多用一次。"+
     (lab.input.focus==="overview"?"按实际数据流选4至7步。"+(classic?"必须包括 overview、encode、masked、cross、output。若同时问到 Attention，再加入 mix，讲透 Q 和 K 怎样产生权重、如何读取 V。":""):
       "仅选最切题的2到4步。")+
     "可选的 key 和标题如下。"+JSON.stringify(lab.steps.map(([key,title])=>[key,title]))+
     "原版基础模型两侧各 6 层、512 维、8 个头、每头 64 维。不要把这些数字套用到其他变体。交叉注意力的 Q 来自解码器，K 和 V 来自编码器输出。"+
-    "可点模块、查看可复算的二维教学示例矩阵、切换示例头和查询行、点击矩阵格查看该词的加权贡献、缩放查询向量 Q。各头的向量为教学数据，与词义无关，不得依据词义推断哪个词权重大。因果模式能开关掩码。若要举个能复现实验的例子，开掩码并把 Q 调到 0，第二行只有前两项可见且恰好各占一半。"+
+    "可点模块、查看可复算的二维教学示例矩阵、切换示例头和查询行、点击矩阵格查看该词的加权贡献、缩放查询向量 Q。各头的向量为教学数据，与词义无关，不得依据词义推断哪个词权重大。"+
+    (lab.input.variant!=="encoder"?"因果模式能开关掩码。初始选择第 "+(lab.defaults.row+1)+" 行，开启掩码并把 Q 调到 0 时可见列权重相等。":"")+
     (lab.input.variant!=="encoder"?"逐词生成演示可以推进前缀。":"")+
     "不要杜撰百分比和控件。没有读取模型内部权重。用中文纯文本，数学符号用 Unicode，不要 Markdown。";
 }

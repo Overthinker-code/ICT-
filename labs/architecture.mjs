@@ -73,6 +73,16 @@ const prompt=["我","想","去","北京"];
 const completion=["想","去","北京","。"];
 const tokensFor=({variant,source,target})=>variant==="decoder"?prompt:variant==="encoder"?source:prefixTokens(target);
 
+// Row i reads through the i-th shifted input and predicts target i.
+// Positions matter: the same spelling may occur again later in the sentence.
+export function decoderRows(input) {
+  if (input.variant==="encoder") return [];
+  const tokens=tokensFor(input);
+  return (input.variant==="classic"?input.target:completion).map((next,i)=>({
+    position:i+1, prefix:tokens.slice(0,i+1), next,
+  }));
+}
+
 // Each head has its own small set of projected vectors. These are illustrative
 // numbers, not weights sampled from a trained model.
 export function attentionExample(mode,head,mask,scale=1){
@@ -174,6 +184,18 @@ function drawMatrix(root,scene,state,set,choose,details){
   });
   options.append(action("头 1",()=>set({head:0}),head===0,"head-select"),action("头 2",()=>set({head:1}),head===1));
   root.append(options);
+  if(mode!==0){
+    const {prefix,next}=decoderRows(scene.input)[row];
+    const active=mode===2||mask;
+    const info=el("div","decoder-position");
+    info.setAttribute("role","status");
+    info.append(el("strong","","第 "+(row+1)+" 行"),
+      el("span","",active?"已读前缀":"对照输入"),
+      el("b","decoder-prefix",(active?prefix:queries).join("　")),
+      el("span","",active?"→ 待预测":"· 原目标"),
+      el("b","decoder-next",next));
+    root.append(info);
+  }
   const rows=attentionExample(mode,head,mask,state.scale);
   const grid=el("div","weight-grid");
   grid.append(el("span","axis-label","Q ↓  K →"));
@@ -198,7 +220,7 @@ function drawMatrix(root,scene,state,set,choose,details){
   root.append(grid);
   const {value,query,scores,weights}=rows[row];
   const hint=el("div","matrix-line");
-  hint.append(el("span","caption",mode===2?"行是目标位置，列是原文位置":mode===1?mask?"斜纹位置被屏蔽，权重为 0":"解除掩码后，未来词也参与计算":"选一行，查看它从哪些位置取值"));
+  hint.append(el("span","caption",mode===2?"查询来自解码器，键和值来自整句原文":mode===1?mask?"斜纹位置被屏蔽，权重为 0":row<queries.length-1?"解除掩码后，后面的输入也参与计算":"最后一行没有后续输入可遮挡":"选一行，查看它从哪些位置取值"));
   if(mode===1)hint.append(action(mask?"因果掩码已开":"掩码已关 · 对照",()=>set({mask:1-mask}),!!mask));
   root.append(hint);
   const math=el("div","matrix-proof");
@@ -219,21 +241,20 @@ function drawMatrix(root,scene,state,set,choose,details){
 }
 function drawGeneration(root,scene,state,set) {
   const classic=scene.input.variant==="classic";
-  const words=classic?scene.input.target:completion;
-  const supplied=classic?"⟨s⟩":prompt[0];
+  const steps=decoderRows(scene.input);
   const i=state.token;
   const wrap=el("div","generate-strip");
   if(classic)wrap.append(el("div","source-line","原文　"+scene.input.source.join("　")));
   const prefix=el("div","token-stream");
-  for(const token of [supplied,...words.slice(0,i)])prefix.append(el("span","",token));
+  for(const token of steps[i].prefix)prefix.append(el("span","",token));
   prefix.append(el("span","cursor-token","?"));
   wrap.append(el("small","","已经读到的前缀"),prefix,el("span","path-down","↓"),
     el("div","generate-block",classic?"掩码自注意力 → 读取原文 → 前馈网络":"因果自注意力 → 前馈网络"),
-    el("span","path-down","↓"),el("div","distribution","词表分布  ·  选中示例词"),el("strong","next-word",words[i]));
+    el("span","path-down","↓"),el("div","distribution","词表分布  ·  选中示例词"),el("strong","next-word",steps[i].next));
   const controls=el("div","token-controls");
   const back=action("上一步",()=>set({token:i-1}));back.disabled=i===0;
-  const next=action(i===words.length-1?"重新演示":"接入前缀 →",()=>set({token:(i+1)%words.length}),true);
-  controls.append(back,el("span","",i+1+" / "+words.length),next);wrap.append(controls);
+  const next=action(i===steps.length-1?"重新演示":"接入前缀 →",()=>set({token:(i+1)%steps.length}),true);
+  controls.append(back,el("span","",i+1+" / "+steps.length),next);wrap.append(controls);
   root.append(wrap,el("div","fine-print","逐词演示使用示例序列，不代表模型实测预测。每次只接入一个词。"));
 }
 export function transformer({scene,stage,status,set,control}){
@@ -245,20 +266,31 @@ export function transformer({scene,stage,status,set,control}){
   const {variant,keys,modules}=scene.input;
   const enc=variant==="encoder",classic=variant==="classic";
   const moduleId=k=>Math.max(0,modules.indexOf(k));
+  let current;
+  function adjust(change){
+    if(change.row!==undefined&&current.mode!==0)change.token=change.row;
+    if(change.token!==undefined)change.row=change.token;
+    set(change);
+  }
   function select(key,fromDiagram=false){
     const mode=["encode","masked","cross"].indexOf(key);
     const panel=fromDiagram?0:mode>=0||key==="mix"?1:key==="output"?2:0;
-    set({module:moduleId(key),panel,...(mode>=0&&{mode,mask:1})});
+    const token=current.panel===1 && current.mode!==0?current.row:current.token;
+    set({module:moduleId(key),panel,...(mode>=0&&{mode,mask:1}),
+      ...(key==="output"&&current.mode===0&&{mode:1,mask:1,row:token}),
+      ...(!enc&&{token}),...(mode>0&&{row:token})});
     showStep(keys.indexOf(key));
   }
   const cues=Object.fromEntries(keys.map(k=>[k,()=>{
     const mode=["encode","masked","cross"].indexOf(k);
     return {module:moduleId(k),panel:k==="output"?2:k==="mix"||mode>=0?1:0,
-      ...(mode>=0&&{mode,mask:1}),...(k==="output"&&{token:1})};
+      ...(mode>=0&&{mode,mask:1}),
+      ...((mode>0||k==="output")&&{row:scene.defaults.row,token:scene.defaults.row,column:scene.defaults.column})};
   }]));
   let last="";
   return { cues,render(s){
     const data=currentState(scene.input,s);
+    current=data;
     zoom.hidden=data.panel!==1;
     const stamp=JSON.stringify(data);
     if(stamp===last)return {};
@@ -275,10 +307,10 @@ export function transformer({scene,stage,status,set,control}){
       if(data.panel===0)drawStack(root,scene,data,key,select);
       if(data.panel===1){
         details.replaceChildren();
-        drawMatrix(root,scene,data,set,select,details);
+        drawMatrix(root,scene,data,adjust,select,details);
         if(expanded)details.querySelector(".projection-data").open=true;
       }
-      if(data.panel===2)drawGeneration(root,scene,data,set);
+      if(data.panel===2)drawGeneration(root,scene,data,adjust);
       const caption=el("div","figure-note");
       const description=key==="overview"&&!classic?(enc?"双向编码每个输入位置，形成带有上下文的信息。":"提示和生成词共用同一条路径。这里只展示通用的仅解码器结构。"):
         key==="embed"&&!classic?"词元表示还需要位置信息，具体注入方式取决于所选模型。":notes[key];
@@ -407,14 +439,15 @@ export function figureSnapshot(scene,s){
   if(scene.kind!=="transformer")return;
   const {panel,module,mode,row,column,head,scale,mask,token}=currentState(input,s);
   const common={layout:input.variant,teachingExample:true};
-  if(panel===2)return {...common,focus:"逐词生成 · 第 "+(token+1)+" 步",
-    prefix:tokensFor(input).slice(0,token+1),next:(input.variant==="classic"?input.target:completion)[token]};
+  if(panel===2)return {...common,focus:"逐词生成 · 第 "+(token+1)+" 步",...decoderRows(input)[token]};
   if(!panel)return {...common,focus:labels[input.modules[module]],
     ...(input.variant!=="decoder" && {source:input.source}),
-    ...(input.variant!=="encoder" && {prefix:tokensFor(input).slice(0,token+1),next:(input.variant==="classic"?input.target:completion)[token]})};
+    ...(input.variant!=="encoder" && decoderRows(input)[token])};
   const quantity=attentionExample(mode,head,mask,scale)[row];
   return {...common,focus:["编码自注意力","因果自注意力","交叉注意力"][mode]+" · 第 "+(row+1)+" 行",
     stepKey:["encode","masked","cross"][mode],position:row+1,
+    ...(mode!==0 && decoderRows(input)[row]),
+    visibleKeys:(mode===1?tokensFor(input):input.source).filter((_,i)=>Number.isFinite(quantity.scores[i])),
     scores:quantity.scores.map(score=>Number.isFinite(score)?round(score):null),
     queryToken:(mode===0?input.source:tokensFor(input))[row], keys:mode===1?tokensFor(input):input.source,
     selectedColumn:column+1, contribution:quantity.V[column].map(v=>round(quantity.weights[column]*v)),

@@ -1,6 +1,6 @@
 import { createTurn } from "./model.mjs";
 import { canvasCue, stripCanvasCues } from "../shared/canvas-lesson.mjs";
-import { architectureBrief, directedTransformer } from "./architecture.mjs";
+import { architectureBrief, directedTransformer, decoderEvidence, alignDecoderText } from "./architecture.mjs";
 import { figureSnapshot } from "../labs/architecture.mjs";
 import { instruments } from "../shared/instrument-scenes.mjs";
 
@@ -15,6 +15,9 @@ export function inspectAttention(scene, values, steps, body) {
   const passage=binding ? body.split(canvasCue(binding))[1]?.split(/\n\n(?=\[看图\]|\*\*把原理连起来)/)[0]?.slice(0,700) : null;
   const explanation=[
     "**"+fig.focus+" · 头 "+fig.head+"**",
+    ...(fig.prefix?["该步的前缀是「"+fig.prefix.join("、")+"」，待预测词是「"+fig.next+"」。"+
+      (fig.stepKey==="cross"?"交叉注意力读取的是编码器输出，原文四列都可见。":
+        !fig.mask?"当前关闭了掩码作对照，实际可见输入为「"+fig.visibleKeys.join("、")+"」。":"")]:[]),
     (fig.keys[0]==="⟨s⟩"?"起始符 ⟨s⟩ 占第 1 列。":"")+
       (fig.mask?"因果掩码只允许读取前 "+fig.position+" 列。":"这一行可以读取全部 "+fig.keys.length+" 列。")+
       (fig.queryScale===0?"查询向量缩放到零后，可见位置得分相同，权重均分。":"")+
@@ -109,8 +112,8 @@ export function guidedText(steps, emit) {
 
 // During teacher forcing the decoder row reads the shifted prefix and
 // predicts the corresponding *unshifted* target token.
-function shiftGuide(target){
-  const positions=target.slice(0,6).map((token,i)=>[i+1,["⟨s⟩",...target.slice(0,i)],token]);
+function shiftGuide(input){
+  const positions=decoderEvidence(input)?.map(({position,prefix,next})=>[position,prefix,next])??[];
   return "解码器输入右移。按[行号,该行能读取的完整目标前缀,预测目标]核对"+JSON.stringify(positions)+"。掩码保留对角线。预测首词时只能读到起始符，生成后才把首词作为第二行输入。不可将生成前后的状态混为一行。";
 }
 
@@ -118,7 +121,7 @@ function guideFor(lab) {
   if(lab.kind==="transformer"){
     const {source,target,variant}=lab.input;
     const example=variant==="classic"?
-      "以原论文基础模型为准，左边是编码器，右边是解码器。原句「"+source.join(" ")+"」，译文「"+target.join(" ")+"」。两侧各6层，模型512维，8个头，每头64维，残差后归一化。"+shiftGuide(target):
+      "以原论文基础模型为准，左边是编码器，右边是解码器。原句「"+source.join(" ")+"」，译文「"+target.join(" ")+"」。两侧各6层，模型512维，8个头，每头64维，残差后归一化。"+shiftGuide(lab.input):
       variant==="decoder"?"仅解码器，例子为「我 想 去 北京 。」，没有独立编码器和交叉注意力。不要把特定模型的层数和归一化方式泛化。":
       "BERT 类双向编码，示例「"+source.join(" ")+"」，没有自回归解码器。";
     return example+" 图中矩阵用四个位置、两个可切换的示例头、每头二维的手工向量，绝非模型的真实权重，不能猜测具体比例。"+
@@ -146,6 +149,8 @@ const verifyRow = "你是绘语的老师。上方已展示程序根据本次矩�
 // Never publish the raw reasoning payload, planning JSON or incomplete cue IDs.
 export async function explainFigure({context,lab,steps=[],solved,signal,emit,makeTurn=createTurn}){
   const isGuide=!!lab;
+  const decoder=lab?.kind==="transformer"?lab.input:solved?.variant==="classic"?{...solved.example,variant:"classic"}:null;
+  const rows=decoder && decoderEvidence(decoder);
   const data = isGuide ? {
     figure:lab.title, facts:lab.opening, controls:guideFor(lab),
     steps:steps.map(({title,text},i)=>[i+1,title,text]),
@@ -153,7 +158,7 @@ export async function explainFigure({context,lab,steps=[],solved,signal,emit,mak
     ...(solved.controls && {initial_settings:solved.controls}),
     ...(solved.example && {demonstration:solved.example}),
     ...(solved.variant && {constraints:solved.variant==="classic"?
-      "原版基础模型 d_model=512，每头 d_k=64。图中矩阵是另取的二维示例，不是实测语义对齐。问整体时要结合本次例子解释信息怎样跨模块传递，避免跑题讲梯度。"+shiftGuide(solved.example?.target??[]):
+      "原版基础模型 d_model=512，每头 d_k=64。图中矩阵是另取的二维示例，不是实测语义对齐。问整体时要结合本次例子解释信息怎样跨模块传递，避免跑题讲梯度。"+shiftGuide(decoder):
       "本次只有"+(solved.variant==="decoder"?"因果解码器":"双向编码器")+"，无交叉注意力。"}) };
   if(solved?.demonstration)data.demonstration=solved.demonstration;
   if(solved?.operation)data.checked_operation=solved.operation;
@@ -162,12 +167,26 @@ export async function explainFigure({context,lab,steps=[],solved,signal,emit,mak
   const history=solved?.inspection?[]:context.history.slice(-4).map(({role,body})=>({role,body:stripCanvasCues(body).slice(0,1300)}));
   const stream=guidedText(steps,emit);
   const started=Date.now();
+  let sentence="";
+  // Keep only a partial sentence across streaming chunks. A target word
+  // and the list of visible inputs can arrive in different packets.
+  function publish(text,final=false){
+    if(!rows)return stream.push(text);
+    const boundary=Math.max(...["。","！","？","\n"].map(mark=>text.lastIndexOf(mark)));
+    const end=sentence.length+text.length;
+    sentence+=text;
+    if(final||boundary>=0) {
+      const cut=final?end:end-text.length+boundary+1;
+      stream.push(alignDecoderText(sentence.slice(0,cut),rows));
+      sentence=sentence.slice(cut);
+    }
+  }
   let emitted=false;
   const handle=event=>{
     if(event.type==="text"){
       if(!emitted && !isGuide)emit({type:"text",text:"\n\n**"+(solved.heading||"从图上再看一步")+"**\n\n"});
       emitted=true;
-      stream.push(event.text);
+      publish(event.text);
     }else if(event.type==="phase"&&event.phase==="supplementRetry")emit(event);
     else if(event.type==="model-progress" || event.type==="reasoning")emit({type:event.type,elapsed:event.elapsed});
   };
@@ -206,6 +225,7 @@ export async function explainFigure({context,lab,steps=[],solved,signal,emit,mak
   emit({type:"phase",phase:isGuide?"guiding":"interpreting"});
   const result=await turn([]);
   if(!emitted && result.text)handle({type:"text",text:result.text});
+  if(sentence)publish("",true);
   const {text,order}=stream.end();
   emit({type:"turn-timing",stage:isGuide?"figure-guide":"figure-narration",duration:Date.now()-started,...result.timing,finish:result.finish});
   if (!text || result.finish==="length" || /^(?:\x60{3}|[{[]\s*"(?:reply|steps|title)")/.test(text))
