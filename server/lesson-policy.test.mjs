@@ -37,3 +37,13 @@ test("区分真正的翻译指令与作为讲解材料的例子", () => {
     assert.equal(presentationMode(q, "canvas"), "text", q);
   }
 });
+
+import { mayRecallText } from "./lesson-policy.mjs";
+test("文字追问保留原题条件；资料、历史和混合排除始终优先",()=>{
+ const ask=(q,scoped=false)=>mayRecallText({q,files:[],exclude:[]},{restricted:true,scoped,selected:[],refs:[],images:[]});
+ for(const q of ["沿用定义域，只用文字告诉我原因","只用中文回答","只用公式推导。"]){
+   assert.equal(ask(q),true,q);
+   assert.equal(ask(q,true),false,q);
+ }
+ for(const q of ["只用文字版附件","只用文字稿","不要参考讲义，只用文字说明","忽略上个回答，只用文字","只用《文字》","只用文字回答，排除第二段"])assert.equal(ask(q),false,q);
+});

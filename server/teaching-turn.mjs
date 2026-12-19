@@ -40,7 +40,7 @@ import { bad, ownedChat } from "./http-input.mjs";
 import { impactLesson } from "./impact-lesson.mjs";
 import { instrumentBody, instrumentPlan } from "./instrument-lesson.mjs";
 import { lessonGuidance } from "./lesson-guidance.mjs";
-import { canBuildConcept, mayCompose, timedPreparation } from "./lesson-policy.mjs";
+import { canBuildConcept, mayCompose, mayRecallText, timedPreparation } from "./lesson-policy.mjs";
 import {
   linkPaperMarkers,
   literatureTool,
@@ -673,12 +673,12 @@ export async function writeAnswer(context, entry, { signal, emit, checkpoint }, 
               ? q +
                 "\n请生成可评分的自测题，等我作答。如果引用资料，将实际使用的【S编号】放在 exercise.prompt 里。"
               : q,
-        history: evidence.restricted
+        history: !mayRecallText(context, evidence)
           ? []
           : history.map((h) => ({
               ...h,
               body: h.body.replace(/【[SR]\d+】/g, ""),
-              image: evidence.scoped ? null : h.image,
+              image: evidence.scoped || evidence.restricted ? null : h.image,
             })),
         memory,
         project: project?.name || null,

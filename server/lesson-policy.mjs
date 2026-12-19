@@ -21,3 +21,18 @@ export function mayCompose(context, evidence) {
     && !context.history.length && !context.files.length && !context.exclude.length
     && !evidence.selected.length && !evidence.refs.length && !evidence.images.length;
 }
+
+// A follow-up such as “只用文字，沿用刚才的定义域” selects the *output*
+// medium. Preserve the previous text only if every restriction is about the
+// presentation and no material is in scope. Source exclusion and retrieval
+// decisions remain unchanged. Never put a previous image back in this case.
+export function mayRecallText(context, evidence) {
+  if(!evidence.restricted)return true;
+  if(evidence.scoped!==false || context.files.length || context.exclude.length ||
+    evidence.selected.length || evidence.refs.length || evidence.images.length)return false;
+  const directives=/(?:别看|排除|不要(?:看|用|参考)|不参考|忽略|只看|仅参考|只参考|只用)/g;
+  const markers=[...context.q.matchAll(directives)];
+  if(!markers.length||/附件|上传|原文|引用|文档|讲义|文件|课本|文献|参考|资料|背景|之前的答案|忘掉|上文/.test(context.q))return false;
+  return markers.every(({0:verb,index})=>verb==="只用"&&
+   /^\s*(?:纯文字|文字|文本|语言|图形|图解|图像|中文|英文|公式)(?=回答|说明|解释|告诉|说|讲|表示|表达|给|回复|描述|推导|分析|作答|[，。,；！、？\s]|$)/u.test(context.q.slice(index+verb.length)));
+}
