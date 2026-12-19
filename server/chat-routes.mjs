@@ -189,23 +189,26 @@ export function chatRoutes(app) {
     res.status(202).json({ run: publicRun(chatRun(entry.id)) });
   });
   app.post("/api/chat", async (req, res) => {
-    const entry = acceptRun(req.user, { ...req.body, requestId: randomUUID() });
+    const entry = acceptRun(req.user, { ...req.body, requestId: req.body?.requestId ?? randomUUID() });
     const live = req.get("accept") === "application/x-ndjson";
     if (live) attachStream(res);
     const observer = streamObserver(res);
     await watchRun({ id: entry.id, cursor: 0 }, observer, (event) => {
-      if (live && !["heartbeat", "finished"].includes(event.type))
+      // Heartbeats keep an idle HTTP connection open. They have no sequence
+      // number and never advance the persisted event cursor.
+      if (live && event.type !== "finished")
         writeFrame(res, event);
     });
     if (observer.aborted) return;
     const settled = chatRun(entry.id);
     if (!["done", "partial"].includes(settled.status))
       throw bad(502, settled.reason);
+    ownedChat(req.user.id, entry.chat);
     const messages = conversation(entry.chat);
     const output = {
       id: entry.chat,
       messages,
-      active: messages.at(-1).artifacts.at(-1)?.id || null,
+      active: messages.find(message => message.id === entry.reply)?.artifacts.at(-1)?.id || null,
       ...(settled.usage && { usage: JSON.parse(settled.usage) }),
       state: dashboard(req.user.id),
     };

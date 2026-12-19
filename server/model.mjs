@@ -393,7 +393,7 @@ export function maasTurn(
         body.tool_choice = "required";
     }
     if ((synthesize && !canvasAnswer) || verifiedExplanation) body.max_tokens = 4096;
-    const plotted = canvasAnswer && observations.some(o=>o.has_view&&o.verified?.type==="constructed_plot"&&o.verified.verification?.checked);
+    const plotted = canvasAnswer && observations.some(o=>o.has_view&&["constructed_plot","dynamicScene"].includes(o.verified?.type)&&o.verified.verification?.checked);
     const boundedThinking = !!calculusAnswer && effort === "max" && body.thinking.type === "enabled";
     if (boundedThinking) body.max_tokens = 4096;
     if (reading) {
@@ -600,10 +600,13 @@ export function maasTurn(
       if (checkParagraphs) checkedText("", true);
     } catch (error) {
       if (plotted && !signal?.aborted && firstTextMs===undefined &&
-          (error?.name==="TimeoutError" || /HTTP (502|503|504|524)\b|推理流提前结束/.test(error?.message??"")))
+          (error?.name==="TimeoutError" || error?.code==="MODEL_STREAM_INTERRUPTED" || /HTTP (502|503|504|524)\b/.test(error?.message??"")))
         return {calls:[],text:"",finish:"reasoning-deadline",timing:timing()};
       if (error === reasoningDeadline && !signal?.aborted)
         return { calls: [], text: "", finish: "reasoning-deadline", timing: timing() };
+      if (!signal?.aborted && error?.name==="TimeoutError") {
+        throw Object.assign(Error("模型连接在完成前超时"),{name:"TimeoutError",code:"MODEL_STREAM_INTERRUPTED"});
+      }
       throw error;
     } finally {
       closed = true;

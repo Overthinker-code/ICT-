@@ -6,6 +6,9 @@ function canDisplay(text) {
   if (!start.includes("\n")) return false;
   return !/^```(?:json)?\s*\{/i.test(start) && !/^```json(?:\s|$)/i.test(start);
 }
+function interrupted(message) {
+  return Object.assign(Error(message),{code:"MODEL_STREAM_INTERRUPTED"});
+}
 export async function readCompletion(
   response,
   emit,
@@ -29,7 +32,11 @@ export async function readCompletion(
       .trim();
     if (!data || data === "[DONE]") return;
     const packet = JSON.parse(data);
-    if (packet.error) throw Error("上游推理流中断");
+    if (packet.error) {
+      if (/auth|permission|token|forbidden|invalid|denied|quota|^40[13]$/i.test(String(packet.error.code??packet.error.type??"")))
+        throw Error("上游拒绝推理请求");
+      throw interrupted("上游推理流中断");
+    }
     usage = packet.usage || usage;
     const choice = packet.choices?.[0];
     if (!choice) return;
@@ -78,7 +85,15 @@ export async function readCompletion(
   try {
     while (true) {
       signal?.throwIfAborted();
-      const { value: bytes, done } = await reader.read();
+      let part;
+      try { part=await reader.read(); }
+      catch (error) {
+        signal?.throwIfAborted();
+        if(error?.name==="TypeError" || error?.name==="NetworkError" ||
+           ["ECONNRESET","EPIPE","UND_ERR_SOCKET"].includes(error?.code)) throw interrupted("模型数据流连接已中断");
+        throw error;
+      }
+      const { value: bytes, done } = part;
       if (done) break;
       total += bytes.length;
       if (total > 8e6) throw Error("推理流超过大小限制");
@@ -94,7 +109,7 @@ export async function readCompletion(
     reader.releaseLock();
   }
   frame(buffer + decoder.decode());
-  if (!finish) throw Error("推理流提前结束");
+  if (!finish) throw interrupted("推理流提前结束");
   return {
     usage,
     choices: [

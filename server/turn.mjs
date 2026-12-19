@@ -103,6 +103,7 @@ export async function runTurn({
       });
     } catch (error) {
       signal.throwIfAborted();
+      if (error?.code === "MODEL_STREAM_INTERRUPTED" && usage) error.turnUsage = { ...usage };
       if (!recovery || observations.some((item) => item.has_view)) throw error;
       return { calls: [], text: withoutCanvas(fallbackText, true), trace, results, usage, finish: "stop" };
     } finally {

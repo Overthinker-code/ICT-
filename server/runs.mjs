@@ -104,6 +104,46 @@ function lastSeq(id) {
   ).seq;
 }
 
+// Only learner-facing prose belongs in the message body. Reasoning, tool
+// arguments, streamed exercise envelopes and checkpoints are not prose.
+function visibleProse(timeline) {
+  return timeline.parts
+    .filter(part => part.kind === "text" && typeof part.text === "string" && part.text.trim())
+    .map(part => part.text)
+    .join("\n\n");
+}
+
+function interruptedModel(entry, timeline, error) {
+  const saved = row(
+    `SELECT m.body, EXISTS(
+      SELECT 1 FROM artifacts a WHERE a.message=m.id AND length(trim(a.html))>0
+    ) AS canvas
+    FROM messages m JOIN chats c ON c.id=m.chat LEFT JOIN projects p ON p.id=c.project
+    WHERE m.id=? AND m.role='assistant' AND m.chat=? AND c.user=? AND c.deleted=0
+      AND (c.project IS NULL OR (p.user=c.user AND p.deleted=0))`,
+    entry.reply, entry.chat, entry.owner,
+  );
+  const prose = saved && (saved.body?.trim() || visibleProse(timeline));
+  const outcome = saved?.canvas || prose
+    ? {
+        status:"partial",
+        reason:saved.canvas
+          ? prose ? "讲解中断，已保留画布和已写出的内容。" : "画布已保留，讲解尚未完成。"
+          : "讲解中断，已保留写出的部分。",
+      }
+    : { status:"failed", reason:"模型生成中断，尚未收到可以展示的内容。" };
+  // Meter only confirmed calls. Never copy opaque error or upstream payloads.
+  const counts = error.turnUsage;
+  const valid = key => Number.isSafeInteger(counts?.[key]) && counts[key] >= 0;
+  if (["input", "output", "requests"].every(valid)) {
+    outcome.usage = {
+      input:counts.input, output:counts.output, requests:counts.requests,
+      ...(valid("cachedInput") && { cachedInput:counts.cachedInput }),
+    };
+  }
+  return outcome;
+}
+
 function settle(entry, outcome, timeline, seq, expired = false) {
   const frame = { type: "finished", ...outcome, at: Date.now(), seq: seq + 1 };
   const finalState = applyTurnEvent(timeline, frame);
@@ -121,7 +161,15 @@ function settle(entry, outcome, timeline, seq, expired = false) {
       outcome.usage ? JSON.stringify(outcome.usage) : null,
       entry.id,
     );
-    if (outcome.status !== "done") {
+    if (outcome.status === "partial") {
+      // The teaching pipeline may already have committed a checked answer.
+      // In that case retain it verbatim instead of rebuilding from deltas.
+      run(
+        "UPDATE messages SET body=CASE WHEN coalesce(body,'')='' THEN ? ELSE body END,can_learn=0 WHERE id=?",
+        visibleProse(finalState),
+        entry.reply,
+      );
+    } else if (outcome.status !== "done") {
       const text =
         finalState.parts.filter((part) => part.kind === "text").at(-1)?.text ||
         "";
@@ -261,19 +309,22 @@ export function launchRun(entry, executor) {
         },
       });
     } catch (error) {
-      outcome = controller.signal.aborted
-        ? { status: "stopped", reason: "已停止生成" }
-        : {
-            status: "failed",
-            reason:
-              error.name === "TimeoutError"
-                ? error.message
-                : error.status
-                  ? error.message
-                  : "生成暂时中断，可以从已保留的内容继续",
-          };
-      if (!controller.signal.aborted)
+      // A final short delta may still be waiting in the 48 ms batch.
+      flush();
+      if (controller.signal.aborted || chatRun(entry.id)?.cancel) {
+        outcome = { status:"stopped", reason:"已停止生成" };
+      } else if (error?.code === "MODEL_STREAM_INTERRUPTED" &&
+                 !(error.status >= 400 && error.status < 500)) {
+        outcome = interruptedModel(entry, timeline, error);
+      } else {
+        outcome = {
+          status:"failed",
+          reason:error.name === "TimeoutError" || error.status
+            ? error.message
+            : "生成暂时中断，可以从已保留的内容继续",
+        };
         console.warn("Chat run interrupted:", error.message);
+      }
     } finally {
       flush();
       clearInterval(lease);
