@@ -19,7 +19,17 @@ export function sizeLabel(n) {
     ? Math.max(1, Math.round(n / 1024)) + " KB"
     : (n / 1048576).toFixed(1) + " MB";
 }
-export async function upload(file) {
+// A pending upload can finish after the person has opened storage settings.
+// Changes carry no file or account data.
+const changes = new EventTarget();
+export function watchMaterials(refresh) {
+  changes.addEventListener("change", refresh);
+  return () => changes.removeEventListener("change", refresh);
+}
+function changed() {
+  changes.dispatchEvent(new Event("change"));
+}
+export async function upload(file, { batch = false } = {}) {
   if (!file.size || file.size > 20 * 1048576)
     throw Error("请选择 20 MB 以内的非空文件");
   const res = await fetch(
@@ -32,6 +42,7 @@ export async function upload(file) {
   );
   const result = await res.json();
   if (!res.ok) throw Error(result.error || "上传失败");
+  if (!batch) changed();
   return result;
 }
 export function useQueue(notify) {
@@ -438,12 +449,13 @@ export function LibraryPanel({
     setBusy(true);
     try {
       for (const file of files) {
-        const d = await upload(file);
+        const d = await upload(file, { batch: true });
         await api("projects/" + project + "/materials/" + d.id, "PUT");
       }
     } catch (e) {
       notify(e.message);
     } finally {
+      changed();
       await refresh();
       setBusy(false);
     }
@@ -530,6 +542,7 @@ export function LibraryPanel({
                   "DELETE",
                 );
                 setRemove(null);
+                changed();
                 await refresh();
               } catch (e) {
                 notify(e.message);

@@ -52,12 +52,23 @@ export function workspaceRoutes(app) {
     res.json(dashboard(req.user.id));
   });
   app.get("/api/storage/drafts", (req, res) => {
-    res.json(
-      rows(
-        "SELECT id,name,size FROM materials WHERE user=? AND NOT EXISTS(SELECT 1 FROM message_materials WHERE material=materials.id) AND NOT EXISTS(SELECT 1 FROM project_materials WHERE material=materials.id) ORDER BY created DESC",
-        req.user.id,
-      ),
+    const user = req.user.id;
+    const drafts = rows(
+      "SELECT id,name,size FROM materials WHERE user=? AND NOT EXISTS(SELECT 1 FROM message_materials WHERE material=materials.id) AND NOT EXISTS(SELECT 1 FROM project_materials WHERE material=materials.id) ORDER BY created DESC",
+      user,
     );
+    if (req.query.summary !== "1") return res.json(drafts);
+    // A file may belong to multiple projects. Count it once in the account,
+    // including the recycle bin, but only show projects that can be opened.
+    const storage = row("SELECT coalesce(sum(size),0) bytes,count(*) files FROM materials WHERE user=?", user);
+    const projects = rows(
+      `SELECT p.id,p.name,sum(m.size) bytes
+       FROM projects p JOIN project_materials pm ON pm.project=p.id
+       JOIN materials m ON m.id=pm.material AND m.user=p.user
+       WHERE p.user=? AND p.deleted=0 GROUP BY p.id ORDER BY p.created DESC`,
+      user,
+    );
+    res.json({ accountKey: user, drafts, storage, projects });
   });
   app.delete("/api/storage/drafts/:id", (req, res) => {
     if (req.body?.confirm !== true) throw fail(400, "请先确认清理");

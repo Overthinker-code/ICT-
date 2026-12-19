@@ -118,6 +118,21 @@ test("资料、课题与回收站的完整生命周期", async (t) => {
       status,
     );
   let chat, msg;
+  const inventory = "storage/drafts?summary=1";
+  await t.test("存储概览按用户核算去重用量，旧版草稿列表仍为数组", async () => {
+    const drafts = await a("storage/drafts");
+    const summary = await a(inventory);
+    assert.ok(Array.isArray(drafts));
+    assert.deepEqual(summary.drafts, drafts);
+    assert.deepEqual(summary.storage, { files: 2, bytes: handout.size + key.size });
+    assert.equal(summary.accountKey, (await a("boot")).accountKey);
+    assert.deepEqual(summary.projects, []);
+    const other = await b(inventory);
+    assert.notEqual(other.accountKey, summary.accountKey);
+    assert.deepEqual(other.storage, { files: 0, bytes: 0 });
+    assert.deepEqual(other.drafts, []);
+    assert.deepEqual(other.projects, []);
+  });
   await t.test("课题来源、引用、独立对话与账号边界", async () => {
     let r = await send({
       project: p,
@@ -197,6 +212,20 @@ test("资料、课题与回收站的完整生命周期", async (t) => {
       assert.equal((await a("boot")).preferences.shortcut, "mod-enter");
     },
   );
+  await t.test("重复归入或移出同份文件后，课题容量与实际占用分别核对", async () => {
+    const next = (await a("projects", "POST", { name: "共用讲义" })).id;
+    const route = "projects/" + next + "/materials/" + handout.id;
+    const before = await a(inventory);
+    assert.deepEqual(before.projects, [{ id: p, name: "电学", bytes: handout.size + key.size }]);
+    assert.deepEqual(before.storage, (await a("boot")).storage);
+    for (let i = 0; i < 2; i++) await a(route, "PUT", undefined, 204);
+    const shared = await a(inventory);
+    assert.deepEqual(shared.storage, before.storage);
+    assert.deepEqual(shared.projects.find(x => x.id === next), { id: next, name: "共用讲义", bytes: handout.size });
+    assert.deepEqual((await b(inventory)).projects, []);
+    await a(route, "DELETE", undefined, 204);
+    assert.deepEqual(await a(inventory), before);
+  });
   await t.test("整组回收保留错因和容量，恢复资料、记忆与跳转", async () => {
     const uid = db.prepare("SELECT user FROM chats WHERE id=?").get(chat).user;
     db.prepare(
@@ -222,12 +251,15 @@ test("资料、课题与回收站的完整生命周期", async (t) => {
     await life("projects", p, "trash", undefined, undefined, 400);
     const trashed = await life("projects", p, "trash", "group");
     assert.deepEqual(trashed.storage, before.storage);
+    assert.deepEqual((await a(inventory)).storage, before.storage);
+    assert.deepEqual((await a(inventory)).projects, []);
     assert.ok(!trashed.memories.some((m) => m.key === "fixture"));
     const item = (await a("mistakes")).items[0];
     assert.equal(item.note, "看错单位");
     assert.equal(item.recycled, 1);
     await a("chats/" + chat, "GET", undefined, 404);
     await life("projects", p, "restore");
+    assert.equal((await a(inventory)).projects[0].id, p);
     assert.equal((await a("mistakes")).items[0].recycled, 0);
     assert.equal((await a("projects/" + p + "/materials")).length, 2);
     assert.ok((await a("boot")).memories.some((m) => m.key === "fixture"));

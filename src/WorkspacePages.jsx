@@ -26,7 +26,7 @@ import {
 } from "lucide-react";
 import { api } from "./api.js";
 import "./study-experience.css";
-import { Sheet, sizeLabel } from "./Materials.jsx";
+import { Sheet, sizeLabel, watchMaterials } from "./Materials.jsx";
 import { effortLevels } from "./EffortPicker.jsx";
 import { DiagramCatalog } from "./DiagramCatalog.jsx";
 import FigureLibrary from "./FigureLibrary.jsx";
@@ -99,7 +99,7 @@ export function SettingsPage({
     revisions = useRef(new Map()),
     lastWrite = useRef(0),
     [quota, setQuota] = useState(p.quota),
-    [drafts, setDrafts] = useState(null),
+    [inventory, setInventory] = useState(null),
     [remove, setRemove] = useState(null),
     [removing, setRemoving] = useState(false),
     [savingMemory, setSavingMemory] = useState(false);
@@ -163,25 +163,39 @@ export function SettingsPage({
     pending.current = work;
     return work;
   }
-  const [refreshDrafts, refresh] = useState(0);
-  const requested = results.has("drafts");
+  const [revision, refresh] = useState(0);
+  const requested = results.has("drafts") || results.has("usage") || results.has("projects");
   useEffect(() => {
-    if (!requested) return;
-    let active = true;
-    setDrafts(null);
-    api("storage/drafts")
-      .then((items) => {
-        if (active) setDrafts(items);
+    if (!requested) {
+      setInventory(null);
+      return;
+    }
+    let active = true, timer;
+    // Keep this response local. A late storage request must not replace newer
+    // preferences, the current chat list or another account's dashboard.
+    const stop = watchMaterials(() => {
+      clearTimeout(timer);
+      timer = setTimeout(() => refresh(n => n + 1), 120);
+    });
+    api("storage/drafts?summary=1")
+      .then((value) => {
+        if (!active) return;
+        if (Array.isArray(value)) return setInventory({ drafts: value });
+        if (value.accountKey !== state.accountKey) throw Error("账号已切换，请刷新后重试。");
+        setInventory(value);
       })
       .catch((e) => {
-        if (active) setDrafts({ error: e.message });
+        if (active) setInventory({ error: e.message });
       });
     return () => {
       active = false;
+      clearTimeout(timer);
+      stop();
     };
-  }, [state.storage.files, requested, refreshDrafts]);
-  const projectsWithFiles = state.projects.filter((t) => !t.deleted && t.bytes > 0);
-  const used = state.storage.bytes;
+  }, [state.accountKey, requested, revision]);
+  const drafts = inventory?.drafts;
+  const projectsWithFiles = inventory?.projects ?? state.projects.filter(t => !t.deleted && t.bytes > 0);
+  const { bytes: used, files } = inventory?.storage ?? state.storage;
   const pct = Math.min(100, (used * 100) / (p.quota * 1048576));
   const over = used > Number(quota) * 1048576;
   function choice(label, key, options, hint) {
@@ -370,7 +384,13 @@ export function SettingsPage({
     ),
     storage: (
       <>
-        {results.has("usage") && (
+        {requested && !inventory && <small role="status">正在核对资料用量…</small>}
+        {requested && inventory?.error && (
+          <p role="alert">
+            {inventory.error} <button onClick={() => refresh(n => n + 1)}>重试</button>
+          </p>
+        )}
+        {results.has("usage") && drafts && (
           <>
             <div className="storage-summary">
               <div>
@@ -393,7 +413,7 @@ export function SettingsPage({
                 <i style={{ width: pct + "%" }} />
               </div>
               <small>
-                {state.storage.files} 份文件，含回收站。每轮最多 5 份，每份最多 20 MB，每个课题限 200 MB。
+                {files} 份文件，含回收站。每轮最多 5 份，每份最多 20 MB，每个课题限 200 MB。
               </small>
             </div>
             <form
@@ -430,7 +450,7 @@ export function SettingsPage({
             ["ask", "每次询问"],
             ["chat", "仅本对话"],
           ])}
-        {results.has("projects") && (
+        {results.has("projects") && drafts && (
           <details>
             <summary>管理课题资料</summary>
             {!projectsWithFiles.length && <p>暂无占用空间的课题资料。</p>}
@@ -442,29 +462,20 @@ export function SettingsPage({
             ))}
           </details>
         )}
-        {requested &&
-          (!drafts ? (
-            <small role="status">正在核对未归入的文件…</small>
-          ) : drafts.error ? (
-            <p role="alert">
-              {drafts.error} <button onClick={() => refresh((n) => n + 1)}>重试</button>
-            </p>
-          ) : (
-            (drafts.length > 0 || term) && (
-              <details>
-                <summary>未归入对话或课题的文件 · {drafts.length}</summary>
-                {!drafts.length && <p>没有待清理的文件。</p>}
-                {drafts.map((d) => (
-                  <div className="pref-line" key={d.id}>
-                    <span>
-                      {d.name} · {sizeLabel(d.size)}
-                    </span>
-                    <button onClick={() => setRemove(d)}>清理</button>
-                  </div>
-                ))}
-              </details>
-            )
-          ))}
+        {results.has("drafts") && drafts && (drafts.length > 0 || term) && (
+          <details>
+            <summary>未归入对话或课题的文件 · {drafts.length}</summary>
+            {!drafts.length && <p>没有待清理的文件。</p>}
+            {drafts.map((d) => (
+              <div className="pref-line" key={d.id}>
+                <span>
+                  {d.name} · {sizeLabel(d.size)}
+                </span>
+                <button onClick={() => setRemove(d)}>清理</button>
+              </div>
+            ))}
+          </details>
+        )}
         {link("archive", "查看已归档", archive, null, Archive)}
         {link("trash", "打开回收站", trash, null, Trash2)}
       </>
@@ -558,7 +569,10 @@ export function SettingsPage({
                 setRemoving(true);
                 try {
                   const next = await api("storage/drafts/" + remove.id, "DELETE", { confirm: true });
-                  if (next.accountKey === state.accountKey) update(next);
+                  if (next.accountKey === state.accountKey) {
+                    update(next);
+                    refresh(n => n + 1);
+                  }
                   setRemove(null);
                 } catch (e) {
                   notify(e.message);
