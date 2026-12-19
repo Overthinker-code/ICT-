@@ -2,14 +2,10 @@ import {
   isStepTrace,
   isTableStep,
   stepsModel,
-  intervalText,
-  binaryDetail,
-  scheduleDetail,
-  sliceText,
 } from "../labs/trace-steps-model.mjs";
 import { stepsLandmarks } from "./trace-steps-audit.mjs";
 import { buildConceptArtifact } from "./concept-artifact.mjs";
-import { tableDetail } from "../labs/trace-dp.mjs";
+import { stepGuidance, stepPresentation } from "./trace-step-evidence.mjs";
 
 export const stepsGuide =
   "背包正逆序对照 trace:{kind:'knapsack',capacity,items:[[物品名,重量,价值],…],unit}。格子边框 trace:{kind:'border',shape:[行数,列数],thickness:层数}。" +
@@ -296,85 +292,6 @@ export function updateSteps(prior, patch, question = "") {
   return resolveSteps(out, question);
 }
 
-function binaryEvidence(model, cursor) {
-  const { source: s, final, total } = model;
-  const observations = Array.from({ length: total }, (_, i) => {
-    const { read, ...frame } = model.frame({ cursor: i + 1 });
-    return { ...frame, ...(s.targets && { target: read.target }), interval: intervalText(s, frame) };
-  });
-  const answer = (model.runs ?? [{ source:s, start:1, total, final }]).map(run => {
-    const rows = observations.slice(run.start - 1, run.start + run.total - 1);
-    const trace = rows.filter(f => !f.done).map(f => f.mid);
-    const lead = trace.length ? "依次检查下标 " + trace.join("、") + "。" : "数组为空，没有读取中点。";
-    return (model.runs ? "目标 " + run.source.target + "，" : "") + lead +
-      binaryDetail(run.source, rows.at(-1), run.final);
-  }).join("\n");
-  const desc = s.order === "desc";
-  const method =
-    s.op === "lower"
-      ? "找首个 " + (desc ? "≤" : "≥") + " 目标的下标，等于目标时继续收紧右界。"
-      : s.op === "upper"
-        ? "找首个 " + (desc ? "<" : ">") + " 目标的下标，等于目标时排除中点和左侧，右移左界。"
-        : "命中即停，未命中时位置为 null。";
-  const law =
-    (model.runs ? "切换目标时从完整区间重新开始，每个目标单独计数。" : "") +
-    (desc ? "数组按降序排列。" : "数组按升序排列。") +
-    method +
-    (s.interval === "closed" ? "闭区间，lo > hi 时为空。" : "左闭右开，hi 不包含在区间内，lo = hi 时为空。") +
-    "中点向下取整。边界查找允许返回数组末尾之后的位置，不能将该位置当下标读取。";
-  return { source: s, initial: observations[cursor - 1], observations, final, answer, law };
-}
-function scheduleEvidence(model, cursor) {
-  const { source: s, final, slices, total } = model;
-  const all = Array.from({ length: total }, (_, i) => {
-    const f = model.frame({ cursor: i + 1 });
-    return { cursor: f.cursor, time: f.time, queue: f.queue, slice: f.slice };
-  });
-  const intervals = slices.length <= 16 ? slices.map(sliceText).join("，") + "。" : "";
-  const waits = final.rows
-    .map(
-      (r) =>
-        r.name +
-        " 等待 " +
-        r.wait +
-        s.unit +
-        "（完成 " +
-        r.finish +
-        " − 到达 " +
-        r.arrival +
-        " − 运行 " +
-        r.burst +
-        "）",
-    )
-    .join("，");
-  const answer = intervals + waits + "。";
-  // Preserve every interval even for a long run, without copying the whole
-  // ready queue and every task's metrics into every evidence record.
-  const observations =
-    total <= 24 ? all : all.map(({ cursor, time, slice }) => ({ cursor, time, job: slice?.job ?? null }));
-  const initial = { ...all[cursor - 1], rows: model.frame({ cursor }).rows };
-  const law =
-    "单核、无阻塞、无切换开销。每次出队重新分配完整时间片，未用完的时间片不转交。新到任务按到达时刻入队，同刻按原输入次序，恰在片尾到达的先于旧任务回队。等待为周转减运行，响应为首次开始减到达。";
-  return { source: s, initial, observations, final, answer, law };
-}
-
-function tableEvidence(model,cursor) {
-  const {source:s,final}=model;
-  const initial=model.frame({cursor});
-  if (s.kind==="border") {
-    const [r,c]=s.shape,t=s.thickness;
-    const innerRows=Math.max(0,r-2*t),innerCols=Math.max(0,c-2*t);
-    const answer="共 "+r+" × "+c+" = "+final.total+" 格。内部 "+innerRows+" × "+innerCols+" = "+final.white+
-      " 格，外圈 "+final.blue+" 格。横竖边带合计 "+(final.blue+final.overlap)+" 格，有 "+final.overlap+" 格重合，需要各减一次。";
-    return {source:s,initial,final,answer,law:"按行逐格数，单独核对总格数减内部白格。边带重合的每格只能计一次。"};
-  }
-  const bad=final.first;
-  const answer=(bad ? "第一次分歧在物品 "+bad.name+"、容量 "+bad.capacity+s.unit+"。正序读了本轮已更新的 dp["+
-    bad.origin+"] = "+bad.current+"，又选了一次同一件物品。逆序仍读上一行的 "+bad.prior+"。" : "本例两种顺序的各行恰好相同。")+
-    "最大价值 "+final.best+"，一种最优方案为"+(final.chosen.join("、")||"不选物品")+"。正序末格为 "+final.unbounded+"。";
-  return {source:s,initial,final,answer,law:"容量表示上限。once 为每轮逆序更新后的完整行，forward 为正序更新后的完整行，第 0 行全零。按物品原顺序列出两表并解释首次分歧。逆序保证 dp[j-w] 仍是上一轮结果。"};
-}
-
 export function composeSteps(title, raw, question = "") {
   const model = stepsModel(raw);
   const { source, controls, quantities, total, final } = model;
@@ -382,13 +299,7 @@ export function composeSteps(title, raw, question = "") {
     defaults = { cursor: controls[0].value },
     landmarks = stepsLandmarks(model);
   const at = (cursor) => model.frame({ cursor });
-  const explain = frame => {
-    if (isTableStep(source.kind)) return tableDetail(source,frame,final);
-    if (!binary) return scheduleDetail(source, frame);
-    const run = model.runs?.[frame.query - 1];
-    return run ? (frame.done ? "目标 " + run.source.target + "，" : "") + binaryDetail(run.source, frame, run.final)
-      : binaryDetail(source, frame, final);
-  };
+  const explain = frame => stepGuidance(model, frame);
   const steps = landmarks.map((cursor, i) => {
     const f = at(cursor);
     if (isTableStep(source.kind)) {
@@ -404,7 +315,8 @@ export function composeSteps(title, raw, question = "") {
         : "初始队列";
     return ["stop" + i, (model.runs ? f.read.target + " · " : "") + label, explain(f)];
   });
-  const opening = explain(at(defaults.cursor));
+  const presentation = stepPresentation(model, defaults.cursor);
+  const { opening, evidence } = presentation;
   const lab = {
     kind: "traceScene",
     title,
@@ -415,8 +327,6 @@ export function composeSteps(title, raw, question = "") {
     opening,
   };
   const result = buildConceptArtifact(lab);
-  const evidence = isTableStep(source.kind) ? tableEvidence(model, defaults.cursor)
-    : binary ? binaryEvidence(model, defaults.cursor) : scheduleEvidence(model, defaults.cursor);
   result.lessonTargets = steps.map(([key, label, guidance], i) => ({
     id: "v" + (i + 1),
     label,
@@ -432,11 +342,9 @@ export function composeSteps(title, raw, question = "") {
     evidence,
     stage: { source, landmarks },
     verification: result.verification,
-    controls,
+    controls: presentation.controls,
     solvedByConstraint: !/详细推导|严谨证明|证明题|逐式|prove|derive in detail/i.test(question),
-    values: Object.fromEntries(
-      Object.entries(at(defaults.cursor).read).map(([k, value]) => [k, { ...quantities[k], value }]),
-    ),
+    values: presentation.values,
   };
   return result;
 }

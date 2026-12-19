@@ -48,6 +48,7 @@
 !server/stage-layers.mjs
 !server/stage-clock.mjs
 !server/trace-steps.mjs
+!server/trace-step-evidence.mjs
 !server/mixture-audit.mjs
 !server/trace-steps-audit.mjs
 !server/stage-accumulation.mjs

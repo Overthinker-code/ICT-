@@ -10,6 +10,7 @@ COPY server/plot-physics.mjs server/plot-domain.mjs server/plot-trajectory.mjs s
 COPY server/workshop-cascade.mjs server/workshop-parallel.mjs server/workshop-relations.mjs server/workshop-rope.mjs server/workshop-travel.mjs server/
 COPY labs/workshop.mjs labs/joints.mjs labs/workshop-motion.mjs labs/models.mjs labs/scene-audit.mjs labs/stage-model.mjs labs/trace-sparse-model.mjs labs/stage-layers-model.mjs labs/mixture-model.mjs labs/trace-steps-model.mjs labs/stage-accumulation-model.mjs labs/trace-route-model.mjs labs/stage-imaging-model.mjs labs/stage-trends-model.mjs labs/stage-levels.mjs labs/stage-quotient-model.mjs labs/stage-projections-model.mjs labs/stage-intersections-painter.mjs labs/stage-intersections-solver.mjs labs/stage-intersections.mjs labs/stage-captions.mjs labs/stage-chain.mjs labs/discrete-model.mjs labs/parts-model.mjs labs/memory-trace.mjs labs/draws-model.mjs labs/switch-sequence.mjs labs/trace-model.mjs labs/trace-dp.mjs labs/trace-dp-view.mjs labs/affine-model.mjs labs/affine-chain.mjs labs/trace-data.mjs labs/trace-data-view.mjs labs/trace-dom.mjs labs/
 COPY server/stage-helix.mjs server/
+COPY server/trace-step-evidence.mjs server/
 COPY server/trace-topo.mjs server/trace-topo-audit.mjs server/
 COPY labs/trace-topo-model.mjs labs/
 COPY chord-studio.mjs conic-hit.mjs ./
