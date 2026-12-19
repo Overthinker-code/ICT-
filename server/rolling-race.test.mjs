@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import {rollingRaceLesson} from "./rolling-race.mjs";
+import {rollingRaceLesson,rollingComparison,verifyRollingTurns} from "./rolling-race.mjs";
+import {stripCanvasCues} from "../shared/canvas-lesson.mjs";
 import {rollingRaceReadings,surfaceSnapshot,rollingAnglePatch} from "../labs/rolling-race.mjs";
 import {conceptLab,conceptLesson,buildConceptArtifact} from "./concept-lab.mjs";
 import {deriveObservation} from "./scene-observation.mjs";
@@ -274,4 +275,67 @@ test("拒绝矛盾、超域或不完整的高度，保持摩擦约束",()=>{
   const fixed=sample(blocked,rollingAnglePatch(blocked.defaults,blocked.input.testAngle,blocked.input));
   assert.equal(fixed.blocked,false);
   near(fixed.verticalDrop,1);
+});
+
+test("比较同一时刻与同一路程。共同半径改变全部圈数，触线时间不变",()=>{
+  const plans=[original,all,"薄环和实心球从斜面静止滚下，坡长8米，坡角20度，半径3分米。"].map(q=>rollingRaceLesson(q));
+  for(const plan of plans)for(const wheelRadius of [.005,.13,.374,1,1.035,2])
+    for(const slopeLength of [.1,4.75,100]){
+      const p={...plan.defaults,wheelRadius,slopeLength,raceProgress:73};
+      const w=rollingComparison(p,plan.input);
+      assert.notEqual(w.resized.radius,wheelRadius);
+      assert.equal(w.first.lanes.length,plan.input.bodies.length);
+      assert.ok(w.first.lanes.some(b=>b.distance<slopeLength));
+      assert.ok(w.first.lanes.some(b=>b.distance===slopeLength));
+      for(const [i,b] of w.finish.entries()){
+        const before=w.first.lanes[i],after=w.resized.lanes[i];
+        assert.equal(before.id,b.id);
+        assert.equal(after.id,b.id);
+        near(before.turns,before.distance/(2*Math.PI*wheelRadius));
+        near(b.turns,slopeLength/(2*Math.PI*wheelRadius));
+        near(b.turns,w.finish[0].turns);
+        near(after.turns/b.turns,wheelRadius/w.resized.radius);
+        near(after.arrival,b.arrival);
+      }
+    }
+});
+
+test("共同半径、累计圈数和对照值进入讲解正文与补充讲解的实际引用范围",()=>{
+  for(const q of [original,all,"圆环和圆盘在同一斜坡滚下，圆盘走完8米时圆环走了多远？"]){
+    const plan=rollingRaceLesson(q);
+    const w=rollingComparison(plan.defaults,plan.input);
+    const given=stripCanvasCues(conceptLesson(plan,"race").answer).slice(0,2000);
+    assert.match(given,/同一时刻比较/);
+    assert.match(given,/半径相同，累计圈数也相同/);
+    assert.match(given,/“半径”是所有赛道共用的滑杆/);
+    assert.ok(given.includes("共同半径从 "+w.radius+" m 调到 "+w.resized.radius+" m"));
+    for (const lane of w.resized.lanes)
+      assert.ok(given.includes(lane.name+" "+Number(lane.turns.toPrecision(4))+" 圈"));
+    for (const lane of w.first.lanes)
+      assert.ok(given.includes(lane.name+"走 "+Number(lane.distance.toPrecision(4))+" m，累计 "+Number(lane.turns.toPrecision(4))+" 圈"));
+    if(plan.input.target)assert.match(given,/此时的累计转数/);
+  }
+});
+
+test("拒绝单路半径、漏转整圈和到达时钟错位；滑动与静摩擦不足不使用纯滚动圈数",()=>{
+  const plan=rollingRaceLesson(all);
+  const p={...plan.defaults,raceProgress:100};
+  for(const corrupt of [
+    r=>{r.bodies[0].turns*=2;},
+    r=>{r.bodies[1].turns%=1;},
+    r=>{r.bodies[1].rotation*=2;},
+    r=>{r.bodies[2].omega*=0.5;},
+    r=>{r.first=r.last;},
+    r=>{r.bodies.reverse();},
+  ]){
+    const m=rollingRaceReadings(p,plan.input);
+    corrupt(m);
+    assert.throws(()=>verifyRollingTurns(p,plan.input,m),/累计圈数/);
+  }
+  for(const input of [{...plan.input,staticFriction:.001},{...plan.input,smooth:true}]){
+    assert.equal(rollingComparison(p,input),null);
+    const m=rollingRaceReadings(p,input);
+    m.bodies[0].turns=1;
+    assert.throws(()=>verifyRollingTurns(p,input,m));
+  }
 });

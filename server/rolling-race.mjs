@@ -126,6 +126,69 @@ function parse(question,previous){
   return {defaults,input:{bodies,labels,...(height!=null?{verticalDrop:height,exampleAngle}:{}),...(target?{target}:{}),...(smooth?{smooth:true}:staticFriction!=null?{staticFriction}:{})},follow};
 }
 
+// Recompute from the drop in potential energy per unit mass. This check
+// uses average speed and the universal circumference, not the renderer’s
+// acceleration, angle, finish progress or reported turn count.
+export function verifyRollingTurns(state,input,frame) {
+  const {slopeLength:L,slopeAngle,wheelRadius:R,accelG:g,raceProgress}=state;
+  const k={sphere:2/5,disk:1/2,ring:1};
+  const smooth=input.smooth&&state.smooth!==0;
+  const theta=slopeAngle*Math.PI/180;
+  const shares=input.bodies.map(id=>k[id]);
+  const blocked=!smooth&&input.staticFriction!=null&&
+    shares.some(r=>input.staticFriction+1e-12<Math.tan(theta)*r/(1+r));
+  function check(ok){
+    if(!ok)throw Error("请核对同一时刻的位移、共同半径和各物体的累计圈数。");
+  }
+  const close=(a,b)=>check(Number.isFinite(a)&&Number.isFinite(b)&&
+    Math.abs(a-b)<=1e-10*Math.max(1,Math.abs(a),Math.abs(b)));
+  check(R>0&&L>0&&g>0&&raceProgress>=0&&raceProgress<=100&&
+    !frame.blocked===!blocked&&frame.bodies.length===shares.length);
+  if(blocked){
+    check(frame.bodies.every(b=>b.turns==null));
+    return;
+  }
+  const bottom=shares.map(r=>Math.sqrt(2*g*L*Math.sin(theta)/(smooth?1:1+r)));
+  const times=bottom.map(v=>2*L/v);
+  const t=Math.max(...times)*raceProgress/100;
+  close(frame.raceTime,t);
+  close(frame.first,Math.min(...times));
+  close(frame.last,Math.max(...times));
+  frame.bodies.forEach((b,i)=>{
+    check(input.bodies[i]===b.id);
+    const elapsed=Math.min(t,times[i]);
+    const distance=bottom[i]*(elapsed/times[i])*elapsed/2;
+    const turns=smooth?0:distance/(2*Math.PI*R);
+    close(b.arrival,times[i]);
+    close(b.distance,distance);
+    close(b.turns,turns);
+    close(b.rotation,2*Math.PI*turns);
+    close(b.omega*elapsed/2,2*Math.PI*turns);
+  });
+}
+
+export function rollingComparison(state,input) {
+  function capture(s) {
+    const frame=rollingRaceReadings(s,input);
+    verifyRollingTurns(s,input,frame);
+    return frame;
+  }
+  const now=capture(state);
+  if(now.smooth||now.blocked)return null;
+  const clock=capture({...state,raceProgress:100*now.first/now.last});
+  const finish=capture({...state,raceProgress:100});
+  const [,min,max,step]=rollingControls.wheelRadius;
+  const R=state.wheelRadius;
+  const trial=R<=max/2?2*R:R/2;
+  const radius=Number(Math.min(max,Math.max(min,step*Math.round(trial/step))).toPrecision(10));
+  const changed=capture({...state,raceProgress:100,wheelRadius:radius});
+  const row=b=>({id:b.id,name:b.name,distance:b.distance,turns:b.turns,arrival:b.arrival});
+  return {radius:R,length:state.slopeLength,
+    now:{time:now.raceTime,lanes:now.bodies.map(row)},
+    first:{time:clock.raceTime,lanes:clock.bodies.map(row)},
+    finish:finish.bodies.map(row),resized:{radius,lanes:changed.bodies.map(row)}};
+}
+
 export function rollingRaceLesson(question,previous){
   if(typeof question!=="string"||question.length>220)return null;
   const plan=parse(question,previous);
@@ -169,7 +232,7 @@ export function rollingRaceLesson(question,previous){
         (input.testAngle?"把坡角减至 "+reduced+"°，"+(input.verticalDrop!=null?"保持落差，由新角度换算坡长":"其余条件不变")+"，再播放比较。":"当前系数过小，画布可调范围内无法让所有物体纯滚动。")]]};
   }
   const atFirst=rollingRaceReadings({...s,raceProgress:first.finishProgress},input);
-  const positions=atFirst.bodies.filter(b=>!b.arrived).map(b=>b.name+"还差 "+fmt(s.slopeLength-b.distance)+" m，已走 "+fmt(b.distance)+" m").join("，");
+  const positions=atFirst.bodies.filter(b=>!b.arrived).map(b=>b.name+"还差 "+fmt(s.slopeLength-b.distance)+" m").join("，");
   let snapshot="";
   if(input.target) {
     const ref=order.find(b=>b.id===input.target.id);
@@ -180,17 +243,26 @@ export function rollingRaceLesson(question,previous){
       "。** 从静止同时释放，同一时刻位移之比等于加速度之比，"+
       "即 $s_i/s_j=(1+k_j)/(1+k_i)$，不需要给定坡角。画布从这一刻暂停，可回到起点重放。\n\n";
   }
+  const witness=rollingComparison(s,input);
+  const turns=lanes=>lanes.map(b=>b.name+" "+fmt(b.turns)+" 圈").join("，");
+  const samePath="各自走完 "+fmt(witness.length)+" m 时，半径相同，累计圈数也相同，"+
+    "都是 $N=L/(2\\pi R)\\approx "+fmt(witness.finish[0].turns)+"$ 圈。";
+  const sameTime="同一时刻比较，在约 "+fmt(witness.first.time)+" s 时，"+
+    witness.first.lanes.map(b=>b.name+"走 "+fmt(b.distance)+" m，累计 "+fmt(b.turns)+" 圈").join("；")+"。";
+  const resize="“半径”是所有赛道共用的滑杆。在终点把共同半径从 "+witness.radius+" m 调到 "+
+    witness.resized.radius+" m，"+turns(witness.resized.lanes)+"，各自用时不变。";
+  if(input.target)snapshot+="此时的累计转数为"+turns(witness.now.lanes)+"。\n\n";
   const speeds=order.map(b=>b.name+" "+fmt(Math.sqrt(2*m.energy/(1+b.k)))+" m/s").join("，");
   const energy=order.map(b=>b.name+" "+fmt(100*b.k/(1+b.k))+"%").join("，");
   return {...base,
-    opening:snapshot+"**"+first.name+"先到底。** 假设静摩擦足够，始终纯滚动。"+setup+"各自到底时的速率为 "+speeds+"。"+order.map(b=>b.name+"用时 "+fmt(b.arrival)+" s").join("，")+"。",
+    opening:snapshot+"**"+first.name+"先到底。** 假设静摩擦足够，始终纯滚动。"+setup+samePath+"各自到底时的速率为 "+speeds+"。"+order.map(b=>b.name+"用时 "+fmt(b.arrival)+" s").join("，")+"。",
     steps:[
       ["initial","质量分布决定加速度","比较 $k=I/(mR^2)$。"+order.map(b=>b.name+"为 "+rollingObjects[b.id].fraction).join("，")+"。"+
         "同一坡角下，$a=g\\sin\\theta/(1+k)$，所以"+first.name+"的加速度最大。拖动任一物体，其他物体按同一时钟移动。选 0.5× 慢放，观察白点转过的角度。"],
       ["first","在"+first.name+"到达时暂停","从静止出发，沿坡位移 $s=at^2/2$，到达时间 $t=\\sqrt{2L/a}$。"+
-        "在 "+fmt(first.arrival)+" s 时，"+positions+"。纯滚动满足 $s=R\\varphi$，半径相同，走得越远，转过的圈数也越多。"],
+        sameTime+positions+"。纯滚动满足 $s=R\\varphi$，累计圈数 $N=s/(2\\pi R)$。同半径时，走得越远，圈数越多。"],
       ["end","比较到达时的动能分配","先到者保留触线瞬间的读数。各自降落同一高度，单位质量释放的势能相同。由 $v=R\\omega$ 和 $mgh=mv^2/2+I\\omega^2/2$ 得转动动能占比为 $k/(1+k)$，"+
-        energy+"。由此得底速 $v=\\sqrt{2gh/(1+k)}$。落差相同时，改变坡角会改变用时，底速不变。改变半径会改变转角和圈数，不改变到达时间。"],
+        energy+"。由此得底速 $v=\\sqrt{2gh/(1+k)}$。落差相同时，改变坡角会改变用时，底速不变。"+resize],
       ["friction","静摩擦足够吗",friction+(input.staticFriction!=null?"题设给定 "+input.staticFriction+"，满足条件。":"增大坡角，所需的静摩擦因数会增加。")],
     ]};
 }
