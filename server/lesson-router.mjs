@@ -81,7 +81,7 @@ export async function answer(context, entry, runtime, continued) {
   const wantsDiagram = canVisualize && !affinity && !exact && !instrument && !calculus && supportsEffort && diagramCandidate(context.q, context.labDisplay);
   const discoverEarly = !knownLab && !wantsDiagram && !continued && provider !== "offline" && context.mode === "explain" &&
     context.labDisplay === "canvas" && context.enabled.length > 0;
-  const discovery = discoverEarly ? timedPreparation(emit, "mcp_discovery", () => connectTools(context.enabled, signal)) : null;
+  const discovery = discoverEarly ? timedPreparation(emit, "mcp_discovery", () => connectTools(context.enabled, signal, { reuseDefinitions:true })) : null;
   // Observe the promise even if source preparation stops this turn before it can be used.
   discovery?.catch(() => {});
   try { return await writeAnswer(context, entry, runtime, continued, discovery, knownLab, calculus); }

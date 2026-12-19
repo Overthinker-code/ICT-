@@ -105,3 +105,47 @@ test("SDK model endpoint signs the model request separately from MCP", async t =
     });
   assert.equal((await turn([])).text, "通过");
 });
+
+test("only definitions can be reused; invocation and authentication are per turn", async t=>{
+ const {registry,connectTools}=await import("./tools.mjs");
+ const previous=process.env;
+ process.env={...env,AGENTARTS_MCP_AUTH:"iam",AGENTARTS_MCP_URL:url+"?endpoint=metadata-test"};
+ t.after(()=>{process.env=previous});
+ const sessions=new Set(),calls=[];
+ let lists=0,started=0;
+ t.mock.method(globalThis,"fetch",async(target,init)=>{
+  const {id,method,params}=JSON.parse(init.body);
+  assert.match(init.headers.get("authorization"), /^V11-HMAC-SHA256 /);
+  sessions.add(init.headers.get("x-hw-agentarts-session-id"));
+  if(method==="notifications/initialized")return new Response(null,{status:202});
+  if(method==="initialize")started++;
+  if(method==="tools/list")lists++;
+  if(method==="tools/call")calls.push(params.arguments);
+  const result=method==="initialize" ? {
+    protocolVersion:"2025-03-26",capabilities:{tools:{}},serverInfo:{name:"test",version:"1"}
+  }:method==="tools/call"?{content:[{type:"text",text:"ok"}]}:{
+    tools:["math_build","physics_build","foreign_code"].map(name=>({name,inputSchema:{type:"object"}}))
+  };
+  return Response.json({id,jsonrpc:"2.0",result});
+ });
+ const open=(servers=registry(),reuseDefinitions=true)=>connectTools(servers,undefined,{reuseDefinitions});
+ const warm=await open();
+ assert.equal(warm.menu.length,2);warm.menu[0].inputSchema.type="broken";await warm.close();
+ const draft=await open();assert.equal(draft.menu[0].inputSchema.type,"object");await draft.close();
+ assert.equal(started,1);
+ for(const n of [1,2]){
+   const t=await open(registry().filter(x=>x.id==="math"));
+   assert.deepEqual(t.menu.map(x=>x.name),["math_build"]);
+   assert.deepEqual(t.errors,[]);
+   await assert.rejects(t.call({server:"physics",name:"physics_build",arguments:{}}),/未启用/);
+   await t.call({server:"math",name:"math_build",arguments:{n}});
+   await t.close();
+ }
+ assert.equal(started,3);assert.equal(sessions.size,3);assert.equal(lists,1);
+ assert.deepEqual(calls,[{n:1},{n:2}]);
+ process.env.HUAWEICLOUD_SDK_SECURITY_TOKEN="temporary";
+ await (await open()).close();assert.equal(lists,2);
+ await (await open(registry(),false)).close();assert.equal(lists,3);
+ delete process.env.HUAWEICLOUD_SDK_SK;
+ const unready=await open();assert.deepEqual(unready.menu,[]);assert.equal(unready.errors.length,2);await unready.close();
+});

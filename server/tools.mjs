@@ -7,6 +7,7 @@ import { lessonTargets } from "../shared/canvas-lesson.mjs";
 import { exercisePlan } from "./steps.mjs";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
+import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 const opts = { timeout: 15000 };
 export function registry() {
@@ -33,7 +34,18 @@ export function registry() {
   });
   return [...subjectCatalog(configured), ...configured];
 }
-export async function connectTools(servers, signal) {
+// Only the stateless, administrator-owned subject endpoint publishes a
+// global catalogue. Never store calls, learner data, signed headers or
+// transports. The tool centre always performs live discovery.
+let subjectSnapshot;
+const subjectTTL = 180000;
+function catalogueScope(endpoint) {
+  return createHash("sha256").update(JSON.stringify([
+    endpoint.href, process.env.HUAWEICLOUD_SDK_AK, process.env.HUAWEICLOUD_SDK_SK,
+    process.env.HUAWEICLOUD_SDK_SECURITY_TOKEN,
+  ])).digest("hex");
+}
+export async function connectTools(servers, signal, { reuseDefinitions=false } = {}) {
   const connections = new Map(),
     errors = [];
   await Promise.all(
@@ -52,25 +64,42 @@ export async function connectTools(servers, signal) {
         const iam = s.auth === "agentarts-iam";
         if (iam && (s.tokenEnv || endpoint.href !== process.env.AGENTARTS_MCP_URL))
           throw Error("未配置匹配的 AgentArts 运行时");
-        await c.connect(
-          new StreamableHTTPClientTransport(endpoint, {
-            ...(iam && { fetch: agentArtsFetch(endpoint) }),
-            requestInit: {
-              headers: key ? { Authorization: "Bearer " + key } : {},
-            },
-          }),
-          { ...opts, signal },
-        );
-        let cursor;
-        const tools = [];
-        do {
-          const page = await c.listTools(cursor ? { cursor } : undefined, {
-            ...opts,
-            signal,
+        const scope=iam && s.builtin && ["math","physics"].includes(s.id) ? catalogueScope(endpoint) : null;
+        const fresh=scope && reuseDefinitions && subjectSnapshot?.scope===scope &&
+          subjectSnapshot.until>performance.now();
+        const transport=new StreamableHTTPClientTransport(endpoint, {
+          ...(iam && { fetch: agentArtsFetch(endpoint) }),
+          requestInit:{headers:key ? {Authorization:"Bearer "+key}:{}},
+        });
+        let connecting;
+        const invalidate=()=>{if(scope && subjectSnapshot?.scope===scope)subjectSnapshot=undefined;};
+        const ready=callSignal=>{
+          callSignal?.throwIfAborted();
+          return connecting??=c.connect(transport,{ ...opts, signal:callSignal }).catch(e=>{
+            invalidate();
+            throw e;
           });
-          tools.push(...page.tools);
-          cursor = page.nextCursor;
-        } while (cursor && tools.length < 64);
+        };
+        signal?.throwIfAborted();
+        const tools=fresh ? structuredClone(subjectSnapshot.tools) : [];
+        if(!fresh){
+          await ready(signal);
+          let cursor;
+          const seen=new Set();
+          do{
+            const page=await c.listTools(cursor ? {cursor}:undefined,{...opts,signal});
+            tools.push(...page.tools);
+            cursor=page.nextCursor;
+            if(cursor && (seen.has(cursor) || seen.size>=64))throw Error("工具目录分页无效");
+            if(cursor)seen.add(cursor);
+          }while(cursor && tools.length<64);
+          if(scope){
+            // Ignore any unsolicited third-party tools returned by this host.
+            const subjects=tools.filter(t=>/^(?:math|physics)_(?:build|revise)$/.test(t.name));
+            if(subjects.length && !cursor)subjectSnapshot={scope,until:performance.now()+subjectTTL,tools:structuredClone(subjects)};
+            else invalidate();
+          }
+        }
         // The shared cloud runtime exposes both subjects. Keep the learner's
         // subject selection and stored scene references isolated.
         for (const sibling of siblings) {
@@ -78,7 +107,7 @@ export async function connectTools(servers, signal) {
             ? tools.filter(t => t.name === sibling.id + "_build" || t.name === sibling.id + "_revise")
             : tools;
           if (iam && !selected.length) errors.push(sibling.title);
-          else connections.set(sibling.id, { client: c, tools: selected.slice(0, 64) });
+          else connections.set(sibling.id, { client: c, ready, invalidate, tools: selected.slice(0, 64) });
         }
         if (!siblings.some(x => connections.has(x.id))) await c.close().catch(() => {});
       } catch {
@@ -109,6 +138,7 @@ export async function connectTools(servers, signal) {
         try {args=preparePlot(args);}
         catch(error){return {status:"needs_clarification",summary:error.message,html:null,scene:null,server:request.server,tool:tool.name};}
       }
+      await entry.ready(signal);
       const result = await entry.client.callTool(
         { name: tool.name, arguments: args },
         undefined,
@@ -130,7 +160,7 @@ export async function connectTools(servers, signal) {
             },
           }),
         },
-      );
+      ).catch(e=>{entry.invalidate();throw e;});
       if (result.isError) {
         const invalid = result.content?.some(
           (b) =>

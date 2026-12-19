@@ -478,7 +478,7 @@ export async function writeAnswer(context, entry, { signal, emit, checkpoint }, 
     const servers = localSolver ? enabled.filter(s=>s.builtin && s.id===(context.instrument?"physics":"math")) : needsAllTools ? enabled : diagramOnly || experiment?.figure && context.labDisplay!=="canvas" && context.scope===null
       ? enabled.filter(item=>!item.builtin) : toolsForPrompt(context);
     const clients = await (discovery ?? timedPreparation(emit, "mcp_discovery", () =>
-      connectTools(hasPriorWork ? [] : servers, signal)));
+      connectTools(hasPriorWork ? [] : servers, signal, { reuseDefinitions:true })));
     const sceneContext = enabled.filter((s) => ["math", "physics"].includes(s.id))
       .map((s) => recentScene(user.id, id, s.id)).filter(Boolean);
     const confirmed = evidence.refs.filter((ref) => ref.confirmedQuestion && ref.source);
