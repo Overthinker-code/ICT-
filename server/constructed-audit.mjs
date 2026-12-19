@@ -5,6 +5,8 @@ export { sweepValues } from "./plot-domain.mjs";
 import { polynomialTools } from "../math-mcp/domains/polynomial.mjs";
 import { domainUtilities } from "../math-mcp/domains/shared.mjs";
 import { areaConstraint, verticalBalance } from "./plot-physics.mjs";
+import { bindPlotRelations, normalizeLabels } from "./plot-relations.mjs";
+import { plotRelations } from "../math-mcp/domains/relations.mjs";
 import { scalarCompiler } from "../math-mcp/scalar-expression.mjs";
 import { fail, finite, result, same } from "./experiment-rules.mjs";
 
@@ -239,6 +241,7 @@ export function preparePlot(args) {
     values(spec.readings).length > 12
   )
     throw Error("请精简图形与控制参数。");
+  normalizeLabels(spec);
   const p = (copy.parameters ??= {});
   if (!record(p) || !record(controls)) return args;
   // x/t are the curve parameter inside curves only. Rename a colliding
@@ -438,6 +441,7 @@ export function preparePlot(args) {
       if (max > hi) spec.window[k + 1] = max + 0.06 * span;
     }
   }
+  bindPlotRelations(spec,p);
   return copy;
 }
 
@@ -610,8 +614,16 @@ export function auditPlot(params, measurements, input, sweep = false) {
   const area = areaConstraint(input),
     balance = verticalBalance(input),
     geometry = [...geometryRules(input), ...plotGeometryRules(input, compile), ...trajectoryRules(input)];
+  const relations=plotRelations(input);
   const checkpoints = [];
   const probe = (p, where) => {
+    const reason=relations.violation(p);
+    if(reason){
+      if(p===params)fail("relation",reason);
+      // The UI excludes this combination. It contributes no trajectory,
+      // extrema or checkpoint to the valid portion of the domain.
+      return [];
+    }
     const coords = new Map(),
       readingsAtPoint = Object.create(null);
     let visible = 0;
@@ -671,6 +683,7 @@ export function auditPlot(params, measurements, input, sweep = false) {
       const [a, b] = group.parts.map((r) => readingsAtPoint[r.key]);
       same("分量之和与总量", a + b, readingsAtPoint[group.total.key]);
     }
+    relations.inspect(coords,readingsAtPoint);
     for (const rule of geometry) rule.check(coords, readingsAtPoint, p);
     area?.(coords, readingsAtPoint);
     balance?.(p, readingsAtPoint);
@@ -697,10 +710,14 @@ export function auditPlot(params, measurements, input, sweep = false) {
       let changed = false,
         moved = false;
       const tests=axisSamples(f,entries.length);
+      if(relations.bounded){
+        for(const v of relations.bounds(params,key))tests.add(v);
+      }
       for(const rule of geometry)for(const point of rule.critical??[])
         if(point.key===key&&point.value>=f.min&&point.value<=f.max)tests.add(point.value);
       for (const v of tests) {
         if (v === params[key]) continue;
+        if(relations.violation({...params,[key]:v}))continue;
         const s = probe({ ...params, [key]: v }, key + "=" + v);
         count++;
         if (s.some((x, i) => !Object.is(x, base[i]))) changed = true;
@@ -745,6 +762,7 @@ export function auditPlot(params, measurements, input, sweep = false) {
     }
   const combinations = sweep ? jointSamples(entries, params) : null;
   for (const state of combinations?.states ?? []) {
+    if(relations.violation(state))continue;
     probe(state, "联调 " + entries.map(([k]) => k + "=" + Number(state[k].toPrecision(7))).join("、"));
     count++;
   }
@@ -761,6 +779,8 @@ export function auditPlot(params, measurements, input, sweep = false) {
       "参数范围",
       "图形可见性",
       ...(metrics.length ? ["表达式与读数"] : []),
+      ...(relations.bounded?["参数联动范围"]:[]),
+      ...(relations.angles.length?["两边夹角复算"]:[]),
       ...(count > 1 ? ["单变量抽样"] : []),
       ...(domainCount ? ["定义域边界"] : []),
       ...(combinations?.states.length ? [combinations.grid ? "步长网格联调" : "组合边界抽样"] : []),

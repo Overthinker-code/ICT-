@@ -1,3 +1,4 @@
+import { plotRelations } from "./relations.mjs";
 import { constructionFrame } from "./plot-layout.mjs";
 import { scalarCompiler } from "../scalar-expression.mjs";
 
@@ -177,7 +178,10 @@ export function constructionDomain(h, inputs, lessonTargets) {
     flush();
   }
 
-  return { title, fields, lessonTargets, solve(p) {
+  const relations=plotRelations(inputs);
+  return { title, fields, lessonTargets, relations, solve(p) {
+    const reason=relations.violation(p);
+    if(reason)throw Error(reason);
     const series = [], markers = [], coordinates = new Map();
     for (const [label,point] of points) {
       const x = point.x(p), y = point.y(p);
@@ -192,7 +196,8 @@ export function constructionDomain(h, inputs, lessonTargets) {
           x>=c.min&&x<=c.max&&Math.abs(y-c.y(p,x))<1e-7*Math.max(1,Math.abs(y)));
         if(matches.length)color=matches.at(-1).color;
       }
-      markers.push(h.marker(x,y,label,{color,dragX,dragY,dynamic}));
+      const hollow=/(?:空心(?:端)?点?|空点|开端点|不含(?:端点)?|open\s+(?:end)?point|○)/i.test(label) && !/非空心|实心/.test(label);
+      markers.push(h.marker(x,y,label,{color,dragX,dragY,dynamic,hollow}));
     }
     for(const curve of curves)drawCurve(curve,p,coordinates,series);
     const fills=loops.map(loop=>({points:loop.map(k=>coordinates.get(k)),color:"mint",alpha:"32"}));
@@ -220,6 +225,7 @@ export function constructionDomain(h, inputs, lessonTargets) {
       const v=evaluate(p);
       return h.reading(key,label,liquid&&key==="clearance"&&Math.abs(v)<1e-12?0:v);
     });
+    if(relations.angles.length)relations.inspect(coordinates,Object.fromEntries(readings.map(r=>[r.key,r.value])));
     let guide,formula;
     if(tracks.length){
       series.unshift(...tracks);

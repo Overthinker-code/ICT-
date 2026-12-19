@@ -3,6 +3,7 @@ export function mountDomain(config,family,h,mountRuler) {
   const get=id=>document.getElementById(id);
   const primary=get("plot"), secondary=get("secondary"), controls=new Map();
   const p={...config.initial};
+  const constrained=model.relations?.bounded;
   let scaleProbe, inspected=null; // a transient comparison, never part of a saved experiment
   const camera={scale:1,x:0,y:0};
   const cuboid=config.type==="cuboid_surface_path";
@@ -30,6 +31,7 @@ export function mountDomain(config,family,h,mountRuler) {
       const margin=Math.max(3,(high-low)*.24);
       return [Math.max(spec.min,low-margin),Math.min(spec.max,high+margin)];
     }
+    if(constrained)return model.relations.bounds(p,key);
     if(config.type==="constructed_plot")return [spec.min,spec.max];
     if(key==="seed")return [0,Math.max(100,val)];
     if(key==="trials")return [1,10000];
@@ -42,7 +44,12 @@ export function mountDomain(config,family,h,mountRuler) {
     num.value=String(model.fields[k].choices?Math.round(p[k]):p[k]);
     if(range){
       const [lo,hi]=fitRange(model.fields[k],p[k],k);
-      if((config.type==="polynomial_monotonicity"&&k==="probe")||(config.type==="stopping_distance"&&k==="time")||(config.type==="parabola_line"&&k==="b")||p[k]<Number(range.min)||p[k]>Number(range.max)||range.min===""){
+      if(constrained){
+        num.min=lo;num.max=hi;
+        range.disabled=lo===hi;
+        range.title="可调范围 "+lo+" 至 "+hi+"，随其他条件联动";
+      }
+      if(constrained||(config.type==="polynomial_monotonicity"&&k==="probe")||(config.type==="stopping_distance"&&k==="time")||(config.type==="parabola_line"&&k==="b")||p[k]<Number(range.min)||p[k]>Number(range.max)||range.min===""){
         range.min=lo;range.max=hi;
       }
       range.value=p[k];
@@ -76,6 +83,10 @@ export function mountDomain(config,family,h,mountRuler) {
     num.onchange=()=>{
       stopPlayback();
       const v=s.choices?Number(num.value):num.valueAsNumber;
+      if(constrained){
+        const reason=model.relations.violation({...p,[key]:v});
+        if(reason){num.setCustomValidity(reason);num.reportValidity();return;}
+      }
       if(!Number.isFinite(v)||v<s.min||v>s.max||(s.integer&&!Number.isInteger(v))){
         num.setCustomValidity("请输入"+s.min+" 到 "+s.max+" 之间的"+(s.integer?"整数":"数值"));num.reportValidity();return;
       }
@@ -614,6 +625,7 @@ export function mountDomain(config,family,h,mountRuler) {
     try{
       current=model.solve(h.readParams(model.fields,p),config.inputs,{focus,pixels,viewport:camera,waveStart:pinnedWaveStart});
       solutionKey=key;
+      if(constrained)for(const k of controls.keys())updateControl(k);
     }catch(e){
       current=null;activePlot=null;secondaryPlot=null;stopPlayback();
       if(signTable){signTable.replaceChildren();signLayout="";}
@@ -689,7 +701,7 @@ export function mountDomain(config,family,h,mountRuler) {
       measurements:Object.fromEntries(reads.map(r=>[r.key,r.value]))},"*");
   }
   function schedule(send=false){shouldSend||=send;if(!animation)animation=requestAnimationFrame(draw);}
-  function set(k,v){const f=model.fields[k];v=Math.max(f.min,Math.min(f.max,f.integer?Math.round(v):v));p[k]=unitCircle||config.type==="polynomial_monotonicity"||config.type==="parabola_line"||(config.type==="stopping_distance"&&k==="time"&&v===p.reaction+p.v/p.decel)?v:Number(v.toPrecision(9));updateControl(k);}
+  function set(k,v){const f=model.fields[k];const [low,high]=constrained?model.relations.bounds(p,k):[f.min,f.max];v=Math.max(low,Math.min(high,f.integer?Math.round(v):v));p[k]=unitCircle||config.type==="polynomial_monotonicity"||config.type==="parabola_line"||(config.type==="stopping_distance"&&k==="time"&&v===p.reaction+p.v/p.decel)?v:Number(v.toPrecision(9));updateControl(k);}
   const local=e=>{const r=primary.getBoundingClientRect();return [e.clientX-r.left,e.clientY-r.top];};
   function adjustZoom(factor,x=primary.clientWidth/2,y=primary.clientHeight/2){
     if(!activePlot)return;
