@@ -17,7 +17,7 @@ function check(input, model, p, m) {
     if (model.inverse && f.slope) approx("逆映射", m.x * f.slope, m.y - f.offset, f.offset);
   } else if (model.pair) {
     const scale = Math.abs(f.slope) + Math.abs(g.slope);
-    approx("斜率差", m.det, f.slope - g.slope, scale);
+    if (!model.wedge) approx("斜率差", m.det, f.slope - g.slope, scale);
     if (mode === "parallel" || mode === "coincident") {
       approx("平行", f.slope, g.slope, scale);
       absent("唯一横坐标", m.x);
@@ -25,8 +25,19 @@ function check(input, model, p, m) {
       if (mode === "coincident") same("重合时截距", f.offset, g.offset);
       else if (f.offset === g.offset) fail("coincident", "重合不能标记为平行。");
     } else {
-      if (!m.det) fail("intersection", "两线斜率相等，不存在唯一交点。");
+      if (f.slope === g.slope || (!model.wedge && !m.det))
+        fail("intersection", "两线斜率相等，不存在唯一交点。");
       for (const eq of equations) res(eq, m.x, m.y);
+      if (model.wedge) {
+        const base = value(input.source.lines[1].b, 0);
+        res({ slope: g.slope, offset: base }, m.x, m.net);
+        const margin = g.slope - f.slope;
+        const scale = Math.max(Math.abs(m.y), Math.abs(m.net), Math.abs(u));
+        approx("两端价差", m.y - m.net, u, scale);
+        approx("需求方变动", m.buyerChange, (-f.slope * u) / margin, scale);
+        approx("供给方变动", m.sellerChange, (-g.slope * u) / margin, scale);
+        if (m.x < 0) fail("negative quantity", "成交量不应为负。");
+      }
       if (quadrants.length !== Number(!!m.x && !!m.y)) fail("axis", "坐标轴上的点不属于任何象限。");
     }
   } else {
@@ -68,7 +79,13 @@ export function auditAffine(input, defaults) {
     const samples = new Set([...input.landmarks, ...model.references]);
     for (let i = 1; i < 64; i++) samples.add(min + ((max - min) * i) / 64);
     for (const u of samples) check(input, model, { u }, model.frame({ u }).read);
-    return { ...report, ok: true, checked: true, rules, samples: samples.size };
+    return {
+      ...report,
+      ok: true,
+      checked: true,
+      rules: model.wedge ? [...rules, "独立复算价差与双方价格变动"] : rules,
+      samples: samples.size,
+    };
   } catch (error) {
     return { ...report, issues: [{ code: error.rule ?? "affine", message: error.message }] };
   }

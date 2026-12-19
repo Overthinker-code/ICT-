@@ -24,6 +24,7 @@ export function narrationGuide(verified) {
   if (verified.type === "affineScene")
     return (
       guide +
+      (verified.evidence?.source?.wedge ? "从原始逆需求、未含税的逆供给出发。买方实付价减卖方实收价等于单位税额，补贴取负。第二条绘图线是供给加价差，交点纵坐标是买方实付价。用无价差的均衡价对比买卖双方，核对两方分担之和。成交量为零时只报告临界值。" : "") +
       "先用原题的变量写出直线。系数对 [a,b] 表示 a+b×参数。注意横纵轴含义、单位、分母为零时平行或重合、端点是否包含。观察区间若为演示范围不能据此截断原题的解集。若求取值范围，从方程或不等式推导，再核对边界。"
     );
   if (verified.type !== "traceScene") return "";

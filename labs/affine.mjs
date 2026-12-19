@@ -18,6 +18,30 @@ function status(model, f, inside) {
   const { x, y, root } = f.read;
   if (f.mode === "parallel") return "两条直线的斜率相同，截距不同，没有交点。";
   if (f.mode === "coincident") return "两条直线重合，整条线上的点都是公共点。";
+  if (model.wedge) {
+    const { buyerChange, sellerChange } = f.read;
+    const unit = model.control.unit || "";
+    if (!x) return "成交量降至零。图中两点表示停止交易的临界价格，此时没有实际税收。";
+    if (!f.u) return "没有价差。买卖双方以同一单价 " + fmt(y) + unit + " 成交。";
+    const relief = f.u < 0;
+    return (
+      "原均衡价 " +
+      fmt(model.baseline.y) +
+      unit +
+      "。买方每单位" +
+      (relief ? "少付 " : "多付 ") +
+      fmt(Math.abs(buyerChange)) +
+      unit +
+      "，卖方" +
+      (relief ? "多收 " : "少收 ") +
+      fmt(Math.abs(sellerChange)) +
+      unit +
+      "。两项合计 " +
+      fmt(Math.abs(f.u)) +
+      unit +
+      "。"
+    );
+  }
   if (model.map) {
     const { min, max } = model.control;
     const [lo, hi] = [min, max].map((u) => model.frame({ u }).read.y).sort((a, b) => a - b);
@@ -77,6 +101,7 @@ export function affineScene(lab) {
     div(l, "af-name").textContent = "交换坐标";
     div(l, "af-eq").textContent = "(x, y) → (y, x)";
   }
+  const split = model.wedge && div(stage, "af-split");
   const paper = div(stage, "af-paper");
   const help = div(stage, "af-legend");
   let ghost = true,
@@ -155,7 +180,7 @@ export function affineScene(lab) {
   const chips = landmarks.map((u) => button(fmt(u) + unit, () => seek(u), false, stops));
   if (!model.map) {
     const compare = button(
-      "对照初始位置",
+      model.wedge ? "对照原均衡" : "对照初始位置",
       () => {
         ghost = !ghost;
         compare.setAttribute("aria-pressed", String(ghost));
@@ -188,8 +213,20 @@ export function affineScene(lab) {
       canvas.setAttribute("aria-valuenow", state.u);
       canvas.setAttribute("aria-valuetext", fmt(state.u) + unit);
       f.series.forEach((l, i) => {
-        names[i].textContent = "y = " + equation(l);
+        names[i].textContent = model.wedge ? "p = " + equation(l).replace("x", "Q") : "y = " + equation(l);
       });
+      if (split) {
+        const m = f.read;
+        split.textContent =
+          (m.x ? "买方实付 " : "需求边界 ") +
+          fmt(m.y) +
+          "  −  " +
+          (m.x ? "卖方实收 " : "供给边界 ") +
+          fmt(m.net) +
+          "  =  " +
+          fmt(f.u) +
+          unit;
+      }
       chips.forEach((b, i) =>
         b.setAttribute("aria-pressed", String(Math.abs(state.u - landmarks[i]) < step * 1e-4)),
       );

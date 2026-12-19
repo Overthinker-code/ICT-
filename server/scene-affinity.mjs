@@ -192,7 +192,7 @@ export function stagePrompt(focus) {
     (focus.kind ? "，其中 kind 选 " + focus.kind : "") +
     "。将题意转换为原始数据，按输入顺序保留每个条件。不要填入待求的结果。" +
     (field === "affine"
-      ? "用同一个线性参数，m 与 b 只填数值或 [常数项,参数系数]。变斜率或截距用 parameter；固定映射用 domain。交点与象限由工具求。供需平移要使用同一组横纵坐标和单位。"
+      ? "用同一个线性参数，m 与 b 只填数值或 [常数项,参数系数]。变斜率或截距用 parameter；固定映射用 domain。交点与象限由工具求。供需平移要使用同一组横纵坐标和单位。每单位税或补贴请用 wedge:true 形成价差，补贴用负数。"
       : field === "span"
         ? "只提供两条固定边的实际长度和底边范围。给了观察位置就用 initial 定位。超出可达范围的部分也要保留。"
         : field === "flight"

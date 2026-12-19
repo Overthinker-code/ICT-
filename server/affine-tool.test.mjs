@@ -115,3 +115,47 @@ test("确定性抽样单线和两线族，临界点与区间均回代", () => {
     assert.ok(affineBounds(model).every(([a, b]) => Number.isFinite(a + b) && b > a));
   }
 });
+
+test("vertical price wedges keep gross and net prices distinct under unequal slopes", () => {
+  for (const slopeD of [0, -0.1, -1, -5])
+    for (const slopeS of [0, 0.4, 1, 3]) {
+      if (!slopeD && !slopeS) continue;
+      const source = {
+        parameter: { label: "每件税额", unit: "元", min: -6, max: 24, value: 4 },
+        lines: [
+          { m: slopeD, b: 30 },
+          { m: slopeS, b: [6, 1] },
+        ],
+        wedge: true,
+      };
+      const artifact = composeStage({ title: "把供需画在同一坐标上", affine: source });
+      assert.equal(artifact.verification?.ok, true, artifact.summary);
+      const lab = readConceptScene(artifact.html);
+      const base = 30 + (24 * slopeD) / (slopeS - slopeD);
+      for (const u of [-6, 0, 4, 10, 24]) {
+        const m = deriveObservation(lab, { u });
+        const near = (x, y) => assert.ok(Math.abs(x - y) < 1e-9);
+        near(m.x, (24 - u) / (slopeS - slopeD));
+        near(m.net, 6 + slopeS * m.x);
+        near(m.y, 30 + slopeD * m.x);
+        near(m.sellerChange, m.net - base);
+        near(m.buyerChange, m.y - base);
+        assert.throws(() => checkAffineFrame(lab.input, { u }, { ...m, net: m.net + 0.05 }));
+      }
+    }
+});
+test("reject invalid wedge signs, percentages and negative quantity domains", () => {
+  const lines = [
+    { m: -2, b: 13 },
+    { m: 1, b: [3, 1] },
+  ];
+  const valid = { parameter, lines, wedge: true };
+  assert.throws(() => affineModel({ ...valid, lines: [lines[0], { m: 1, b: [3, -1] }] }));
+  assert.throws(() => affineModel({ ...valid, parameter: { ...parameter, max: 11 } }));
+  assert.throws(() => affineModel({ ...valid, lines: [lines[0], { m: [1, 1], b: 0 }] }));
+  const read = affineModel(valid).frame({ u: 4 }).read;
+  assert.equal(read.x, 2);
+  assert.equal(read.y, 9);
+  assert.equal(read.net, 5);
+  assert.ok(!Object.hasOwn(affineModel({ parameter, lines }).initial.read, "net"));
+});

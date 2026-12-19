@@ -79,7 +79,7 @@ function events(lines, { min, max }, map) {
 }
 export function affineModel(source) {
   need(
-    item(source, ["lines", "parameter", "axes", "quadrant", "domain", "inverse", "at"]),
+    item(source, ["lines", "parameter", "axes", "quadrant", "domain", "inverse", "at", "wedge"]),
     "请只传直线、坐标轴、参数和观察位置。",
   );
   const { lines: raw, parameter, domain, inverse, axes = ["x", "y"], quadrant, at: stops = [] } = source;
@@ -130,13 +130,58 @@ export function affineModel(source) {
     Array.isArray(stops) && stops.length <= 6 && stops.every((n) => finite(n) && min <= n && n <= max),
     "观察位置 at 最多六个，都应在范围内。",
   );
+  // With a fixed vertical wedge the plotted ordinate is the gross price.
+  // The net price is read from the unshifted supply line at the SAME quantity.
+  const wedge = source.wedge === true;
+  need(source.wedge === undefined || typeof source.wedge === "boolean", "wedge 应为布尔值。");
+  let baseline;
+  if (wedge) {
+    const [d, s] = lines;
+    need(
+      !map &&
+        s &&
+        d.m[0] <= 0 &&
+        s.m[0] >= 0 &&
+        s.m[0] > d.m[0] &&
+        !d.m[1] &&
+        !d.b[1] &&
+        !s.m[1] &&
+        s.b[1] === 1,
+      "从量价差的横轴是数量 Q，第一条为买方逆需求，第二条为逆供给加每单位价差，截距写成 [原截距,1]。",
+    );
+    const available = cancel(d.b[0], s.b[0]);
+    need(
+      available > 0 && cancel(max, available) <= 0,
+      "价差上限不能高于两截距之差，超过后不存在非负数量的内部交点。",
+    );
+    const x = available / (s.m[0] - d.m[0]);
+    baseline = { x, y: d.m[0] * x + d.b[0], m: s.m[0], b: s.b[0] };
+    need(
+      Object.values(baseline).every(Number.isFinite) && cancel(s.m[0], d.m[0]) !== 0,
+      "无价差的均衡点超出数值范围。",
+    );
+    d.name = "买方愿付价";
+    s.name = "供给价加单位价差";
+  }
   const levels = events(lines, control, map);
+  if (wedge && min < 0 && max > 0 && !levels.includes(0)) {
+    levels.push(0);
+    levels.sort((a, b) => a - b);
+  }
   const pair = lines.length === 2;
-  const quantities = map
-    ? { x: metric(axes[0]), y: metric(axes[1]) }
-    : pair
-      ? { x: metric("交点 · " + axes[0]), y: metric("交点 · " + axes[1]), det: metric("斜率差") }
-      : { m: metric("斜率"), b: metric("纵截距"), root: metric("横截距") };
+  const quantities = wedge
+    ? {
+        x: metric("成交量 Q"),
+        y: metric("买方实付", control.unit),
+        net: metric("卖方实收", control.unit),
+        buyerChange: metric("买方价变动", control.unit),
+        sellerChange: metric("卖方价变动", control.unit),
+      }
+    : map
+      ? { x: metric(axes[0]), y: metric(axes[1]) }
+      : pair
+        ? { x: metric("交点 · " + axes[0]), y: metric("交点 · " + axes[1]), det: metric("斜率差") }
+        : { m: metric("斜率"), b: metric("纵截距"), root: metric("横截距") };
   function frame({ u }) {
     need(finite(u) && u >= min && u <= max, "参数不在允许范围内。");
     const series = lines.map((l) => ({ name: l.name, m: at(l.m, u), b: at(l.b, u) }));
@@ -158,7 +203,15 @@ export function affineModel(source) {
       } else {
         const x = gap / det,
           y = cancel(p.m * q.b, q.m * p.b) / det;
-        read = { x, y, det };
+        read = wedge ? { x, y } : { x, y, det };
+        if (wedge) {
+          const net = cancel(y, u);
+          Object.assign(read, {
+            net,
+            buyerChange: cancel(y, baseline.y),
+            sellerChange: cancel(net, baseline.y),
+          });
+        }
         mode = "intersection";
         const k = axisSign(x, y);
         if (k) quadrants.push(k);
@@ -175,7 +228,9 @@ export function affineModel(source) {
   const references = levelsAndPoints.flatMap((x, i) => (i ? [(x + levelsAndPoints[i - 1]) / 2, x] : [x]));
   return {
     lines,
-    axes,
+    axes: wedge ? ["成交量 Q", "单位价格" + (control.unit ? " / " + control.unit : "")] : axes,
+    wedge,
+    baseline,
     quadrant,
     control: { key: "u", ...control, step: (max - min) / 400 },
     quantities,

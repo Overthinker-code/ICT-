@@ -1,13 +1,52 @@
 import { affineModel, afNumber as show } from "../labs/affine-model.mjs";
 import { buildConceptArtifact } from "./concept-artifact.mjs";
 export const affineGuide =
-  "一或两条以同一个参数变化的直线、供需交点变化，只传 title 与 affine:{lines:[{name:名称,m:斜率,b:截距},...],parameter:{label:参数名,min:下限,max:上限,value:起点},axes?:[横轴名,纵轴名],quadrant?:目标象限整数1到4,at?:要观察的参数值数组}。统一为 纵=m×横+b。m、b 各填常数或 [常数项,参数系数]，如随参数 t 变化的量 a+c*t 填 [a,c]。题目未给参数范围可选演示区间。若只考察固定直线在闭区间上取值及反函数，则仅传 lines:[单条常数系数的线]、domain:[左,右]、inverse:true，不传 parameter。";
+  "一或两条以同一个参数变化的直线、供需交点变化，只传 title 与 affine:{lines:[{name:名称,m:斜率,b:截距},...],parameter:{label:参数名,min:下限,max:上限,value:起点},axes?:[横轴名,纵轴名],quadrant?:目标象限整数1到4,at?:要观察的参数值数组}。统一为 纵=m×横+b。m、b 各填常数或 [常数项,参数系数]，如随参数 t 变化的量 a+c*t 填 [a,c]。题目未给参数范围可选演示区间。从量税或每单位补贴另设 wedge:true，横轴为数量、纵轴为单价，第一条逆需求，第二条逆供给的截距填 [原截距,1]，参数为每单位税额（补贴为负），上限不超过逆需求截距减原供给截距。若只考察固定直线在闭区间上取值及反函数，则仅传 lines:[单条常数系数的线]、domain:[左,右]、inverse:true，不传 parameter。";
 const quadrant = ["", "一", "二", "三", "四"];
 const location = (k) => (k ? "第" + quadrant[k] + "象限" : "坐标轴上");
 const format = (model, u) => model.control.label + " = " + show(u) + (model.control.unit || "");
 function detail(model, f) {
   const { x, y, m, b } = f.read,
     prefix = format(model, f.u) + " 时，";
+  if (model.wedge) {
+    const unit = model.control.unit || "";
+    const { net, buyerChange, sellerChange } = f.read;
+    if (!x) return prefix + "成交量降到 0。这两个价格是停止交易的临界值，实际没有应税交易。";
+    const burden =
+      f.u > 0
+        ? "每单位税额中，买方承担 " +
+          show(buyerChange) +
+          unit +
+          "，卖方承担 " +
+          show(-sellerChange) +
+          unit +
+          "。"
+        : f.u < 0
+          ? "每单位补贴中，买方节省 " +
+            show(-buyerChange) +
+            unit +
+            "，卖方多收 " +
+            show(sellerChange) +
+            unit +
+            "。"
+          : "";
+    return (
+      prefix +
+      "成交量为 " +
+      show(x) +
+      "，买方实付 " +
+      show(y) +
+      unit +
+      "，卖方实收 " +
+      show(net) +
+      unit +
+      "。原均衡价为 " +
+      show(model.baseline.y) +
+      unit +
+      "。" +
+      burden
+    );
+  }
   if (model.map)
     return (
       prefix +
@@ -28,15 +67,18 @@ function detail(model, f) {
   return prefix + "斜率为 " + show(m) + "，纵截距为 " + show(b) + "。直线" + where + "。";
 }
 function evidence(model, source) {
-  const law = model.map
-    ? "自变量在闭区间取值，交换坐标表示反关系。只有斜率非零时该区间存在反函数。"
-    : model.pair
-      ? "两直线斜率不等才有唯一交点。平行和重合分开处理。横纵坐标为零的点不属于任何象限。"
-      : "考察整条直线，不受当前视口影响。横轴、纵轴均不属于任何象限。";
+  const law = model.wedge
+    ? "纵坐标 y 是买方实付价。第二条已加上单位价差 u，卖方实收 net 等于 y−u。双方变动均相对于无价差的均衡价计算。成交量归零处为停市边界。"
+    : model.map
+      ? "自变量在闭区间取值，交换坐标表示反关系。只有斜率非零时该区间存在反函数。"
+      : model.pair
+        ? "两直线斜率不等才有唯一交点。平行和重合分开处理。横纵坐标为零的点不属于任何象限。"
+        : "考察整条直线，不受当前视口影响。横轴、纵轴均不属于任何象限。";
   return {
     source,
     law,
     initial: model.initial,
+    ...(model.wedge ? { noWedge: model.baseline } : {}),
     observations: model.references.map((u) => {
       const { mode, read, quadrants } = model.frame({ u });
       return { u, mode, read, quadrants };
@@ -53,6 +95,19 @@ function visits(model) {
   return sorted;
 }
 export function composeAffine(title, source, question = "") {
+  // Preserve the distinction even if a planner described the shifted
+  // equations but omitted the display flag. Never infer it from slopes alone.
+  if (
+    source &&
+    source.wedge === undefined &&
+    Array.isArray(source.lines) &&
+    source.lines.length === 2 &&
+    source.lines[1]?.b?.[1] === 1 &&
+    /从量税|单位税|税额|每件税|每单位补贴|per.unit (?:tax|subsidy)/iu.test(question) &&
+    /税|补贴|tax|subsidy/iu.test(source.parameter?.label ?? "")
+  ) {
+    source = { ...source, wedge: true };
+  }
   const model = affineModel(source);
   const defaults = { u: model.control.value },
     controls = [model.control],
@@ -75,7 +130,7 @@ export function composeAffine(title, source, question = "") {
     detail: { guidance },
   }));
   product.displaySummary =
-    (model.map ? "区间映射" : model.pair ? "直线交点" : "斜率与截距") +
+    (model.wedge ? "供需与价差" : model.map ? "区间映射" : model.pair ? "直线交点" : "斜率与截距") +
     " · 已复算 " +
     product.verification.samples +
     " 组状态";

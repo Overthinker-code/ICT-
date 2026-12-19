@@ -101,3 +101,12 @@
   color: #006655;
   border-color: #9dcdbc;
 }
+.af-split {
+  padding: 6px 10px;
+  text-align: center;
+  font: 600 14px/1.4 system-ui, sans-serif;
+  font-variant-numeric: tabular-nums;
+  color: #62401f;
+  background: #fff7ec;
+  border-radius: 7px;
+}

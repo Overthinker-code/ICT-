@@ -41,6 +41,17 @@ export function affineBounds(model) {
     return [extent([min, max]), extent(ends)];
   }
   const probes = model.references.map((u) => model.frame({ u }));
+  if (model.wedge) {
+    const { baseline } = model;
+    const maxQ = Math.max(baseline.x, ...probes.map((f) => f.read.x));
+    const x = maxQ * 1.33;
+    const range = extent([
+      baseline.b,
+      baseline.y,
+      ...probes.flatMap((f) => [f.read.y, f.read.net, f.series[0].b]),
+    ]);
+    return [[-x * 0.035, x], range];
+  }
   const offsets = probes.flatMap((f) => f.series.map((l) => l.b));
   const size = Math.max(1, ...offsets.map(Math.abs)),
     steepness = Math.max(1, ...probes.flatMap((f) => f.series.map((l) => Math.abs(l.m))));
@@ -152,7 +163,7 @@ export function drawAffine(ctx, w, h, frame, model, bounds, ghost) {
   ctx.beginPath();
   ctx.rect(left, top, W, H);
   ctx.clip();
-  const domain = map ? [control.min, control.max] : xx;
+  const domain = map ? [control.min, control.max] : model.wedge ? [0, xx[1]] : xx;
   const plot = ({ m, b }, i, draft = false) => {
     const points = domain.map((x) => [x, m * x + b]);
     const c = colors[i];
@@ -170,9 +181,17 @@ export function drawAffine(ctx, w, h, frame, model, bounds, ghost) {
     }
   };
   if (inverse) line([xx[0], xx[0]], [xx[1], xx[1]], "#708785", 1.3, [5, 5]);
-  if (ghost) initial.series.forEach((l, i) => plot(l, i, true));
+  if (model.wedge) {
+    const base = model.baseline;
+    plot(base, 1, true);
+    if (ghost && frame.u) {
+      line([0, base.y], [base.x, base.y], "#738c8f", 1.3, [4, 4]);
+      dot(base.x, base.y, "#758887", 4.2);
+    }
+  } else if (ghost) initial.series.forEach((l, i) => plot(l, i, true));
   if (
     model.pair &&
+    !model.wedge &&
     initial.read.x != null &&
     ghost &&
     frame.u !== initial.u &&
@@ -191,7 +210,13 @@ export function drawAffine(ctx, w, h, frame, model, bounds, ghost) {
     line([x, y], [y, x], amber, 1.7, [3, 4]);
     guide(y, x, blue);
   }
-  if (contains(x, y)) guide(x, y, amber);
+  if (model.wedge && frame.u) {
+    guide(x, read.net, blue);
+    line([x, y], [x, read.net], amber, 4.3);
+    dot(x, read.net, blue, 5.6);
+    line([0, y], [x, y], jade, 1.25, [3, 4]);
+    dot(x, y, jade, 5.6);
+  } else if (contains(x, y)) guide(x, y, amber);
   if (frame.mode === "line") {
     dot(0, read.b, jade, 5);
     if (contains(read.root, 0) && Math.abs(read.root) * sx > 10) dot(read.root, 0, amber);
@@ -245,6 +270,7 @@ export function drawAffine(ctx, w, h, frame, model, bounds, ghost) {
         const near = (x, y) => x > tx - 9 && x < tx + length + 9 && y > ty - 9 && y < ty + 35;
         if (handle && near(handle.x, handle.y)) continue;
         if (inverse && near(X(y), Y(x))) continue;
+        if (model.wedge && near(X(x), Y(read.net))) continue;
         const freespace = series.reduce(
           (acc, l) =>
             Math.min(acc, Math.abs(Y(l.m * (xx[0] + (tx + length / 2 - left) / sx) + l.b) - (ty + 13))),
