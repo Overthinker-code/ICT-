@@ -157,3 +157,32 @@ canvas { display: block; width: 100%; height: clamp(215px, 40vh, 420px); }
   #plots[data-unit-circle].pair #secondary-panel { border-top:0; border-left:1px solid var(--line); display:flex; flex-direction:column; }
   #plots[data-unit-circle].pair #secondary { flex:1; min-height:0; height:0; }
 }
+
+/* Keep both series aligned. Reserve the readout line so hovering does not
+   move the controls or the surrounding conversation. */
+#plots.samples #secondary-label { font-size:12px; font-weight:600; margin-block:8px 1px; }
+#plots.samples #secondary { height:clamp(146px,23vh,240px); }
+#plots.samples canvas { cursor:crosshair; }
+#plots.samples canvas:active { cursor:grabbing; }
+.instrument:has(#plots.samples) + #problem {
+  min-height:1.55em; color:var(--accent); font-size:13px;
+  font-variant-numeric:tabular-nums; font-weight:570;
+}
+#problem:empty { margin-block:4px; }
+#metrics:empty, #controls:empty { display:none; }
+@media (min-width:460px) {
+  #plots { padding-inline:10px; }
+  #metrics { gap:10px 0; }
+  #metrics div { padding-inline:14px; }
+  #metrics small, #legend { font-size:12px; }
+  #controls { gap:14px 18px; padding-block:13px; }
+  #controls label { font-size:13px; }
+  #controls input[type=number] { padding-block:4px; }
+}
+
+
+.measure-scale { cursor:crosshair; height:clamp(230px,36vh,338px); }
+.intervals { display:flex; gap:5px; flex-wrap:wrap; }
+.intervals button { padding:5px 12px; border-radius:7px; background:var(--wash); font-variant-numeric:tabular-nums; }
+.intervals button[aria-pressed=true] { color:var(--accent); background:color-mix(in srgb,var(--accent) 10%,var(--paper)); }
+.instrument:has(.measure-scale) + #problem { color:var(--accent); font:600 22px/1.6 Georgia,serif; margin-block:6px; }

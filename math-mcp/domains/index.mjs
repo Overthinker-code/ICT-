@@ -6,11 +6,13 @@ import { discreteDomains } from "./discrete.mjs";
 import { planeDomains } from "./plane.mjs";
 import { explorationDomains } from "./explorations.mjs";
 import { scalarCompiler } from "../scalar-expression.mjs";
+import { constructionFrame } from "./plot-layout.mjs";
 import { constructionDomain } from "./construction.mjs";
 import { calculusDomain } from "./calculus.mjs";
 import { cuboidPathDomain } from "./cuboid-path.mjs";
 import { velocityDomain } from "./velocity.mjs";
 import { polynomialTools, polynomialDomain } from "./polynomial.mjs";
+import { mountMeasureRuler } from "./measure-ruler.mjs";
 import { mountDomain } from "./view.mjs";
 import { lessonTargets } from "../../shared/canvas-lesson.mjs";
 
@@ -60,7 +62,7 @@ export function evaluateDomain(type,parameters={},inputs={}) {
   const quantities={};
   for(const [key,field] of Object.entries(model.fields))quantities[key]={label:field.label,unit:""};
   for(const r of state.readings)quantities[r.key]={label:r.label,unit:r.unit};
-  const {diagram,secondary,readings:_readings,zoom,legend,...data}=state;
+  const {diagram,secondary,readings:_readings,zoom,legend,coordinates,...data}=state;
   return {...data,title:model.title,topic:"数学",measurements,defaults,parameterKeys:Object.keys(defaults),preferenceKeys:[],quantities,
     ...(type==="calculus" && {measurementKeys:state.readings.map(r=>r.key)})};
 }
@@ -76,7 +78,7 @@ export function renderDomain(type,parameters,inputs={},result) {
     ? "{[config.type]:("+factory+")(utilities,config.inputs,config.targets)}"
     : "("+factoryByType[type]+")(utilities"+(type==="sine_wave"?",config.inputs":"")+")";
   style??=readFileSync(new URL("./view.css",import.meta.url),"utf8");
-  return `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><style>${style}</style></head><body><main><section class="instrument"><div class="caption"><h1 id="title"></h1><div class="view-options"><button type="button" id="reset">恢复题设</button><details><summary aria-label="画布外观" title="画布外观">外观</summary><label>配色 <select id="theme" aria-label="画布配色"><option value="paper">试卷白</option><option value="ink">深色</option></select></label></details></div></div><div class="formula" id="formula"></div><div id="plots"><canvas id="plot" tabindex="0" aria-label="数学交互图，拖动平移，滚动缩放"></canvas><div id="secondary-panel" hidden><p id="secondary-label"></p><canvas id="secondary" aria-label="联动图"></canvas></div></div><div class="tools"><div id="legend"></div><div class="actions"><button type="button" aria-pressed="false" id="animate" hidden></button><div id="zoom" hidden><button aria-label="缩小视野" id="out">−</button><button id="fit" title="恢复适配视野" aria-label="适配视野"><output id="scale"></output></button><button aria-label="放大视野" id="in">＋</button></div></div></div></section><p id="problem" role="status"></p><div id="metrics"></div><section id="controls"></section><details id="notes"><summary>计算依据</summary><div id="basis"></div></details></main><script>const utilities=(${domainUtilities})();const config=${config};${(type==="polynomial_monotonicity"||type==="velocity_integral")?polynomialTools:factory?scalarCompiler:""};const family=${browserFamily};(${mountDomain})(config,family,utilities);</script></body></html>`;
+  return `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><style>${style}</style></head><body><main><section class="instrument"><div class="caption"><h1 id="title"></h1><div class="view-options"><button type="button" id="reset">恢复题设</button><details><summary aria-label="画布外观" title="画布外观">外观</summary><label>配色 <select id="theme" aria-label="画布配色"><option value="paper">试卷白</option><option value="ink">深色</option></select></label></details></div></div><div class="formula" id="formula"></div><div id="plots"><canvas id="plot" tabindex="0" aria-label="数学交互图，拖动平移，滚动缩放"></canvas><div id="secondary-panel" hidden><p id="secondary-label"></p><canvas id="secondary" aria-label="联动图"></canvas></div></div><div class="tools"><div id="legend"></div><div class="actions"><button type="button" aria-pressed="false" id="animate" hidden></button><div id="zoom" hidden><button aria-label="缩小视野" id="out">−</button><button id="fit" title="恢复适配视野" aria-label="适配视野"><output id="scale"></output></button><button aria-label="放大视野" id="in">＋</button></div></div></div></section><p id="problem" role="status"></p><div id="metrics"></div><section id="controls"></section><details id="notes"><summary>计算依据</summary><div id="basis"></div></details></main><script>const utilities=(${domainUtilities})();const config=${config};${(type==="polynomial_monotonicity"||type==="velocity_integral")?polynomialTools:factory?scalarCompiler:""};${type==="constructed_plot"?constructionFrame:""};const family=${browserFamily};(${mountDomain})(config,family,utilities,${type==="constructed_plot"?mountMeasureRuler:"null"});</script></body></html>`;
 }
 
 // Return both canonical fields and constraints when the learner changes a dependent quantity.

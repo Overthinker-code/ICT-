@@ -1,3 +1,4 @@
+import { constructionFrame } from "./plot-layout.mjs";
 import { scalarCompiler } from "../scalar-expression.mjs";
 
 // This factory is shared by the MCP solver and the offline canvas.
@@ -101,6 +102,7 @@ export function constructionDomain(h, inputs, lessonTargets) {
         tracks.push(h.line(path,i?"amber":"mint",{dash:true,width:2.4,arrow:true}));
     }
   }
+  const frame=constructionFrame(h, inputs, bounds, curves, fields, tracks.length || namedTriangle || metricPlane || fibre || liquid || loops.length);
   return { title, fields, lessonTargets, solve(p) {
     const series = [], markers = [], coordinates = new Map();
     for (const curve of curves) {
@@ -122,11 +124,19 @@ export function constructionDomain(h, inputs, lessonTargets) {
       const x = point.x(p), y = point.y(p);
       if (!bounded(x) || !bounded(y)) throw Error("点 " + label + " 在当前参数下没有有效坐标。");
       coordinates.set(label,[x,y]);
-      markers.push(h.marker(x,y,label,{color:"amber",dragX:point.dragX,dragY:point.dragY}));
+      markers.push(h.marker(x,y,label,{color:point.dragX||point.dragY?"amber":"ink",dragX:point.dragX,dragY:point.dragY}));
     }
     const fills=loops.map(loop=>({points:loop.map(k=>coordinates.get(k)),color:"mint",alpha:"32"}));
     const closed=loops.flat();
     for (const {from,to} of segments) {
+      // A labelled pair may already be joined by its own straight curve.
+      // Keep that curve's legend and ink rather than painting it over twice.
+      const a=coordinates.get(from),b=coordinates.get(to);
+      const near=(p,q)=>Math.hypot(p[0]-q[0],p[1]-q[1])<1e-8;
+      const samePath=curves.length && series.some(({points:path})=>path.length>2 &&
+        ((near(path[0],a)&&near(path.at(-1),b))||(near(path[0],b)&&near(path.at(-1),a))) &&
+        path.every(([x,y])=>Math.abs((x-a[0])*(b[1]-a[1])-(y-a[1])*(b[0]-a[0]))<1e-9));
+      if (samePath) continue;
       const edge=closed.includes(from)&&closed.includes(to);
       series.push(h.line([coordinates.get(from),coordinates.get(to)],liquid?"ink":fibre?"amber":bars&&["AB","CD"].includes(from+to)?"ink":edge?"mint":"blue",{width:liquid||bars?3.8:edge?2.7:2}));
     }
@@ -218,11 +228,13 @@ export function constructionDomain(h, inputs, lessonTargets) {
     const pointsText = [...coordinates].map(([name,[x,y]])=>name+" ("+h.format(x)+", "+h.format(y)+")");
     const readText = readings.filter(r=>Number.isFinite(r.value)).map(r=>r.label+" = "+h.format(r.value));
     return {
-      diagram:h.plot(bounds,series,markers,{ equal: tracks.length>0 || !!namedTriangle || metricPlane || fibre || liquid || curves.length === 0, fills }), readings, parts,
+      diagram:h.plot(frame.bounds,series,markers,{ equal:frame.equal, fills }), readings, parts,
       formula: inputs.translation ? "移动顶点 P("+h.format(p.h)+", "+h.format(p.k)+")" : (formula || (markers.some(pt=>pt.dragX||pt.dragY) ? "拖动高亮点，观察图形与读数的变化。" : Object.keys(fields).length ? "调整下方参数，比较图形与读数。" : "")),
+      coordinates: pointsText,
       summary: guide || [...pointsText,...readText].join(" · ") || "已按本题给出的表达式绘制曲线。",
       details:["曲线按当前参数数值采样。辅助点、线段与数值读数由题设表达式重新计算。"],
       legend:title==="无盖盒 · 剪角与折线"?[["amber","剪去"],["mint","侧面"],["blue","盒底与折线"]]:fibre?[["blue","芯层边界"],["amber","入射与导光"],["rose","透入包层"]]:liquid?[["mint","自由液面"],["dim","初始水位"]]:curves.map(c=>[c.color,c.label]),
+      ...frame.panels(coordinates),
     };
   } };
 }
