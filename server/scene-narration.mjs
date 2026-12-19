@@ -37,8 +37,10 @@ export function narrationGuide(verified, guide = coreGuide) {
     return guide+"按实际轨道区间与可达区间的交集说明解数。轨道的端点只有在两杆拉直或折叠时才会使两支合一。两支关于基点与目标的连线对称，两个铰点的中点是这条连线上的垂足 midpointOnAxis，一般不与目标重合。杆相对这条连线的夹角和相对坐标轴的方位角需区分。";
   if (verified.type === "dynamicScene" && verified.evidence?.layers)
     return guide+"用线性 RGB 自下向上覆盖，每层都和已有结果混合。用 layers.experiments 给定的中间通道与最终值解释换序，区分图层不透明度、最终覆盖权重和底色的贡献。";
+  if (verified.type === "dynamicScene" && verified.evidence?.slider)
+    return guide+"两端只沿非负坐标轴移动，轨迹必须注明范围。分点在杆内部时，利用半轴长度和参数区间判断是四分之一圆弧还是四分之一椭圆弧。距离原点变化只能排除以原点为圆心，不能单独排除其他圆。";
   if (verified.type === "dynamicScene" && verified.evidence?.accumulation)
-    return guide+"固定宽度积分。先按原始相邻坐标求每段斜率和直线，导数每换段要重算。companion 是另一种累计量，mode=signed 时 integral 是位移或定积分，companion 是路程或几何面积；absolute 时反过来。逐段列出两端的高度差，给出 A′ 的符号与面积最大最小位置，用切出的梯形复核。intervals 的每一对表示左端点 u 的最优区间，两个值相同为单点。区分几何面积与带符号积分。";
+    return guide+"固定宽度积分。优先逐段引用 derivative 中的 right、left 和 rightMinusLeft，前两者已代入端点，变量都是 u，不要再次平移。峰值见 maximum 及 peak。companion 是另一种累计量，mode=signed 时 integral 是位移或定积分，companion 是路程或几何面积；absolute 时反过来。逐段列出两端的高度差，给出 A′ 的符号与面积最大最小位置，用切出的梯形复核。intervals 的每一对表示左端点 u 的最优区间，两个值相同为单点。区分几何面积与带符号积分。";
   if (verified.type === "dynamicScene" && verified.evidence?.imaging)
     return guide+"在光屏清晰位置，代入物距 u 和镜屏距 w，求 f = uw / (u+w)。一般位置 w 并不是像距 v。按 imaging.sharp 列出全部清晰位置与有向放大率 β=−v/u。物在焦面上时不报有限的像距或放大率。";
   if (verified.type === "dynamicScene" && verified.evidence?.quotient)

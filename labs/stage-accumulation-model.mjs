@@ -52,6 +52,12 @@ export function accumulationTerms(p, { start }) {
     magnitude,
   };
 }
+export function affineLabel([m, b]) {
+  const fmt = numberLabel;
+  const sign = (z) => (z < 0 ? "−" : "+");
+  const term = m === 0 ? "" : m === 1 ? "u" : m === -1 ? "−u" : fmt(m) + "u";
+  return !term ? fmt(b) : !b ? term : term + " " + sign(b) + " " + fmt(Math.abs(b));
+}
 export function accumulationCaption(p, start) {
   const { endX, areaNow, marginal, oriented, magnitude } = accumulationTerms(p, { start }),
     f = numberLabel;

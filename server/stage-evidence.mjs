@@ -1,6 +1,6 @@
 import { layerEvidence } from "./stage-layers.mjs";
 import { layerStatus } from "../labs/stage-layers-model.mjs";
-import { accumulationCaption } from "../labs/stage-accumulation-model.mjs";
+import { affineLabel, accumulationCaption,accumulationTerms,numberLabel } from "../labs/stage-accumulation-model.mjs";
 import { levelStatus, sliceGraph } from "../labs/stage-levels.mjs";
 import { compactArrangements } from "../labs/stage-projections-model.mjs";
 import { projectionEvidence, projectionOpening } from "./stage-projections.mjs";
@@ -128,7 +128,12 @@ export function stageEvidence(lab) {
   if(input.layers) evidence.layers=layerEvidence(input,defaults);
   if(input.accumulation){
     const {source,maximum,minimum,events}=input.accumulation;
-    evidence.accumulation={source,maximum,minimum,events};
+    const pieces=input.accumulation.pieces??[];
+    const derivative=pieces.length<=16?pieces.map(({from,to,left,right,derivative})=>({
+      u:[from,to],left:affineLabel(left),right:affineLabel(right),rightMinusLeft:affineLabel(derivative)
+    })):undefined;
+    const peak=accumulationTerms(input.accumulation,{start:maximum.intervals[0][0]});
+    evidence.accumulation={source,maximum,minimum,events,derivative,peak};
   }
   if(input.imaging){
     const {object,screen,sharp,unit,focal}=input.imaging;
@@ -177,7 +182,14 @@ const fmt = (x) => (Math.abs(x) < 1e-11 ? 0 : Number(x.toPrecision(6)));
 const pair = (xy) => "(" + xy.map(fmt).join(", ") + ")";
 export function stageOpening(input, evidence) {
   if(input.layers) return layerStatus(input.layers,stageCompiler(input).defaults);
-  if(input.accumulation) return accumulationCaption(input.accumulation,input.controls[0].value);
+  if (input.accumulation) {
+    const p=input.accumulation, f=numberLabel;
+    const at=p.maximum.intervals.slice(0,5).map(([a,b])=>a===b?"u = "+f(a):f(a)+" ≤ u ≤ "+f(b));
+    const all=p.maximum.intervals.length>5?"等位置":"";
+    const name=input.readings[0].label;
+    return name+"最大为 "+f(p.maximum.value)+"，在 "+at.join(" 或 ")+all+" 时取得。"+
+      "窗口向右移动时，右侧多进来一条，左侧少掉一条。图下方可以逐段核对两端的差。";
+  }
   if(input.imaging) return input.imaging.law+"平移蓝色透镜，观察从同一个物点发出的光能否在屏上重合。";
   if(input.quotient) return input.quotient.law+"拖动蓝色探针，直接对照原分母与函数值。";
   if (input.levels) return levelStatus(input.levels,stageCompiler(input).frame())+"沿纵向拖动横线，在空心点和折点处分别观察交点数的变化。";
@@ -191,7 +203,8 @@ export function stageOpening(input, evidence) {
   const unit = clean(input.unit);
   if(input.slider){
     if(read.gap>0)return "水平开度超出杆长 "+fmt(read.gap)+unit+"，缩小开度后观察两端的运动。";
-    return "水平开度 "+fmt(read.width)+unit+"，竖直高度 "+fmt(read.height)+unit+"。"+
+    const arc=input.slider.axes?.every(v=>v>0)? "P 的轨迹是第一象限内的四分之一"+(input.slider.axes[0]===input.slider.axes[1]?"圆":"椭圆")+"弧，包含两个轴上端点。":"";
+    return arc+"水平开度 "+fmt(read.width)+unit+"，竖直高度 "+fmt(read.height)+unit+"。"+
       (input.slider.offset==null?"拖动 B，观察两条直角边的变化。":"沿水平导轨拖动 B，观察 P 的轨迹和到原点的距离。");
   }
   if (input.span) {

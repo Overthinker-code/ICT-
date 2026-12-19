@@ -19,6 +19,31 @@ function insertRoots(points) {
 // A'(u) = g(u+w)-g(u). The two heights are affine between consecutive
 // endpoint events. Thus at most one isolated critical point per interval.
 // Retain entire flat intervals rather than reporting just a sample point.
+// The moving endpoints cross vertices at different values of u. Between
+// any two crossings the derivative is a line, which also gives a separate
+// check on the two clipped integrals at the ends of the interval.
+function derivativePiece(p, a, b, measure) {
+  const middle = a + (b - a) / 2;
+  function line(offset) {
+    const i = p.nodes.findIndex(([x]) => x > middle + offset);
+    if (i < 1) throw Error("折点过于接近，无法区分两侧斜率。");
+    const [x0, y0] = p.nodes[i - 1],
+      [x1, y1] = p.nodes[i];
+    const dir = p.absolute && (y0 < 0 || y1 < 0) ? -1 : 1;
+    const slope = (dir * (y1 - y0)) / (x1 - x0);
+    return [slope, dir * y0 + (offset - x0) * slope];
+  }
+  const left = line(0),
+    right = line(p.width);
+  const derivative = right.map((v, i) => v - left[i]);
+  const expected = derivative[0] * middle + derivative[1];
+  const L = measure(a).areaNow,
+    R = measure(b).areaNow;
+  const scale = Math.max(Math.abs(L), Math.abs(R), Math.abs(p.width * p.ytol) * 1e12);
+  same("面积差与逐段导数积分", R - L, expected * (b - a), scale);
+  same("窗口两端的分段高度", measure(middle).marginal, expected, Math.max(1e-5, p.ytol * 1e12));
+  return { from: a, to: b, left, right, derivative };
+}
 function candidates(p) {
   const { low, high, nodes, width, xtol, ytol } = p;
   const events = [
@@ -27,7 +52,8 @@ function candidates(p) {
     ...nodes.flatMap(([x]) => [x, x - width]).filter((x) => x > low + xtol && x < high - xtol),
   ].sort((a, b) => a - b);
   const cuts = events.filter((x, i) => i === 0 || x - events[i - 1] > xtol);
-  const rows = [];
+  const rows = [],
+    pieces = [];
   const measure = (x) => accumulationTerms(p, { start: x });
   const vertex = (x) => rows.push({ from: x, to: x, value: measure(x).areaNow });
   vertex(low);
@@ -36,6 +62,7 @@ function candidates(p) {
       b = cuts[i],
       L = measure(a).marginal,
       R = measure(b).marginal;
+    pieces.push(derivativePiece(p, a, b, measure));
     if (Math.abs(L) <= ytol && Math.abs(R) <= ytol) rows.push({ from: a, to: b, value: measure(a).areaNow });
     else if (L * R < 0) vertex(a + (b - a) * (L / (L - R)));
     vertex(b);
@@ -51,7 +78,7 @@ function candidates(p) {
     }
     return { value, intervals };
   }
-  return { maximum: extrema(Math.max), minimum: extrema(Math.min), events: cuts };
+  return { maximum: extrema(Math.max), minimum: extrema(Math.min), events: cuts, pieces };
 }
 export function compileAccumulation(source) {
   need(

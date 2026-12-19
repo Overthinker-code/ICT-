@@ -1,6 +1,12 @@
 import { horizontalDrag, scanScene } from "./stage-scan.mjs";
 import { el, stroke, text, pill, ink, muted, line, sea, blue, gold } from "./figure.mjs";
-import { accumulationCaption, accumulationTerms, numberLabel, crop } from "./stage-accumulation-model.mjs";
+import {
+  affineLabel,
+  accumulationCaption,
+  accumulationTerms,
+  numberLabel,
+  crop,
+} from "./stage-accumulation-model.mjs";
 
 const series = (points) => points.map((q) => q.join(",")).join(" ");
 const dot = (g, x, y, color, r = 4) =>
@@ -38,6 +44,7 @@ function graph(stage, p, move) {
   const U = (x) => 463 + ((x - low) / (high - low)) * 222,
     A = (a) => 253 - ((a - min) / (max - min)) * 168;
   const label = numberLabel;
+  const tick = (n) => (label(n).length <= 4 ? label(n) : String(+n.toPrecision(3)).replace("-", "−"));
   for (const [a, b, z, t, y] of [
     [44, 383, Y(0), velocity ? "v (t)" : "f (x)", top],
     [463, 685, A(0), "A (u)", max],
@@ -47,7 +54,9 @@ function graph(stage, p, move) {
     stroke(svg, a, 85, a, 253, line);
     stroke(svg, a, z, b, z, "#a4baba", 1.4);
     text(svg, a - 18, 31, t, ink, 17, 680, "start");
-    if (y) text(svg, a - 5, 85, label(y), muted, 12, 580, "end", 26);
+    if (y && z - 85 >= 18) text(svg, a - 5, 85, tick(y), muted, 12, 580, "end", 26);
+    const floor = a === 44 ? bottom : min;
+    if (floor < 0 && 253 - z >= 18) text(svg, a - 5, 253, tick(floor), muted, 12, 580, "end", 26);
     text(svg, a - 5, z, "0", muted, 12, 520, "end", 26);
   }
   text(svg, 384, 31, "窗口宽度 " + label(width), muted, 14, 580, "end", 192);
@@ -144,11 +153,76 @@ function graph(stage, p, move) {
     );
   };
 }
+function proofPanel(stage, p, move) {
+  if (!p.pieces?.length) return () => {};
+  const node = (host, tag, label, css = "") => {
+    const el = document.createElement(tag);
+    el.style.cssText = css;
+    if (label) el.textContent = label;
+    host.append(el);
+    return el;
+  };
+  const wrap = node(
+    stage,
+    "div",
+    "",
+    "background:#f4f8f7;border:1px solid #dbe9e6;border-radius:10px;padding:9px 12px;margin-top:7px;display:flex;flex-wrap:wrap;align-items:center;gap:8px 18px;font-size:12px;color:#345651;text-align:left;font-variant-numeric:tabular-nums",
+  );
+  const expression = node(wrap, "div", "", "flex:1 1 230px;line-height:1.7");
+  const law = node(expression, "b", "", "font-size:14px;color:#006857");
+  const detail = node(expression, "div");
+  const actions = node(wrap, "div", "", "display:flex;gap:6px;align-items:center");
+  const step = (name, dir) => {
+    const b = node(
+      actions,
+      "button",
+      name,
+      "padding:4px 9px;background:white;border:1px solid #cadcd7;border-radius:7px;color:#285850;cursor:pointer;font:inherit",
+    );
+    b.type = "button";
+    b.onclick = () => {
+      const part = p.pieces[idx + dir];
+      if (part) move((part.from + part.to) / 2);
+    };
+    return b;
+  };
+  let idx = 0;
+  const prev = step("上一段", -1),
+    position = node(actions, "span"),
+    next = step("下一段", 1);
+  if (p.pieces.length === 1) actions.style.display = "none";
+  const meaning = p.source.signal === "velocity" ? "速度" : "高度";
+  return (u) => {
+    const pick = p.pieces.findIndex((x) => x.to > u);
+    idx = pick < 0 ? p.pieces.length - 1 : pick;
+    const r = p.pieces[idx];
+    law.textContent =
+      "A′(u) = " + affineLabel(r.derivative) + "　" + numberLabel(r.from) + " ≤ u ≤ " + numberLabel(r.to);
+    const basis = p.absolute ? (p.source.signal === "velocity" ? "速率" : "高度的绝对值") : meaning;
+    detail.textContent =
+      "右端" + basis + " " + affineLabel(r.right) + "　减去左端" + basis + " " + affineLabel(r.left);
+    position.textContent = idx + 1 + " / " + p.pieces.length;
+    for (const [b, off] of [
+      [prev, idx === 0],
+      [next, idx === p.pieces.length - 1],
+    ]) {
+      b.disabled = off;
+      b.style.opacity = off ? ".48" : "1";
+    }
+  };
+}
 export function accumulationScene(lab) {
   const p = lab.scene.input.accumulation;
   return scanScene(lab, {
     play: "平移窗口",
-    mount: (stage, move) => graph(stage, p, move),
+    mount: (stage, move) => {
+      const plot = graph(stage, p, move),
+        proof = proofPanel(stage, p, move);
+      return (u, readings) => {
+        plot(u, readings);
+        proof(u);
+      };
+    },
     caption: (x) => accumulationCaption(p, x),
     tolerance: p.xtol,
   });

@@ -140,3 +140,41 @@ test("只改宽度会保留当前值或拉回最近边界。拒收越界、离�
     assert.notEqual(sceneAffinity(q + extra)?.protocol, "accumulation");
   }
 });
+
+test("跨折点时两端均以左界为自变量，重新代入最优位置与区间两侧作核对", () => {
+  const artifact = composeStage({ title, accumulation: sample });
+  const { maximum, derivative, peak } = artifact.verified.evidence.accumulation;
+  assert.deepEqual(
+    derivative.map((r) => r.rightMinusLeft),
+    ["2", "−2u + 4", "−2"],
+  );
+  assert.equal(derivative[1].right, "−u + 4");
+  assert.equal(peak.areaNow, 5);
+  assert.equal(peak.marginal, 0);
+  assert.deepEqual(maximum.intervals, [[2, 2]]);
+  assert.match(artifact.summary, /最大为 5/);
+});
+test("逐段导数积分与直接裁剪面积在非对称斜率、过零、平台端点一致", () => {
+  const vertices = [
+    [-2, 3],
+    [-1, 3],
+    [1, -1],
+    [2, 1],
+    [4, 3],
+  ];
+  for (const mode of ["absolute", "signed"]) {
+    const built = compileAccumulation({ vertices, width: 1.5, mode });
+    const m = stageCompiler(built);
+    for (const {
+      from,
+      to,
+      derivative: [s, b],
+    } of built.accumulation.pieces) {
+      for (const fraction of [0.1, 0.5, 0.9]) {
+        const start = from + (to - from) * fraction;
+        const r = m.frame({ start }).measurements;
+        assert.ok(Math.abs(s * start + b - r.rate) < 1e-10);
+      }
+    }
+  }
+});
