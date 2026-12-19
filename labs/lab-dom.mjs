@@ -14,6 +14,9 @@ export function canvasView(root, draw) {
   let width = 0, height = 0, ratio = 0;
   return state => {
     const nextWidth = canvas.clientWidth, nextHeight = canvas.clientHeight;
+    // A newly attached or hidden iframe can have no layout box. Keep the last
+    // bitmap until the host's resize handler redraws with the current state.
+    if (nextWidth <= 0 || nextHeight <= 0) return;
     const nextRatio = Math.min(devicePixelRatio || 1, 2);
     if (nextWidth !== width || nextHeight !== height || ratio !== nextRatio) {
       width = nextWidth; height = nextHeight; ratio = nextRatio;
