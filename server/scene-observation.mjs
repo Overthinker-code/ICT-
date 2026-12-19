@@ -42,7 +42,9 @@ import { cartReadings } from "../labs/cart-pendulum.mjs";
 import { affineModel } from "../labs/affine-model.mjs";
 import { traceModel } from "../labs/trace-model.mjs";
 import { stageCompiler, stageReadings } from "../labs/stage-model.mjs";
+import { marketCeiling } from "../labs/models.mjs";
 const solvers={
+  ceiling:(s,i)=>marketCeiling(s.cap,i.supply,i.intercept,i.demand,i.offset),
   affineScene:(s,input)=>affineModel(input.source).frame(s).read,
   traceScene:(s,input)=>traceModel(input.source).frame(s).read,
   dynamicScene:(s,input)=>stageReadings(input,stageCompiler(input).frame(s).measurements),

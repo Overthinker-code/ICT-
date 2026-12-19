@@ -551,7 +551,7 @@ function experiment(kind, p, input) {
     ];
   }
   if (kind === "ceiling") {
-    const eq = input.intercept / (input.demand + input.supply);
+    const eq = (input.intercept - (input.offset ?? 0)) / (input.demand + input.supply);
     return [
       "供需平衡",
       "cap",

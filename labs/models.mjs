@@ -179,9 +179,9 @@ export function market(demandShift, costShift) {
   return { quantity, price: quantity + 2 + costShift };
 }
 
-export function marketCeiling(cap, supplySlope, demandIntercept, demandSlope) {
-  const equilibrium=demandIntercept/(supplySlope+demandSlope);
-  const price=Math.min(cap,equilibrium), supply=supplySlope*price;
+export function marketCeiling(cap, supplySlope, demandIntercept, demandSlope, supplyIntercept = 0) {
+  const equilibrium=(demandIntercept-supplyIntercept)/(supplySlope+demandSlope);
+  const price=Math.min(cap,equilibrium), supply=Math.max(0,supplySlope*price+supplyIntercept);
   // At the shared intersection use one value, never a microscopic shortage from rounding.
   const demand=price===equilibrium?supply:Math.max(0,demandIntercept-demandSlope*price);
   return {equilibrium,price,supply,demand,shortage:Math.max(0,demand-supply)};

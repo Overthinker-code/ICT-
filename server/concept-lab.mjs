@@ -1,7 +1,8 @@
 import { triangleLesson, seriesLesson } from "./shape-series.mjs";
 import { independentExplanation, presentationIntent, presentationMode, shortAnswerRequested } from "./subject-tools.mjs";
 import { randomInt } from "node:crypto";
-import { binarySearch, marketCeiling, period } from "../labs/models.mjs";
+import { ceilingLesson } from "./market-limit.mjs";
+import { binarySearch, period } from "../labs/models.mjs";
 import { curveLesson, halfLifeLesson } from "./curve-lesson.mjs";
 import { binaryInputs, doorInputs, recursionInputs } from "./discrete-inputs.mjs";
 import { beatInput, brakingInput, pendulumInput, chineseNumber } from "./experiment-input.mjs";
@@ -362,33 +363,8 @@ export function conceptLab(question, previous) {
        ["compare","对照重复试验","点击换门或坚持体验一局。改变模拟次数，再按「重新抽样」，检查两种策略的频率是否逐渐接近理论值。"]],{doors:count,opened});
   }
   if (/骰|色子/.test(q)) return diceLesson(q);
-  if (/价格上限|最高限价/.test(q) && !/税|补贴|配给|非线性/.test(q)) {
-    const numbers = q.replace(/[\s_]/g,"").replaceAll("−","-").match(/Q[sS]=(?:(\d+(?:\.\d+)?)\*?)?P(?=[，,。.;；、]|需求).*?Q[dD]=(\d+(?:\.\d+)?)-(?:(\d+(?:\.\d+)?)\*?)?P(?=[，,。.;；、]|让|$)/);
-    const example = !numbers && !/[0-9=方程]|最低限价|供需函数|求|计算|几元|多少元|垄断|价格下限/.test(q.replaceAll("需求","")) && /限价|供需|短缺|均衡|供给|需求|影响/.test(q);
-    if (numbers || example) {
-      const [,s,a,d]=numbers || [null,2,12,1];
-      const [supply,intercept,demand]=[Number(s??1),Number(a),Number(d??1)];
-      if ([supply,intercept,demand].some(value=>value<=0||value>10000) || intercept/demand>10000) return null;
-      const eq=marketCeiling(0,supply,intercept,demand).equilibrium;
-      const specified=q.match(/(?:价格上限|最高限价|最高价|限价)\s*(?:设为|设置为|定为|为|是|等于|[=:：])?\s*(\d+(?:\.\d+)?)/);
-      if (numbers && !specified && /\d/.test(q.replace(/[\s_]/g,"").replaceAll("−","-").replace(numbers[0],""))) return null;
-      const cap=Number(specified?.[1] ?? Number((.6*eq).toPrecision(5)));
-      if (cap>10000) return null;
-      const initial=marketCeiling(cap,supply,intercept,demand);
-      const f=value=>Number(value.toPrecision(6));
-      const binding=cap<eq;
-      return demo("ceiling","价格上限与市场短缺",{cap},
-        {equilibrium:metric("自由市场均衡价"),price:metric("实际成交价"),supply:metric("供给量"),demand:metric("需求量"),shortage:metric("短缺量")},
-        (example?"以一个简化市场为例，供给量为 $2P$，需求量为 $12-P$，其中 $P$ 是价格。限价只有低于均衡价时才会造成短缺。":"按题设供需方程，")+"自由市场的均衡价为 **"+f(eq)+"**。价格上限为 **"+f(cap)+"** 时，需求量为 "+f(initial.demand)+"，供给量为 "+f(initial.supply)+"，短缺量为 **"+f(initial.shortage)+"**。",
-        [["given",specified?"先看题设中的限价":"先看低于均衡价的示例",
-          "供需相等时，均衡价为 $"+intercept+"/("+supply+"+"+demand+")\\approx "+f(eq)+"$。"+
-          (binding?"限价 "+f(cap)+" 低于均衡价，实际成交价受限。图中红线长度对应短缺量 $"+f(initial.demand)+"-"+f(initial.supply)+"="+f(initial.shortage)+"$。":
-            "限价 "+f(cap)+" 没有压低实际成交价，供需仍在交点处平衡。此时不应把价格上限直接代入供需方程。")],
-         binding?["free","对照高于均衡价的情形","把限价抬到均衡价以上。成交价回到供需交点，继续上调上限也不会引起短缺。"]:
-           ["binding","对照低于均衡价的情形","把限价压到均衡价以下。在同一价格读取需求量和供给量，两者的横向间距就是短缺量。"]],
-        {supply,intercept,demand});
-    }
-  }
+  const ceiling = !/[⁰¹²³⁴⁵⁶⁷⁸⁹]/.test(question) && ceilingLesson(q);
+  if (ceiling) return ceiling;
   const osmosis = osmosisLesson(q);
   if (osmosis) return osmosis;
   if (/供需|供给.*需求|需求.*供给|冰淇淋/.test(q) && /需求|供给|成本/.test(q) && /价格|均衡|销量|供需/.test(q) && !/\d|弹性系数|税率|垄断/.test(q)) {

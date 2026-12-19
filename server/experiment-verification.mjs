@@ -738,9 +738,12 @@ function verifyModel(kind, p, m, input, section, signedRegions) {
     case "ceiling": {
       if (![input.supply, input.demand, input.intercept].every(positive) || !finite(p.cap) || p.cap < 0)
         fail("market", "请检查限价和供需斜率。");
-      same("供需交点", m.equilibrium * (input.supply + input.demand), input.intercept);
+      const offset=input.offset ?? 0;
+      if (!finite(offset) || !positive(m.equilibrium) || m.equilibrium*input.supply+offset <= 0)
+        fail("market", "供需交点必须对应正价格和正数量。");
+      same("供需交点", m.equilibrium * (input.supply + input.demand)+offset, input.intercept);
       same("成交价", m.price, Math.min(p.cap, m.equilibrium));
-      same("供给量", m.supply, m.price * input.supply);
+      same("供给量", m.supply, Math.max(0, m.price * input.supply+offset));
       same("需求量", m.demand + input.demand * m.price, input.intercept);
       same("短缺量", m.shortage, m.demand - m.supply, input.intercept);
       return result("线性供需 · 价格上限", "限价约束", "交点与短缺量");

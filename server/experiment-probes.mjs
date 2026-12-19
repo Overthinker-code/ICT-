@@ -36,7 +36,7 @@ export function liveConcept(kind, input, p) {
     case "fourierSquare":
       return { measurements: fourierReadings(p) };
     case "ceiling":
-      return { measurements: marketCeiling(p.cap, input.supply, input.intercept, input.demand) };
+      return { measurements: marketCeiling(p.cap, input.supply, input.intercept, input.demand, input.offset) };
     case "curveArea":
       return { measurements: curveAreaReadings(p, input) };
     case "lamps":
@@ -91,7 +91,8 @@ function controls(kind, p, input) {
     case "fourierSquare":
       return [p, ...[0, 1, 1 / (2 * p.termCount), -0.5].map((phasePi) => ({ ...p, phasePi }))];
     case "ceiling":
-      return [p, { cap: 0 }, { cap: input.intercept / (input.supply + input.demand) }];
+      return [p, { cap: 0 }, { cap: (input.intercept-(input.offset??0)) / (input.supply + input.demand) },
+        ...(input.next==null ? [] : [{cap:input.next}])];
     case "curveArea":
       return [p, ...[0, 25, 50, 100].map((sweep) => ({ sweep, probePercent: sweep }))];
     case "lamps":
