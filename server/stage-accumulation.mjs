@@ -55,10 +55,13 @@ function candidates(p) {
 }
 export function compileAccumulation(source) {
   need(
-    source && Object.keys(source).every((k) => ["vertices", "mode", "start", "width", "range"].includes(k)),
+    source &&
+      Object.keys(source).every((k) => ["vertices", "mode", "start", "width", "range", "signal"].includes(k)),
     "只传完整折线、窗口宽度、模式、左界范围与初值。",
   );
   const { vertices: v, width, mode, range } = source;
+  need(source.signal === undefined || source.signal === "velocity", "速度信号须为 velocity。");
+  const velocity = source.signal === "velocity";
   need(
     Array.isArray(v) &&
       v.length >= 2 &&
@@ -123,10 +126,19 @@ export function compileAccumulation(source) {
     ],
     stops,
     readings: [
-      { key: "integral", label: p.absolute ? "几何面积" : "定积分", expr: "areaNow" },
+      {
+        key: "integral",
+        label: velocity ? (p.absolute ? "路程" : "位移") : p.absolute ? "几何面积" : "定积分",
+        expr: "areaNow",
+      },
+      {
+        key: "companion",
+        label: velocity ? (p.absolute ? "位移" : "路程") : p.absolute ? "定积分" : "几何面积",
+        expr: p.absolute ? "oriented" : "magnitude",
+      },
       { key: "rate", label: "变化率", expr: "marginal" },
-      { key: "left", label: "左端高度", expr: "leftHeight" },
-      { key: "right", label: "右端高度", expr: "rightHeight" },
+      { key: "left", label: velocity ? "左端速度" : "左端高度", expr: "leftHeight" },
+      { key: "right", label: velocity ? "右端速度" : "右端高度", expr: "rightHeight" },
     ],
   };
 }
@@ -140,7 +152,8 @@ export function verifyAccumulation(p, shot) {
     } = shot,
     v = p.source.vertices;
   const end = u + p.source.width;
-  let area = 0,
+  let signed = 0,
+    absolute = 0,
     L,
     R;
   const g = (y) => (p.source.mode === "absolute" ? Math.abs(y) : y);
@@ -155,14 +168,18 @@ export function verifyAccumulation(p, shot) {
       h = y(hi);
     if (L == null) L = l;
     R = h;
-    const sum = p.source.mode === "absolute" && l * h < 0 ? (l * l + h * h) / Math.abs(h - l) : g(l) + g(h);
-    area += ((hi - lo) * sum) / 2;
+    const sum = l * h < 0 ? (l * l + h * h) / Math.abs(h - l) : Math.abs(l) + Math.abs(h);
+    absolute += ((hi - lo) * sum) / 2;
+    signed += ((hi - lo) * (l + h)) / 2;
   }
   need(L != null && R != null, "移动区间与已知函数没有交集。");
   const scale = Math.max(...v.map(([, y]) => Math.abs(y)), 1e-5);
   same("窗口左边", r.left, L, scale);
   same("窗口右边", r.right, R, scale);
-  same("累计读数", r.integral, area, scale * p.source.width);
+  const useAbs = p.source.mode === "absolute";
+  same("累计读数", r.integral, useAbs ? absolute : signed, scale * p.source.width);
+  if (Object.hasOwn(r, "companion"))
+    same("有向与几何累计量", r.companion, useAbs ? signed : absolute, scale * p.source.width);
   same("窗口两边之差", r.rate, g(R) - g(L), scale);
   need(
     r.integral <= p.maximum.value + p.atol && r.integral >= p.minimum.value - p.atol,

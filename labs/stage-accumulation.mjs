@@ -17,7 +17,8 @@ function curve(g, pts, color) {
 }
 function graph(stage, p, move) {
   const { low, high, nodes, width, maximum, minimum } = p;
-  const sign = p.absolute ? "几何面积" : "有向积分";
+  const velocity = p.source.signal === "velocity";
+  const sign = velocity ? (p.absolute ? "路程" : "位移") : p.absolute ? "几何面积" : "有向积分";
   const svg = el(stage, "svg", {
     role: "group",
     viewBox: "0 0 720 345",
@@ -38,7 +39,7 @@ function graph(stage, p, move) {
     A = (a) => 253 - ((a - min) / (max - min)) * 168;
   const label = numberLabel;
   for (const [a, b, z, t, y] of [
-    [44, 383, Y(0), "f (x)", top],
+    [44, 383, Y(0), velocity ? "v (t)" : "f (x)", top],
     [463, 685, A(0), "A (u)", max],
   ]) {
     pill(svg, a - 36, 8, b - a + 62, 328, "#fbfdfd", line, 11);

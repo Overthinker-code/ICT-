@@ -1,3 +1,4 @@
+import { orderedCoordinates } from "./stage-origin.mjs";
 import { declaredChain, interceptTriangle } from "./affine-input.mjs";
 import { discretePrompt, discreteSchema } from "./discrete-schema.mjs";
 // A hint narrows *how to describe the first tool call*. Values, boundaries,
@@ -84,7 +85,7 @@ const contracts = [
   [
     "discrete:mixture",
     /调匀|浓度|溶液|溶质|盐水|糖水|糖浆|混合液|果汁|牛奶|纯度|solution|mixture/i,
-    /倒[出掉去]|抽[出去取]|取出|加入|换出|舀出|稀释|补水|补液|pour|remove|replace|dilut/i,
+    /倒[出掉去]|抽[出去取]|取出|加入|换出|舀[出走去]|稀释|补水|补液|补回|pour|remove|replace|dilut/i,
     /\d/,
   ],
   [
@@ -123,8 +124,8 @@ const contracts = [
   [
     "accumulation",
     /折线|分段线性|分段一次|分段直线|帐篷|三角波|绝对值函数|\|[^|\n]*[xtu][^|\n]*\||piecewise.linear|polyline/i,
-    /移动|平移|窗口|矩形|条带|竖条|区间|覆盖|拖动|滑动|moving|sliding/i,
-    /面积|累计|积分|积累|integral|area/i,/\d/,
+    /移动|平移|窗|矩形|时间框|条带|竖条|区间|覆盖|拖动|滑动|moving|sliding/i,
+    /面积|累计|积分|积累|位移|路程|integral|area|distance|displacement/i,/\d/,
   ],
   [
     "imaging",
@@ -389,6 +390,17 @@ export function sceneAffinity(query, { editing = false, priorQuery = "" } = {}) 
         : [],
     ),
   );
+  // A generic series or tape is a possible rendering, not the law.
+  // Prefer the measured x-interval or the conserved mass when both fit.
+  if (hits.has("accumulation") && !/面积|积分|累计|积累|integral|area/i.test(q)
+      && !/宽|窗|时间框|持续|任意.{0,5}秒|连续.{0,5}秒|区间|window|interval/i.test(q))
+    hits.delete("accumulation");
+  if (hits.has("accumulation") && orderedCoordinates(q)) {
+    hits.delete("profile");
+    hits.delete("trace:series");
+  }
+  if (hits.has("discrete:mixture") && /搅匀|混匀|调匀|浓度|溶液|混合液|solution/i.test(q))
+    hits.delete("discrete:parts");
   if (hits.size === 1) {
     const [protocol, kind] = hits.values().next().value.split(":");
     return { method: "compose_scene", protocol, ...(kind && { kind }) };
@@ -416,11 +428,11 @@ export function stagePrompt(focus) {
   if (focus.kind === "triangle")
     return "用 compose_scene 的 affine 直线族及 triangle:true。保留原斜率、截距与参数初值。可自由改变的截距未给范围时，演示区间包含零与初值的相反数。";
   if (field === "accumulation")
-    return "用 compose_scene 的 accumulation。将给出的函数化成点列，列出所有折点及定义域端点。mode=absolute 求几何面积，signed 为带符号的积分。width 是窗口宽度，range 是允许的左边界区间。";
+    return "用 compose_scene 的 accumulation。将给出的函数化成点列，列出所有折点及定义域端点。mode=absolute 求几何面积或路程，signed 为带符号的积分或净位移。同时询问两者时以所求极值为主，系统会联算两种。width 是窗口宽度，range 是允许的左边界区间。";
   if (field === "imaging")
     return "用 compose_scene 的 imaging 录入物与屏的固定坐标，长度单位给外层 unit。给的是清晰位置就传 positions 数组，由它们反求焦距。不要把尝试位置当作清晰位置。";
   if (field === "projections")
-    return "用 compose_scene 的 projections，按视线方向列出每一列的最大高度。俯视图只传占位，说明前后排次序。";
+    return "用 compose_scene 的 projections，按视线方向列出每一列的最大高度。俯视图只传占位。俯视图行顺序 rowOrder 与侧视高度顺序 rightOrder 分开判断；按从前到后逐排给高度时 rightOrder=frontFirst。";
   if (field === "layers")
     return "用 compose_scene 的 layers。在不透明底色上按从下到上排列色层，名称短，alpha是不透明度，0全透、1不透。输入线性 RGB 原数值，不预乘。";
   if(focus.kind==="sparse")return "用 compose_scene 的 trace，kind=sparse。每个向量只录入给出的非零项 [下标,值]，保留单位下标、顺序及正负号。点积 op=dot，公共下标 op=intersection，没给维度就省略 size。";

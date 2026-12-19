@@ -38,7 +38,7 @@ export function narrationGuide(verified, guide = coreGuide) {
   if (verified.type === "dynamicScene" && verified.evidence?.layers)
     return guide+"用线性 RGB 自下向上覆盖，每层都和已有结果混合。用 layers.experiments 给定的中间通道与最终值解释换序，区分图层不透明度、最终覆盖权重和底色的贡献。";
   if (verified.type === "dynamicScene" && verified.evidence?.accumulation)
-    return guide+"固定宽度积分。逐段列出两端的高度差，给出 A′ 的符号与面积最大最小位置，用切出的梯形复核。intervals 的每一对表示左端点 u 的最优区间，两个值相同为单点。区分几何面积与带符号积分。";
+    return guide+"固定宽度积分。先按原始相邻坐标求每段斜率和直线，导数每换段要重算。companion 是另一种累计量，mode=signed 时 integral 是位移或定积分，companion 是路程或几何面积；absolute 时反过来。逐段列出两端的高度差，给出 A′ 的符号与面积最大最小位置，用切出的梯形复核。intervals 的每一对表示左端点 u 的最优区间，两个值相同为单点。区分几何面积与带符号积分。";
   if (verified.type === "dynamicScene" && verified.evidence?.imaging)
     return guide+"在光屏清晰位置，代入物距 u 和镜屏距 w，求 f = uw / (u+w)。一般位置 w 并不是像距 v。按 imaging.sharp 列出全部清晰位置与有向放大率 β=−v/u。物在焦面上时不报有限的像距或放大率。";
   if (verified.type === "dynamicScene" && verified.evidence?.quotient)

@@ -1,4 +1,5 @@
 import { focusDraws } from "./draws-audit.mjs";
+import { alignWindow, alignProjections } from "./stage-origin.mjs";
 import { compileLayers, layersGuide } from "./stage-layers.mjs";
 import { compileAccumulation, accumulationGuide } from "./stage-accumulation.mjs";
 import { compileImaging, imagingGuide } from "./stage-imaging.mjs";
@@ -174,6 +175,8 @@ function resolveProtocol(raw, previous, question) {
   const types = [...Object.keys(specializations), "rolling", "optics"].filter((k) => raw[k] != null);
   if (types.length > 1) throw Error("请只选一种装配约束。");
   const [type] = types;
+  if(type==="projections")return compileProjections(alignProjections(raw.projections,question),spatialUnit(raw.unit));
+  if(type==="accumulation")return compileAccumulation(alignWindow(raw.accumulation,question));
   if (type && Object.hasOwn(specializations, type))
     return specializations[type](raw[type], type==="trends"? text(raw.unit,12):spatialUnit(raw.unit), previous);
   return raw.optics?.angles ? hingedMirrors(raw.optics) : compileRolling(raw, question);

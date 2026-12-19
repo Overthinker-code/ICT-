@@ -1,6 +1,14 @@
 // Continuous polygonal signals. All panel coordinates, meters and messages
 // use the same variable u; the shaded region is never inferred from pixels.
-export const accumulationKeys = ["endX", "leftHeight", "rightHeight", "areaNow", "marginal"];
+export const accumulationKeys = [
+  "endX",
+  "leftHeight",
+  "rightHeight",
+  "areaNow",
+  "marginal",
+  "oriented",
+  "magnitude",
+];
 export const numberLabel = (n) => String(+n.toPrecision(6)).replace("-", "−");
 export function heightAt(points, x) {
   const i = points.findIndex(([s]) => s >= x);
@@ -20,20 +28,32 @@ export function crop(points, x0, x1) {
 export function accumulationTerms(p, { start }) {
   const endX = start + p.width;
   const segments = crop(p.nodes, start, endX);
-  let areaNow = 0;
+  let oriented = 0,
+    magnitude = 0;
   const weight = (y) => (p.absolute ? Math.abs(y) : y);
   for (let i = 1; i < segments.length; i++) {
     const [a, y] = segments[i - 1],
       [b, z] = segments[i];
-    areaNow += ((b - a) * (weight(y) + weight(z))) / 2;
+    const area = ((b - a) * (y + z)) / 2;
+    // The compiler splits every zero crossing; each trapezoid has one sign.
+    oriented += area;
+    magnitude += Math.abs(area);
   }
   const leftHeight = segments[0][1],
     rightHeight = segments.at(-1)[1];
   const marginal = weight(rightHeight) - weight(leftHeight);
-  return { endX, leftHeight, rightHeight, areaNow, marginal };
+  return {
+    endX,
+    leftHeight,
+    rightHeight,
+    areaNow: p.absolute ? magnitude : oriented,
+    marginal,
+    oriented,
+    magnitude,
+  };
 }
 export function accumulationCaption(p, start) {
-  const { endX, areaNow, marginal } = accumulationTerms(p, { start }),
+  const { endX, areaNow, marginal, oriented, magnitude } = accumulationTerms(p, { start }),
     f = numberLabel;
   const atEnd = Math.abs(start - p.high) < p.xtol;
   const text = atEnd
@@ -43,6 +63,19 @@ export function accumulationCaption(p, start) {
       : marginal > 0
         ? "右端贡献较大，向右微移时读数增大。"
         : "左端贡献较大，向右微移时读数减小。";
+  if (p.source.signal === "velocity")
+    return (
+      "在 [" +
+      f(start) +
+      ", " +
+      f(endX) +
+      "] 内，位移 " +
+      f(oriented) +
+      "，路程 " +
+      f(magnitude) +
+      "。" +
+      text
+    );
   return (
     "[" +
     f(start) +
