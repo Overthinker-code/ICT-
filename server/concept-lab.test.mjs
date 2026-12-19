@@ -171,7 +171,7 @@ test("live curve lessons reject unusable axes and executable or constant formula
   assert.deepEqual(curveLesson({...spec,parameter:{...spec.parameter,step:.5}}),lesson);
   assert.equal(curveLesson({...spec,formula:"x/(k-225)",y:{label:"体积",unit:"L"}}),null);
   assert.ok(diagramCandidate("每月增长 8%，从 350 件开始，想观察增长曲线。","auto"));
-  for(const formula of ["window.alert(x)","k/0","k/(x-50)","k*x*0","k+notDefined(x)"])
+  for(const formula of ["window.alert(x)","k/0","k/(x-50)","k/(x-119.123)","x/(k-110.617)","x*ln((k-135.17)^2-0.00001)","k*x*0","k+notDefined(x)"])
     assert.equal(curveLesson({...spec,formula,y:{label:"体积",unit:"L"}}),null);
   assert.equal(curveLesson({...spec,x:{...spec.x,min:0}}),null);
   assert.equal(curveLesson({...spec,x:{...spec.x,max:150}}),null);

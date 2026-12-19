@@ -1,3 +1,4 @@
+import { auditOperands } from "./plot-domain.mjs";
 import { z } from "zod";
 import { scalarCompiler } from "../math-mcp/scalar-expression.mjs";
 
@@ -33,7 +34,21 @@ export function curveLesson(raw) {
       /\bt\b/.test(formula) || !!parameter !== /\bk\b/.test(formula)) return null;
   let evaluate;
   try {
-    evaluate = scalarCompiler(parameter ? { k: 0 } : {}, 1e8)(formula, true);
+    // This widget represents a *continuous* curve on a finite rectangle.
+    // A separate renderer supports functions intentionally split into branches.
+    const operands = [];
+    const variables = parameter ? { k: parameter.initial, x: x.initial } : { x: x.initial };
+    const atPoint = scalarCompiler(variables, 1e8, (...pair) => operands.push(pair))(formula);
+    evaluate = (values, position) => atPoint({ x: position, k: values.k });
+    if (operands.length) {
+      const fields = [["x", x], ...(parameter ? [["k", parameter]] : [])];
+      auditOperands(operands, fields, variables);
+      if (parameter) for (const t of [0, .25, .5, .75, 1]) {
+        auditOperands(operands, fields, {
+          x: x.min + t * (x.max - x.min), k: parameter.min + t * (parameter.max - parameter.min)
+        });
+      }
+    }
   } catch {
     return null;
   }
