@@ -6,6 +6,7 @@ import { compileAccumulation, accumulationGuide } from "./stage-accumulation.mjs
 import { compileHelix, helixGuide } from "./stage-helix.mjs";
 import { compileImaging, imagingGuide } from "./stage-imaging.mjs";
 import { compileQuotient, quotientGuide } from "./stage-quotient.mjs";
+import {compileRig,rigSchemas} from "./rigging-input.mjs";
 import { prepareRigging } from "./stage-rigging.mjs";
 import { compileLevels,levelsGuide } from "./stage-levels.mjs";
 import { composeDiscrete, discreteGuide } from "./discrete-tool.mjs";
@@ -55,6 +56,7 @@ export const stageTool = {
       affine: { type: "object", description: affineGuide },
       layers: {type:"object",description:layersGuide},
       accumulation: {type:"object",description:accumulationGuide},
+      ...rigSchemas,
       helix: {type:"object",description:helixGuide},
       imaging: {type:"object",description:imagingGuide},
       quotient: {type:"object",description:quotientGuide},
@@ -193,6 +195,7 @@ function resolveProtocol(raw, previous, question) {
   return raw.optics?.angles ? hingedMirrors(raw.optics) : compileRolling(raw, question);
 }
 function describeProtocol(input) {
+  if(input.rigging?.spec)return {...input.rigging.spec,unit:input.unit,stops:input.stops};
   const { stops, unit, points, objects, values, readings } = input;
   if (input.optics)
     return {
@@ -225,7 +228,8 @@ export function stageLab(args, previous, question = "") {
   if (!args || typeof args !== "object" || JSON.stringify(args).length > 26000)
     throw Error("请精简场景数据。");
   const title = text(args.title, 52, "动态实验");
-  const raw = args;
+  const prescribedRig=compileRig(args,previous);
+  const raw = prescribedRig?.graph ?? args;
   args = resolveProtocol(raw, previous, question);
   if (raw.slider) checkAnchor(question,raw.slider,spatialUnit(raw.unit));
   const protocol = args !== raw ? protocolFields.find((k) => args[k]) : null;
@@ -303,6 +307,10 @@ export function stageLab(args, previous, question = "") {
   }
   if (!protocol && !args.optics) {
     const stops = prepareRigging(input, series(args, "stops", "title set note"), previous, question);
+    if(prescribedRig){
+      if(!input.rigging)throw Error("装置状态与输入规律不一致，未生成未经核验的图解。");
+      input.rigging.spec=prescribedRig.spec;
+    }
     if (stops) args = { ...args, stops };
   }
   compileRayPath(input, args.optics, question);
@@ -420,6 +428,7 @@ export function composeStage(args, previous, question = "") {
     input.trends ? input.trends.source.series.length+" 组 · "+input.trends.x.length+" 项观测 · "+(input.trends.source.patience ? (input.trends.stop ? "第 "+input.trends.stop+" 项首次停止" : "未触发早停") : "逐项同步对照") :
     input.layers ? "线性 RGB · 已核对各层可见权重和合成通道" :
     input.accumulation ? "移动积分 · 已核对每段面积和两端变化率" :
+    input.rigging ? (input.rigging.kind==="pulley"?"定滑轮 · 已核对张力、位移和绳长":"压板 · 已核对接触位置、受力和力矩") :
     input.helix ? (input.helix.field?"磁场中的回旋":"空间螺线")+" · 已核对半径、螺距与旋向" :
     input.imaging ? "薄透镜成像 · 已复核光心与边缘射线在屏上的交点" :
     input.quotient ? "分母零点 · "+(input.quotient.cancelled?"可去间断点":"竖直渐近线")+" · 已核对轴截点" :
@@ -437,7 +446,7 @@ export function composeStage(args, previous, question = "") {
     type: lab.kind,
     evidence,
     solvedByConstraint:
-      !!(input.optics || protocolFields.some((k) => input[k])) &&
+      !!(input.optics || input.rigging?.spec || protocolFields.some((k) => input[k])) &&
       (!input.field || input.field.complete) &&
       !/详细推导|严谨证明|证明题|逐式|prove|derive in detail/i.test(question),
     controls: input.controls,

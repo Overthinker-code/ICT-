@@ -28,6 +28,8 @@ export const editStageTool = {
       affine: schema.affine,
       layers:schema.layers,
       accumulation:schema.accumulation,
+      hoist:{...schema.hoist,required:[]},
+      springBed:{...schema.springBed,required:[]},
       helix:schema.helix,
       imaging:schema.imaging,
       quotient:schema.quotient,
@@ -90,6 +92,7 @@ export function editGuide(prior) {
     for (const key of ["layers", "transmission", "trends", "slider", "span", "accumulation", "helix", "imaging", "quotient", "levels", "intersections", "projections", "field", "flight", "profile", "motion"])
       if (input[key]) return { [key]: input[key].source, unit };
     if (input.optics?.angles) return { optics: { angles: input.optics.angles } };
+    if(input.rigging?.spec)return {...input.rigging.spec,unit};
     if(input.rigging?.source){
       const source=input.rigging.source;
       return {...source,objects:source.objects.map((o,index)=>({...o,index}))};
@@ -176,6 +179,14 @@ export function reviseStage(prior, change, question) {
     if (prior.kind === "traceScene")
       return composeStage({ title, trace: updateTrace(prior, change, question) }, prior, question);
     if (change.trace) return invalid("离散过程需要另建场景。");
+    for(const key of ["hoist","springBed"]){
+      if(!Object.hasOwn(change,key)) continue;
+      const base=input.rigging?.spec?.[key], patch=change[key];
+      if(!base || !patch || typeof patch!=="object" || Array.isArray(patch) || !Object.keys(patch).length ||
+        Object.keys(change).some(k=>!["title","version",key].includes(k)))
+        return invalid("用当前装置的原始量更新条件，保留单位。");
+      return composeStage({title,[key]:{...base,...patch},unit:input.unit},prior,question);
+    }
     if (input.optics?.angles && change.optics?.angles) {
       return composeStage({ title, optics: { angles: change.optics.angles } }, prior, question);
     }

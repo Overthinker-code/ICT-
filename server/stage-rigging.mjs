@@ -341,7 +341,14 @@ function keyFrames(plan, stops, previous, question) {
     }
     for (const { gap } of plan.parts) if (gap > 0)
       insert(gap, "接触 " + gap + " " + c.unit, "刚接触的弹簧压缩量为零，继续下压后才开始提供弹力。");
-    const target = only([...clean(question).matchAll(/(?<![\d./+\-−])(\d+(?:\.\d+)?)\s*(?:N|牛顿)(?!\s*(?:\/|每|·|\w))/g)]);
+    const forces=[...clean(question).matchAll(/(?<![\d./+\-−])(\d+(?:\.\d+)?)\s*(?:N|牛顿)(?!\s*(?:\/|每|·|\w))/g)];
+    // A force per increment ("每压 1 cm 多 2 N") describes a rate.
+    // Do not turn either of the individual rates into a target stop.
+    const target=only(forces.filter(m=>{
+      const phrase=m.input.slice(0,m.index).split(/[，。？！,;；]/).at(-1);
+      return !/每|劲度|刚度|增量/.test(phrase)&&
+        (forces.length===1||/总弹力|合力|支持力|外力|下压力|为|是|达到|等于/.test(phrase));
+    }));
     const F = Number(target?.[1]);
     const d = depthFor(plan, F);
     if (d !== undefined) insert(d, F + " N", "读出总弹力达到该值时的压板位移。");

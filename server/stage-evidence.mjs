@@ -129,7 +129,16 @@ export function stageEvidence(lab) {
   const move = input.points.filter((p) => p.drag).map(({ id, drag, dragY }) => ({ id, drag, dragY }));
   const evidence = { law: conclusions(input), initial: snapshot(defaults), observations, dragHandles: move };
   if(input.rigging?.law)evidence.rigging=input.rigging.law;
-  if(input.slider) evidence.slider=input.slider;
+  if(input.slider) {
+    const {source:{length:L},offset:d}=input.slider;
+    evidence.slider={...input.slider};
+    if(d!=null){
+      const first=model.frame({w:0}).measurements.radius;
+      const last=model.frame({w:L}).measurements.radius;
+      evidence.slider.fullTravel={w:[0,L],originDistanceAtEnds:[first,last].map(rounded),
+        range:[Math.min(first,last),Math.max(first,last)].map(rounded),law:"OP²=d²+(1−2d/L)w²"};
+    }
+  }
   if(input.layers) evidence.layers=layerEvidence(input,defaults);
   if(input.accumulation){
     const {source,maximum,minimum,events}=input.accumulation;
@@ -188,6 +197,22 @@ const clean = (x) =>
 const fmt = (x) => (Math.abs(x) < 1e-11 ? 0 : Number(x.toPrecision(6)));
 const pair = (xy) => "(" + xy.map(fmt).join(", ") + ")";
 export function stageOpening(input, evidence) {
+  if(input.rigging?.law){
+    const law=input.rigging.law;
+    if(law.system==="fixedPulley"){
+      const side=law.heavy==="left"?"左":"右";
+      const turn=law.turnAtSeconds;
+      return side+"边较重，加速度向下，大小为 "+fmt(law.heavyDownAcceleration)+" m/s²。两侧张力相同，都是 "+fmt(law.tensionN)+" N。"+
+        (turn?"到 "+fmt(turn)+" 秒时速度为零，随后反向。比较这一刻与计时起点的高度。":
+         "拖动时间滑块，对照虚线量出两侧相反的位移。");
+    }
+    if(law.system==="springSupport"){
+      const contacts=law.supports.map(o=>o.gap).sort((a,b)=>a-b);
+      const cuts=[...new Set(contacts.filter(gap=>gap>0))].map(x=>x+" "+law.unit);
+      return (cuts.length?"下压到 "+cuts.join("、")+" 时，有新的弹簧接触压板。":"各弹簧从一开始就接触压板。")+
+        "拖动压板，看哪一根先缩短。每增加一根受压弹簧，总弹力的斜率就增加这根弹簧的劲度系数。";
+    }
+  }
   if(input.layers) return layerStatus(input.layers,stageCompiler(input).defaults);
   if (input.accumulation) {
     const p=input.accumulation, f=partLabel;

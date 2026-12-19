@@ -219,6 +219,7 @@ export function verifySliderFrame(slider, { points, vars, measurements: m, objec
     close("横轴投影", m.px, (L - d) * Math.cos(theta));
     close("纵轴投影", m.py, d * Math.sin(theta));
     close("标记距原点", m.radius, distance(P, O));
+    same("滑轨全程的标记半径", m.radius ** 2, d ** 2 + (1 - 2 * d / L) * Math.min(w, L) ** 2, L * L);
     need(
       objects.some((o) => o.type === "trail" && o.refs.includes("P")),
       "记号需要相应的轨迹。",

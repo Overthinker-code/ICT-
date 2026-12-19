@@ -5,6 +5,8 @@ import { discretePrompt, discreteSchema } from "./discrete-schema.mjs";
 // equations and steps are extracted by the model and checked by the solver.
 // Uncertain or competing fits retain the normal menu. A retry always reopens it.
 const contracts = [
+  ["hoist",/定滑轮|阿特伍德|atwood/i,/(?:kg|千克|公斤)/i,/左|right/i,/右|left/i,/(\b[gG]|重力加速度)\s*(?:[取为是=]|约)*\s*\d/,/\d\s*(?:秒|s\b)/],
+  ["springBed",/弹簧|压簧/,/压板|平板|板.{0,6}(?:竖直|下移)/,/弹力|支持力|反力|受力/,/间隙|隔|低|空隙|接触|压缩|受压/,/\d\s*(?:N|牛)/i],
   ["layers",
    /透明度|半透明|alpha|opacity/i,
    /底色|黑底|白底|背景|覆盖|叠加|图层|layer|composit/i,
@@ -331,6 +333,8 @@ const structured =
 const partialChange =
   /改[为成到]|换[为成]|改一下|重画|调[高低到成]|翻倍|减半|反向|逆序|继续画|再(?:把|加|试)|如果把|其余.{0,5}不[变动]|反过来|叠加|重复上一|保持.{0,16}其[他余]/;
 const incompatible = {
+  hoist:/动滑轮|滑轮组|转动惯量为|斜面|碰撞|有质量的滑轮|克服摩擦|摩擦系数|等质量|质量相同|质量相等|滑轮质量(?:为|是|\d)|弹簧|绳长(?:为|是|约|\d)/,
+  springBed:/串联|振动|悬挂|受拉|原长|自然长度|弹簧秤|动能|势能|斜面|转动|任意倾斜/,
   quotient:/根号|√|对数|sin|cos|ln\s*\(|x\s*\^\s*[3-9]|x³|分段函数|参数.*取值范围|阶导|积分|行列式/i,
   levels: /二次|曲线|圆弧|抛物线|三角函数|倒数|电压|合力|integral|parabola|quadratic/i,
   projections: /(?:左视|(?:允许|可以|可)悬空|空心|打孔|截面|截去|圆柱|棱锥|透视|perspective|overhang)/i,
@@ -447,6 +451,8 @@ export function stagePrompt(focus) {
     return "用 compose_scene 的 affine 直线族及 triangle:true。保留原斜率、截距与参数初值。可自由改变的截距未给范围时，演示区间包含零与初值的相反数。";
   if (field === "accumulation")
     return "用 compose_scene 的 accumulation。将给出的函数化成点列，列出所有折点及定义域端点。mode=absolute 求几何面积或路程，signed 为带符号的积分或净位移。同时询问两者时以所求极值为主，系统会联算两种。width 是窗口宽度，range 是允许的左边界区间。";
+  if(field==="hoist")return "用 compose_scene 的 hoist。只抄录两侧总质量、g、到哪个时刻和右侧初速度。向下为正，左侧向下初速需变号。不要先解题。";
+  if(field==="springBed")return "用 compose_scene 的 springBed。按同一长度单位传最大下压量 stroke、每支弹簧的初始间隙 gaps 与每单位压缩量对应的弹力增量 rates。两个数组严格从左至右排列，初始刚好接触时填 0。";
   if (field === "helix")
     return "用 compose_scene 的 helix 传题面原始数据。磁场题只给 mass、charge、field、parallel、perpendicular，留原单位或换 SI 数值，保留电荷与轴向符号。仅纯几何题给 radius、pitch、period、hand。";
   if (field === "imaging")

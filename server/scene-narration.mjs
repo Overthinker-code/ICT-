@@ -42,7 +42,7 @@ export function narrationGuide(verified, guide = coreGuide) {
   if (verified.type === "dynamicScene" && verified.evidence?.layers)
     return guide+"用线性 RGB 自下向上覆盖，每层都和已有结果混合。用 layers.experiments 给定的中间通道与最终值解释换序，区分图层不透明度、最终覆盖权重和底色的贡献。";
   if (verified.type === "dynamicScene" && verified.evidence?.slider)
-    return guide+"两端只沿非负坐标轴移动，轨迹必须注明范围。分点在杆内部时，利用半轴长度和参数区间判断是四分之一圆弧还是四分之一椭圆弧。距离原点变化只能排除以原点为圆心，不能单独排除其他圆。";
+    return guide+"引用 fullTravel 中的两个端点和范围。observations 是选取的试验位置，不能代替端点。两端只沿非负坐标轴移动，轨迹必须注明范围。分点在杆内部时，利用半轴长度和参数区间判断是四分之一圆弧还是四分之一椭圆弧。距离原点变化只能排除以原点为圆心，不能单独排除其他圆。";
   if (verified.type === "dynamicScene" && verified.evidence?.accumulation)
     return guide+"固定宽度积分。优先逐段引用 derivative 中的 right、left 和 rightMinusLeft，前两者已代入端点，变量都是 u，不要再次平移。峰值见 maximum 及 peak。companion 是另一种累计量，mode=signed 时 integral 是位移或定积分，companion 是路程或几何面积；absolute 时反过来。先用两端高度差与 A′ 的正负找极值。decomposition 是第一处最优窗口，strips 按折点和零点切开，每行依次为横坐标起止、高度起止、有向面积。用这几块复核，不跨折点硬套同一条直线。上方面积 P、下方面积大小 N 均为非负，位移 P−N，路程 P+N，两者相差 2N。不要重新猜测折点或扩大非负区间。intervals 的每一对表示左端点 u 的最优区间，两个值相同为单点。区分几何面积与带符号积分。";
   if (verified.type === "dynamicScene" && verified.evidence?.imaging)
@@ -52,7 +52,7 @@ export function narrationGuide(verified, guide = coreGuide) {
   if (verified.type === "dynamicScene" && verified.evidence?.levels)
     return guide+"从首个探针和横线出发逐段说明交点，按 levels 中的边界与开区间逐一核对。筛选指定根数时先保留 count 等于目标的每一项，合并相邻范围时不能填入被排除的点。重合段有无穷多个解，空心点本身不取值。";
   if (verified.type === "dynamicScene" && verified.evidence?.projections)
-    return guide+"核对正面各列和右侧各排的最大值。heights 每行从左到右，第一行是前排。将 initial.projected.count 称为初始搭法的块数，切换后画布会实时对照，勿把某次读数说成始终显示的答案。ways 是全部搭法数，minimumWays 是最少块数的搭法数。若问几种，有 arrangements 就逐排列出高度表，否则解释逐排计数。分清搭法总数、各块数的搭法数与块数种类。witnesses 是极值例子。同一格兼顾等高的行和列时只计一次。";
+    return guide+"核对正面各列和右侧各排的最大值。heights 每行按从左到右的顺序排列，第一行是前排。将 initial.projected.count 称为初始搭法的块数，切换后画布会实时对照，勿把某次读数说成始终显示的答案。ways 是全部搭法数，minimumWays 是最少块数的搭法数。若问几种，有 arrangements 就逐排列出高度表，否则解释逐排计数。分清搭法总数、各块数的搭法数与块数种类。witnesses 是极值例子。同一格兼顾等高的行和列时只计一次。";
   if (verified.type === "dynamicScene")
     return (
       guide +
