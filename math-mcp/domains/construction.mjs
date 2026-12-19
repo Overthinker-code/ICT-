@@ -56,7 +56,9 @@ export function constructionDomain(h, inputs, lessonTargets) {
       throw Error("请核对曲线名称与起止参数。");
     const graph=["t","x"].includes(String(x).trim());
     const stepped=/\b(?:floor|ceil)\s*\(/.test(x+" "+y);
-    return { label, min, max, x:compile(x,true), y:compile(y,true), graph, stepped, color:colors[i%colors.length] };
+    const tokens=graph && typeof y==="string" && /\b(?:sin|cos)\s*\(/.test(y)
+      ? y.match(/(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?|[A-Za-z][A-Za-z0-9_]*|[^\s]/g) : null;
+    return { label, min, max, x:compile(x,true), y:compile(y,true), graph, stepped, tokens, color:colors[i%colors.length] };
   });
   const points = new Map();
   for (const point of list("points", 16)) {
@@ -178,8 +180,181 @@ export function constructionDomain(h, inputs, lessonTargets) {
     flush();
   }
 
+  const mayOscillate=!segments.length&&!frame.equal&&curves.every(c=>c.graph)&&curves.some(c=>c.tokens);
+  const labels=[title,...Object.values(fields).map(f=>f.label),...measurements.map(r=>r.label),...curves.map(c=>c.label)].join(" ");
+  const timeAxis=/每秒|(?:时间|时刻|横轴|\bt)\s*[（(]?(?:s\b|秒)/i.test(labels);
+  const otherUnits=/毫秒|微秒|kHz|MHz|千赫|兆赫|\bms\b/i.test(labels);
+
+  // Recognise a finite sum of sinusoids with affine phases. Work on the
+  // already validated scalar grammar. Unsupported operations keep the
+  // ordinary adaptive plot, never an inferred frequency or beat count.
+  function tones(tokens,p) {
+    if (!tokens) return;
+    const scalar=c=>({c,m:0,growth:0,waves:[]});
+    const constant=a=>!a.m&&!a.growth&&!a.waves.length;
+    const scale=(a,k)=>({c:k*a.c,m:k*a.m,growth:a.growth,waves:a.waves.map(([w,d,r])=>[w,d,r*k])});
+    function sum(a,b) {
+      if(a.growth!==b.growth||a.waves.length+b.waves.length>16)return;
+      return {c:a.c+b.c,m:a.m+b.m,growth:a.growth,waves:a.waves.concat(b.waves)};
+    }
+    function product(a,b) {
+      if(constant(a))return scale(b,a.c);
+      if(constant(b))return scale(a,b.c);
+      if(a.growth||b.growth){
+        const base=product({...a,growth:0},{...b,growth:0});
+        if(base)return {...base,growth:a.growth+b.growth};
+        return;
+      }
+      if(a.m||b.m||2*a.waves.length*b.waves.length>16)return;
+      const out=sum(scale(a,b.c),scale(b,a.c));
+      if(!out)return;
+      out.c=a.c*b.c;
+      for(const [u,d,A] of a.waves)for(const [v,e,B] of b.waves)
+        for(const sign of [-1,1])out.waves.push([u+sign*v,d+sign*e,A*B/2]);
+      out.waves=out.waves.filter(t=>t[2]);
+      if(out.waves.length<=16)return out;
+    }
+    const power={"+":1,"-":1,"*":2,"/":2,"^":4};
+    let i=0;
+    function read(level) {
+      const op=tokens[i++];
+      let a;
+      if(op==="t"||op==="x")a={...scalar(0),m:1};
+      else if(op==="pi"||op==="e")a=scalar(op==="pi"?Math.PI:Math.E);
+      else if(Object.hasOwn(p,op))a=scalar(p[op]);
+      else if(Number.isFinite(+op))a=scalar(+op);
+      else if(op==="-"||op==="+"){
+        const term=read(3);if(!term)return;
+        a=scale(term,op==="-"?-1:1);
+      }else{
+        if(op!=="("&&tokens[i++]!=="(")return;
+        a=read(1);
+        if(!a||tokens[i++]!==")")return;
+        if(op!=="("){
+          if(constant(a)&&["sin","cos","abs","sqrt","exp"].includes(op))a=scalar(Math[op](a.c));
+          else if(op==="exp"&&!a.waves.length&&!a.growth&&Math.abs(a.c)<500)
+            a={...scalar(Math.exp(a.c)),growth:a.m};
+          else if((op==="sin"||op==="cos")&&!a.waves.length&&!a.growth)
+            a={...scalar(0),waves:[[a.m,a.c-(op==="sin"?Math.PI/2:0),1]]};
+          else return;
+        }
+      }
+      while(a&&Object.hasOwn(power,tokens[i])&&power[tokens[i]]>=level){
+        const sign=tokens[i++],b=read(power[sign]+Number(sign!=="^"));
+        if(!b)return;
+        if(sign==="+")a=sum(a,b);
+        else if(sign==="-")a=sum(a,scale(b,-1));
+        else if(sign==="*")a=product(a,b);
+        else if(sign==="/"&&constant(b)&&b.c)a=scale(a,1/b.c);
+        else if(sign==="^"&&constant(b)&&constant(a))a=scalar(a.c**b.c);
+        else if(sign==="^"&&constant(b)&&b.c===2)a=product(a,a);
+        else return;
+      }
+      return a;
+    }
+    const a=read(1);
+    if(!a||i!==tokens.length||![a.c,a.m,a.growth,...a.waves.flat()].every(Number.isFinite))return;
+    // A negative angular frequency is the same cosine with negated phase.
+    a.waves=a.waves.filter(t=>t[2]).map(([w,d,r])=>
+      [Math.abs(w),(w<0?-d:d)+(r<0?Math.PI:0),Math.abs(r)]).sort(([u],[v])=>u-v);
+    return a;
+  }
+
+  // At several oscillations per pixel a connected polyline fabricates
+  // low frequencies. Use the modulus of the sum of rotating phasors for
+  // an amplitude band. When even the modulation is too fast to resolve,
+  // give a conservative amplitude bound and label it as such.
+  function waveBand(curve,p,pixels,coordinates) {
+    const form=tones(curve.tokens,p);
+    if(!form?.waves.length)return;
+    const {waves,c,m,growth}=form, tau=2*Math.PI;
+    const lo=Math.max(frame.bounds[0],curve.min),hi=Math.min(frame.bounds[1],curve.max);
+    const span=hi-lo,frequency=waves.at(-1)[0]/tau;
+    const visible=pixels*span/(frame.bounds[1]-frame.bounds[0]);
+    if(!(span>0&&frequency*span>Math.max(12,visible/6)))return;
+    if(frequency*Math.max(span,Math.abs(lo),Math.abs(hi))>1e10)
+      throw Error("横坐标与振动周期相差过大，请平移横轴原点或缩短观察区间。");
+    const n=Math.max(160,Math.min(900,Math.ceil(pixels),Math.floor(4608/curves.length)));
+    const fast=waves.filter(t=>t[0]*span/tau>n/20);
+    if(!fast.length)return;
+    const slow=waves.slice(0,waves.length-fast.length);
+    const base=fast[0][0],delta=fast.at(-1)[0]-base;
+    const resolved=delta*span/tau<=n/16;
+    const pair=resolved&&fast.length===2&&!slow.length&&!m&&!growth;
+    const beat=pair?Number((delta/tau).toPrecision(12)):undefined;
+    const knots=new Set([lo,hi]);
+    // Include the exact amplitude maxima and minima of a pair.
+    for(let j=1;j<n;j++)knots.add(lo+span*j/n);
+    for(const [x] of coordinates.values())if(x>lo&&x<hi)knots.add(x);
+    let peak;
+    if(beat){
+      const phase=fast[1][1]-fast[0][1];
+      const origin=-phase/delta,half=.5/beat;
+      const first=Math.ceil((lo-origin)/half);
+      for(let j=0;j<=Math.ceil(span/half);j++){
+        const t=origin+(first+j)*half;
+        if(t>=lo&&t<=hi)knots.add(t);
+      }
+      peak=origin+Math.round(((lo+hi)/2-origin)*beat)/beat;
+      if(!(peak>=lo&&peak<=hi))peak=undefined;
+    }
+    const upper=[],lower=[];
+    for(const x of [...knots].sort((a,b)=>a-b)){
+      let center=c+m*x,re=0,im=0;
+      for(const [w,d,r] of slow)center+=r*Math.cos(w*x+d);
+      for(const [w,d,r] of fast){
+        if(!resolved){re+=r;continue;}
+        const phase=(w-base)*x+d;
+        re+=r*Math.cos(phase);im+=r*Math.sin(phase);
+      }
+      const gain=Math.exp(growth*x);
+      center*=gain;
+      const amplitude=Math.hypot(re,im)*gain;
+      if(!bounded(center+amplitude)||!bounded(center-amplitude))return;
+      upper.push([x,center+amplitude]);lower.push([x,center-amplitude]);
+    }
+    return {lo,hi,frequency,beat,peak,resolved,band:{upper,lower}};
+  }
+
+  function waveDetail(p,coordinates,bands,windowCenter) {
+    const distance=b=>windowCenter==null?0:Math.max(b.lo-windowCenter,windowCenter-b.hi,0);
+    const anchor=bands.reduce((a,b)=>distance(a)===distance(b)?a.frequency>=b.frequency?a:b:distance(a)<distance(b)?a:b);
+    const {lo,hi,frequency,beat,peak}=anchor;
+    const size=8/frequency,scale=10**Math.floor(Math.log10(size));
+    const width=Math.min(hi-lo,Math.round(size/scale)*scale);
+    const target=windowCenter??peak??(lo+hi)/2;
+    const start=Math.max(lo,Math.min(hi-width,target-width/2)),end=Math.min(hi,start+width);
+    const center=(start+end)/2;
+    const local=[];
+    for(const c of curves){
+      const min=Math.max(start,c.min),max=Math.min(end,c.max);
+      if(min<max)drawCurve({...c,min,max},p,coordinates,local);
+    }
+    const label=n=>Number(n.toFixed(Math.min(15,Math.max(0,Math.ceil(-Math.log10(width))+2))));
+    const seconds=!otherUnits&&(timeAxis||beat!=null&&measurements.some(r=>
+      /频差|差频|拍频|频率之差/.test(r.label)&&/(?:Hz|赫兹)/i.test(r.label)&&
+      Math.abs(r.evaluate(p)-beat)<1e-8*Math.max(1,beat)));
+    const units=seconds?" s":"";
+    const interval=seconds&&width<.1?Number((width*1000).toPrecision(4))+" ms":label(width)+units;
+    const caption="局部波形　"+label(start)+" – "+label(end)+units+"　·　窗宽 "+interval;
+    const secondary=h.plot([start,end,frame.bounds[2],frame.bounds[3]],local,[],{caption,inset:true});
+    const detail={start,end,center,lo,hi};
+    const exact=bands.every(b=>b.resolved);
+    const formula="拖动竖条或按左右键，查看"+(exact?"振幅带":"振幅上界")+"内的局部波形。";
+    let guide;
+    if(bands.length===1&&beat!==undefined) {
+      if(beat===0)guide=seconds?"两分量同频，合振幅恒定，不再出现周期性拍动。":"两分量同频，合振幅恒定。";
+      else {
+        const period=1/beat;
+        if(peak!=null&&Math.abs(peak*beat-Math.round(peak*beat))<1e-8)detail.step=period;
+        guide=(seconds?"频率差 "+h.format(beat)+" Hz，":"")+"相邻振幅峰间隔 "+h.format(period)+units+"。";
+      }
+    }
+    return {detail,secondary,formula,guide};
+  }
+
   const relations=plotRelations(inputs);
-  return { title, fields, lessonTargets, relations, solve(p) {
+  return { title, fields, lessonTargets, relations, solve(p,_,view={}) {
     const reason=relations.violation(p);
     if(reason)throw Error(reason);
     const series = [], markers = [], coordinates = new Map();
@@ -199,7 +374,17 @@ export function constructionDomain(h, inputs, lessonTargets) {
       const hollow=/(?:空心(?:端)?点?|空点|开端点|不含(?:端点)?|open\s+(?:end)?point|○)/i.test(label) && !/非空心|实心/.test(label);
       markers.push(h.marker(x,y,label,{color,dragX,dragY,dynamic,hollow}));
     }
-    for(const curve of curves)drawCurve(curve,p,coordinates,series);
+    const bands=[];
+    for(const curve of curves){
+      const band=mayOscillate&&waveBand(curve,p,view.pixels??720,coordinates);
+      const first=series.length;
+      drawCurve(curve,p,coordinates,series);
+      if(band&&series.length===first+1){
+        bands.push(band);
+        series[first].band=band.band;
+      }
+    }
+    const wave=bands.length?waveDetail(p,coordinates,bands,view.waveCenter):null;
     const fills=loops.map(loop=>({points:loop.map(k=>coordinates.get(k)),color:"mint",alpha:"32"}));
     const closed=loops.flat();
     for (const {from,to} of segments) {
@@ -302,8 +487,13 @@ export function constructionDomain(h, inputs, lessonTargets) {
     if(parts)guide=parts.map(r=>r.label+"占 "+h.format(100*r.value/group.total.value)+"%").join("，")+"。";
     const pointsText = [...coordinates].map(([name,[x,y]])=>name+" ("+h.format(x)+", "+h.format(y)+")");
     const readText = readings.filter(r=>Number.isFinite(r.value)).map(r=>r.label+" = "+h.format(r.value));
+    if(wave){
+      formula=wave.formula;
+      if(wave.guide)guide=wave.guide;
+    }
     return {
-      diagram:h.plot(frame.bounds,series,markers,{ equal:frame.equal, fills }), readings, parts,
+      diagram:h.plot(frame.bounds,series,markers,{ equal:frame.equal, fills,...(wave&&{detail:wave.detail}) }), readings, parts,
+      ...(wave&&{secondary:wave.secondary}),
       formula: inputs.translation ? "移动顶点 P("+h.format(p.h)+", "+h.format(p.k)+")" : (formula || (markers.some(pt=>pt.dragX||pt.dragY) ? "拖动高亮点，观察图形与读数的变化。" : Object.keys(fields).length ? "调整下方参数，比较图形与读数。" : "")),
       coordinates: pointsText,
       summary: guide || [...pointsText,...readText].join(" · ") || "已按本题给出的表达式绘制曲线。",

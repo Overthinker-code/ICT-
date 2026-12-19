@@ -9,7 +9,7 @@ export function mountDomain(config,family,h,mountRuler) {
   const cuboid=config.type==="cuboid_surface_path";
   let foldYaw=0,foldPitch=0,foldHit,foldGesture;
   const unitCircle=config.type==="unit_circle";
-  let pinnedWaveStart=null;
+  let pinnedWaveStart=null,waveCenter=null;
   if(unitCircle)get("plots").dataset.unitCircle="";
   const pointers=new Map();
   let current,activePlot,secondaryPlot,drag=null,animation=0,shouldSend=false,focus=null;
@@ -69,7 +69,14 @@ export function mountDomain(config,family,h,mountRuler) {
       num.type="number";num.min=s.min;num.max=s.max;num.step=s.integer?"1":"any";
       range=document.createElement("input");range.type="range";range.step=s.integer?"1":"any";range.setAttribute("aria-label",label+" 滑杆");
       const [lo,hi]=fitRange(s,p[key],key);range.min=lo;range.max=hi;
-      range.oninput=()=>{stopPlayback();p[key]=Number(range.value);updateControl(key);schedule(true);};
+      range.oninput=()=>{
+        stopPlayback();
+        const value=Number(range.value);
+        p[key]=current?.diagram?.detail&&Number.isFinite(s.step)&&value!==s.max
+          ? Math.min(s.max,Number((s.min+Math.round((value-s.min)/s.step)*s.step).toPrecision(13)))
+          : value;
+        updateControl(key);schedule(true);
+      };
       if(!s.integer)range.onkeydown=event=>{
         const keys={ArrowLeft:-1,ArrowDown:-1,ArrowRight:1,ArrowUp:1,PageDown:-10,PageUp:10};
         if(!Object.hasOwn(keys,event.key) && event.key!=="Home" && event.key!=="End")return;
@@ -275,6 +282,8 @@ export function mountDomain(config,family,h,mountRuler) {
     for(const [lo,hi] of d.shades||[]){if(hi>lo){ctx.fillStyle=color("mint")+"14";ctx.fillRect(X(lo),top,(hi-lo)*sx,bottom-top);}}
 
     let tx=tickSize(x1-x0,right-left),ty=tickSize(y1-y0,bottom-top);
+    if(d.inset||d.detail)ty=tickSize(y1-y0,Math.max(180,bottom-top));
+    if(d.detail?.step*sx>=48&&d.detail.step*2<=x1-x0)tx=d.detail.step;
     if(d.ordinate && d.step && (x1-x0)/d.step<=24) {
       if(d.slots.every(x=>Math.abs(x/d.step-Math.round(x/d.step))<1e-7)) tx=d.step;
     }
@@ -310,6 +319,17 @@ export function mountDomain(config,family,h,mountRuler) {
       ctx.fillStyle=color(fill.color)+(fill.alpha??"44");ctx.fill();
     }
     for(const ln of d.series){
+      if(ln.band){
+        const map=([x,y])=>[X(x),Y(y)];
+        const upper=ln.band.upper.map(map),lower=ln.band.lower.map(map);
+        paths.push(upper,lower);
+        ctx.beginPath();ctx.moveTo(...upper[0]);
+        for(const point of upper)ctx.lineTo(...point);
+        for(let i=lower.length-1;i>=0;i--)ctx.lineTo(...lower[i]);
+        ctx.closePath();ctx.fillStyle=color(ln.color)+"32";ctx.fill();
+        stroke(ctx,upper,ln.color,1.4);stroke(ctx,lower,ln.color,1.4);
+        continue;
+      }
       const pts=ln.points.map(v=>v?.every(Number.isFinite)?[X(v[0]),Y(v[1])]:null);
       paths.push(pts);
       if(ln.fill&&pts.every(Boolean)&&pts.length){ctx.beginPath();for(const [i,pt] of pts.entries()){if(i===0)ctx.moveTo(...pt);else ctx.lineTo(...pt);}ctx.closePath();ctx.fillStyle=color(ln.color)+"15";ctx.fill();}
@@ -324,6 +344,13 @@ export function mountDomain(config,family,h,mountRuler) {
         const sides=[-.5,.5].map(a=>[end[0]-head*Math.cos(angle+a),end[1]-head*Math.sin(angle+a)]);
         stroke(ctx,[sides[0],end,sides[1]],ln.color,2);
       }
+    }
+    if(d.detail){
+      const a=X(d.detail.start),b=X(d.detail.end),x=(a+b)/2;
+      ctx.fillStyle=color("rose")+"26";ctx.fillRect(a,top,b-a,bottom-top);
+      for(const pos of [a,b])stroke(ctx,[[pos,top],[pos,bottom]],"rose",1.3);
+      ctx.beginPath();ctx.moveTo(x-6,top);ctx.lineTo(x+6,top);ctx.lineTo(x,top+8);
+      ctx.closePath();ctx.fillStyle=color("rose");ctx.fill();
     }
     // Full-span asymptotes and equation labels remain anchored while the learner pans or zooms.
     const guideLabels=[];
@@ -382,7 +409,7 @@ export function mountDomain(config,family,h,mountRuler) {
     }
     let lastTick=waveAxis?left-30:left-12;
     if(!d.columns)for(let i=Math.ceil(x0/tx);i<=Math.floor(x1/tx);i++){
-      let label=h.format(i*tx);
+      let label=d.inset?String(Number((i*tx).toPrecision(12))):h.format(i*tx);
       if(piDen&&i){
         const n=BigInt(Math.abs(i)*(piDen<1?1/piDen:1)),d=BigInt(Math.max(1,piDen));
         const [p,q]=h.reduced(n,d).split("/");
@@ -611,7 +638,7 @@ export function mountDomain(config,family,h,mountRuler) {
   function draw(){
     animation=0;const transmit=shouldSend;shouldSend=false;
     const pixels=Math.max(300,primary.clientWidth);
-    const key=JSON.stringify([p,focus,pinnedWaveStart,pixels,document.documentElement.dataset.theme,...(signTable||areaTime?[camera.scale,camera.x]:[])]);
+    const key=JSON.stringify([p,focus,pinnedWaveStart,waveCenter,pixels,document.documentElement.dataset.theme,...(signTable||areaTime?[camera.scale,camera.x]:[])]);
     // Panning and wheel zoom only change the camera, not the solution or the controls.
     if(current && key===solutionKey && current.diagram.kind==="plot"){
       drawPlot(primary,current.diagram);
@@ -623,7 +650,7 @@ export function mountDomain(config,family,h,mountRuler) {
       return;
     }
     try{
-      current=model.solve(h.readParams(model.fields,p),config.inputs,{focus,pixels,viewport:camera,waveStart:pinnedWaveStart});
+      current=model.solve(h.readParams(model.fields,p),config.inputs,{focus,pixels,viewport:camera,waveStart:pinnedWaveStart,waveCenter});
       solutionKey=key;
       if(constrained)for(const k of controls.keys())updateControl(k);
     }catch(e){
@@ -647,6 +674,10 @@ export function mountDomain(config,family,h,mountRuler) {
     get("secondary-panel").hidden=!current.secondary;
     get("secondary-label").textContent=current.secondary?.caption??"";
     get("plots").classList.toggle("pair",!!current.secondary);
+    if(config.type==="constructed_plot"){
+      primary.setAttribute("aria-label",d.detail?"振幅总览，拖动竖条或按左右方向键查看局部波形":"数学交互图，拖动平移，滚动缩放");
+      primary.style.cursor=d.detail?"ew-resize":"";
+    }
     if(d.kind==="plot" && !d.ruler)drawPlot(primary,d);else if(d.kind==="bars")drawBars(d);
     else if(d.kind==="cuboid")foldHit=model.paint(primary,d,foldYaw,foldPitch,camera.scale,get("theme").value==="ink");else if(!d.ruler)drawTiles(d);
     if(current.secondary)drawPlot(secondary,current.secondary);
@@ -716,6 +747,12 @@ export function mountDomain(config,family,h,mountRuler) {
   function fit(){Object.assign(camera,{scale:1,x:0,y:0});schedule(true);}
   function pan(dx,dy){camera.x-=dx/activePlot.sx;camera.y+=dy/activePlot.sy;schedule(true);}
   const distance=(a,b)=>Math.hypot(a[0]-b[0],a[1]-b[1]);
+  function inspectWave(x) {
+    const {step}=current.diagram.detail;
+    const snap=step?Math.round(2*x/step)*step/2:x;
+    waveCenter=Math.abs(snap-x)*activePlot.sx<=4?snap:x;
+    schedule();
+  }
   primary.onpointerdown=e=>{
     if(!activePlot||e.button!==0)return;
     stopPlayback();
@@ -742,6 +779,12 @@ export function mountDomain(config,family,h,mountRuler) {
         set("angle",direction+360*Math.round((p.angle-direction)/360));schedule(true);
       }
     }
+    if(!point&&current.diagram.detail&&!e.shiftKey){
+      const x=activePlot.world(...at)[0],{start,end}=current.diagram.detail;
+      if(camera.scale===1||(x>=start-8/activePlot.sx&&x<=end+8/activePlot.sx)){
+        inspectWave(x);point={detail:true};
+      }
+    }
     drag=point;
   };
   primary.onpointermove=e=>{
@@ -757,6 +800,7 @@ export function mountDomain(config,family,h,mountRuler) {
     if(pointers.size!==1)return;
     if(!drag){pan(at[0]-before[0],at[1]-before[1]);return;}
     const [x,y]=activePlot.world(at[0]-(drag.offsetX??0),at[1]-(drag.offsetY??0));
+    if(drag.detail){inspectWave(x);return;}
     if(drag.dragAngle){
       if(unitCircle&&Math.hypot(x*activePlot.sx,y*activePlot.sy)<10)return;
       const [rx,ry]=drag.radii??[1,1];
@@ -781,7 +825,11 @@ export function mountDomain(config,family,h,mountRuler) {
   primary.onkeydown=e=>{
     const arrows={ArrowLeft:[24,0],ArrowRight:[-24,0],ArrowUp:[0,24],ArrowDown:[0,-24]};
     if(!activePlot)return;
-    if(unitCircle && ["ArrowLeft","ArrowRight"].includes(e.key)){
+    if(current.diagram.detail&&["ArrowLeft","ArrowRight","Home","End"].includes(e.key)){
+      const {lo,hi,start,end,center}=current.diagram.detail;
+      waveCenter=e.key==="Home"?lo:e.key==="End"?hi:center+(e.key==="ArrowLeft"?-1:1)*(end-start)*(e.shiftKey?1:.25);
+      schedule();
+    }else if(unitCircle && ["ArrowLeft","ArrowRight"].includes(e.key)){
       set("angle",p.angle+(e.key==="ArrowRight"?1:-1)*(e.shiftKey?15:1));schedule(true);
     }else if(Object.hasOwn(arrows,e.key))pan(...arrows[e.key]);
     else if(e.key==="+"||e.key==="=")adjustZoom(1.3);
@@ -824,7 +872,7 @@ export function mountDomain(config,family,h,mountRuler) {
     schedule();
   }
   get("theme").onchange=e=>{setTheme(e.target.value);parent.postMessage({type:"learning:appearance",theme:e.target.value},"*");};
-  get("reset").onclick=()=>{stopPlayback();scaleProbe?.reset();inspected=null;focus=null;if(cuboid){foldYaw=0;foldPitch=0;camera.scale=1;}Object.assign(p,config.initial);for(const k of controls.keys())updateControl(k);fit();schedule(true);};
+  get("reset").onclick=()=>{stopPlayback();scaleProbe?.reset();inspected=null;waveCenter=null;focus=null;if(cuboid){foldYaw=0;foldPitch=0;camera.scale=1;}Object.assign(p,config.initial);for(const k of controls.keys())updateControl(k);fit();schedule(true);};
   addEventListener("message",e=>{
     if(e.source!==parent)return;
     const data=e.data;
