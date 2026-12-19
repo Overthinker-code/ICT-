@@ -55,6 +55,115 @@ function explicitAxis(q, axis, length) {
   }
   return samples.length === 1 ? samples[0] : null;
 }
+
+function indexValue(s) {
+  if (/^\d+$/.test(s)) return Number(s);
+  const digit = (v) => "一二三四五六七八九".indexOf(v.replace("两", "二")) + 1;
+  const [a, b] = s.split("十");
+  return b === undefined ? digit(a) : 10 * (a ? digit(a) : 1) + (b ? digit(b) : 0);
+}
+function position(label, size, axis) {
+  const row = axis === "row";
+  const clean = label.replace(row ? /[排行]$/ : /[格列]$/, "").replace(/的$/, "");
+  if (/^(?:正中|正中间|中间|中央|中)$/.test(clean)) return size % 2 ? (size - 1) / 2 : null;
+  if ((row ? /^(?:最?前|首)$/ : /^(?:最?左|左端)$/).test(clean)) return 0;
+  if ((row ? /^(?:最?后|末)$/ : /^(?:最?右|右端)$/).test(clean)) return size - 1;
+  const ordinal = clean.match(/^(?:从|由)?([前后左右])?(?:起|数|往后数|往前数)?第?([1-6一二三四五六])$/);
+  if (!ordinal || (row ? !["前", "后"].includes(ordinal[1]) : ["前", "后"].includes(ordinal[1]))) return null;
+  const n = indexValue(ordinal[2]);
+  if (n > size) throw Error("俯视图中指定的格子超出了投影的排数或列数。");
+  return /[后右]/.test(ordinal[1]) ? size - n : n - 1;
+}
+function planCell(text, w, h) {
+  const corner = text.match(/^([左右])([前后])角$/);
+  if (corner) return [position(corner[2], h, "row"), position(corner[1], w, "column")];
+  const parts = text.match(/^(.+?[排行])的?(.+)$/);
+  if (!parts) return;
+  const y = position(parts[1], h, "row"),
+    x = position(parts[2], w, "column");
+  if (x !== null && y !== null) return [y, x];
+}
+
+// Physical positions refer to the board, independent of how a matrix is
+// printed on paper. Parse only definite occupancy assertions. In particular
+// “第一排” in an unlabeled drawing does not establish a front/back convention.
+function planFacts(q, w, h) {
+  const cells = Array.from({ length: h }, () => Array(w).fill(null));
+  const put = (y, x, value) => {
+    if (cells[y][x] !== null && cells[y][x] !== value) throw Error("俯视图对同一格给出了相互矛盾的占位。");
+    cells[y][x] = value;
+  };
+  for (const sentence of q.split(/[。;；\n]/)) {
+    if (
+      /假设|如果|若|比如|例如|可能|或者|还是|是否|能否|不确定|假如|不是|并非|改成|改为|[?？]/.test(sentence)
+    )
+      continue;
+    const region = sentence
+      .replace(/\s+/g, "")
+      .match(/(?:俯视(?:图)?|从上(?:面|方)?(?:往下)?看|占位图)(.{1,150})/);
+    if (!region) continue;
+    const clause = region[1]
+      .split(/正视|正面看|右视|侧视|侧面看|请|求/)[0]
+      .replace(/^(?:看|中|上)?[,:]?/, "")
+      .replace(/,$/, "");
+    // Rows can also be supplied directly, in either physical order.
+    const patterns = Array.from(
+      clause.matchAll(/(?:^|[,、])((?:最?[前后]|中间)排)(?:为|是|:)?\[?([01](?:[,、]?[01])*)\]?(?=,|$)/g),
+    );
+    for (const [, row, bits] of patterns) {
+      const y = position(row, h, "row"),
+        values = bits.replace(/[,、]/g, "");
+      if (y !== null && values.length === w) [...values].forEach((s, x) => put(y, x, Number(s)));
+    }
+    const statement = clause.match(
+      /^(只有|仅有|仅|只)?(.{2,64}?)(?:均为|为|是|都)?(空格|空着|空的|为空|空|没有积木|没有方块|有积木|有方块|占用|非空)(.*)$/,
+    );
+    if (!statement) continue;
+    const [, only, names, state, tail] = statement;
+    const places = names.split(/[、和与及,]/).map((name) => planCell(name, w, h));
+    if (places.some((p) => !p)) continue;
+    const occupied = Number(/^(有|占用|非空)/.test(state));
+    const rest = tail.match(
+      /^,?(?:其余|剩下|其他)([0-9一二三四五六七八九十两]+)?(?:个)?(?:格子|格|位置)?(?:全都|都|均|全)?(?:是|为)?(有|有积木|有方块|占用|非空|空格|空着|空的|空)$/,
+    );
+    if (tail && !rest) continue;
+    for (const [y, x] of places) put(y, x, occupied);
+    if (rest || only) {
+      const others = rest ? Number(/^(有|占用|非空)/.test(rest[2])) : 1 - occupied;
+      const specified = new Set(places.map(([y, x]) => y * w + x));
+      if ((only && occupied === others) || (rest?.[1] && indexValue(rest[1]) !== w * h - specified.size))
+        throw Error("请核对俯视图给出的格子总数及空格、占位描述。");
+      for (let i = 0; i < w * h; i++) if (!specified.has(i)) put(Math.floor(i / w), i % w, others);
+    }
+  }
+  return cells;
+}
+
+function alignFootprint(data, q) {
+  const w = data.front.length,
+    h = data.right.length;
+  if (!w || !h || w > 6 || h > 6 || !["frontFirst", "backFirst", undefined].includes(data.rowOrder))
+    return data;
+  const facts = planFacts(q, w, h);
+  if (facts.flat().every((v) => v === null)) return data;
+  const given = [data.top, data.variant].filter((m) => m !== undefined);
+  if (data.top === undefined && facts.flat().includes(null))
+    throw Error("只指定了部分格子的俯视占位，请补充其余格子是否允许留空。");
+  const matches = (order) =>
+    given.every((m) =>
+      facts.every((r, y) =>
+        r.every((v, x) => v === null || Number(m?.[order === "backFirst" ? h - 1 - y : y]?.[x] > 0) === v),
+      ),
+    );
+  const bind = (plan) =>
+    plan.top === undefined
+      ? { ...plan, top: plan.rowOrder === "backFirst" ? facts.slice().reverse() : facts }
+      : plan;
+  if (matches(data.rowOrder)) return bind(data);
+  const flipped = data.rowOrder === "backFirst" ? "frontFirst" : "backFirst";
+  if (matches(flipped)) return bind({ ...data, rowOrder: flipped });
+  throw Error("请重新核对俯视图的空格和占位。按前排或后排先写都与题给位置不符。");
+}
 export function alignProjections(data, question) {
   if (!question || !Array.isArray(data?.front) || !Array.isArray(data?.right)) return data;
   const q = normalize(question);
@@ -73,5 +182,5 @@ export function alignProjections(data, question) {
     out[key] = measured;
     if (key === "right") out.rightOrder = "frontFirst";
   }
-  return out;
+  return alignFootprint(out, q);
 }

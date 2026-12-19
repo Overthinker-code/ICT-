@@ -54,7 +54,7 @@ export function narrationGuide(verified, guide = coreGuide) {
   if (verified.type === "dynamicScene" && verified.evidence?.levels)
     return guide+"从首个探针和横线出发逐段说明交点，按 levels 中的边界与开区间逐一核对。筛选指定根数时先保留 count 等于目标的每一项，合并相邻范围时不能填入被排除的点。重合段有无穷多个解，空心点本身不取值。";
   if (verified.type === "dynamicScene" && verified.evidence?.projections)
-    return guide+"核对正面各列和右侧各排的最大值。heights 每行按从左到右的顺序排列，第一行是前排。将 initial.projected.count 称为初始搭法的块数，切换后画布会实时对照，勿把某次读数说成始终显示的答案。ways 是全部搭法数，minimumWays 是最少块数的搭法数。若问几种，有 arrangements 就逐排列出高度表，否则解释逐排计数。分清搭法总数、各块数的搭法数与块数种类。witnesses 是极值例子。同一格兼顾等高的行和列时只计一次。";
+    return guide+"heights 每行从左到右，第一行是前排。先核对题给空格，topGiven 为真时，所有表中为 0 的位置必须与 initial.projected.top 一致，不能再次翻转。再核对正面列高、侧面排高。witnesses 是极值例子，同一格兼顾等高的行和列只计一次。initial.projected.count 是初始搭法的块数，切换后画布会实时对照。ways 是全部搭法数，minimumWays 是最少块数的搭法数，waysAtCount 是该块数的搭法数。若有 arrangements，问恰好几块时按 count 筛选后逐排列出，否则解释逐排计数，区分块数种类和搭法总数。可以点选搭法、调整格子，不要把内部组合编号说成操作控件。";
   if (verified.type === "dynamicScene")
     return (
       guide +

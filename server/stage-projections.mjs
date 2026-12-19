@@ -11,7 +11,7 @@ import {
 } from "../labs/stage-projections-model.mjs";
 
 export const projectionsGuide =
-  "正投影反推无悬空的单位积木，只给 projections:{front:[正视左到右各列最大高度],right:[右视前到后各排最大高度],top?:[[0空或1占位,…],…],variant?:二维合法堆高}。每轴1至6格，高0至12。top与variant默认第一排靠前，给图第一行在后用rowOrder:'backFirst'。右视从后到前列出时用rightOrder:'backFirst'。没给俯视图就省略top，不可擅填。自动求最少最多，逐格调整、旋转及三视图联动。";
+  "正投影反推无悬空的单位积木，只给 projections:{front:[正视左到右各列最大高度],right:[右视前到后各排最大高度],top?:[[0空或1占位,…],…],variant?:二维合法堆高}。每轴1至6格，高0至12。文字说前后排时，top 与 variant 首行写前排，省略 rowOrder。仅照抄首行为后排的表时用 rowOrder:'backFirst'，不要重复翻转。右视从后到前列出时用rightOrder:'backFirst'。没给俯视占位就省略top，不可擅填。自动求最少最多，逐格调整、旋转及三视图联动。";
 
 const check = (test, msg) => {
   if (!test) fail("projections", msg);
@@ -314,7 +314,10 @@ export function projectionOpening(p, shot) {
       " 块。初始搭法用了 " +
       comparison.initialCount +
       " 块。切换搭法后，画布会显示与初始搭法的差别。";
-  const orientation = "俯视图下方是前排，右视图从左到右对应前排到后排。";
+  const gaps = p.top?.flatMap((row,y) => row.flatMap((v,x) =>
+    v ? [] : [(y===0?"前排":y===p.top.length-1?"后排":"第 "+(y+1)+" 排")+"第 "+(x+1)+" 格"]));
+  const orientation = "俯视图下方是前排，右视图从左到右对应前排到后排。" +
+    (gaps?.length && gaps.length<=4 ? "从左数，"+gaps.join("、")+"留空。" : "");
   if (p.unique) return bounds + orientation + "旋转立体图，逐列核对最高点。";
   const lower = p.top
     ? "俯视图有 " +
