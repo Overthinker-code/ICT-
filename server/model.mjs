@@ -1,3 +1,4 @@
+import { checkPlotInstructions, plotGuidance } from "./plot-interaction.mjs";
 import {areaCheckFor,checkedAreaText,checkedLinkageText} from "./constructed-audit.mjs";
 import { protectedCall } from "./agent-envelope.mjs";
 import { agentArtsFetch } from "./agentarts-iam.mjs";
@@ -229,6 +230,10 @@ export function maasTurn(
       });
     }
     observed = observations.length;
+    const activeViews = observations.filter(o => o.has_view && !o.error);
+    const interaction = activeViews.length === 1 ? activeViews[0].verified?.interaction : null;
+    const guidance = plotGuidance(interaction);
+    if (guidance) note = [note, guidance].filter(Boolean).join(" ");
     if (!final && note) messages.push({ role: "user", content: note });
     // The final read uses the cited evidence directly. Replaying every planning
     // message would resend both the long tool transcript and hidden reasoning.
@@ -417,12 +422,16 @@ export function maasTurn(
     const linkage = (canvasAnswer || synthesize) && !completed && observations.filter(o=>o.has_view).at(-1)?.verified?.verification?.linkage;
     const areaProof = (canvasAnswer || synthesize) && !completed && areaCheckFor(query,observations);
     const verifyArithmetic = calculusAnswer?.signedRegions?.length > 0;
+    const checkParagraphs = (verifyArithmetic || interaction?.mode === "read") && !(areaProof || linkage);
+    function checkText(content) {
+      return checkPlotInstructions(verifyArithmetic ? checkCalculusArithmetic(content) : content, interaction);
+    }
     let unchecked = "", emittedProse = false;
     function checkedText(text, end = false) {
       unchecked += text;
       const boundary = end ? unchecked.length : unchecked.lastIndexOf("\n\n");
       if (boundary < 0) return;
-      const filtered = checkCalculusArithmetic(unchecked.slice(0, boundary)).trim();
+      const filtered = checkText(unchecked.slice(0, boundary)).trim();
       unchecked = unchecked.slice(boundary);
       if (!filtered) return;
       emit?.({ type: "text", text: (emittedProse ? "\n\n" : "") + filtered });
@@ -546,7 +555,7 @@ export function maasTurn(
                   firstTextMs = Date.now() - started;
                   clearTimeout(firstTextDeadline);
                 }
-                if (verifyArithmetic && event.type === "text") checkedText(event.text);
+                if (checkParagraphs && event.type === "text") checkedText(event.text);
                 else if(!(areaProof||linkage) || event.type!=="text") emit?.(event);
               }
             },
@@ -588,7 +597,7 @@ export function maasTurn(
     let packet;
     try {
       packet = await Promise.race([requestCompletion(), interrupted]);
-      if (verifyArithmetic) checkedText("", true);
+      if (checkParagraphs) checkedText("", true);
     } catch (error) {
       if (plotted && !signal?.aborted && firstTextMs===undefined &&
           (error?.name==="TimeoutError" || /HTTP (502|503|504|524)\b|推理流提前结束/.test(error?.message??"")))
@@ -609,7 +618,7 @@ export function maasTurn(
       msg = choice?.message;
     if (!msg) throw Error("模型暂未返回可用的回答");
     const content = typeof msg.content === "string" ? msg.content : "";
-    const text = (linkage ? checkedLinkageText(content,linkage) : areaProof ? checkedAreaText(content,areaProof) : verifyArithmetic ? checkCalculusArithmetic(content) : content).trim();
+    const text = (linkage ? checkedLinkageText(content,linkage) : areaProof ? checkedAreaText(content,areaProof) : checkText(content)).trim();
     if((areaProof||linkage) && text && !msg.tool_calls?.length)emit?.({type:"text",text});
     if (choice.finish_reason === "length") {
       return {

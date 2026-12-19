@@ -50,6 +50,7 @@ import {
 import { bindFiles, libraryCall, libraryTools, selectEvidence } from "./materials.mjs";
 import { activityTopic, explicitGuidance, preferredStyle, studyTopic } from "./memory.mjs";
 import { createTurn, provider, supportsEffort } from "./model.mjs";
+import { subjectMenu } from "./subject-menu.mjs";
 import { plotLesson } from "./plot-lesson.mjs";
 import { reciprocalLesson } from "./reciprocal-lesson.mjs";
 import { recentScene, revisionError, subjectRequest } from "./scene-history.mjs";
@@ -60,7 +61,6 @@ import { crossCheckExercise, sourceExercise } from "./source-practice.mjs";
 import { atomic, available, correctionFocus, remember, rememberActivity, row, run } from "./store.mjs";
 import {
   calculusMode,
-  chatTool,
   independentExplanation,
   shortAnswerRequested,
   toolsForPrompt,
@@ -672,7 +672,10 @@ export async function writeAnswer(context, entry, { signal, emit, checkpoint }, 
         memory,
         project: project?.name || null,
         tools: [
-          ...clients.menu.filter(tool => !focusPhysics || tool.server!=="math").map(chatTool),
+          ...subjectMenu(clients.menu, {
+            query: q, scenes: sceneContext, focusPhysics, workflow: provider === "agentarts",
+            source: !!(photo || image || evidence.selected.length || evidence.images?.length),
+          }),
           ...(evidence.selected.length && !(photo && evidence.selected.length === 1 && !confirmed.length) ? libraryTools : []),
           ...(lookup ? [literatureTool] : []),
         ],

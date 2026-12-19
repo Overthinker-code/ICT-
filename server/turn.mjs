@@ -9,7 +9,7 @@ const perBatch = 8;
 const terminalPrompt =
   "工具阶段已结束。基于已取得的原文、工具结果和有效引用直接完成用户要求。证据未覆盖的内容要明确说明，不得声称已读未读到的页面，也不得继续请求工具。";
 const canvasPrompt =
-  "画布已经校验并可以操作。基于原题和这张画布逐问讲解。先给关键结论，再给推导和读数的对应关系。推导里的平方、正弦、角度与单位须分别核对。文字可以说明怎么用已存在的控件检验变式；不改变画布的初始题设。";
+  "画布已展示。操作以实际控件为准，定值图引导观察。基于原题和这张画布逐问讲解。先给关键结论，再给推导和读数的对应关系。推导里的平方、正弦、角度与单位须分别核对。文字可以说明怎么用已存在的控件检验变式；不改变画布的初始题设。";
 
 function stable(value) {
   if (Array.isArray(value)) return value.map(stable);
@@ -94,7 +94,7 @@ export async function runTurn({
     const cueOptions = !reading && observations.findLast(item => item.has_view)?.canvasCues;
     const cueNote = cueOptions?.length ? " 按语义选择少量正确的画布标记，原样放在对应段落开头或标题文字前面，并留一个空格。摘要不要加标记。可用标记：" +
       cueOptions.map(({ marker, label }) => marker + label).join("、") : "";
-    const note = canvasAnswer ? canvasPrompt+(constructed?" 初始读数由公式复算，仍要独立核对公式是否满足题设。不要把示意当实测。先直接给所求量与理由，再给可复验的操作。若有 sweep，逐列核对初值和边界值，遵守 linkage.law 约束。若有 areaExtrema 或 metricExtrema，以 control 对应 x，使用已核验的 formula 与 candidates，配方或求导后代回极值点检查，不能改写最值。只推荐范围内能调到的值。只引用已给出的控件与读数，不猜测柱形、颜色、图例或额外操作。":"") : final ? terminalPrompt : recoveryNext ? canvasRecovery : repairNext
+    const note = canvasAnswer ? canvasPrompt+(constructed?" 初始读数由公式复算，仍要独立核对公式是否满足题设。不要把示意当实测。先直接给所求量与理由，再给可复验的观察方法。若有 sweep，逐列核对初值和边界值，遵守 linkage.law 约束。若有 areaExtrema 或 metricExtrema，以 control 对应 x，使用已核验的 formula 与 candidates，配方或求导后代回极值点检查，不能改写最值。只推荐范围内能调到的值。只引用已给出的控件与读数，不猜测柱形、颜色、图例或额外操作。":"") : final ? terminalPrompt : recoveryNext ? canvasRecovery : repairNext
       ? "按工具返回的校验提示修正实验参数和结构，保留题设；信息本身不足时先确认。" : "";
     try {
       response = localPlan ? { calls: [firstCall] } : await next(observations, {

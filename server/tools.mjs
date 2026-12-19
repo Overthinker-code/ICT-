@@ -1,3 +1,4 @@
+import { plotInteraction } from "./plot-interaction.mjs";
 import { preparePlot } from "./constructed-audit.mjs";
 import { verifyToolExperiment } from "./experiment-verification.mjs";
 import { agentArtsFetch } from "./agentarts-iam.mjs";
@@ -265,6 +266,7 @@ export async function connectTools(servers, signal) {
           }),
           values: Object.fromEntries(Object.entries(measurements).slice(0, 20).map(([key, value]) =>
             [quantities[key]?.label || key, { value, unit: quantities[key]?.unit || "" }])),
+          ...(html && scene.type === "constructed_plot" && { interaction: plotInteraction(scene, parameterKeys) }),
           ...(html && { controls: parameterKeys.slice(0, 20).map(key => ({
             key, label: quantities[key]?.label || key, unit: quantities[key]?.unit || "",
             ...(scene.type==="constructed_plot" && scene.inputs?.controls?.[key] && {
