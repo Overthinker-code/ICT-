@@ -111,3 +111,8 @@ test("探针能跨越油水界面，露在空气里的探针不能报告负水�
     close(pair.pLeft,pa);close(pair.pRight,pb);close(pair.pressureGap,Math.abs(pa-pb));
   }
 });
+test("车的水平方向不提供液体条件，有真实水槽时仍允许水平驱动",()=>{
+  for(const q of ["小车水平向左加速，摆球向哪儿偏？","让车做水平方向匀减速运动，重新画","沿水平轨道启动货车，标出惯性系","减速箱转轴保持水平"])
+    assert.equal(freeSurfaceLesson(q),undefined,q);
+  assert.equal(freeSurfaceLesson("水箱在水平轨道上随小车加速，液面怎样倾斜？").kind,"freeSurface");
+});

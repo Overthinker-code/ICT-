@@ -17,7 +17,10 @@ export function freeSurfaceLesson(question,previous){
   const q=dimensions(question.normalize("NFKC").replace(/\s+/g,"").replaceAll("−","-"));
   if(!q||q.length>190||excluded.test(q))return;
   const prior=previous?.kind==="freeSurface"&&/换成|调到|改成|改为|继续|保持|那如果/.test(q)&&/液面|水深|水量|加速度|容器|刹车/.test(q)?previous:null;
-  if(!prior&&(!/水|液体|液面|液缸/.test(q)||!/车|杯|槽|缸|水箱|容器|水桶|水盒|盒子|箱子/.test(q)||!/加速|减速|刹车|制动|启动|起步|急停|急刹/.test(q)))return;
+  // “水平加速” describes direction. It supplies neither a tank nor a
+  // liquid. Keep dry-frame questions available to the motion solver.
+  const fluid=/水(?!平|准|印|泥|质监测)|液体|液面|液缸/.test(q);
+  if(!prior&&(!fluid||!/车|杯|槽|缸|水箱|容器|水桶|水盒|盒子|箱子/.test(q)||!/加速|减速|刹车|制动|启动|起步|急停|急刹/.test(q)))return;
   const s={...(prior?.defaults??{tankWidth:24,tankHeight:18,liquidFill:50,tankAccel:4,gravity:9.8}),slosh:0,progress:0};
   let invalid=false;
   const keys=new Set();
