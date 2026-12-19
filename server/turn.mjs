@@ -107,6 +107,7 @@ export async function runTurn({
     try {
       response = localPlan ? { calls: [firstCall] } : await next(observations, {
         final, canvasAnswer, calculusAnswer, opening, note: note + (composed?evidenceNote:"") + cueNote, planCanvas,
+        recoverFirstPlan: step === 1 && !final && !reading && !resumed && !observations.length,
         verifiedExplanation: (verifiedExplanation && !!calculusAnswer) || !!composed?.verified?.solvedByConstraint,
       });
     } catch (error) {
@@ -180,28 +181,36 @@ export async function runTurn({
           return { ...response, text: opening + "\n\n" + response.text, closingText: response.text, trace, results, usage };
         return { ...response, trace, results, usage };
       }
-      if (["length","reasoning-deadline"].includes(response.finish) && !response.text?.trim() && !fallbackText) {
+      const badPlan = response.finish === "invalid-tool";
+      const retryPlan = requestCanvas && !recovery && !final && step < toolSteps;
+      if ((["length","reasoning-deadline"].includes(response.finish) || badPlan && !retryPlan)
+          && !response.text?.trim() && !fallbackText) {
         emit?.({ type:"phase",phase:"recovering" });
+        emit?.({ type:"model-step", step:step + 1, final:true });
         const started = performance.now();
         let recovered;
         try {
           recovered = await next(observations, {
             final:true,synthesize:true,
-            note:"请先用文字直接给出结论和关键推导。只使用已明确的题设与资料。若用户要图但当前没有画布，明确给出能讲解的范围。",
+            note:"请按原题要求直接给出结论和关键推导。只使用已明确的题设与资料。没有生成画布，请用正文中的具体数字、公式、分组比较或示意辅助理解，不要提及打开实验或调用工具。",
           });
           metering(recovered);
           if (!recovered.calls.length && recovered.text?.trim()) {
             return {...recovered,text:withoutCanvas(recovered.text,requestCanvas),trace,results,usage};
           }
-        } catch {
+        } catch (error) {
           signal.throwIfAborted();
+          // Keep any partial prose in the stream and record why the final
+          // attempt stopped. Do not label the failed call as an empty answer.
+          if (usage) error.turnUsage = { ...usage };
+          throw error;
         } finally {
           reportModel(step+1,started,recovered,true);
         }
         return {...response,trace,results,usage};
       }
       const checked = checkCanvasClaims(response.text);
-      if (requestCanvas && !recovery && !final && step < toolSteps) {
+      if (retryPlan) {
         fallbackText = checked.text;
         recovery = true;
         recoveryNext = true;

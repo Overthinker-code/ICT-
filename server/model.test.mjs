@@ -561,3 +561,52 @@ test("首次建模 SSE 在返回有效内容前断开，可重试一次；部分
     assert.equal(attempts,tries);
   }
 });
+
+test("首轮工具格式错误整批丢弃，普通讲解仅用现有题意补一次，分别计量", async () => {
+  for (const failure of ["name","args","identity"]) {
+    const bodies=[],timings=[];
+    const next=maasTurn({...context,tools:[{...tool,server:"math"}]}, async (_,req)=>{
+      const body=JSON.parse(req.body); bodies.push(body);
+      if(bodies.length>1){
+        assert.equal(body.tools,undefined);
+        assert.equal(body.thinking.type,"disabled");
+        assert.ok(!JSON.stringify(body.messages).includes("unsafe"));
+        return packet({content:"须先比较两批的分母。"});
+      }
+      const item={id:"safe",type:"function",function:{name:body.tools[0].function.name,arguments:'{"n":1}'}};
+      const bad=structuredClone(item);
+      if(failure!=="identity")bad.id="bad";
+      if(failure==="name")bad.function.name="unsafe";
+      if(failure==="args")bad.function.arguments='{"unsafe":';
+      return packet({tool_calls:[item,bad]},"tool_calls");
+    });
+    const answer=await runTurn({next,signal:new AbortController().signal,
+      execute:()=>assert.fail("malformed batch"),describe:()=>assert.fail("no dispatch"),
+      onTiming:e=>timings.push(e)});
+    assert.deepEqual(answer.usage,{input:84,output:24,requests:2});
+    assert.equal(bodies.length,2);
+    assert.equal(answer.trace.length,0);
+    assert.equal(answer.text,"须先比较两批的分母。");
+    assert.equal(timings[0].invalidPlan,failure);
+    assert.equal(timings[1].continuation,true);
+  }
+});
+test("不重发题图和已展示内容，不能把无权限或先前调用当作可恢复的格式错误", async () => {
+  for(const extra of [{images:["data:image/png;base64,AA=="]},{sources:[]},{resuming:true},{query:"请出一道画布自测题"},{history:[{role:"user",body:"题图",image:"data:image/png;base64,AA=="}]},{reading:true},{unsafeContent:"可见首段"}]){
+    let requests=0;
+    const next=maasTurn({...context,...extra,tools:[{...tool,server:"math"}]},async()=>{
+      requests++;
+      return packet({content:extra.unsafeContent,tool_calls:[{id:"bad",type:"function",function:{name:"unknown",arguments:"{}"}}]},"tool_calls");
+    });
+    await assert.rejects(runTurn({next,signal:new AbortController().signal}),/无效/);
+    assert.equal(requests,1);
+  }
+});
+test("短答补写若中断，保留已经计量的请求和流中断原因", async()=>{
+  let n=0;
+  await assert.rejects(runTurn({signal:new AbortController().signal,next:async()=>{
+    if(++n===1)return {calls:[],text:"",finish:"length",usage:{prompt_tokens:8,completion_tokens:64}};
+    throw Object.assign(Error("中断"),{code:"MODEL_STREAM_INTERRUPTED"});
+  }}),e=>e.code==="MODEL_STREAM_INTERRUPTED"&&e.turnUsage.output===64);
+  assert.equal(n,2);
+});

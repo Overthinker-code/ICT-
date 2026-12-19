@@ -248,7 +248,7 @@ export function maasTurn(
   });
   const initial = messages.slice();
   let observed = 0;
-  return async (observations, { final, note, planCanvas, synthesize, canvasAnswer, calculusAnswer, opening, completed, verifiedExplanation } = {}) => {
+  return async (observations, { final, note, planCanvas, synthesize, canvasAnswer, calculusAnswer, opening, completed, verifiedExplanation, recoverFirstPlan = false } = {}) => {
     for (const result of resuming ? [] : observations.slice(observed)) {
       messages.push({
         role: "tool",
@@ -704,9 +704,14 @@ export function maasTurn(
     try {
       calls = decodeCalls(native, functions, body.tools);
     } catch (error) {
-      if (!planCanvas || !requestable(error) || !sceneFocus || observations.length || final) throw error;
-      // Do not dispatch even the valid subset of a malformed group. runTurn
-      // already permits one fresh planning turn, with the full menu restored.
+      // A malformed batch is atomic. The orchestrator may salvage a first
+      // text-only inference, but never replay a user-visible stream, an image,
+      // an exercise, a previous attempt or a tool that was already executed.
+      const focused = planCanvas && sceneFocus;
+      const salvage = recoverFirstPlan && body.tools?.length && !reading && !practice && !lesson &&
+        !sources && !image && !images.length && !history.some(item => item.image) && !resuming && attempts === 1 && !signal?.aborted &&
+        firstTextMs === undefined && !content.trim();
+      if ((!focused && !salvage) || !requestable(error) || observations.length || final) throw error;
       return {calls:[], text:"", finish:"invalid-tool",
         timing:{...timing(),invalidPlan:error.invalidPlan},usage:packet.usage};
     }
