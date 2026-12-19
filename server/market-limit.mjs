@@ -69,8 +69,8 @@ export function ceilingLesson(q) {
     return (
       "价格上限为 **" +
       display(c) +
-      "** 时，成交价为 " +
-      display(r.price) +
+      "** 时，" +
+      (r.supply > 0 ? "成交价为 " + display(r.price) : "按上限报价也没有供给，无法形成成交价") +
       "，需求量为 " +
       display(r.demand) +
       "，供给量为 " +
@@ -99,7 +99,9 @@ export function ceilingLesson(q) {
         display(eq) +
         "$。" +
         (binding
-          ? "最高限价低于均衡价，允许的最高价格就是成交价，供给量限制了实际销量。"
+          ? priceLimit(cap).supply > 0
+            ? "最高限价低于均衡价，允许的最高价格就是成交价，供给量限制了实际销量。"
+            : "在这一上限下，卖方没有供给。读图时看限价线与需求线的交点，所有需求都未能成交。"
           : "最高限价并不强制商家按上限卖。只要上限高于或等于均衡价，实际成交价就留在供需交点。"),
     ],
   ];
@@ -120,13 +122,13 @@ export function ceilingLesson(q) {
   const setupSentence = example ? "以 $Q_s=2P$、$Q_d=12-P$ 为例。" : "按题设的供需关系，";
   return {
     kind: "ceiling",
-    title: "最高限价、实际成交与缺口",
+    title: "价格上限下的成交量与供需缺口",
     input,
     defaults: { cap },
     steps,
     quantities: {
       equilibrium: quantity("自由市场均衡价"),
-      price: quantity("实际成交价"),
+      price: quantity("供需读数对应价格"),
       supply: quantity("供给量"),
       demand: quantity("需求量"),
       shortage: quantity("短缺量"),

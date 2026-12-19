@@ -65,6 +65,10 @@ test("a price ceiling constrains the traded price, an unbound cap never causes a
 test("sloped supply, a positive entry threshold and case-insensitive canonical variables", () => {
   const lab = ceilingLesson("价格上限从 1 提高至 8，Q_s = -4+2p，Q_d= 32-p。");
   assert.equal(lab.input.offset, -4);
+  assert.match(lab.opening, /无法形成成交价/);
+  assert.match(lab.opening, /成交价为 8/);
+  assert.doesNotMatch(lab.opening, /成交价为 1，/);
+  assert.match(lab.steps[0][2], /所有需求都未能成交/);
   assert.equal(lab.input.next, 8);
   assert.deepEqual(deriveObservation(lab, { cap: 1 }), {
     equilibrium: 12,
