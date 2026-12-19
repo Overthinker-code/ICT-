@@ -1,4 +1,5 @@
 import { dpModel } from "./trace-dp.mjs";
+import { routeModel } from "./trace-route-model.mjs";
 import { probabilities, series } from "./trace-data.mjs";
 // Bounded discrete experiments. The model supplies the input, never the
 // snapshots or lesson values. Replay can seek to any step in either direction.
@@ -385,6 +386,7 @@ const keys = {
   cycle: ["items", "start", "until", "changes"],
 };
 export function traceModel(source) {
+  if (source?.kind === "dijkstra") return routeModel(source);
   ok(
     source &&
       typeof source === "object" &&

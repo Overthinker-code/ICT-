@@ -1,8 +1,10 @@
 import { traceModel, showNumber, labels } from "../labs/trace-model.mjs";
 import { traceLandmarks } from "./trace-audit.mjs";
 import { buildConceptArtifact } from "./concept-artifact.mjs";
+import { activeRouteSource, composeRoute, resolveRoute, reviseRoute, routeGuide } from "./trace-route.mjs";
 
 export const traceGuide =
+  routeGuide +
   "离散步骤、序列与矩阵交互只填 title 和 trace。paths:{kind:'paths',shape:[点的行数,点的列数],blocked:[[行,列]]} 右下走法，每维 1–10，左上为 [1,1]，无障碍省略 blocked。lcs:{kind:'lcs',a:原串,b:原串} 最长公共子序列，每串 1–12 个字符，也可用同类短标签数组。normalize:{kind:'normalize',cells:原始得分方阵,causal:true,temperature:1,at:查询行号} 逐行 Softmax，因果遮挡含自己。若原始分全相同，可用 size:序列长度 和 equal:true 代替 cells。series:{kind:'series',items:[连续各期读数],unit, label,view:'level'或'delta'} 等间隔序列的值与增量对照。以下按 kind 选择一种，at 可选，表示首屏聚焦第几步或第几个编号，从 1 计。grid:{kind:'grid',shape:[行数,列数],order:'row'或'column',base:1或0,at}。scan:{kind:'scan',cells:二维数组,kernel:权重矩阵,op:'dot',stride:1} 逐窗对应相乘求和，不翻核无填充，池化则不给 kernel，改用 shape:[高,宽] 和 op:'max'|'min'|'mean'|'sum'。window:{kind:'window',items:[各元素],width,op:'distinct'|'sum'|'mean'|'min'|'max'}。cache:{kind:'cache',items:请求序列,capacity,policy:'lru'或'fifo'} 初始为空。相邻交换求最少次数只给 {kind:'arrange',items:初始序列,target:目标序列}，由工具构造并校验最短路线。其它顺序操作 arrange:{kind:'arrange',items:初始序列,operations:[['swap',i,j],['move',i,j],['reverse',i,j],['pop'],['shift'],['push',值],['unshift',值]]}，位置从 1 起，左端为头。cycle:{kind:'cycle',items:顺序数组,start:首项时刻,until:终点整数时刻,changes:[[时刻,之后每步增量]]} 默认每步+1，可在切换时刻之后用 -1 反向。按题目原始输入生成，不自己编结果。";
 const laws = {
   paths: "点坐标从 1 起，先行后列。起点计 1，封点计 0，其余取上方与左方之和，越界计 0。只向右或向下，每条路线的步数都为行数加列数减 2。ways 只表示当前格，totalWays 为终点路径总数。编辑障碍后整表即时重算。",
@@ -160,7 +162,9 @@ function summaryOf(f, s) {
   if (s.kind === "cycle") return { read: f.read, visible: s.items[f.read.position - 1] };
   return { read: f.read };
 }
-export function composeTrace(title, source, question = "") {
+export function composeTrace(title, source, question = "", previous) {
+  const route = resolveRoute(source, question, previous);
+  if (route) return composeRoute(title, route, question);
   const model = traceModel(source);
   const { total, controls, quantities, lenses } = model;
   const landmarks = traceLandmarks(model);
@@ -245,12 +249,15 @@ export function composeTrace(title, source, question = "") {
 // A subsequent prompt should not silently restore the archived obstacle set.
 export function activeTraceSource(prior) {
   const source = prior.input.source;
+  if (source.kind === "dijkstra") return activeRouteSource(prior);
   if (source.kind !== "paths") return source;
   const { blocked } = traceModel(source).frame(prior.state ?? prior.defaults ?? {});
   return blocked.length || Object.hasOwn(source, "blocked") ? { ...source, blocked } : source;
 }
 
-export function updateTrace(prior, change) {
+export function updateTrace(prior, change, question = "") {
+  if (prior.input.source.kind === "dijkstra" && Object.keys(change).every(k => ["version", "title", "trace"].includes(k)))
+    return reviseRoute(prior, change.trace, question);
   if (
     !change.trace ||
     typeof change.trace !== "object" ||
