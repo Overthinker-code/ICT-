@@ -132,15 +132,24 @@ function mountIncline({parameters,original,fields},solve,criticalAngle){
     const stop=track.stopTime!==null&&track.stopTime<=track.end?track.stopPosition:0;
     const last=track.at(track.end);
     const reach=Math.max(Math.abs(stop),Math.hypot(last.x,last.height))||1;
-    const motionScale=Math.max(8,Math.min(52,.42*R,w/2-94))/reach;
     const weight=p.mass*p.g;
     const fMax=Math.max(weight,p.force,track.normal,Math.abs(track.at(0).frictionForce),Math.abs(last.frictionForce));
     const scale=Math.max(31,Math.min(73,w*.21,h*.26))/fMax;
     const external=(p.direction+(p.horizontal?0:p.angle))*rad;
+    const barLength=p.force*scale,ux=Math.cos(external),uy=-Math.sin(external);
+    // Keep the longest downward, upward and applied vectors inside the frame
+    // at both ends of the motion. This only changes the travel display scale.
+    const yStart=oy-radius*c, xStart=ox-radius*s;
+    const knob=Math.min(Math.max(46,barLength+20),Math.hypot(top.x-xStart,top.y-yStart)-30);
+    const gripRoom=Math.hypot(top.x-xStart-ux*knob,top.y-yStart-uy*knob)-25;
+    const topRoom=yStart-Math.max(c*track.normal*scale+21,-uy*knob+13);
+    const baseRoom=h-yStart-Math.max(weight*scale+22,uy*knob+13);
+    const sideRoom=Math.min(xStart,w-xStart)-Math.max(scale*fMax+20,Math.abs(ux)*knob+13);
+    const motionScale=Math.max(5,Math.min(52,.42*R,topRoom,baseRoom,sideRoom,gripRoom))/reach;
     const stripe=drawNode(scene,"pattern",{id:"hatch",width:8,height:8,patternUnits:"userSpaceOnUse",patternTransform:"rotate(35)"});
     line(stripe,2,0,2,8,"#a2bab7",1.2);
     const wood=drawNode(scene,"linearGradient",{id:"block",x1:0,y1:0,x2:0,y2:1});
-    for(const [i,color] of ["#f7e5c6","#dbb482"].entries())drawNode(wood,"stop",{offset:i,"stop-color":color});
+    for(const [offset,color] of [[0,"#f8ebd3"],[.65,"#edc28f"],[1,"#dba96b"]])drawNode(wood,"stop",{offset,"stop-color":color});
     const pts=base.x+","+base.y+" "+top.x+","+top.y+" "+top.x+","+base.y;
     drawNode(scene,"polygon",{points:pts,fill:"#f2f7f6",stroke:"#d7e5e1"});
     drawNode(scene,"rect",{x:-R,y:0,width:2*R,height:8,fill:"url(#hatch)",transform:"translate("+ox+" "+oy+") rotate("+(-p.angle)+")"});
@@ -148,17 +157,23 @@ function mountIncline({parameters,original,fields},solve,criticalAngle){
     if(p.angle>4){
       const ar=Math.min(R*.34,47);
       drawNode(scene,"path",{d:"M"+(base.x+ar)+" "+base.y+"A"+ar+" "+ar+" 0 0 0 "+(base.x+ar*c)+" "+(base.y-ar*s),fill:"none",stroke:teal,"stroke-width":1.4});
-      if(p.angle>=20&&w>340)label(scene,base.x+(ar+20)*Math.cos(a/2),base.y-(ar+20)*Math.sin(a/2)+4,brief(p.angle)+"°",teal,11);
+      if(p.angle>=78)label(scene,base.x+25,base.y-13,brief(p.angle)+"°",teal,11,"start");
+      else if(base.x>48&&p.angle>=40)
+        label(scene,base.x-8,base.y-13,brief(p.angle)+"°",teal,11,"end");
+      else if(p.angle>=20&&w>340)label(scene,base.x+(ar+20)*Math.cos(a/2),base.y-(ar+20)*Math.sin(a/2)+4,brief(p.angle)+"°",teal,11);
     }
     dot(scene,base.x,base.y,3,gray);
-    const angleGrip=dot(scene,top.x,top.y,8,teal,"angle-handle");
+    dot(scene,top.x,top.y,12,"#d7eee9");
+    const angleGrip=dot(scene,top.x,top.y,8.5,teal,"angle-handle");
     drawNode(angleGrip,"title",{},"上下拖动，改变斜面倾角");
     dot(scene,top.x,top.y,2.2,"white");
     const origin=drawNode(scene,"g",{});
-    const trail=line(scene,0,0,0,0,"#7b9b9b",1,"3 4");
+    const trail=line(scene,0,0,0,0,"#698783",1.3,"3 4");
     const block=drawNode(origin,"g",{transform:"rotate("+(-p.angle)+")"});
     drawNode(block,"rect",{x:-radius*1.25,y:-radius,width:2.5*radius,height:2*radius,fill:"url(#block)",rx:3,stroke:"#976f48","stroke-width":1.25});
     for(const dy of [-.61,.65])line(block,-radius,dy*radius,radius,dy*radius,"#c19464",.65);
+    line(block,-radius*1.12,-radius+2,radius*1.12,-radius+2,"#fff4d9",1.5);
+    line(block,-radius*1.14,radius-2,radius*1.14,radius-2,"#9e6c41",1.4);
     const gravity=weight*scale;
     const helper=drawNode(origin,"path",{stroke:blue,"stroke-dasharray":"4 3",opacity:.58,fill:"none",
       d:"M0 "+gravity+"L"+(-s*c*gravity)+" "+(s*s*gravity)+"L0 0L"+(s*c*gravity)+" "+(c*c*gravity)+"L0 "+gravity});
@@ -167,25 +182,31 @@ function mountIncline({parameters,original,fields},solve,criticalAngle){
       const length=Math.hypot(u,v);
       if(length<1e-7)return;
       const x=-off*v/length,y=off*u/length;
-      const arrow=drawNode(origin,"g",{transform:"translate("+x+" "+y+") rotate("+(Math.atan2(v,u)/rad)+")",fill:color});
+      const arrow=drawNode(origin,"g",{transform:"translate("+x+" "+y+") rotate("+(Math.atan2(v,u)/rad)+")",fill:color,"data-vector":letter||"F"});
       const head=Math.min(8,length*.52);
-      line(arrow,0,0,length-head*.65,0,color,2.45);
+      line(arrow,0,0,length-head*.65,0,"#ffffffb0",4.3);
+      line(arrow,0,0,length-head*.65,0,color,2.5);
       drawNode(arrow,"path",{d:"M"+length+" 0l-"+head+" "+head*.51+"v-"+head*1.02+"z"});
+      if(!letter)return;
       const tx=x+u,ty=y+v;
       const ux=u/length,uy=v/length;
       let lx=tx+13*ux,ly=ty+13*uy;
-      for(const delta of [0,13,-13,24,-24]){
+      const offsets=letter==="f"?[12*Math.sign(off),0,22*Math.sign(off),-14,14]:[0,12,-12,22,-22];
+      for(const delta of offsets){
         const q=tx+13*ux-delta*uy,r=ty+13*uy+delta*ux;
-        if(labelPositions.every(([xx,yy])=>Math.hypot(q-xx,r-yy)>18)){lx=q;ly=r;break;}
+        if(Math.hypot(q,r)>radius+6 && labelPositions.every(([xx,yy])=>Math.hypot(q-xx,r-yy)>19)){lx=q;ly=r;break;}
       }
-      if(!letter)return;
+      if(Math.hypot(lx-tx,ly-ty)>16)
+        line(origin,tx,ty,tx+.6*(lx-tx),ty+.6*(ly-ty),color,1,"2 2");
       labelPositions.push([lx,ly]);
-      label(origin,lx,ly+4,letter,color,13,"middle",{"font-weight":700,"paint-order":"stroke",stroke:"white","stroke-width":3.2});
+      label(origin,lx,ly+4,letter,color,14,"middle",{"font-weight":700,"paint-order":"stroke",stroke:"white","stroke-width":3.2});
     }
     const upper=drawNode(scene,"g",{});
-    const handle=dot(upper,0,0,7,purple,"force-handle");
+    dot(upper,0,0,12,"#f0e8f6");
+    const handle=dot(upper,0,0,9,p.force?purple:"white","force-handle");
+    attr(handle,{stroke:purple,"stroke-width":1.6});
     drawNode(handle,"title",{},"拖动紫色端点，改变外力大小和方向");
-    label(upper,0,3.8,"F","white",10,"middle",{"font-weight":700});
+    label(upper,0,4,"F",p.force?"white":purple,11,"middle",{"font-weight":700});
     const indicator=drawNode(scene,"g",{});
     const mark=drawNode(indicator,"rect",{width:96,height:22,rx:10,fill:"#e7f5f0"});
     const mode=label(indicator,48,15,"",teal,11,"middle",{"font-weight":600});
@@ -199,11 +220,9 @@ function mountIncline({parameters,original,fields},solve,criticalAngle){
       attr(origin,{transform:"translate("+x+" "+y+")"});
       attr(trail,{x1:ox-radius*s,y1:oy-radius*c,x2:x,y2:y,visibility:t>0?"visible":"hidden"});
       attr(helper,{visibility:focus==="resolve"?"visible":"hidden"});
-      const barLength=p.force*scale;
-      const ux=Math.cos(external),uy=-Math.sin(external);
-      const knob=Math.max(36,barLength+18);
       if(m.frictionForce!==prior){
         prior=m.frictionForce;labelPositions.length=0;
+        labelPositions.push([knob*ux,knob*uy]);
         origin.replaceChildren(block,helper);
         vector("G",blue,0,gravity);
         vector("N",teal,-s*track.normal*scale,-c*track.normal*scale);
@@ -252,7 +271,7 @@ function mountIncline({parameters,original,fields},solve,criticalAngle){
     const point=dot(plot,0,0,5,teal,"readout");
     return m=>{
       attr(cursor,{x1:px(t),x2:px(t)});attr(point,{cx:px(t),cy:py(m.v)});
-      attr(plot,{"aria-valuenow":t,"aria-valuemax":track.end});
+      attr(plot,{"aria-valuenow":t,"aria-valuemax":track.end,"aria-valuetext":brief(t)+" 秒，沿坡速度 "+brief(m.v)+" 米每秒"});
     };
   }
   function draw(){
@@ -265,7 +284,7 @@ function mountIncline({parameters,original,fields},solve,criticalAngle){
     for(const [key,unit] of [["normal"," N"],["frictionForce"," N"],["acceleration"," m/s²"],["v"," m/s"],["maxStatic"," N"],["drive"," N"]])
       text(key,fmt(m[key])+unit);
     const moving=m.v!==0||m.acceleration!==0;
-    text("kind",track.airborne?"无接触":!m.frictionForce?"摩擦力为零":moving?"滑动摩擦":"静摩擦");
+    text("kind",track.airborne?"无接触":!m.frictionForce?"摩擦力为零":moving?"滑动摩擦 f":"静摩擦 f");
     const half=Math.max(Math.abs(track.drive),track.maxStatic,1e-10)*1.16;
     el("margin").style.width=(100*track.maxStatic/half)+"%";
     el("pointer").style.left=(50+50*track.drive/half)+"%";
@@ -401,6 +420,7 @@ function mountIncline({parameters,original,fields},solve,criticalAngle){
     const {x,y}=pointer(e,scene);
     const a=Math.hypot(x-geom.top.x,y-geom.top.y),b=Math.hypot(x-geom.gripX,y-geom.gripY);
     if(Math.min(a,b)>28)return;
+    e.preventDefault();
     pause();drag={id:e.pointerId,angle:a<b,g:geom,horizontal:p.horizontal};
     scene.setPointerCapture(e.pointerId);
   };
@@ -443,7 +463,7 @@ button,input,select{font:inherit;color:inherit;min-width:0;accent-color:var(--gr
 button,select,input[type=number]{border:1px solid var(--line);background:#fff;border-radius:8px;padding:5px 9px;min-height:30px}
 button,select,summary,input[type=range]{cursor:pointer}button:hover,button[aria-pressed=true]{background:#e8f4f1;color:#065b53;border-color:#b7d8d2}
 :focus-visible{outline:2px solid var(--green);outline-offset:1px}
-svg{display:block;width:100%;touch-action:none;user-select:none}
+svg{display:block;width:100%;touch-action:none;user-select:none;-webkit-user-select:none}
 #bench{height:clamp(246px,35vh,344px)}#timeline{height:82px;cursor:ew-resize}
 .handle{cursor:grab}.handle:active{cursor:grabbing}svg text{pointer-events:none}
 main,output,input[type=number]{font-variant-numeric:tabular-nums}

@@ -114,12 +114,18 @@ function mountLight(initial,bounds) {
   const ink=dots.getContext("2d");
   const control=document.createElement("canvas");control.width=190;control.height=378;
   const refInk=control.getContext("2d");
+  // Cache the fixed optical table and the intensity profile independently.
+  // A moving wavefront or probe does not change the illumination on the screen.
+  const table=document.createElement("canvas"), tableInk=table.getContext("2d");
+  const strip=document.createElement("canvas");strip.width=1;strip.height=376;
+  const stripInk=strip.getContext("2d");
+  let stripKey="",tableKey="",viewWidth=640;
   const photo=()=>p.panel===2;
   // Calibrated screen scale remains fixed for nearby values.
   const extent=()=>detectorWindow(p,r.spacing,center).half;
   const top=()=>center+extent(),bottom=()=>center-extent();
   const screenY=()=>146-94*(p.probe-center)/extent();
-  const compact=()=>canvas.clientWidth<485;
+  const compact=()=>viewWidth<485;
   const offsetY=()=>compact()?36:0;
   const worldHeight=()=>294+2*offsetY();
   const voltageMax=()=>grab?.max??Math.max(4,(r.energy??0)+.2,p.reverse);
@@ -225,15 +231,23 @@ function mountLight(initial,bounds) {
     $("space").value=p.probe;
     $("speed").value=String(speed);
     $("bench").style?.setProperty("aspect-ratio","640 / "+worldHeight());
-    canvas.setAttribute("aria-label",photo()?"光源照射金属阴极，光电子在真空管内运动。横向拖动电压旋钮调节反向电压。":
-      (p.blocked===1?"上缝遮住":p.blocked===2?"下缝遮住":p.marked?"两缝全开且路径已标记":"双缝全开")+"。可点击缝口遮挡或打开，在屏上拖动探针。");
+    canvas.setAttribute("aria-label",photo()?"光电管反向电压，左右方向键调节":
+      (p.blocked===1?"上缝遮住":p.blocked===2?"下缝遮住":p.marked?"两缝全开且路径已标记":"双缝全开")+"。探针高度，上下方向键调节。");
+    canvas.setAttribute("aria-orientation",photo()?"horizontal":"vertical");
+    canvas.setAttribute("aria-valuemin",String(photo()?0:bottom()));
+    canvas.setAttribute("aria-valuemax",String(photo()?voltageMax():top()));
+    canvas.setAttribute("aria-valuenow",String(photo()?p.reverse:p.probe));
+    canvas.setAttribute("aria-valuetext",photo()?fmt(p.reverse,5)+" 伏，"+(r.arrival?"有光电流":"无光电流"):
+      fmt(p.probe,6)+" 毫米，相对光强 "+fmt(r.intensity,5));
     $("chart-caption").textContent=photo()?"最大初动能与频率":r.firstZero?"屏上相对光强 · 虚线为双开衍射包络":"屏上相对光强";
     $("chart").setAttribute("aria-label",photo()?"在曲线上拖动光频率":"在光强曲线上拖动探针");
     $("chart").setAttribute("aria-valuemin",String(photo()?0:bottom()));
     $("chart").setAttribute("aria-valuemax",String(photo()?maxFrequency():top()));
     $("chart").setAttribute("aria-valuenow",String(photo()?p.frequency:p.probe));
     $("note").textContent=photo()?
-      "蓝点表示沿板间法线以最大初动能逸出的电子。光子通量只改变发射节奏。动画时间随初动能缩放，不代表实际飞行时间。":
+      "两条能量尺共用刻度。蓝点代表沿法线逸出的最快电子，电流表只示意有无光电流。"+
+      (r.energy>0&&p.brightness?"电压滑轨上的绿线标出遏止电压。":"")+
+      "光子通量改变发射节奏。动画时间随初动能缩放，紫外和红外用示意色表示。":
       (r.firstZero?"远场近轴近似，光强以同一缝宽下无标记双缝中央为 1。":"缝宽为 0 表示理想窄缝，忽略衍射包络。遮缝时会启用有限缝宽。")+
       (p.panel===1?"落点按探测到的光子数抽样，用密度看形状，用相对光强比较亮度。":"缝距和波前示意放大。");
   }
@@ -315,9 +329,9 @@ function mountLight(initial,bounds) {
   function box(x,y,w,h,c,d=0){
     g.fillStyle=c;g.beginPath();g.roundRect(x,y,w,h,d);g.fill();
   }
-  function label(s,x,y,color="#e4edf9",size=14,align="center"){
-    g.fillStyle=color;g.font="550 "+Math.max(size,Math.min(23,11*640/canvas.clientWidth))+"px system-ui, sans-serif";
-    g.textAlign=align;g.fillText(s,x,compact()&&y===30?12:y);
+  function label(s,x,y,color="#e4edf9",size=14,align="center",maxWidth=600){
+    g.fillStyle=color;g.font="550 "+Math.max(size,Math.min(23,11*640/viewWidth))+"px system-ui, sans-serif";
+    g.textAlign=align;g.fillText(s,x,compact()&&y===30?12:y,maxWidth);
   }
   function orb(x,y,r,color){
     g.fillStyle=color;g.beginPath();g.arc(x,y,r,0,tau);g.fill();
@@ -331,67 +345,104 @@ function mountLight(initial,bounds) {
     box(x,y,w,h,grad,3);
   }
   function source(x,y,color){
-    metal(x-48,y-18,42,36);
+    metal(x-51,y-15,10,30);
+    metal(x-47,y-18,41,36);
     for(let i=0;i<4;i++)line(x-40+5*i,y-12,x-40+5*i,y+12,"#0c1f36a8",2);
-    metal(x-10,y-11,13,22);
+    metal(x-16,y-19,5,38);
+    metal(x-10,y-12,13,24);
+    line(x-6,y-11,x-6,y+11,"#183343",2);
     box(x+1,y-7,3,14,color,2);
     if(color!=="#506074")glow(x+3,y,3,color);
   }
-  function grip(x,y){
-    orb(x,y,compact()?17:11,"#c4e2ff38");orb(x,y,compact()?9:6,"#16263a");g.strokeStyle="#f6fcff";g.lineWidth=2;g.stroke();
+  function grip(x,y,active){
+    orb(x,y,compact()?17:11,active?"#55e8d45c":"#c4e2ff38");
+    orb(x,y,compact()?9:6,"#122a40");g.strokeStyle=active?"#80ffe9":"#f6fcff";g.lineWidth=2;g.stroke();
+    if(active)orb(x,y,2.4,"#80ffe9");
+  }
+  const activeColor=(key,c="#e4edf9")=>focus===key?"#88f8df":c;
+  function detector(x){
+    box(x-5,47,105,198,"#071320",7);
+    metal(x-4,48,103,196);
+    box(x-2,50,99,192,"#06111c",3);
+    for(const y of [54,238])orb(x-2,y,1.1,"#bdd1e1");
+  }
+  function interference(color){
+    const key=[p.wavelength,p.separation,p.distance,p.slitWidth,p.marked,p.blocked,center].join("/");
+    if(stripKey!==key){
+      stripKey=key;
+      const e=extent();
+      stripInk.clearRect(0,0,1,376);stripInk.fillStyle=color;
+      for(let i=0;i<376;i++){
+        stripInk.globalAlpha=slitIntensity(center+(1-(i+.5)/188)*e,r.spacing,r.firstZero,p.marked,p.blocked);
+        stripInk.fillRect(0,i,1,1);
+      }
+      stripInk.globalAlpha=1;
+    }
+    g.drawImage(strip,481,52,95,188);
   }
   const gap=()=>slitHandle(p.separation);
   function slits(){
     const color=hue(p.wavelength),dy=gap(), single=p.panel===1;
     const open=p.blocked===1?[1]:p.blocked===2?[-1]:[-1,1];
-    label("单色光源",67,30);
-    label(p.blocked===1?"只开下缝":p.blocked===2?"只开上缝":p.marked?"路径标记":"双缝",195,30);
-    label(single?(compact()?p.hits+" 次":"探测屏 · "+p.hits+" 次"):"探测屏",516,30);
-    if(focus==="separation")box(149,44,68,204,"#ffffff0c",12);
+    label("单色光源",67,30,activeColor("wavelength"));
+    label(p.blocked===1?"只开下缝":p.blocked===2?"只开上缝":p.marked?"路径标记":"双缝",195,30,activeColor(p.marked?"marked":"separation"));
+    label(single?(compact()?p.hits+" 次":"探测屏 · "+p.hits+" 次"):"探测屏",528,30,activeColor("hits"));
+    if(focus==="separation"||focus==="slitWidth")box(144,40,82,212,"#63ebdb10",12);
+    // The collimator and shutter legs make the optical axis unambiguous.
+    metal(45,158,10,30);metal(24,185,52,7);
     source(78,146,color);
     if(!single){
-      g.save();g.globalAlpha=.25;
-      box(82,146-dy-9,110,dy*2+18,color);
+      const feather=g.createLinearGradient(0,128-dy,0,164+dy);
+      for(const [k,c] of [[0,"transparent"],[.27,color],[.73,color],[1,"transparent"]])feather.addColorStop(k,c);
+      g.save();g.globalAlpha=.19;
+      box(82,128-dy,110,dy*2+36,feather);
       const period=18*p.wavelength/550;
-      for(let i=82+(tick*23)%period;i<192;i+=period)line(i,137-dy,i,155+dy,color,2);
+      g.globalAlpha=.55;
+      for(let i=82+(tick*23)%period;i<192;i+=period)line(i,133-dy,i,159+dy,feather,1.6);
       g.beginPath();g.rect(203,46,268,201);g.clip();g.globalCompositeOperation="lighter";
       for(const sign of open){
         const y=146+dy*sign;
         const grad=g.createRadialGradient(204,y,0,204,y,290);
         grad.addColorStop(0,color);grad.addColorStop(1,"transparent");
+        g.globalAlpha=.24;
         box(204,42,268,209,grad);
+        g.globalAlpha=.34;
         for(let rad=1+(tick*23)%period;rad<350;rad+=period){
-          g.lineWidth=1.8;g.strokeStyle=color;g.beginPath();g.arc(204,y,rad,-1.56,1.56);g.stroke();
+          g.lineWidth=1.5;g.strokeStyle=color;g.beginPath();g.arc(204,y,rad,-1.56,1.56);g.stroke();
         }
       }
       g.restore();
       for(const sign of open)line(204,146+dy*sign,480,screenY(),"#d8f7edc5",1.35,[4,5]);
     } else {
-      if(lastHit && tick-lastHitTime<.13)glow(85,146,4,color);
+      line(86,146,146,146,"#bbcbd897",1.5,[5,5]);
+      line(138,141,146,146,"#bbcbd8",1.5);line(138,151,146,146,"#bbcbd8",1.5);
       if(playing&&count<12000){
         const pulse=1-clamp((nextHit-tick)/.16,0,1);
-        line(82,146,170,146,"#c1ccdb55",1,[4,5]);
         glow(85+76*pulse,146,compact()?6:4,color);
       }
       if(p.marked||p.blocked){
-        label(compact()?"双开对照":"双开对照 · "+referenceCount+" 次",345,30,"#c8e2ed");
-        box(293,49,103,194,"#6a8496",6);box(295,51,99,190,"#070f19",5);
+        label(compact()?"双开对照":"双开对照 · "+referenceCount+" 次",345,30,"#c8e2ed",14,"center",160);
+        detector(297);
         g.drawImage(control,297,52,95,188);
-        if(!referenceCount)label("等待光子",345,150,"#91b2c7",13);
+        if(!referenceCount)label("等待光子",345,150,"#91b2c7",13,"center",88);
       }else{
         label("落点统计",344,30,"#ccdfeb");
         box(274,50,142,192,"#041727a8",6);
         const peak=Math.max(1,...histogram);
         for(let i=0;i<histogram.length;i++){
           const bar=histogram[i]*128/peak;
-          if(bar)box(280,52+i*188/histogram.length,bar,2.6,color);
+          if(bar){g.fillStyle=color;g.fillRect(280,52+i*188/histogram.length,bar,2.6);}
         }
         line(280,52,280,240,"#8099a6");
         if(!count)label("等待光子",345,153,"#bccfde");
         else line(277,screenY(),415,screenY(),"#ffe8be99",1,[3,4]);
       }
     }
-    metal(192,44,12,97-dy);metal(192,151-dy,12,2*dy-10);metal(192,151+dy,12,97-dy);
+    for(const [a,b] of [[44,141-dy],[151-dy,141+dy],[151+dy,248]]){
+      metal(192,a,12,b-a);
+      line(193,a+2,193,b-2,"#d9eaf9aa");
+      line(202,a+2,202,b-2,"#14283aaf",2);
+    }
     for(const sign of [-1,1]){
       const y=146+sign*dy;
       if(!open.includes(sign)){
@@ -402,41 +453,64 @@ function mountLight(initial,bounds) {
       else if(p.marked){box(208,y-9,23,18,sign===1?"#ad6636":"#4271aa",4);label(sign===1?"B":"A",219,y+5,"white",12);}
       else if(!single)glow(201,y,2.8,color);
     }
-    line(171,146-dy,171,146+dy,"#d9e5f7");grip(171,146-dy);grip(171,146+dy);
-    label("d = "+fmt(p.separation,4)+" mm",compact()?133:182,compact()?290:270);
+    line(171,146-dy,171,146+dy,"#d9e5f7");
+    for(const y of [146-dy,146+dy]){
+      line(171,y,191,y,"#d9e5f79c");
+      grip(171,y,focus==="separation");
+    }
+    label("d = "+fmt(p.separation,4)+" mm",compact()?133:182,compact()?290:270,activeColor("separation"),14,"center",204);
     if(!single){
       line(236,236,455,236,"#90a6bb");for(const x of [236,455])line(x,231,x,241,"#90a6bb");
       box(266,compact()?198:209,158,compact()?35:23,"#081728be",6);
     }
-    label("L = "+fmt(p.distance)+" m",345,single?(compact()?290:270):225);
+    label("L = "+fmt(p.distance)+" m",345,single?(compact()?290:270):225,activeColor("distance"),14,"center",151);
     const e=extent();
-    box(477,49,103,194,"#8a9db1",6);box(479,51,99,190,"#070f19",5);
+    detector(481);
     if(single){
       g.drawImage(dots,481,52,95,188);
       if(lastHit&&tick-lastHitTime<.3)glow(482+lastHit.x*93,146+lastHit.y*93,3,color);
-    }else{
-      g.save();g.fillStyle=color;
-      for(let i=0;i<376;i++){
-        g.globalAlpha=slitIntensity(center+(1-i/188)*e,r.spacing,r.firstZero,p.marked,p.blocked);
-        g.fillRect(481,52+i/2,95,.65);
-      }
-      g.restore();
-    }
+    }else interference(color);
+    for(let i=-3;i<=3;i++)if(i)line(581,146-i*23.5,586,146-i*23.5,"#718fa0");
     for(const i of [-1,0,1]){
       const y=146-i*94;
-      line(580,y,588,y,"#b8cbd8",1);
-      const value=fmt(center+i*e,5);
-      const width=Math.min(96,Math.max(48,value.length*(compact()?13:9)+8));
-      if(width>48)box(636-width,y-16,width,26,"#0d2137e6",5);
-      label(value,632,y+5,"#d8e7f8",12,"right");
+      line(581,y,586,y,"#c2d5df",1.3);
+      const value=+(center+i*e).toPrecision(4);
+      label(fmt(value,6),634,y+5,"#d8e7f8",12,"right",41);
     }
     const y=screenY();
-    line(475,y,583,y,"#ffffffc0",1);
-    grip(478,y);
-    label("位置 / mm",542,compact()?290:270,"#bfd3e2",13);
-    label(fmt(p.wavelength)+" nm",65,192,color,14);
+    line(475,y,579,y,"#091a2aad",3.5);
+    line(475,y,579,y,"#ffffffdf",1.1);
+    grip(478,y,focus==="probe");
+    label("y = "+fmt(p.probe,4)+" mm",536,compact()?290:270,activeColor("probe","#c2d7e4"),13,"center",184);
+    label(fmt(p.wavelength)+" nm",55,compact()?228:217,color,14,"center",95);
   }
   const knob=()=>281+140*Math.min(1,p.reverse/voltageMax());
+  function electrode(x,cathode){
+    const edge=cathode?"#fce1aa":"#dcecff";
+    const gradient=g.createLinearGradient(x-8,0,x+8,0);
+    gradient.addColorStop(0,cathode?"#805335":"#9bbdd3");
+    gradient.addColorStop(.4,cathode?"#c3824d":"#6d90ab");
+    gradient.addColorStop(1,cathode?"#ffda96":"#36536a");
+    box(x-9,84,18,87,"#06162466",4);
+    box(x-7,85,14,84,gradient,3);
+    const inner=x+(cathode?6:-6);
+    line(inner,87,inner,167,edge,2.4);
+    line(x-5,86,x+5,86,edge,1.5);
+    for(const y of [94,162])orb(x,y,1.5,"#152b3f80");
+    metal(x-6,193,12,12);
+  }
+  function energyScale(){
+    // Both bars use the same energy scale. Their lengths, not the flux,
+    // determine whether one photon can free an electron.
+    const high=Math.max(r.photon,p.work);
+    const meter=(y,value,title,color)=>{
+      label(title+"  "+fmt(value,3)+" eV",103,y,color,13,"center",191);
+      box(26,y+7,154,5,"#3b5266",2.5);
+      if(value>0)box(26,y+7,154*value/high,5,color,2.5);
+    };
+    meter(210,r.photon,compact()?"hν":"光子能量",activeColor("frequency","#9cdffa"));
+    meter(253,p.work,compact()?"W":"逸出功",activeColor("work","#f1c184"));
+  }
   function tube(){
     const on=!!(p.frequency&&p.brightness), light=on?hue(nm()):"#506074", emit=r.energy>0&&on;
     const speed=1.45,delay=1/speed,interval=initial.fluxFactor?10/Math.max(1,p.brightness):3/Math.max(1,p.brightness)**.72;
@@ -445,31 +519,38 @@ function mountLight(initial,bounds) {
     const flightRate=emit?Math.max(.6,.66/Math.sqrt(r.energy)):1;
     const phase=tick+delay+.35;
     const beam="光子 · "+(nm()<380?"紫外":nm()>780?"红外":fmt(nm(),0)+" nm");
-    label(on?beam:"光源关闭",compact()?93:78,30,"#d8e9fd",14);
-    label(compact()?"阴极 K":"金属薄膜阴极  K",compact()?266:242,30);label("收集极  A",516,30);
+    label(on?beam:"光源关闭",compact()?93:78,30,activeColor("frequency","#d8e9fd"),14,"center",150);
+    label(compact()?"阴极 K":"金属薄膜阴极  K",242,30,activeColor("work"));label("收集极  A",516,30);
     line(242,38,242,90,"#9eafbf",1,[4,4]);line(516,38,516,90,"#9eafbf",1,[4,4]);
     // Wire, retarding supply and qualitative collection indicator.
-    const wire="#92a8bb";
-    line(242,157,242,240,wire,2);line(242,240,275,240,wire,2);
-    line(430,240,516,240,wire,2);line(516,240,516,150,wire,2);
+    const wire="#adc6d5";
+    line(242,157,242,240,wire,2.4);line(241,240,281,240,wire,2.4);
+    line(421,240,516,240,wire,2.4);line(516,240,516,150,wire,2.4);
     const glass=g.createLinearGradient(0,56,0,201);
     for(const [s,a] of [[0,.12],[.08,.27],[.18,.09],[.68,.01],[.91,.08],[1,.21]])glass.addColorStop(s,"rgba(164,214,250,"+a+")");
     box(155,56,441,144,glass,70);g.strokeStyle="#9abfdc9c";g.lineWidth=1.3;g.stroke();
-    line(228,68,521,68,"#f5faff73",1.8);
-    box(236,86,12,84,"#edb778",2);box(236,86,4,84,"#946e51",2);line(246,87,246,169,"#fff1ba",2);
-    box(510,86,12,84,"#7897b2",2);line(511,87,511,169,"#d2efff",3);
+    g.beginPath();g.moveTo(166,120);g.quadraticCurveTo(177,66,233,66);
+    g.lineTo(507,66);g.quadraticCurveTo(563,66,578,101);
+    g.strokeStyle="#f5faff55";g.lineWidth=2.2;g.stroke();
+    line(287,192,469,192,"#8bb7d32d",1.6);
+    electrode(242,true);electrode(516,false);
     if(on){
       g.save();
       g.globalAlpha=.08+p.brightness*.0016;g.fillStyle=light;
       g.beginPath();g.moveTo(78,84);g.lineTo(239,105);g.lineTo(239,152);g.lineTo(78,96);g.closePath();g.fill();g.restore();
     }
     g.save();g.translate(79,90);g.rotate(.22);source(0,0,light);g.restore();
-    label("光源",52,143);
-    if(p.reverse>0){
+    label("通量 "+fmt(p.brightness,2)+"%",78,153,activeColor("brightness","#bdd0df"),13,"center",145);
+    if(p.reverse>0&&emit){
       for(const x of [337,394,451]){
         line(x,91,x-28,91,"#d5e5f073",1.2);line(x-22,87,x-28,91,"#d5e5f073");line(x-22,95,x-28,91,"#d5e5f073");
       }
       label("电子受力",378,compact()?79:83,"#c4d7eb",12);
+    }
+    // Turning point of the fastest electrons in the retarding field.
+    if(emit&&p.reverse-r.energy>1e-12){
+      const turn=254+249*r.energy/p.reverse;
+      line(turn,100,turn,154,"#ffcc88bf",1.5,[3,3]);
     }
     let impact=false,collect=false;
     if(on)for(let i=0;i<60;i++){
@@ -490,22 +571,40 @@ function mountLight(initial,bounds) {
     if(collect)glow(511,129,5,"#84e0ff");
     const stopping=emit&&Math.abs(p.reverse-r.energy)<1e-12;
     label(!on?"无入射光":!emit?"无飞出电子":r.arrival?"电子到达收集极":stopping?"临界遏止":"电子受阻，返回阴极",379,compact()?185:178,r.arrival?"#a0e4ff":"#ffd5a2",15);
-    box(274,222,154,36,"#142538",12);line(281,240,421,240,"#94aabe",2);
-    line(281,240,knob(),240,"#f1be74",3);grip(knob(),240);
+    box(272,221,158,37,focus==="reverse"?"#5cd9c785":"#6487a98f",10);
+    box(273,222,156,35,"#142b42",9);
+    line(273,240,429,240,"#9ab1c4",2);
+    for(let i=0;i<=10;i++)line(281+14*i,228,281+14*i,i%5?231:234,"#9ebbd186");
+    if(emit){
+      const stopX=281+140*r.energy/voltageMax();
+      line(stopX,234,stopX,252,"#91f7e0",2);
+    }
+    line(281,240,knob(),240,"#f1be74",3);grip(knob(),240,focus==="reverse");
     label("+",259,230,"#f5c278",18);label("−",445,230,"#d1e6fa",18);
-    label("反向电压 "+fmt(p.reverse,5)+" V",351,compact()?296:274,"#e2e9f1",14);
-    orb(516,239,19,"#7d90a8");orb(516,239,17,"#0d2236");label("A",516,244,r.arrival?"#88e3fc":"#b3bfd4",15);
-    orb(542,239,3,r.arrival?"#7ef1cb":"#8397a7");
+    label("反向电压 "+fmt(p.reverse,5)+" V",351,compact()?296:277,activeColor("reverse","#e2e9f1"),14,"center",225);
+    orb(516,239,21,r.arrival?"#66cdb3":"#7d90a8");orb(516,239,19,"#0d2236");
+    label("μA",516,245,r.arrival?"#91ffe1":"#b3bfd4",14,"center",30);
+    if(r.arrival)glow(547,239,3.4,"#7ef1cb");else orb(547,239,3.4,"#8397a7");
     label(r.arrival?"有光电流":"无光电流",compact()?549:523,compact()?296:276,r.arrival?"#8de2cd":"#b6c7d7",13);
-    label("逸出功  "+fmt(p.work)+" eV",100,233,"#edc58f");
-    label("光子通量  "+fmt(p.brightness)+"%",100,258,"#b2c8d9",13);
+    energyScale();
   }
   function draw(){
     const scale=canvas.width/640;
     g.setTransform(scale,0,0,scale,0,0);
-    const bg=g.createRadialGradient(265,92,4,303,208,426);bg.addColorStop(0,"#1a334b");bg.addColorStop(1,"#09131f");
-    box(0,0,641,worldHeight()+1,bg);
-    for(let x=14;x<640;x+=20)for(let y=13;y<worldHeight();y+=20)orb(x,y,.8,"#a7c2dc18");
+    const key=canvas.width+"/"+canvas.height;
+    if(tableKey!==key){
+      tableKey=key;table.width=canvas.width;table.height=canvas.height;
+      tableInk.setTransform(scale,0,0,scale,0,0);
+      const bg=tableInk.createRadialGradient(265,92,4,303,208,426);
+      bg.addColorStop(0,"#1a334b");bg.addColorStop(1,"#09131f");
+      tableInk.fillStyle=bg;tableInk.fillRect(0,0,641,worldHeight()+1);
+      tableInk.fillStyle="#a7c2dc1a";tableInk.beginPath();
+      for(let x=14;x<640;x+=20)for(let y=13;y<worldHeight();y+=20){
+        tableInk.moveTo(x+.75,y);tableInk.arc(x,y,.75,0,tau);
+      }
+      tableInk.fill();
+    }
+    g.drawImage(table,0,0,640,canvas.height/scale);
     g.translate(0,offsetY());
     if(photo())tube();else slits();
   }
@@ -551,6 +650,7 @@ function mountLight(initial,bounds) {
   function resize(){
     const w=canvas.clientWidth;
     if(!w)return;
+    viewWidth=w;
     const px=Math.round(Math.max(640,w*clamp(devicePixelRatio,1,2)));
     if(canvas.width!==px)canvas.width=px;
     canvas.style?.setProperty("aspect-ratio","640 / "+worldHeight());
@@ -637,8 +737,26 @@ function mountLight(initial,bounds) {
     }
     if(dragging==="gap")edit("separation",+slitHandle((y+grab.diff-146)*grab.sign,true).toPrecision(5));
   }
-  canvas.onpointerdown=drag;canvas.onpointermove=e=>{if(dragging)drag(e);};
+  canvas.onpointerdown=drag;
+  canvas.onpointermove=e=>{
+    if(dragging){drag(e);return;}
+    const rect=canvas.getBoundingClientRect(),x=(e.clientX-rect.left)*640/rect.width;
+    const y=(e.clientY-rect.top)*worldHeight()/rect.height-offsetY();
+    const shutter=Math.abs(x-198)<15&&Math.abs(Math.abs(y-146)-gap())<14;
+    canvas.style.cursor=photo()?(y>203&&x>250&&x<454?"ew-resize":"default"):
+      shutter?"pointer":x>438||x>115&&x<252?"ns-resize":"default";
+  };
   canvas.onlostpointercapture=canvas.onpointerup=canvas.onpointercancel=()=>{dragging=false;grab=null;};
+  canvas.onkeydown=e=>{
+    if(e.altKey||e.metaKey||e.ctrlKey)return;
+    const value=photo()?p.reverse:p.probe;
+    const lo=photo()?0:bottom(),hi=photo()?voltageMax():top();
+    const step=photo() ? .01 : Math.min(r.spacing/20,extent()/50);
+    const delta=e.shiftKey?step*10:step;
+    const positions={ArrowUp:value+delta,ArrowRight:value+delta,ArrowDown:value-delta,ArrowLeft:value-delta,Home:lo,End:hi};
+    if(!Object.hasOwn(positions,e.key))return;
+    e.preventDefault();edit(photo()?"reverse":"probe",clamp(+positions[e.key].toPrecision(12),lo,hi));
+  };
   const curve=$("chart");
   function seek(e){
     const rect=curve.getBoundingClientRect();
@@ -705,7 +823,7 @@ function mountLight(initial,bounds) {
           p.brightness=key==="flux"?100:initial.brightness;
         }
         mode(key==="single"&&initial.panel===0?0:rule[0],key==="marker"?1:0,key==="single"?initial.blocked||initial.nextSlit||1:0);
-        focus=rule[1];controls();
+        focus=rule[1];controls();draw();
         if(d.playing && !reduce)play();
       }
       parent.postMessage({type:"learning:cue-result",ticket:d.ticket,applied:Array.isArray(rule)},"*");
@@ -738,12 +856,12 @@ button{border:1px solid #dae3e5;background:white;border-radius:8px;padding:5px 1
 button:hover{background:#edf6f4}
 button[aria-pressed=true],#play{background:#086c62;border-color:#086c62;color:white}
 button:disabled{opacity:.48;cursor:default}
-button:focus-visible,input:focus-visible,summary:focus-visible{outline:2px solid #267eaf;outline-offset:1px}
+button:focus-visible,input:focus-visible,summary:focus-visible,select:focus-visible,canvas:focus-visible{outline:2px solid #267eaf;outline-offset:1px}
 nav button{flex:1;background:none;border:0;font-size:14px;font-weight:540;color:#536872}
 nav button[aria-pressed=true]{background:#fff;color:#006359;box-shadow:0 1px 5px #1539381c}
 canvas{display:block;width:100%}
-#bench{touch-action:none;cursor:grab;border-radius:14px;aspect-ratio:640/294}
-#bench:active{cursor:grabbing}
+#bench{touch-action:none;border-radius:14px;aspect-ratio:640/294}
+#bench:active{cursor:grabbing!important}
 #chart{cursor:ew-resize;touch-action:none}
 #chart:focus-visible{outline:2px solid #177b73;border-radius:8px}
 section{margin-top:10px}#reset{margin-left:auto;background:transparent;border-color:transparent;color:#366360}
@@ -785,7 +903,7 @@ details{border-block-start:1px solid #dae5e4;padding:8px 0}summary{cursor:pointe
 </style>
 <main id="experiment">
 <nav aria-label="选择实验"><button data-panel="0">光波与衍射</button><button data-panel="1">单光子累积</button><button data-panel="2">光电效应</button></nav>
-<canvas id="bench" width="1280" height="588" role="img"></canvas>
+<canvas id="bench" width="1280" height="588" role="slider" tabindex="0"></canvas>
 <div id="apertures" role="group" aria-label="选择通光方式">
 <button id="both">双缝全开</button><button id="upper">遮住上缝</button><button id="lower">遮住下缝</button><button id="mark">标记路径</button>
 </div>

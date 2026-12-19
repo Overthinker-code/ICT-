@@ -22,7 +22,7 @@ import { renderStress } from "./studio/stress.mjs";
 import { renderIncline } from "./studio/incline.mjs";
 import { renderElectrostatic } from "./studio/electrostatic.mjs";
 import { magneticInstrument } from "./studio/orbit.mjs";
-import { instrument, signalPlot } from "./studio/diagrams.mjs";
+import { instrument, signalPlot, springWire } from "./studio/diagrams.mjs";
 
 const solvers = readFileSync(new URL("./models.mjs", import.meta.url), "utf8")
   .replace(/^import .*\n/gm, "").replace(/^export /gm, "");
@@ -50,7 +50,6 @@ function mount({type, parameters, points, network, original}) {
   const ns = "http://www.w3.org/2000/svg";
   const stage = instrument(svg);
   const magnetic=type==="magnetic"?magneticInstrument(svg):null;
-  const syncPlot = signalPlot(byId("sync-chart"));
 
   const timeUnit = model.timeUnit || "s";
   let notifyFrame = 0;
@@ -62,6 +61,8 @@ function mount({type, parameters, points, network, original}) {
   if(horizontalSpring)svg.closest("section").classList.add("spring-slide");
   let selectedEvent=null, dragOffset=0;
   const carts = type==="collision_1d";
+  const syncPlot = signalPlot(byId("sync-chart"), carts || horizontalSpring);
+  if(carts||horizontalSpring)svg.closest("section").classList.add("track-lab");
   let cartDrag,reportAt=0;
   const seekSimple = apparatus || type==="magnetic" || carts;
   if(seekSimple&&parent!==window)document.querySelector("section>header").hidden=true;
@@ -95,6 +96,7 @@ function mount({type, parameters, points, network, original}) {
     for (const [key, value] of Object.entries(attributes)) node.setAttribute(key, value);
     if (label) node.textContent = label;
     target.append(node);
+    return node;
   }
 
   function plot(series, markers, caption, equal = false) {
@@ -226,9 +228,10 @@ function mount({type, parameters, points, network, original}) {
     });
   }
   function readout(text,x,y){element("text",{x,y,fill:"#3d5652","font-size":10},text);}
+  let springDeck;
   function drawApparatus(current) {
-    svg.replaceChildren();
     if (type==="faraday_half_loop") {
+      svg.replaceChildren();
       const field = current.field;
       element("rect",{x:32,y:103,width:312,height:86,rx:7,fill:"#eaf4f7"});
       element("path",{d:"M32 103H344",stroke:"#8aabb3","stroke-dasharray":"4 4"});
@@ -280,43 +283,60 @@ function mount({type, parameters, points, network, original}) {
     const region=friction||solution.maxStatic?roughFromStart?"全程粗糙":"原长后粗糙":"无摩擦";
     const phase=solution.held?"静止":frame===solution.end&&current.stopPosition!==null?"已停止":
       frame<solution.contactEnd?"弹簧推动":frame===solution.contactEnd?"恰好分离":"分离后滑行";
-    readout(region+" · "+phase,13,18);
-    readout("x = "+format(current.x)+" m",155,18);
-    readout("v = "+format(current.speed)+" m/s",267,18);
-    element("rect",{x:13,y:118,width:350,height:14,rx:2,fill:"#e4ebe9"});
-    if (friction||solution.maxStatic) {
-      const rough=roughFromStart?13:edge;
-      element("rect",{x:rough,y:118,width:363-rough,height:14,rx:2,fill:"#f3e7d8"});
-      for(let tick=rough+7;tick<361;tick+=8)
-        element("path",{d:"M"+tick+" 120l-5 10",stroke:"#b59164","stroke-opacity":.65});
+    // Retain the track, its hatching and the energy scale while scrubbing.
+    if (springDeck?.source!==solution || springDeck.layer.parentNode!==svg) {
+      svg.replaceChildren();
+      const defs=element("defs",{});
+      defs.innerHTML='<linearGradient id="slide-metal" x2="1" y2="0"><stop stop-color="#4f6665"/><stop offset=".55" stop-color="#9eaead"/><stop offset="1" stop-color="#455955"/></linearGradient>'+
+        '<linearGradient id="slide-block" x2="0" y2="1"><stop stop-color="#46a69a"/><stop offset=".4" stop-color="#208880"/><stop offset="1" stop-color="#105e5b"/></linearGradient>';
+      element("rect",{x:11,y:7,width:134,height:22,rx:6,fill:"#e5f3ee"});
+      element("rect",{x:13,y:118,width:350,height:14,rx:2,fill:"#e4ebe9"});
+      if (friction||solution.maxStatic) {
+        const rough=roughFromStart?13:edge;
+        element("rect",{x:rough,y:118,width:363-rough,height:14,rx:2,fill:"#f3e7d8"});
+        let hatch="";
+        for(let tick=rough+7;tick<361;tick+=8)hatch+="M"+tick+" 120l-5 10";
+        element("path",{d:hatch,stroke:"#b59164","stroke-opacity":.72});
+      }
+      element("path",{d:"M13 118H363",stroke:"#506965","stroke-width":1.5});
+      element("path",{d:"M"+edge+" 53V134",stroke:"#65857d","stroke-dasharray":"3 3"});
+      element("text",{x:edge,y:46,fill:"#415e56","text-anchor":"middle","font-size":10},"原长 · x = 0");
+      if(edge!==raw)readout("分段缩放",edge>198?16:304,46);
+      element("rect",{x:13,y:82,width:9,height:36,rx:1.5,fill:"url(#slide-metal)"});
+      for(const cy of [88,112])element("circle",{cx:17.5,cy,r:1.6,fill:"#304e51",stroke:"#cfdcdb","stroke-width":.6});
+      readout("释放点 "+format(begin)+" m",13,148);
+      readout(current.stopPosition===null?"无有限停点":"停点 "+format(current.stopPosition)+" m",238,148);
+      element("rect",{x:13,y:166,width:350,height:8,fill:"#edf2f2"});
+      springDeck={source:solution,layer:element("g",{}),peak:Math.max(...samples.map(row=>row.speed))};
     }
-    element("path",{d:"M13 118H363",stroke:"#5b716a","stroke-width":1.5});
-    element("path",{d:"M"+edge+" 49V135",stroke:"#56776e","stroke-dasharray":"4 3"});
-    element("text",{x:edge,y:42,fill:"#415e56","text-anchor":"middle","font-size":11},"原长 · x = 0");
-    if(edge!==raw)readout("分段缩放",edge>198?16:304,42);
-    const anchor=20, stop=Math.min(edge,box);
-    const coil=Array.from({length:19},(_,i)=>(anchor+(stop-anchor)*i/18)+","+(i===0||i===18?105:i%2?98:112)).join(" ");
-    element("polyline",{points:coil,fill:"none",stroke:"#546e6a","stroke-width":1.8,"stroke-linejoin":"round"});
-    element("path",{d:"M20 82v36",stroke:"#526963","stroke-width":4});
-    element("rect",{x:box,y:91,width:30,height:26,rx:4,fill:"#16756c",stroke:"#0d554f","stroke-width":1.2});
-    element("path",{d:"M"+(box+3)+" 94h24",stroke:"#56988f","stroke-width":2});
-    element("text",{x:box+15,y:108,fill:"#fff","text-anchor":"middle","font-size":12},"m");
+    springDeck.layer.replaceChildren();
+    const add=(name,attrs,text)=>element(name,attrs,text,springDeck.layer);
+    add("text",{x:78,y:22,fill:"#136452","font-size":10,"text-anchor":"middle","font-weight":600},region+" · "+phase);
+    add("text",{x:154,y:22,fill:"#3d5652","font-size":10},"x = "+format(current.x)+" m");
+    add("text",{x:265,y:22,fill:"#3d5652","font-size":10},"v = "+format(current.speed)+" m/s");
+    const stop=Math.min(edge,box),coil=springWire(21,104,stop-21,7.6);
+    add("path",{d:coil,fill:"none",stroke:"#425f70","stroke-width":2.2,"stroke-linecap":"round"});
+    add("path",{d:coil,fill:"none",stroke:"#b6cfdf","stroke-width":.65,transform:"translate(0 -.5)"});
+    add("rect",{x:stop-3,y:97,width:3,height:14,rx:1,fill:"#466074"});
+    add("rect",{x:box,y:91,width:30,height:26.5,rx:3,fill:"url(#slide-block)",stroke:"#105957","stroke-width":1,"data-block":""});
+    add("path",{d:"M"+(box+3)+" 93h24",stroke:"#9cd7c8","stroke-width":1.2});
+    add("text",{x:box+15,y:108,fill:"#fff","text-anchor":"middle","font-size":12,"font-style":"italic"},"m");
     if(current.speed>0) {
-      const z=Math.min(357,box+37);
-      element("path",{d:"M"+box+" 80H"+z+"m-5 -4l5 4 -5 4",stroke:"#19756a","stroke-width":1.8,fill:"none"});
+      const start=box+15,z=Math.min(361,start+Math.max(9,42*current.speed/(springDeck.peak||1)));
+      add("path",{d:"M"+start+" 73V89",stroke:"#60998c","stroke-dasharray":"2 2"});
+      add("path",{d:"M"+start+" 73H"+z+"m-5 -3l5 3 -5 3",stroke:"#19756a","stroke-width":1.8,fill:"none","stroke-linecap":"round"});
+      add("text",{x:start-6,y:76,fill:"#135951","font-size":10,"text-anchor":"end","font-style":"italic"},"v");
     }
-    readout("释放点 "+format(begin)+" m",13,148);
-    readout(current.stopPosition===null?"无有限停点":"停点 "+format(current.stopPosition)+" m",238,148);
     const total=.5*stiffness*compression**2;
     let left=13;
     const energies=[["弹性势能",current.springEnergy,"#4671a9"],["动能",current.kinetic,"#0e796d"],["摩擦耗散",current.heat,"#ba7028"]];
     energies.forEach(([name,value,color],i)=>{
       const width=total?350*value/total:0;
-      element("rect",{x:left,y:166,width,height:8,fill:color});
+      add("rect",{x:left,y:166,width:Math.max(0,width),height:8,fill:color});
       left+=width;
       const u=13+118*i;
-      element("circle",{cx:u+3,cy:192,r:3,fill:color});
-      readout(name+" "+format(value)+" J",u+10,195);
+      add("circle",{cx:u+3,cy:192,r:3,fill:color});
+      add("text",{x:u+10,y:195,fill:"#3d5652","font-size":10},name+" "+format(value)+" J");
     });
   }
   function draw() {
@@ -402,10 +422,16 @@ function mount({type, parameters, points, network, original}) {
       }
       byId("scene-help").hidden=!direct;
       byId("scene-help").textContent="在主画面横向拖动时间，或用下方时间轴。";
-      if(carts)byId("scene-help").textContent="拖动车身回看当前运动段，拖下方曲线可以跨过碰撞时刻。";
+      if(carts)byId("scene-help").textContent="拖动车身回看当前运动段，拖下方曲线可跨过碰撞时刻。";
       if(horizontalSpring) {
         byId("scene-help").textContent=solution.held?"没有启动，调整压缩量后再试。":!solution.reaches?"物块停在原长左侧，未发生分离。":
           !solution.separates?"到达原长时恰好停下。":"沿轨道横向拖动，比较各位置的能量分配。";
+      }
+      if(carts||horizontalSpring) {
+        if(direct) svg.setAttribute("aria-valuetext",format(frame)+" 秒，"+(carts?
+          "A 速度 "+format(current.v1)+"，B 速度 "+format(current.v2)+" 米每秒":
+          "位置 "+format(current.x)+" 米，速率 "+format(current.speed)+" 米每秒"));
+        else svg.removeAttribute("aria-valuetext");
         for(const button of byId("events").querySelectorAll("[data-cue]"))
           button.toggleAttribute("data-current",Number(button.dataset.cue)===frame);
       }
@@ -523,7 +549,7 @@ function mount({type, parameters, points, network, original}) {
         const makeButton=(text,value)=>{
           const button=document.createElement("button");
           button.textContent=text;
-          if ((doubleRod||horizontalSpring) && value===t) button.setAttribute("data-cue",t);
+          if (carts || ((doubleRod||horizontalSpring) && value===t)) button.setAttribute("data-cue",value);
           button.onclick=()=>{stop();restartRail=false;if(horizontalSpring)selectedEvent=value===t?label:null;frame=value;draw();reportState();};
           return button;
         };
@@ -949,6 +975,11 @@ export function render(scene, presentation) {
 .induction-lab #chart:focus{outline:none}
 .induction-lab #chart:focus-visible{outline:2px solid #c19550;outline-offset:-3px}
 .induction-lab #sync-chart{height:clamp(55px,12vw,110px);background:#f7f9f8;margin-top:6px;border-radius:8px}
+.track-lab #chart{max-height:clamp(220px,49vh,420px)}
+.track-lab svg{user-select:none;-webkit-user-select:none}
+.track-lab #sync-chart{height:clamp(54px,min(15vw,11vh),90px);background:#f4f8f6}
+.track-lab #sync-chart:not([hidden]){cursor:ew-resize}
+.track-lab #chart[data-direct=true] [data-cart],.track-lab #chart[data-direct=true] [data-block]{cursor:grab}
 .induction-lab nav{border-top:0}
 .induction-lab nav,.induction-lab #events,.induction-lab .ribbon,.induction-lab details,.induction-lab footer{padding-inline:2px}
 .induction-lab button,.induction-lab select{min-height:28px}
@@ -995,5 +1026,5 @@ ${["faraday_half_loop","spring_friction_track","magnetic","collision_1d"].includ
 <div id="flight-controls" hidden><label class="ribbon"><span>各自离轨后的时间</span><input id="flight" type="range" min="0" max="1" step=".005" value="0"><output id="flight-clock"></output></label><footer><p>P、Q 离轨时刻不同。滑杆比较两棒各自离轨后的同一段飞行时间，T 为从同一高度落地所需的时间。</p></footer></div>
 <div id="orbit-actions" hidden></div><div id="events"></div><div id="quick-controls" class="quick-controls" hidden></div><details ${["spring_friction_track","faraday_half_loop","collision_1d","magnetic"].includes(scene.type)?"":"open"}><summary>更改题设参数</summary><form id="parameters"></form></details><details><summary>全部实验读数与显示设置</summary><ul id="readings"></ul><label>画布字号<input id="size" type="range" min="12" max="22" value="15"></label></details>
 <footer><p id="status" role="status"></p><p>${models[scene.type].assumption}</p></footer></section>
-<script>${eventCueTime}\n${formatNumber.toString()}\n${solveMagneticGap}\n${solveMagneticChannel}\n${solvers}\n${scene.type==="magnetic"?magneticInstrument.toString():""}\n${instrument.toString()}\n${signalPlot.toString()}\n${createScenePlayback}\n(${mount.toString()})(${data});</script></html>`;
+<script>${eventCueTime}\n${formatNumber.toString()}\n${solveMagneticGap}\n${solveMagneticChannel}\n${solvers}\n${scene.type==="magnetic"?magneticInstrument.toString():""}\n${scene.type==="spring_friction_track"?springWire.toString():""}\n${instrument.toString()}\n${signalPlot.toString()}\n${createScenePlayback}\n(${mount.toString()})(${data});</script></html>`;
 }

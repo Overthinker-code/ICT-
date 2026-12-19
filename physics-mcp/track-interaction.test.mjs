@@ -1,11 +1,32 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { solveTrack } from "./track-rig.mjs";
+import { captureRig, solveTrack } from "./track-rig.mjs";
 import { solveSpringRamp } from "./spring-ramp.mjs";
-import { compressionWindow, dragInterval, springEndpoints, timeAtCompression, timeOnLeg } from "./track-canvas.mjs";
+import { captureProjection, captureTangent, compressionWindow, dragInterval, springEndpoints, timeAtCompression, timeOnLeg } from "./track-canvas.mjs";
 
 const exam={incoming:1.2,common:1,peakTime:1,travelA:.36,slopeSin:.6,symbolic:1};
 const close=(actual,expected,eps=1e-7)=>assert.ok(Math.abs(actual-expected)<eps,actual+" ≠ "+expected);
+
+test("双圆弧切点速度竖直，黏连时图标相切，拖动位置与分段比例互逆",()=>{
+  const p={massIncoming:1,massTarget:1,massMate:1,radius:.5,launchSpeed:5,stiffness:40,g:9.8};
+  const fields=Object.fromEntries(Object.keys(p).map(key=>[key,{label:key,min:.001,max:100}]));
+  const result=solveTrack(captureRig(p,fields),p);
+  const {path,corner,duration}=result.entry;
+  close(captureTangent(path,0),0);
+  close(captureTangent(path,corner),Math.PI/2);
+  close(captureTangent(path,duration),0);
+  assert.ok(captureTangent(path,corner/2)>0);
+  for(const [w,h] of [[332,169],[674,217],[840,250]]){
+    const {X,Y,inverse,half}=captureProjection(w,h,p.radius,6);
+    close(X(0)-X(-1),Y(0)-Y(1));
+    close(X(.32,1)-X(.32),2*half);
+    for(const t of [0,corner,duration,result.events[2].t,result.end]){
+      const frame=result.at(t);
+      frame.x.forEach((x,i)=>close(inverse(X(x,i),i),x));
+      assert.ok(X(frame.x[2],2)-X(frame.x[1],1)>2*half);
+    }
+  }
+});
 
 test("同一位置在斜面上往返经过，只能在当前运动段内回看",()=>{
   const lab=solveSpringRamp(exam);

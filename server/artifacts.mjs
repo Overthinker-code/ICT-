@@ -62,6 +62,12 @@ function artifactConfig(owner, a) {
   );
   return { key, current };
 }
+// Rebuild from the recorded inputs and time when the MCP host still serves
+// an older figure. The stored experiment (including its provenance) stays intact.
+const refreshedPhysics = new Set([
+  "collision_1d", "spring_friction_track", "coupled_spring_collision", "spring_capture_track", "projectile",
+  "spring_vertical_track", "water_jet", "water_jet_scaled", "incline_forces",
+]);
 function currentCanvasView(artifact) {
   const { html } = artifact;
   if (!artifact.scene || !html) return html;
@@ -78,9 +84,9 @@ function currentCanvasView(artifact) {
       }
     } catch { return html; }
   }
-  const legacyView = Object.hasOwn(instruments,scene.type) || (scene.type === "projectile" && !html.includes('data-projectile="2"')) ||
+  const legacyView = Object.hasOwn(instruments,scene.type) || refreshedPhysics.has(scene.type) ||
     (scene.type === "circuit_network" && !html.includes('data-circuit-network="2"')) ||
-    (["circuit","spring_friction_track","collision_1d"].includes(scene.type) && !html.includes('data-instrument-version="2"')) ||
+    (scene.type === "circuit" && !html.includes('data-instrument-version="2"')) ||
     (scene.type==="mechanics_track" && scene.rig?.bodies?.length===1 && scene.rig.scale==="slope");
   if (!legacyView && html.includes("data-paper-canvas") && (!html.includes('<canvas id="track"') || html.includes('data-track-version="4"'))) return html;
   if (artifact.server !== "physics" || (!legacyView && !/<(?:canvas id="track"|svg id="(?:chart|bench|diagram)")/.test(html))) return html;

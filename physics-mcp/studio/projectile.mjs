@@ -21,6 +21,30 @@ export function flightPlot(width,height,flights) {
   return {left,right,floor,zero,pixels,point:(x,y)=>[zero+x*pixels,floor-y*pixels]};
 }
 
+// A vertical flight visits the same pixel twice. Keep the active branch until
+// the apex is reached, or until the pointer goes below the release height.
+export function flightPick(samples,t,x,y,top,end,spatial){
+  const [,x0,y0]=samples[0], [,x1]=samples.at(-1);
+  const vertical=spatial && top>0 && Math.abs(x1-x0)<2;
+  const rising=vertical && t<top && y<=y0+4;
+  let distance=Infinity,best=0;
+  for(const [u,sx,sy] of samples){
+    if(vertical && (rising?u>top:u<top))continue;
+    const d=(x-sx)**2+(y-sy)**2;
+    if(d<distance-1e-8 || Math.abs(d-distance)<1e-8 && Math.abs(u-t)<Math.abs(best-t)){
+      distance=d;best=u;
+    }
+  }
+  let snap=49;
+  for(const [u,sx,sy] of samples){
+    if(u!==0 && u!==top && u!==end)continue;
+    if(vertical && (rising?u>top:u<top))continue;
+    const d=(x-sx)**2+(y-sy)**2;
+    if(d<snap){best=u;snap=d;}
+  }
+  return best;
+}
+
 function mountProjectile({current,original,fields,metrics},solve){
   const el=id=>document.getElementById(id);
   const svg=el("chart"),view=el("view"),metric=el("metric"),time=el("time");
@@ -32,6 +56,7 @@ function mountProjectile({current,original,fields,metrics},solve){
   const valid=(k,n)=>Number.isFinite(n)&&n>=fields[k].min&&n<=fields[k].max;
   const teal="#00786e",gold="#b45f1f",blue="#346b9d",ink="#243e43",muted="#556c72";
   let p={...current},model,t=0,point,cursor,arrow,trace,times,changed,validForm=true;
+  let covered,components,halo;
   let savedSpeed=Math.hypot(p.vx,p.vy);
   const clock=createScenePlayback(value=>{t=value;draw();},()=>{text("play","重播");report();});
   if(parent!==window)el("heading").hidden=true;
@@ -93,9 +118,9 @@ function mountProjectile({current,original,fields,metrics},solve){
         if(n.getComputedTextLength()>31)n.remove();
       }
     }
-    line(left-8,floor,right+12,floor,"#849899",1.2);line(zero,floor,zero,18,"#849899",1.2);
+    line(left-8,floor,right+12,floor,"#708885",1.3);line(zero,floor,zero,18,"#708885",1.3);
     node("path",{d:"M"+(zero-3)+" 24l3 -6 3 6 M"+(right+6)+" "+(floor-3)+"l6 3 -6 3",fill:"none",stroke:"#849899","stroke-width":1.3});
-    label(zero,12,"y / m");label(w-3,floor-12,"x / m",muted,"end");
+    label(zero,15,"y / m");label(w-5,floor-12,"x / m",muted,"end");
   }
   function graph(w,h,flights){
     const key=metric.value;
@@ -114,35 +139,54 @@ function mountProjectile({current,original,fields,metrics},solve){
   function plot(){
     const w=Math.max(230,svg.clientWidth),h=Math.max(190,svg.clientHeight);
     const spatial=view.value==="position",overlay=changed&&compare.checked;
+    el("motion").hidden=!spatial;
     svg.replaceChildren();svg.setAttribute("viewBox","0 0 "+w+" "+h);
+    node("defs",{}).innerHTML='<radialGradient id="ball" cx=".3" cy=".2" r=".8"><stop stop-color="#c2efe0"/><stop offset=".44" stop-color="#229585"/><stop offset="1" stop-color="#005a58"/></radialGradient>';
     const flights=overlay?[base,model]:[model];
     if(spatial)axes(w,h,flights);else graph(w,h,flights);
     if(overlay)trajectory(base,"#8a9baf",true);
     const [ax,ay]=projected(model,model.top),[bx,by]=projected(model,model.end);
     if(spatial&&by-ay>5)line(ax,ay,ax,by,"#b57b4e",1,"4 4");
-    trajectory(model,teal);
+    trajectory(model,spatial?"#73aea6":teal);
     const [ox,oy]=projected(model,0);
-    node("circle",{cx:ox,cy:oy,r:3.5,fill:teal});
+    covered=node("path",{id:"traversed",stroke:teal,fill:"none","stroke-width":3,"stroke-linecap":"round"});
+    node("circle",{cx:ox,cy:oy,r:4,fill:teal,stroke:"white","stroke-width":1.5});
     if(spatial){
+      for(let i=1;i<8;i++){
+        const [cx,cy]=projected(model,i*model.end/8);
+        if(Math.hypot(cx-ax,cy-ay)>9 && Math.hypot(cx-bx,cy-by)>9)
+          node("circle",{cx,cy,r:2.8,fill:teal,stroke:"#fff","stroke-width":1.1});
+      }
       mark("apex",ax,ay,(model.top===0?"起点即最高点":"最高点")+" "+formatted(model.apex.x,model.apex.y),true,gold,w);
       mark("landing",bx,by,"落点 "+formatted(model.landing.x,0),false,blue,w);
     }
-    trace=node("path",{fill:"none",stroke:"#4a8d8790","stroke-dasharray":"3 4"});
-    arrow=node("path",{fill:"none",stroke:ink,"stroke-width":1.8,"stroke-linecap":"round","stroke-linejoin":"round"});
-    cursor=node("circle",{id:"current",r:6,fill:teal,stroke:"white","stroke-width":2});
-    times=Array.from({length:161},(_,i)=>i*model.end/160).concat(model.top).map(u=>[u,...projected(model,u)]);
+    trace=node("path",{fill:"none",stroke:"#408f83","stroke-dasharray":"3 4"});
+    components=node("path",{fill:"none",stroke:"#b86a2c","stroke-dasharray":"3 2","stroke-width":1.35});
+    arrow=node("path",{id:"velocity",fill:"none",stroke:"#9c4b17","stroke-width":2.2,"stroke-linecap":"round","stroke-linejoin":"round"});
+    halo=node("circle",{r:12,fill:"#2b928b",opacity:.16});
+    cursor=node("circle",{id:"current",r:7,fill:"url(#ball)",stroke:"white","stroke-width":1.5});
+    times=Array.from({length:160},(_,i)=>i*model.end/160).concat(model.top,model.end).map(u=>[u,...projected(model,u)]);
     draw();
   }
   function draw(){
     const m=model.at(t),[x,y]=projected(model,t);
     cursor.setAttribute("cx",x);cursor.setAttribute("cy",y);
+    halo.setAttribute("cx",x);halo.setAttribute("cy",y);
     const spatial=view.value==="position",[x0,y0]=point(0,0);
     trace.setAttribute("d","M"+x+" "+y0+"V"+y+"H"+x0);
+    if(spatial){
+      const [ox,oy]=point(0,p.height),[cx,cy]=point(m.x/2,p.height+p.vy*t/2);
+      covered.setAttribute("d","M"+ox+" "+oy+"Q"+cx+" "+cy+" "+x+" "+y);
+      text("phase",!model.end?"静止":t===model.end?"落地":t===model.top?"最高点":t<model.top?"上升":"下降");
+      text("velocity-read","vₓ "+round(p.vx)+"　vᵧ "+round(m.vy)+" m/s");
+    }
     if(spatial&&m.speed>.0001&&t<model.end){
-      const length=clamp(27*m.speed/Math.max(savedSpeed,1),12,31),dir=Math.atan2(-m.vy,p.vx);
+      const length=clamp(38*m.speed/Math.max(model.landing.speed,savedSpeed,.001),14,38),dir=Math.atan2(-m.vy,p.vx);
+      const dx=length*Math.cos(dir),dy=length*Math.sin(dir);
+      components.setAttribute("d",Math.min(Math.abs(dx),Math.abs(dy))>5?"M"+x+" "+y+"h"+dx+"v"+dy:"");
       arrow.setAttribute("transform","translate("+x+" "+y+") rotate("+dir*180/Math.PI+")");
-      arrow.setAttribute("d","M7 0H"+length+"l-5 -3m5 3l-5 3");
-    }else arrow.removeAttribute("d");
+      arrow.setAttribute("d","M7 0H"+length+"l-6 -3.5m6 3.5l-6 3.5");
+    }else {arrow.removeAttribute("d");components.removeAttribute("d");}
     time.value=t;text("clock",round(t)+" s");
     svg.setAttribute("aria-valuenow",String(t));
     svg.setAttribute("aria-valuetext",round(t)+" 秒，高度 "+round(m.y)+" 米");
@@ -239,18 +283,7 @@ function mountProjectile({current,original,fields,metrics},solve){
     const rect=svg.getBoundingClientRect();
     const x=(event.clientX-rect.left)*svg.viewBox.baseVal.width/rect.width;
     const y=(event.clientY-rect.top)*svg.viewBox.baseVal.height/rect.height;
-    let distance=Infinity,best=0;
-    for(const [u,sx,sy] of times){
-      const d=(x-sx)**2+(y-sy)**2;
-      if(d<distance-1e-8 || Math.abs(d-distance)<1e-8 && Math.abs(u-t)<Math.abs(best-t)){
-        distance=d;best=u;
-      }
-    }
-    for(const u of [model.top,model.end,0]){
-      const [sx,sy]=projected(model,u);
-      if(Math.hypot(sx-x,sy-y)<7){best=u;break;}
-    }
-    seek(best);
+    seek(flightPick(times,t,x,y,model.top,model.end,view.value==="position"));
   }
   svg.onpointerdown=e=>{if(e.button===0){svg.setPointerCapture(e.pointerId);locate(e);}};
   svg.onpointermove=e=>{if(svg.hasPointerCapture(e.pointerId))locate(e);};
@@ -297,6 +330,11 @@ button,select,summary,input[type=range]{cursor:pointer}
 button:hover,button[aria-pressed=true]{background:#e3f3ef;color:var(--teal);border-color:#bcdcd5}
 button:disabled{opacity:.45}button:focus-visible,input:focus-visible,summary:focus-visible,svg:focus-visible{outline:2px solid var(--teal);outline-offset:1px}
 #chart{display:block;width:100%;height:clamp(208px,37vh,405px);touch-action:none;user-select:none;cursor:grab;font-variant-numeric:tabular-nums}#chart:active{cursor:grabbing}
+#chart{background:linear-gradient(#fff,#f8fbfa);border-radius:10px;box-shadow:inset 0 0 0 1px var(--line);margin-bottom:8px;-webkit-user-select:none}
+#motion{display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-size:.8rem;margin:1px 0 8px;line-height:1.8;color:var(--muted)}
+#phase{border-radius:6px;padding:1px 9px;color:var(--teal);background:#e5f3ef}
+#velocity-read{color:#934817;font-weight:600;font-variant-numeric:tabular-nums}
+#motion small{margin-left:auto}
 nav,.row,#events,#comparison{display:flex;align-items:center;gap:6px;flex-wrap:wrap;font-size:.8rem}
 #events{margin-bottom:8px}#events button{flex:1 0 auto;padding-inline:5px}
 #readings{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));margin:10px 0;padding:8px 0;border-block:1px solid var(--line)}
@@ -323,6 +361,7 @@ export function renderProjectile(scene) {
 <meta name="viewport" content="width=device-width,initial-scale=1"><style>${style}</style>
 <section>
 <header id="heading"><h1>${title}</h1></header>
+<div id="motion"><strong id="phase"></strong><span id="velocity-read"></span><small>圆点为等时位置</small></div>
 <svg id="chart" role="slider" tabindex="0" aria-label="沿抛体轨迹拖动回看运动" aria-valuemin="0"></svg>
 <div id="events"><button id="begin"></button><button id="peak"></button><button id="land"></button></div>
 <dl id="readings" aria-label="即时实验读数"></dl>
@@ -336,5 +375,5 @@ export function renderProjectile(scene) {
 <details><summary>更改题设参数</summary><form id="parameters"></form><label class="row">画布字号<input id="size" type="range" min="12" max="22" value="15"></label></details>
 <footer><p id="status" role="status"></p>拖动轨迹回看运动。方向角从水平向右逆时针量起。${assumption}</footer>
 </section>
-<script>${flightMarks}\n${flightPlot}\n${eventCueTime}\n${createScenePlayback}\n(${mountProjectile})(${data},({${solve}}).solve);</script></html>`;
+<script>${flightMarks}\n${flightPlot}\n${flightPick}\n${eventCueTime}\n${createScenePlayback}\n(${mountProjectile})(${data},({${solve}}).solve);</script></html>`;
 }

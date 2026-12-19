@@ -2,10 +2,25 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { Script } from "node:vm";
 import { models } from "./models.mjs";
-import { flightMarks, flightPlot, renderProjectile } from "./studio/projectile.mjs";
+import { flightMarks, flightPlot, flightPick, renderProjectile } from "./studio/projectile.mjs";
 
 const solve=p=>flightMarks(p,models.projectile.solve);
 const close=(x,y)=>assert.ok(Math.abs(x-y)<1e-8, x+" != "+y);
+
+test("竖直上抛在同一高度选取当前运动段，触及顶点后可沿原路下行",()=>{
+  const samples=[[0,10,100],[.5,10,40],[1,10,20],[1.5,10,40],[2,10,100]];
+  const pick=(t,y)=>flightPick(samples,t,10,y,1,2,true);
+  close(pick(0,100),0);
+  close(pick(.4,40),.5);
+  close(pick(.9,20),1);
+  close(pick(1,40),1.5);
+  close(pick(1.6,100),2);
+  const elevated=[[0,10,80],[.5,10,40],[1,10,20],[2,10,80],[2.2,10,100]];
+  close(flightPick(elevated,0,10,100,1,2.2,true),2.2);
+  close(flightPick(elevated,1,10,80,1,2.2,true),2);
+  // The metric plot has a time axis even when the spatial path is vertical.
+  close(flightPick([[0,0,1],[1,70,2],[2,140,1]],0,139,1,1,2,false),2);
+});
 
 test("斜抛最高点与同速互余角对比，共用等比例坐标",()=>{
   const a=solve({height:0,vx:6*Math.sqrt(3),vy:6,g:10});

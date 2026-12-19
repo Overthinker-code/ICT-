@@ -1,3 +1,19 @@
+// Project a helix onto the axis of a spring. Each turn advances by the same
+// pitch. The two short straight sections end exactly at the attachment points.
+export function springWire(x,y,length,radius=7,turns=9) {
+  if(length<10)return "M"+x+" "+y+"h"+length;
+  const lead=Math.min(5,length/9),pitch=(length-2*lead)/turns;
+  const a=Math.max(1.8,pitch*.30),q=pitch/4,k=.552285;
+  const trace=[[0,0,0,-radius],[a,-radius,a,0],[2*a,0,0,radius],[a,radius,-a,0],[0,0,0,-radius]];
+  const coords=(...xy)=>xy.map(v=>Number(v.toFixed(4))).join(" ");
+  let turn="";
+  for(let i=0;i<4;i++){
+    const [u,v,du,dv]=trace[i],[nx,ny,dx,dy]=trace[i+1];
+    turn+="c"+coords(q/3+k*du,k*dv,nx-u+2*q/3-k*dx,ny-v-k*dy,nx-u+q,ny-v);
+  }
+  return "M"+x+" "+y+"h"+lead+turn.repeat(turns)+"H"+(x+length);
+}
+
 // Embedded in the offline document. Reuse the SVG nodes when only simulation time changes.
 export function instrument(svg) {
   const colors={ink:'#24332e',muted:'#546961',rail:'#82988f',green:'#12745f',gold:'#a7561b',cyan:'#216a96',dark:'#ffffff'};
@@ -138,28 +154,68 @@ export function instrument(svg) {
     return {p:map(px), q:map(qx), distance:x=>(x-30)*(L+approach)/310-approach,
       ...(tabletop && { fromStage:new DOMMatrix(tabletopTransform).inverse() }) };
   }
+  let cartSamples,cartScale;
   function carts(s,samples,sol,t){
-    const xs=samples.flatMap(v=>[v.x1,v.x2]);
-    const low=Math.min(...xs),high=Math.max(...xs),map=x=>54+267*(x-low)/(high-low||1);
+    if(cartSamples!==samples){
+      cartSamples=samples;
+      const xs=samples.flatMap(v=>[v.x1,v.x2]);
+      const low=Math.min(...xs),high=Math.max(...xs);
+      // Model positions refer to the two facing bumpers, not the axles.
+      cartScale={low,scale:267/Math.max(1e-12,high-low||1),peak:Math.max(...samples.flatMap(v=>[Math.abs(v.v1),Math.abs(v.v2)]))};
+    }
+    const {low,scale,peak}=cartScale,map=x=>54+(x-low)*scale;
     setup('carts',()=>{
-      txt(14,25,'光滑轨道上的碰撞',colors.ink,15);path('M16 132H359',colors.rail,3);
-      for(let x=20;x<355;x+=18)path('M'+x+' 135l-3 6','#57745f',1);
-      for(const [key,col] of [['a',colors.gold],['b',colors.cyan]]){
-        hold(key,'rect',{y:102,width:28,height:23,rx:4,fill:col});hold(key+'a','circle',{cy:127,r:4,fill:'#c6d5c6'});
-        hold(key+'b','circle',{cy:127,r:4,fill:'#c6d5c6'});hold(key+'v','path',{fill:'none',stroke:col,'stroke-width':2});
-        hold(key+'label','text',{y:95,fill:col,'font-size':12});
+      const defs=make('defs');
+      defs.innerHTML='<linearGradient id="cart-a" x2="0" y2="1"><stop stop-color="#d18b46"/><stop offset="1" stop-color="#98441f"/></linearGradient>'+
+        '<linearGradient id="cart-b" x2="0" y2="1"><stop stop-color="#4198b6"/><stop offset="1" stop-color="#165276"/></linearGradient>'+
+        '<linearGradient id="track-metal" x2="0" y2="1"><stop stop-color="#e9f1f0"/><stop offset=".45" stop-color="#9cacae"/><stop offset=".5" stop-color="#667f80"/><stop offset="1" stop-color="#b1c0bd"/></linearGradient>';
+      txt(14,23,'光滑水平轨道',colors.ink,13);
+      txt(125,23,'速度正向',colors.muted,10);path(arrow(174,19,25),colors.muted,1.3);
+      make('rect',{x:257,y:8,width:105,height:22,rx:7,fill:'#e5f3ee'});
+      hold('status','text',{x:309,y:23,'text-anchor':'middle',fill:colors.green,'font-size':11,'font-weight':600});
+      hold('impact-line','path',{stroke:'#a1773b','stroke-opacity':.6,'stroke-dasharray':'3 4'});
+      hold('contact','rect',{y:89,width:12,height:39,rx:5,fill:'#f7d498'});
+      make('rect',{x:12,y:128,width:352,height:8,rx:1,fill:'url(#track-metal)'});
+      path('M12 128H364','#465f65',1);
+      for(let x=19;x<=355;x+=14)path('M'+x+' 136v'+(x%70===19?6:3),'#8ba29d',.9);
+      hold('gap-mark','path',{fill:'none',stroke:'#598278','stroke-width':1.25});
+      for(const [key,col,tag] of [['a',colors.gold,'A'],['b',colors.cyan,'B']]){
+        const cart=hold(key,'g',{'data-cart':tag,cursor:'ew-resize'});
+        cart.innerHTML='<ellipse cx="18" cy="127.5" rx="17" ry="1.4" fill="#233d4c42"/>'+
+          '<rect x="1" y="107" width="34" height="12" rx="2" fill="#536e75"/>'+
+          '<rect x="3" y="94" width="30" height="23" rx="3" fill="url(#cart-'+key+')" stroke="'+col+'" stroke-width=".8"/>'+
+          '<path d="M6 96H30" stroke="#ffffff77" stroke-width="1.2"/>'+
+          '<rect x="0" y="107" width="3" height="11" rx=".7" fill="#3d535d"/><rect x="33" y="107" width="3" height="11" rx=".7" fill="#3d535d"/>'+
+          '<text x="18" y="110" text-anchor="middle" fill="#fff" font-size="12" font-weight="650">'+tag+'</text>'+
+          [10,26].map(x=>'<circle cx="'+x+'" cy="123" r="5" fill="#32444a"/><circle cx="'+x+'" cy="123" r="3.1" fill="#bdcece"/><circle cx="'+x+'" cy="123" r="1.3" fill="#486068"/>').join('');
+        hold(key+'lead','path',{fill:'none',stroke:col,'stroke-opacity':.54,'stroke-dasharray':'2 2'});
+        hold(key+'v','path',{fill:'none',stroke:col,'stroke-width':2,'stroke-linejoin':'round','stroke-linecap':'round'});
+        hold(key+'origin','circle',{r:2.4,fill:col});
       }
-      hold('status','text',{x:14,y:178,fill:colors.ink,'font-size':13});txt(14,201,'水平向右为正，箭头表示速度。',colors.muted,11);
+      for(const [key,x,title,color] of [['a',69,'A 速度',colors.gold],['gap',188,'接触面间距',colors.green],['b',307,'B 速度',colors.cyan]]){
+        make('rect',{x:x-54,y:153,width:108,height:49,rx:7,fill:color,'fill-opacity':.055});
+        make('text',{x,y:170,fill:color,'text-anchor':'middle','font-size':10},title);
+        hold(key+'value','text',{x,y:190,fill:colors.ink,'font-size':12,'font-weight':600,'text-anchor':'middle'});
+      }
     });
     const contact=sol.events[0]?.t;
-    const label=contact===undefined?"未发生碰撞":t<contact?"碰前":t===contact?"接触后瞬时":"碰后";
-    for(const [key,x,v,tag] of [['a',map(s.x1)-28,s.v1,'A'],['b',map(s.x2),s.v2,'B']]){
-      set(key,{x});set(key+'a',{cx:x+6});set(key+'b',{cx:x+22});set(key+'label',{x:x+8},tag);
-      const shaft=Math.sign(v)*Math.max(10,Math.min(38,Math.abs(v)*7));
-      set(key+'v',{d:arrow(x+14,key==='a'?70:52,shaft)});
+    const label=contact===undefined?"观测内无碰撞":t<contact?"碰前":t===contact?"接触后瞬时":"碰后";
+    const a=map(s.x1),b=map(s.x2),gap=t===contact?0:Math.max(0,s.x2-s.x1);
+    const quantity=v=>v!==0&&Math.abs(v)<.01?Number(v.toPrecision(2)).toString():read(v);
+    set('status',{},label);
+    set('impact-line',{d:contact===undefined?'':'M'+map(sol.at(contact).x1)+' 41V128'});
+    set('contact',{x:a-6,visibility:contact!==undefined&&t===contact?'visible':'hidden'});
+    set('gap-mark',{d:b-a>3?'M'+a+' 82v8m0 -4H'+b+'m0 -4v8':''});
+    set('gapvalue',{},quantity(gap)+' m');
+    for(const [key,x,v,y] of [['a',a-18,s.v1,69],['b',b+18,s.v2,48]]){
+      set(key,{transform:'translate('+(x-18)+' 0)'});
+      const shaft=v?Math.sign(v)*Math.max(9,28*Math.abs(v)/(peak||1)):0;
+      set(key+'lead',{d:v?'M'+x+' '+y+'V93':''});
+      set(key+'v',{d:arrow(x,y,shaft)});
+      set(key+'origin',{cx:x,cy:y,visibility:v?'visible':'hidden'});
+      set(key+'value',{},quantity(v)+' m/s');
     }
-    set('status',{},label+'   ·   A '+read(s.v1)+' m/s   ·   B '+read(s.v2)+' m/s');
-    return {a:map(s.x1)-14,b:map(s.x2)+14,scale:267/(high-low||1)};
+    return {a:a-18,b:b+18,scale};
   }
   function landing(solution, progress) {
     const pSpeed=solution.observables.pExit, qSpeed=solution.observables.qAfter;
@@ -311,7 +367,7 @@ export function instrument(svg) {
 }
 
 // A second synchronized plot lets the learner watch the apparatus and its reading together.
-export function signalPlot(svg) {
+export function signalPlot(svg,track=false) {
   const ns='http://www.w3.org/2000/svg';
   let previous=null,chosen='',project,bar,bullet;
   const add=(tag,attrs,text='')=>{const n=document.createElementNS(ns,tag);for(const [k,v] of Object.entries(attrs))n.setAttribute(k,v);if(text)n.textContent=text;svg.append(n);return n};
@@ -320,17 +376,25 @@ export function signalPlot(svg) {
     svg.removeAttribute?.('hidden');
     if(previous!==points||chosen!==key){
       previous=points;chosen=key;svg.replaceChildren();
-      const numbers=points.map(p=>p[key]).filter(Number.isFinite),lo=Math.min(0,...numbers),hi=Math.max(lo+.00001,...numbers);
+      const numbers=points.map(p=>p[key]).filter(Number.isFinite),lo=Math.min(0,...numbers),hi=Math.max(track?0:-Infinity,lo+.00001,...numbers);
       const min=points[0].t,max=points.at(-1).t;
       project=(time,y)=>[12+284*(time-min)/(max-min||1),43-34*(y-lo)/(hi-lo)];
-      add('rect',{x:0,y:0,width:376,height:58,fill:'#e9f0e7',rx:3});
+      add('rect',{x:0,y:0,width:376,height:58,fill:track?'#f4f8f6':'#e9f0e7',rx:3});
+      if(track){
+        for(const x of [83,154,225,296])add('path',{d:'M'+x+' 8V43',stroke:'#d3e1da','stroke-dasharray':'2 3'});
+        if(lo<0)add('path',{d:'M12 '+project(min,0)[1]+'H296',stroke:'#839f96','stroke-dasharray':'3 3'});
+        for(const [x,t,anchor] of [[12,min,'start'],[296,max,'end']]){
+          if(!max&&x===296)continue;
+          add('text',{x,y:55,'text-anchor':anchor,fill:'#476459','font-size':9},String(+t.toPrecision(4)));
+        }
+      }
       add('path',{d:'M12 8V43H298',fill:'none',stroke:'#98ac9b'});
       add('polyline',{points:points.filter(p=>Number.isFinite(p[key])).map(p=>project(p.t,p[key]).join(',')).join(' '),stroke:'#25714f','stroke-width':1.6,fill:'none'});
       bar=add('line',{y1:6,y2:45,stroke:'#a66526','stroke-width':1});
       bullet=add('circle',{r:2.8,fill:'#a66526'});
       add('text',{x:304,y:20,fill:'#34533e','font-size':9},field.label);
       add('text',{x:304,y:37,fill:'#526758','font-size':9},field.unit||'无量纲');
-      add('text',{x:230,y:55,fill:'#526758','font-size':9},'时间 / '+unit);
+      add('text',{x:track?134:230,y:55,fill:'#526758','font-size':9},'时间 / '+unit);
     }
     const [x,y]=project(t,current[key]);bar.setAttribute('x1',x);bar.setAttribute('x2',x);bullet.setAttribute('cx',x);bullet.setAttribute('cy',y);
   };
