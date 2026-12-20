@@ -238,7 +238,6 @@ export function slice(lab){
   let [yaw,pitch]=home;
   let frontOnly=false,gesture=null,hover=null,layout=null,model;
   const diagram=lab.canvasView(lab.stage,(ctx,w,h,state)=>{
-    model=sliceModel(state);
     ctx.fillStyle=paper;ctx.fillRect(0,0,w,h);ctx.lineCap="round";ctx.lineJoin="round";
     const split=Math.round(w*(w<410?.53:.55)),pad=w<410?6:11;
     const left={l:pad,r:split-5,t:30,b:h-42},right={l:frontOnly?pad:split+pad,r:w-pad,t:30,b:h-30};
@@ -363,7 +362,7 @@ export function slice(lab){
   return {stop,cues:{
     plane:()=>({stage:0,...(input.topologyTour?{position:lab.scene.defaults.position}:{})}),
     polygon:()=>({stage:1,...(input.topologyTour?{position:50}:{})}),
-    area:()=>({stage:2}),
+    area:()=>({stage:2,...(input.diagonalFamily?{position:50}: {})}),
   },chapter:state=>state.stage,
   reset(){
     stop();gesture=null;hover=null;frontOnly=false;cursor(null);[yaw,pitch]=home;
@@ -373,6 +372,8 @@ export function slice(lab){
   render(state){
     const sd=Object.hasOwn(state,"side")?"棱长 "+fmt(state.side):[state.length,state.width,state.height].map(fmt).join(" × ");
     summary.textContent="盒体尺寸 · "+sd+(unit?" "+unit:"");
+    // The host may mount the iframe before it has a drawable width.
+    model=sliceModel(state);
     diagram(state);
     equation.textContent="以一个顶点为原点，x、y、z 分别沿长、宽、高。当前平面满足 "+planeEquation(model)+"。";
     fan.setAttribute("aria-pressed",String(state.stage===2));fan.textContent=state.stage===2?"收起面积分割":"展开面积分割";
@@ -385,6 +386,12 @@ export function slice(lab){
     else if(model.coplanarEdges)lab.status.textContent="截平面包含 "+model.coplanarEdges+" 条完整的棱。共面棱保留两端，截面是有 "+vertices+" 个顶点的"+model.name+"。";
     else if(model.incidentVertices)lab.status.textContent="平面穿过 "+model.incidentVertices+" 个盒体顶点。相邻棱共用的顶点只计一次，截面是"+model.name+"。";
     else lab.status.textContent="截平面在 "+vertices+" 条棱上各交于一点，截面是"+model.name+"。拖切面平移，拖空白转动盒子。";
+    if(input.diagonalFamily){
+      const n=diagonalSlice(state.side,state.side,state.side);
+      lab.status.textContent=(Math.abs(n.tilt-state.tilt)+Math.abs(n.azimuth-state.azimuth)<1e-6
+        ? "x + y + z = "+fmt(3*state.side*state.position/100)+" · "
+        : "法向已改变，当前不属于原平面族。")+lab.status.textContent;
+    }
     return model.readings;
   }};
 }

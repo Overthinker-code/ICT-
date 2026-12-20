@@ -22,7 +22,7 @@ export function instrumentIntent(text,previous) {
   if (tube)return "photoelectric";
   if (slit)return "double_slit";
   if(/光弹性|应力双折射|(?:偏振|太阳镜|偏光镜|偏光片).{0,25}(?:塑料|薄膜|透明|彩色|应力|玻璃纸)|(?:透明|塑料|薄膜|胶带|玻璃纸).{0,26}(?:太阳镜|偏振|偏光镜|偏光片)/.test(q))return "stress_optics";
-  if (/凸透镜|凹透镜|棱镜|彩虹|偏振相机|平面镜/.test(q))return;
+  if (/凸透镜|凹透镜|棱镜|主虹|副虹|双虹|望远镜|显微镜|彩虹|偏振相机|平面镜/.test(q))return;
   if (/全反射|光.{0,6}折射|折射角|折射线|斯涅尔|折射率|折射定律|^折射[？?]?$/.test(q))return "refraction";
   if (/偏振|马吕斯|检偏器/.test(q))return "polarization";
   if (/注射器|针筒/.test(q) && /活塞|回弹|顶回|弹回/.test(q) && /空气|气体|封闭|堵住|封住/.test(q) &&

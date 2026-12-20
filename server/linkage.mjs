@@ -7,13 +7,14 @@ const metric=(label,unit)=>({label,unit});
 function request(question,previous){
   if(typeof question!=="string"||question.length>170||!independentExplanation(question)||
     presentationMode(question)==="text"||shortAnswerRequested(question))return null;
-  const q=question.normalize("NFKC").replace(/\s/g,"");
+  const q=question.normalize("NFKC").replace(/\s/g,"").replace(/(?:不是|不一定是|不等于|是不是|是否为)(?:相隔)?半圈/g,"");
   // Quantitative mechanism synthesis and unsupported variants stay with
   // the normal answer path. Never replace their dimensions by sample values.
-  if(/[\d=±°√πθ×*/]|[一二两三四五六七八九十百千半](?:点(?=[零一二三四五六七八九])|厘米|毫米|分米|米|秒|分钟|度|转|牛|瓦|周)|[二两三四五六七八九十百半]圈|求解|求出|给定|已知|计算|多长|多大|多少|几度|几倍|求.{0,6}(?:角|长|传动|速度|行程|力)|条件不足|图中|如图|原图|不要假设|别画|配件|质量|动量|摩擦|碰撞|能量|阻力|扭矩|转矩|功率|自由度|受力|剪力|压力角|传动角|加速度|机械效率|急回|偏置|偏心|双摇杆|双曲柄|多连杆|五杆|六杆|复合|空间机构|齿轮|链条|电路|传感器|电压|电流|控制器|变速器|故障|维修|损坏|不动了|刮不|异响|更换|没反应|坏了|尺寸|设计|保养|安装|雨量|品牌|买|推荐|市场|故事|文案|描写|比喻|翻译|写诗|拟人|隐喻|广告|程序|代码|算法|ui|编程|架构|软件|网页|动画库|游戏|图标|按钮|命名|成语|单词|英文|英语|策略/i.test(q))return null;
+  if(/[\d=±°√πθ×*/]|[一二两三四五六七八九十百千半](?:点(?=[零一二三四五六七八九])|厘米|毫米|分米|米|秒|分钟|度|转|牛|瓦|周)|[二两三四五六七八九十百半]圈|求解|求出|给定|已知|计算|多长|多大|多少|几度|几倍|求.{0,6}(?:角|长|传动|速度|行程|力)|条件不足|图中|如图|原图|不要假设|别画|配件|质量|动量|摩擦|碰撞|能量|阻力|扭矩|转矩|功率|自由度|受力|剪力|压力角|传动角|加速度|机械效率|偏置|偏心|双摇杆|双曲柄|多连杆|五杆|六杆|复合|空间机构|齿轮|链条|电路|传感器|电压|电流|控制器|变速器|故障|维修|损坏|不动了|刮不|异响|更换|没反应|坏了|尺寸|设计|保养|安装|雨量|品牌|买|推荐|市场|故事|文案|描写|比喻|翻译|写诗|拟人|隐喻|广告|程序|代码|算法|ui|编程|架构|软件|网页|动画库|游戏|图标|按钮|命名|成语|单词|英文|英语|策略/i.test(q))return null;
   const wiper=/雨(?:刷|刮)|刮水器/.test(q);
   const rocker=wiper||/曲柄(?:和|与|-|连杆)?摇杆|四连杆.{0,16}(?:摇杆|往复摆动|来回摆动)|曲柄.{0,9}(?:摇杆|摆动)/.test(q);
   const slider=/曲柄(?:和|与|-|连杆)?滑块|曲柄.{0,10}活塞|活塞.{0,10}曲柄|曲轴.{0,10}活塞/.test(q);
+  if(!rocker&&/急回/.test(q))return null;
   if((rocker&&slider)||slider&&/燃烧|气体|做功|发动机原理|冲程|压缩|点火|活塞带动|带动曲轴|变成旋转/.test(q))return null;
   if(/流程图|时序图|系统图|电磁|反向驱动|曲柄压力机|摇杆带动曲柄|双臂|双雨刷|两把雨刷|雨刮水|电控|响声|噪音|多快|选型|只想知道|写一|画一幅画/.test(q))return null;
   const old=previous?.kind==="linkage"?previous:null;
@@ -51,10 +52,12 @@ export function linkageLesson(question,previous){
       (wiper?"雨刷臂和摇杆固定在同一轴上，图中分列两侧。":""))+"橙色连杆两端都能转动，长度保持不变。";
   const turn=slider?"曲柄与连杆朝同一方向伸直时，滑块到达最右端，距曲柄轴 "+fmt(rod+radius)+" cm。此时滑块速度为零，曲柄继续转，滑块便开始向左运动。":
     "橙色连杆和曲柄同向共线时，两端伸得最远，摇杆角度达到最小值，约 "+fmt(solver.turn.value)+"°。曲柄仍在转，摇杆的角速度却在这一瞬间降为零，随后反向。";
+  const sweep=(solver.reverse.angle-solver.turn.angle+360)%360;
   const reverse=(slider?
     "连杆与曲柄反向共线时，滑块距曲柄轴 "+fmt(rod-radius)+" cm。两端位置相减，行程为 $2r="+fmt(2*radius)+"$ cm。":
     "连杆与曲柄反向共线时，摇杆角度约为 "+fmt(solver.reverse.value)+"°。两端相差约 "+fmt(span)+"°，这就是"+(wiper?"雨刷":"摇杆")+"的摆幅。")+
-    "曲线的两个橙点对应换向。按图中的 "+rpm+" r/min 匀速转动，每 "+fmt(period)+" 秒完成一个往返。";
+    "曲线的两个橙点对应换向。按图中的 "+rpm+" r/min 匀速转动，每 "+fmt(period)+" 秒完成一个往返。"+
+    (slider?"":"从最小摆角到最大摆角，曲柄转过 "+fmt(sweep)+"°，耗时 "+fmt(sweep/(6*rpm))+" 秒。回程只需转过 "+fmt(360-sweep)+"°，耗时 "+fmt((360-sweep)/(6*rpm))+" 秒。两次扫过相同的角度，用时较短的一程平均角速度更大。");
   return {kind:"linkage",title,input,defaults,opening,quantities:{
     ...(slider?{position:metric("滑块位置","cm"),stroke:metric("行程","cm"),speed:metric("滑块速度","cm/s")}:
       {rockAngle:metric("摇杆角度","°"),span:metric("总摆角","°"),swingSpeed:metric("摇杆角速度","°/s")}),

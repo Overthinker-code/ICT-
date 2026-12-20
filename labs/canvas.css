@@ -391,3 +391,8 @@ main:has(.prediction:not([hidden])) .status{display:none}
 .prediction .target-offer{margin-inline-start:auto;color:var(--accent);border-color:#a4cec6}
 .prediction-delta{display:block;font-variant-numeric:tabular-nums}
 .prediction[data-result=yes] .prediction-delta{font-weight:700}
+@media(min-width:610px){
+  main:is([data-kind=solarRoof],[data-kind=binaryStar]) .metrics{grid-template-columns:repeat(4,minmax(0,1fr))}
+  main:is([data-kind=telescope],[data-kind=linkage]) :is(.metrics,.controls):has(> :nth-child(6)),
+  main[data-kind=binaryStar] .controls{grid-template-columns:repeat(3,minmax(0,1fr))}
+}

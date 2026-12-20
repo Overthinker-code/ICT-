@@ -100,7 +100,14 @@ function diagram(c,w,h,input,state,model,data,curve){
   function bar(x1,y1,x2,y2,tone,highlight,width){
     line(x1,y1+1.5,x2,y2+1.5,"#284b5821",width+2);
     line(x1,y1,x2,y2,tone,width);
-    line(x1,y1-.6,x2,y2-.6,highlight,width*.56);
+    const angle=Math.atan2(y2-y1,x2-x1);
+    const nx=Math.sin(angle)*width*.42, ny=-Math.cos(angle)*width*.42;
+    const face=c.createLinearGradient(x1+nx,y1+ny,x1-nx,y1-ny);
+    face.addColorStop(0,"#ffffffca");
+    face.addColorStop(.25,highlight);
+    face.addColorStop(.85,tone);
+    face.addColorStop(1,"#18303b80");
+    line(x1,y1,x2,y2,face,width*.84);
   }
   function fixed(x,y){
     dot(x,y,8,"#f9fbfb",ink,1.6);dot(x,y,4.1,ink);dot(x-1,y-1,1.2,"#edf4f4");
@@ -114,6 +121,10 @@ function diagram(c,w,h,input,state,model,data,curve){
   text("曲柄  "+fmt(state.angle)+"°",spacing,16,teal,"left",small?12:14,w/2-spacing-4);
   text((slider?"滑块位置":"摇杆角度")+"  "+fmt(output)+unit,w-spacing,16,blue,"right",small?12:14,w/2-spacing-4);
   line(spacing,31,w-spacing,31,"#e0ebe9");
+  if(!slider && w>510){
+    const sweep=(model.reverse.angle-model.turn.angle+360)%360;
+    text("去程 "+fmt(sweep/(6*state.rpm))+" s   回程 "+fmt((360-sweep)/(6*state.rpm))+" s",w-spacing,47,slate,"right",12);
+  }
   const legend=[[teal,"曲柄"],[amber,"连杆"],[blue,slider?"滑块":"摇杆"]];
   const column=wiper&&w<550;
   legend.forEach(([color,label],i)=>{
@@ -163,6 +174,10 @@ function diagram(c,w,h,input,state,model,data,curve){
   }
   dot(ox,oy,R,"#ecf7f4");
   arc(ox,oy,R,0,tau,"#78b4a9",1.6,[3,4]);
+  if(R>36)for(let i=0;i<36;i++){
+    const a=tau*i/36,inner=R-(i%3===0?7:3);
+    line(ox+inner*Math.cos(a),oy+inner*Math.sin(a),ox+R*Math.cos(a),oy+R*Math.sin(a),"#69a598");
+  }
   if(R>21)arc(ox,oy,R,0,state.angle*rad,"#218777a1",2.2);
   if(R>18){
     c.save();c.translate(ox,oy);c.rotate(Math.PI+state.angle*rad);
@@ -219,6 +234,7 @@ export function linkage(lab){
   }
   const view=lab.canvasView(lab.stage,(ctx,w,h,state)=>diagram(ctx,w,h,input,state,model,data,curve));
   const canvas=lab.stage.querySelector("canvas");
+  canvas.style.height="clamp(346px,min(74vw,55vh),520px)";
   canvas.style.minHeight=slider?"305px":"346px";
   canvas.tabIndex=0;
   canvas.setAttribute("aria-label","拖动绿色曲柄，或拖下方曲线。方向键调整，空格暂停或播放。");

@@ -53,6 +53,10 @@ import { fluxLesson } from "./flux.mjs";
 import { driveLesson } from "./drive.mjs";
 import { dopplerLesson } from "./doppler.mjs";
 import { samplingLesson } from "./sampling.mjs";
+import { solarRoofLesson } from "./solar-roof.mjs";
+import { rodAssemblyLesson } from "./rod-assembly.mjs";
+import { binaryStarLesson } from "./binary-star.mjs";
+import { telescopeLesson } from "./telescope.mjs";
 import { linkageLesson } from "./linkage.mjs";
 import { windowLabLesson } from "./window.mjs";
 import { expansionLesson } from "./expansion.mjs";
@@ -107,10 +111,22 @@ function breezeObservations(question) {
   return sample.day && sample.night ? sample : null;
 }
 
-export function conceptLab(question, previous) {
+function eligibleQuestion(question) {
   let q = presentationIntent(question.normalize("NFKC"));
   if (!q || q.length>450 || shortAnswerRequested(q) || /高考|证明题|只要结论|只用文字/.test(q))return null;
   if (unrelatedTask.test(q) || !independentExplanation(q) || presentationMode(q)==="text") return null;
+  return q;
+}
+
+export function instrumentModel(question, previous) {
+  const q=eligibleQuestion(question);
+  return q && (rodAssemblyLesson(q) ?? binaryStarLesson(q, previous) ?? telescopeLesson(q, previous) ?? solarRoofLesson(q, previous));
+}
+
+export function conceptLab(question, previous, model=instrumentModel(question,previous)) {
+  if (model) return model;
+  let q=eligibleQuestion(question);
+  if (!q) return null;
   const cart = cartLesson(q,previous);
   if (cart || cartIntent(q)) return cart ?? null;
   const windowScene=windowLabLesson(q,previous);

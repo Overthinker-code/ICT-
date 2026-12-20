@@ -1,5 +1,6 @@
 // Keep independent reference checks separate from the rendering solvers.
 // Rules identify what was checked; a skipped model is never a verified result.
+import { binaryCheck, telescopeCheck, roofCheck } from "./observatory-checks.mjs";
 import { sectionProof } from "./section-proof.mjs";
 import { checkStatisticsFrame } from "./statistics-audit.mjs";
 import { checkDiscreteFrame } from "./discrete-audit.mjs";
@@ -834,6 +835,12 @@ function verifyModel(kind, p, m, input, section, signedRegions) {
       return light(p, m, kind);
     case "rollingRace":
       return rolling(p, m, input);
+    case "binaryStar":
+      return binaryCheck(p,m);
+    case "telescope":
+      return telescopeCheck(p,m);
+    case "solarRoof":
+      return roofCheck(p,m);
     case "linkage":
       return linkage(p, m, input);
     case "box_section":

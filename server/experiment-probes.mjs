@@ -18,6 +18,9 @@ import { routeReading } from "../labs/route-motion.mjs";
 import { cartReadings } from "../labs/cart-pendulum.mjs";
 import { rollingRaceReadings } from "../labs/rolling-race.mjs";
 import { sliceModel } from "../labs/slice.mjs";
+import { solarRoofModel } from "../labs/solar-roof.mjs";
+import { binaryFrame } from "../labs/binary-star.mjs";
+import { telescopeModel } from "../labs/telescope.mjs";
 import { linkageSolver, linkageLimits } from "../labs/linkage.mjs";
 import { opticalBenchReadings, benchPreset } from "../labs/optical-bench.mjs";
 import { divisionCounts } from "../labs/division.mjs";
@@ -58,6 +61,14 @@ export function liveConcept(kind, input, p) {
       const { points, readings } = sliceModel(p);
       return { measurements: readings, section: points };
     }
+    case "solarRoof": {
+      const {readings,end} = solarRoofModel(p);
+      return { measurements: {...readings,end} };
+    }
+    case "binaryStar":
+      return { measurements: binaryFrame(p) };
+    case "telescope":
+      return { measurements: telescopeModel(p).readings };
     case "linkage":
       return { measurements: liveLinkage(input, p) };
     case "neutralization":
@@ -129,6 +140,12 @@ function controls(kind, p, input) {
     }
     case "slice":
       return [...new Set([p.position, 0, 50, 100])].map((position) => ({ ...p, position }));
+    case "solarRoof":
+      return [p,{...p,hour:12},{...p,hour:24,capacity:0},{...p,height:0}];
+    case "binaryStar":
+      return [p,...[0,90,180,270].map(phase=>({...p,phase})),{...p,inclination:0}];
+    case "telescope":
+      return [p,...[.6,1,1.4].map(k=>({...p,spacing:p.objective+k*p.eyepiece}))];
     case "linkage": {
       const model = linkageSolver(input, p);
       const angles = [

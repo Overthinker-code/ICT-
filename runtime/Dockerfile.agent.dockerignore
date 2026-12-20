@@ -38,6 +38,7 @@
 !server/experiment-rules.mjs
 !server/experiment-subjects.mjs
 !server/experiment-verification.mjs
+!server/observatory-checks.mjs
 !server/section-proof.mjs
 !server/extra-verification.mjs
 !server/scene-audit.mjs

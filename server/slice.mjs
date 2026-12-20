@@ -66,7 +66,29 @@ function parseParameters(text,shape,prior){
 }
 
 export function sliceLesson(query,previous){
-  if(typeof query!=="string"||query.length>330||outOfScope.test(query))return null;
+  if(typeof query!=="string"||query.length>330)return null;
+  // A translation along the body diagonal fixes the normal. Other plane
+  // equations and unconstrained extrema need a different solver.
+  const clean=tidy(query);
+  const family=/(?<![a-z0-9+*/-])(?:平面方程(?:为|是)?)?x\+y\+z=t(?![a-z0-9+*/-])/i;
+  if(/正方体|立方体/.test(clean) && family.test(clean) && /截|切/.test(clean)){
+    const residual=clean.replace(family,"").replace(/(?:截面)?面积(?:何时|什么时候|在哪|在何处|达到|取到)?最大|最大截面积/g,"");
+    if(outOfScope.test(residual)||/体心|原点|平移到|周长|范围限制|偏移|参数取/.test(residual))return null;
+    const read=parseParameters(residual,"cube");
+    if(!read || read.explicitLengths!==1 || Object.keys(read.angle).length)return null;
+    const {side:a}=read.params,u=read.modelUnit;
+    const defaults={side:a,...diagonalSlice(a,a,a),position:50,stage:0};
+    const max=Number(sliceReadings(defaults).area.toPrecision(6));
+    return {kind:"slice",input:{shape:"cube",unit:u,topologyTour:true,diagonalFamily:true},
+      title:"平移截面 · 从三角形到正六边形",defaults,quantities:quantities(u),
+      opening:"以一个顶点为原点，三条棱沿坐标轴正向，棱长 $a="+a+"$。沿 $x+y+z=t$ 这一族平面平移，截面积在 $t=3a/2="+Number((1.5*a).toPrecision(9))+"$ 时最大，约为 "+max+(u?u+"²":" 平方单位")+"。此时截面恰好穿过六条棱的中点。",
+      steps:[
+        ["plane","固定方向，只移动平面","位置条从 0% 到 100% 对应 $t$ 从 0 到 $3a$。把两侧对称的截面放在一起看，令 $u=\\min(t,3a-t)$，只需研究靠近一个顶角的半程。"],
+        ["polygon","三条新边从哪里来","当 $0<u\\le a$ 时，从较近的顶角沿三条棱量得的截距都为 $u$，截面是边长 $\\sqrt2 u$ 的等边三角形。超过 $a$ 后，三个角分别越过正方体的三个面。每个角被切掉一个边长 $\\sqrt2(u-a)$ 的小三角形，余下六条边。"],
+        ["area","把三个角的面积扣掉","前一段面积随 $u^2$ 增长。后一段面积为 $S=\\frac{\\sqrt3}{2}[u^2-3(u-a)^2]$。配方得 $S=3\\sqrt3 a^2/4-\\sqrt3(u-3a/2)^2$。当平方项为零，正视图中的六边形六边等长，面积达到这一方向的最大值。"]
+      ]};
+  }
+  if(outOfScope.test(query))return null;
   const q=tidy(query),cube=/正方体|立方体/.test(q),box=/长方体|长方盒|矩形盒/.test(q);
   if(cube&&box)return null;
   const old=previous?.kind==="slice"&&["box","cube"].includes(previous.input?.shape)&&previous.defaults?previous:null;

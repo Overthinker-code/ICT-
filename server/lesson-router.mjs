@@ -4,7 +4,7 @@ import { localMathLesson } from "../local-math.mjs";
 import { apparentLesson } from "./apparent-lesson.mjs";
 import { directCalculus } from "./calculus-plan.mjs";
 import { circuitLesson } from "./circuit-lesson.mjs";
-import { conceptLab, diagramCandidate, readConceptScene } from "./concept-lab.mjs";
+import { conceptLab, instrumentModel, diagramCandidate, readConceptScene } from "./concept-lab.mjs";
 import { electrostaticLesson } from "./electrostatic-lesson.mjs";
 import { impactLesson } from "./impact-lesson.mjs";
 import { inclineLesson } from "./incline-lesson.mjs";
@@ -63,12 +63,13 @@ export async function answer(context, entry, runtime, continued) {
   if (exact || physics)context={...context,labDisplay:"canvas",resolvedMath:exact,resolvedPhysics:physics};
   // Detect a data shape before a broad concept matches one word of the question.
   // Existing exact subject plans, the user's display preference and source scopes win.
-  const affinity = canVisualize && !unitCircle?.render && !exact && !physics && provider==="maas" &&
+  const model = canVisualize && !unitCircle?.render && !exact && !physics && instrumentModel(context.q,previous);
+  const affinity = !model && canVisualize && !unitCircle?.render && !exact && !physics && provider==="maas" &&
     supportsEffort && !wantsRelatedPapers(context.q) && context.enabled.some(s=>s.id==="math"||s.id==="physics") &&
     !/只给提示|不要直接|不揭晓|先让我|不要.{0,4}(?:作图|画图|实验|可视化)/.test(context.user.instructions||"")
     ? sceneAffinity(context.q,{editing:isProgramKind(previous?.kind),priorQuery:context.history.findLast(m=>m.role==="user")?.body}) : null;
   if(affinity)context={...context,affinity};
-  const candidate = canVisualize && !affinity?.method && !unitCircle?.render && !exact && !physics ? conceptLab(context.q,previous) : null;
+  const candidate = canVisualize && !affinity?.method && !unitCircle?.render && !exact && !physics ? conceptLab(context.q,previous,model) : null;
   const knownLab = candidate && !sceneConflict(context.q,candidate.kind) ? candidate : null;
   const instrument=physics?.args?.type || physical && !knownLab && !exact && !affinity?.method && instrumentIntent(context.q,priorBench);
   if(instrument)context={...context,labDisplay:"canvas",instrument,priorBench};

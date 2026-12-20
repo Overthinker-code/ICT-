@@ -15,6 +15,9 @@ import { pivotModel } from "../labs/pivot.mjs";
 import { accumulationAt } from "../labs/accumulation.mjs";
 import { soundReading } from "../labs/sound.mjs";
 import { createSamplingRun } from "../labs/sampling.mjs";
+import { solarRoofModel } from "../labs/solar-roof.mjs";
+import { binaryFrame } from "../labs/binary-star.mjs";
+import { telescopeModel } from "../labs/telescope.mjs";
 import { linkageSolver } from "../labs/linkage.mjs";
 import { windowReadings } from "../labs/window.mjs";
 import { expansionAt } from "../labs/expansion.mjs";
@@ -60,6 +63,9 @@ const solvers={
   pivot:s=>pivotModel(s).frame(s.progress), slice:sliceReadings,
   accumulation:accumulationAt,sound:soundReading,windowLab:windowReadings,expansion:expansionAt,
   sampling:(s,input)=>createSamplingRun(input.probability)(s),
+  solarRoof:s=>solarRoofModel(s).readings,
+  telescope:s=>telescopeModel(s).readings,
+  binaryStar:s=>binaryFrame(s),
   linkage:(s,input)=>linkageSolver(input,s)?.at(s.angle).readings,
   drive:(s,input)=>driveReading(input,s),doppler:dopplerAt,
   referenceFrames:(s,input)=>frameValues(input,s),
