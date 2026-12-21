@@ -1,3 +1,4 @@
+import {attentionFlow} from "./attention-flow.mjs";
 // The same projection kernel drives the matrix inspector, narration and flow.
 const stages=["embed","encode","masked","cross","mix","block","output"];
 const titles=["位置编码","双向编码","因果掩码","交叉注意力","拼接多头","残差与前馈","输出回填"];
@@ -83,31 +84,14 @@ export function createTour({input,set,el,action,svgNode,attentionExample,decoder
       note="每个词对应一行。正弦和余弦给各位置不同的编码，逐维相加后，词序进入表示，向量仍有 512 维。";
     }else if(index<=3){
       const keys=mode===1?prefix:input.source;
-      const leak=mode===1&&!mask;
-      text(84,65,mode===1?"右移译文":"原文",muted);
-      text(302,65,"Q · K / √2",muted);text(440,65,"Softmax",muted);
-      text(565,65,"Σ αⱼ Vⱼ",muted);
-      box(508,144,118,66,mint);
-      text(567,171,"头输出",mint);text(567,194,vec(q.value),white,14);
-      keys.forEach((key,i)=>{
-        const y=96+54*i,blocked=!Number.isFinite(q.scores[i]),future=mode===1&&i>row;
-        const color=blocked?muted:future?amber:mode===2?blue:mint;
-        const w=q.weights[i];
-        box(16,y-19,136,38,color,key+"   "+(blocked?"屏蔽":"V"+(i+1)));
-        if(!blocked)text(200,y-9,"K"+(i+1),color,13);
-        if(!blocked){
-          flow(152,y,248,y,color,w);
-          flow(356,y,393,y,color,w);
-          flow(487,y,508,177,color,w);
-        }
-        box(248,y-19,108,38,color,blocked?"−∞":q.scores[i].toFixed(3));
-        box(393,y-19,94,38,color,pct(w));
-      });
-      text(18,309,"Q  ·  "+word+"   "+vec(q.query),amber,16,"start");
-      text(622,309,mode===0?"双向读取":mode===2?"K、V 来自编码器":mask?"只读前缀":"对照实验 · 未来可见",leak?amber:blue,16,"end");
-      choose(mode===0?input.source:prefix,row,selectRow);
+      svg.replaceChildren();
+      attentionFlow({svg,svgNode,queries:mode===0?input.source:prefix,keys,
+        matrix:attentionExample(mode,head,mask,scale),s,
+        select:(i,column)=>{stop();set({row:i,token:i,column})}});
+      controls.append(el("span","flow-hint","二维演示 · 点选矩阵格"));
+      choose(["Q × 0","Q × 1","Q × 2"],scale,i=>set({scale:i}));
       choose(["头 1","头 2"],head,i=>set({head:i}));
-      if(mode===1)controls.append(action(mask?"关闭掩码":"恢复掩码",()=>{stop();set({mask:1-mask})}));
+      if(mode===1&&row===3)controls.append(action(mask?"关闭掩码":"恢复掩码",()=>{stop();set({mask:1-mask})}));
       controls.append(action("查看矩阵",()=>set({panel:1})));
       note=mode===0?"选中「"+word+"」作为查询。每个位置都能读取整句，线宽表示对应的权重。换一个头，投影矩阵随之改变。":
         mode===2?"预测 "+answer+" 时，查询来自解码器，键和值来自原句。读取完整原文不会暴露后面的译文。权重描述信息混合，不等同于词语对齐。":
@@ -164,6 +148,18 @@ export function createTour({input,set,el,action,svgNode,attentionExample,decoder
       choose(input.target,row,selectRow);
       note="第 "+(row+1)+" 步，解码器用 "+rows[row].prefix.join(" ")+" 预测下一词。示例选取 "+answer+"，再把它接到前缀末尾。推理时只有已生成的词可用。";
     }
+    if(index===2&&row<3){
+      const other=attentionExample(mode,head,1-mask,scale)[row];
+      const safe=mask?q:other,open=mask?other:q;
+      const compare=el("div","flow-compare");
+      for(const [name,line,active] of [["开启掩码",safe,mask],["关闭掩码",open,!mask]]){
+        const item=action("",()=>{stop();set({mask:line===safe?1:0})},!!active);
+        item.append(el("strong","",name),el("span","",answer+"   "+pct(line.weights[row+1])),
+          el("span","","输出 "+vec(line.value)));
+        compare.append(item);
+      }
+      root.append(nav,view,controls,compare);
+    }else root.append(nav,view,controls);
     const bar=el("div","tour-nav");
     function schedule(){
       if(index===6&&row===3){stop();return}
@@ -179,7 +175,7 @@ export function createTour({input,set,el,action,svgNode,attentionExample,decoder
     function drawAgain(){const host=view.parentElement;host.replaceChildren(host.firstElementChild);draw(host,s)}
     const caption=el("div","tour-caption",note);
     caption.setAttribute("aria-live","polite");
-    root.append(nav,view,controls,caption,bar);
+    root.append(caption,bar);
     if(playing)schedule();else stop();
   }
   return {go,draw,stop};

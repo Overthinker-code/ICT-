@@ -285,7 +285,8 @@ export function transformer({scene,stage,status,set,control}){
   const cues=Object.fromEntries(keys.map(k=>[k,()=>{
     const mode=["encode","masked","cross"].indexOf(k);
     if(classic&&scene.defaults.panel===3){
-      const step=k==="overview"?"embed":k;
+      if(k==="overview")return {...scene.defaults};
+      const step=k;
       return {module:moduleId(step),panel:3,mode:["embed","encode"].includes(step)?0:step==="masked"?1:2};
     }
     return {module:moduleId(k),panel:k==="output"?2:k==="mix"||mode>=0?1:0,

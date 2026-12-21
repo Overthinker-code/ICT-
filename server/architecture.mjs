@@ -76,7 +76,7 @@ export function transformerLesson(q, previous) {
     revisit && !/交叉注意|cross[- ]attention/i.test(q) && Object.hasOwn(topics,previous?.input?.variant)?previous.input.variant:"classic";
   const classic=type==="classic", enc=type==="encoder";
   const focused=/交叉注意力|自注意力|因果掩码|多头|层归一化|位置编码|前馈|残差|QKV|cross[- ]attention/i.test(q);
-  const tour=classic&&/动画|动态演示|跟踪数据流|演示因果掩码|掩码.{0,10}对比.{0,12}交叉注意力/.test(q);
+  const tour=classic&&/动画|动态演示|计算透视|跟踪数据流|演示因果掩码|掩码.{0,10}对比.{0,12}交叉注意力/.test(q);
   const full=tour||transformer.test(q) && (/整体|全貌|原论文|先.{0,6}架构|总图|全景/.test(q) ||
     !focused && !/(仅|重点|只|专门)(?:用|想|看|讲|解释|演示|展示)|为什么|怎么计算|是干什么|起什么作用/.test(q));
   let focus = full?"overview":/交叉|cross[- ]attention/i.test(q)?"cross":
@@ -112,13 +112,14 @@ export function transformerLesson(q, previous) {
     statements.masked=["为什么要遮住未来","把参考译文向右移一位，第二行输入 I，标签是 like。右移仍把 like 留在第三列，所以还要在 Softmax 之前把未来列设为负无穷。关闭掩码，观察第三列的权重。"];
     statements.block=["一个词怎样经过前馈网络","同一套前馈网络逐行处理各词。第一层把 512 维扩到 2048 维，ReLU 将负数置零，第二层压回 512 维。输出与原输入逐维相加后再做层归一化。"];
   }
-  const mode = focus==="cross"?2:focus==="masked"||type==="decoder"?1:0;
+  const entry=tour?(/掩码|偷看|泄露/.test(q)?"masked":/交叉/.test(q)?"cross":"encode"):focus;
+  const mode = entry==="cross"?2:entry==="masked"||type==="decoder"?1:0;
   const row=requestedRow(q);
   return {
     kind:"transformer",title:header,
     input:{variant:type,focus,keys:timeline,modules:topics[type],source:["我","喜欢","读","书"],target:["I","like","reading","books"]},
     defaults:{panel:tour?3:focus==="overview"||focus==="embed"||focus==="block"||focus==="feature"?0:focus==="output"?2:1,
-      module:topics[type].indexOf(tour?"embed":focus),mode,row,column:Math.min(row,1),head:0,mask:1,token:row,scale:1},
+      module:topics[type].indexOf(entry),mode,row,column:tour&&mode===1?Math.min(row+1,3):Math.min(row,1),head:tour&&/第[二2]个?头|头\s*2/.test(q)?1:0,mask:1,token:row,scale:1},
     quantities:{},opening:tour?"训练时，解码器可以并行计算整句译文，但每一行能读取的范围不同。以「我喜欢读书」为例，跟着第 "+(row+1)+" 行，看它怎样预测 "+["I","like","reading","books"][row]+"。先看右移后的输入，再关闭因果掩码，最后对照交叉注意力。":focus==="overview"?opening:statements[focus][1],
     steps:timeline.map(key=>[key,...statements[key]]),
   };
@@ -265,6 +266,8 @@ const tokens=z.preprocess(value=>{
 },z.array(plain(9).regex(/^\S+$/u)).length(4));
 const itinerary=z.object({
   opening:z.string().trim().min(10).max(280),
+  lens:z.object({stage:z.enum(["encode","masked","cross"]),head:z.number().int().min(1).max(2),
+    column:z.number().int().min(1).max(4),scale:z.union([z.literal(0),z.literal(1),z.literal(2)])}).optional().catch(undefined),
   steps:z.array(z.object({key:plain(16), text:z.string().trim().min(5).max(300)})).min(2).max(8),
   source:tokens.optional().catch(undefined),
   target:tokens.optional().catch(undefined)
@@ -291,7 +294,11 @@ export function directedTransformer(lab,spec) {
     {source,target:target.map((word,i)=>i===0||word==="i"?word[0].toUpperCase()+word.slice(1):word)}:{})};
   const rows=decoderEvidence(input);
   if(variant==="classic"&&!rows)return null;
-  return {...lab,input,opening:alignDecoderText(opening,rows),steps:steps.map(({key,text})=>{
+  const lens=variant==="classic"&&result.data.lens;
+  const defaults=lens&&selected.includes(lens.stage)?{...lab.defaults,panel:3,head:lens.head-1,
+    mode:["encode","masked","cross"].indexOf(lens.stage),module:input.modules.indexOf(lens.stage),
+    column:lens.column-1,scale:lens.scale}:lab.defaults;
+  return {...lab,input,defaults,opening:alignDecoderText(opening,rows),steps:steps.map(({key,text})=>{
       const label=available.get(key);
       const content=text.startsWith(label)?text.slice(label.length).replace(/^[：:，。？?\s]+/,""):text;
       return [key,label,rows&&key==="masked"?maskLesson(rows,lab.defaults.row,content):alignDecoderText(content||text,rows)];
@@ -301,6 +308,7 @@ export function architectureBrief(lab) {
   const classic=lab.input.variant==="classic";
   return "根据本轮提问设计可实际操作的 Transformer 图解课。只返回 JSON {"+
     (classic?'source:["中文词1","中文词2","中文词3","中文词4"],target:["Word1","word2","word3","word4"],':"")+"opening,steps:[{key,text}]}。"+
+    (classic?'需要架构动画或计算透视时增加 lens 字段，例如 "lens":{"stage":"masked","head":1,"column":3,"scale":1}。stage 只能从本次 steps 中选择 encode、masked 或 cross。head 取 1 或 2，column 取 1 到 4，scale 为 Q 倍率，默认 1，可取 0 或 2。按问题选择最能解释疑惑的矩阵格。':"")+
     (classic?"只设计一句话及其译文。每个数组元素只放一个词，禁止放整句、标点、空格或起始符。source 是中文原句的四个分词，target 是对应英文译文的四个单词，仅句首单词首字母大写，其余普通词用小写。选择贴合提问的自然表达，重复提问时换一个例句和切入点，未指定例句时用复数主语、频率副词、及物动词、复数名词宾语，各占一格，词长不超过9。英译句法正确，主谓一致。讲解用这同一句话，须区分已读前缀和待预测的下一个词。原版有编码器和解码器两路，不能说两个自注意力都能看全句。":"")+
     (classic?"目标右移一位。输入依次为起始符、target[0]、target[1]、target[2]，各行预测 target 同一行的词。masked 的 text 仅用一句讲清训练时为何防止偷看答案。具体行号、词表和权重由画布复算补充。":"")+
     "opening 用易懂的两句话直接回答主要问题。每项 text 约45至85字，讲清一个具体变化及其原因。别写成操作手册，别重复标题和开场白。"+

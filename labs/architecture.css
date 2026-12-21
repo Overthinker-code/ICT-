@@ -112,3 +112,14 @@ main[data-kind=network] .paper-figure {max-height:none}
 @keyframes tour-pulse{0%{stroke-dashoffset:8}33%,100%{stroke-dashoffset:-105}}
 .still .tour-signal{animation-play-state:paused}
 @media(prefers-reduced-motion:reduce){.tour-signal{animation:none}}
+.flow-cell{cursor:pointer}
+.flow-cell:hover rect,.flow-cell:focus-visible rect{stroke:#fff;stroke-width:2}
+.flow-packet{stroke-dasharray:8 200;stroke-dashoffset:8;animation:flow-carry calc(var(--travel)*3) linear infinite;animation-delay:calc(var(--phase)*var(--travel)*3)}
+@keyframes flow-carry{0%{stroke-dashoffset:8}35%,100%{stroke-dashoffset:-105}}
+.still .flow-packet{animation-play-state:paused}
+@media(prefers-reduced-motion:reduce){.flow-packet{animation:none}}
+.flow-hint{font-size:13px;color:#48605e;align-self:center;margin-right:6px}
+.flow-compare{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+.flow-compare button{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:4px;padding:9px 12px;border:1px solid #dbe7e5;border-radius:9px;font-size:13px;color:#4e6664;background:#fff;font-variant-numeric:tabular-nums}
+.flow-compare button[aria-pressed=true]{color:#08594c;background:#ebf8f3;border-color:#66b6a3}
+.flow-compare button:last-child[aria-pressed=true]{color:#8b5015;background:#fff6e8;border-color:#ebbb78}

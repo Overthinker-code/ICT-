@@ -175,3 +175,15 @@ test("缩维前馈层执行非线性、残差及归一化",async()=>{
   assert.ok(Math.abs(out.reduce((a,b)=>a+b*b,0)/4-1)<.0001);
   assert.deepEqual(feedForward([0,0,0,0]).out,[0,0,0,0]);
 });
+
+test("智能体编排矩阵焦点，追问按实际头、倍率与列重新计算",()=>{
+  const lens={stage:"masked",head:2,column:3,scale:0};
+  const scene=directedTransformer(lab,{...plan,lens});
+  const snapshot=figureSnapshot(scene,scene.defaults);
+  assert.equal(scene.defaults.panel,3);
+  assert.equal(snapshot.head,2);
+  assert.equal(snapshot.selectedColumn,3);
+  assert.deepEqual(snapshot.weights,[.5,.5,0,0]);
+  assert.deepEqual(figureSnapshot(scene,{...scene.defaults,mask:0}).weights,[.25,.25,.25,.25]);
+  assert.deepEqual(directedTransformer(lab,{...plan,lens:{...lens,column:10}}).defaults,lab.defaults);
+});
