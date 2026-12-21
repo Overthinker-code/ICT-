@@ -1,3 +1,4 @@
+import {createTour} from "./transformer-tour.mjs";
 // Teaching figures use the same step identifiers as the narration. All labels
 // are text nodes, including in graphs planned by a model.
 const el=(tag,cls,text)=>{
@@ -283,12 +284,17 @@ export function transformer({scene,stage,status,set,control}){
   }
   const cues=Object.fromEntries(keys.map(k=>[k,()=>{
     const mode=["encode","masked","cross"].indexOf(k);
+    if(classic&&scene.defaults.panel===3){
+      const step=k==="overview"?"embed":k;
+      return {module:moduleId(step),panel:3,mode:["embed","encode"].includes(step)?0:step==="masked"?1:2};
+    }
     return {module:moduleId(k),panel:k==="output"?2:k==="mix"||mode>=0?1:0,
       ...(mode>=0&&{mode,mask:1}),
       ...((mode>0||k==="output")&&{row:scene.defaults.row,token:scene.defaults.row,column:scene.defaults.column})};
   }]));
   let last="";
-  return { cues,render(s){
+  const tour=classic && createTour({input:scene.input,set,el,action,svgNode,attentionExample,decoderRows});
+  return { cues,stop:classic?tour.stop:undefined,render(s){
     const data=currentState(scene.input,s);
     current=data;
     zoom.hidden=data.panel!==1;
@@ -303,7 +309,10 @@ export function transformer({scene,stage,status,set,control}){
         const item=action(label,()=>select(i===0?"overview":i===1?["encode","masked","cross"][data.mode]:"output"),i===data.panel);
         item.dataset.key="tab"+i;tabs.append(item);
       });
+      if(classic)tabs.append(action("架构动画",()=>tour.go(0),data.panel===3));
       root.append(tabs);
+      if(data.panel===3){tour.draw(root,data);return}
+      if(classic)tour.stop();
       if(data.panel===0)drawStack(root,scene,data,key,select);
       if(data.panel===1){
         details.replaceChildren();
@@ -418,7 +427,7 @@ export function network({scene,stage,state,status,set}){
 function currentState(input,s) {
   const num=(v,max)=>Number.isFinite(v)?Math.max(0,Math.min(max,Math.round(v))):0;
   const enc=input.variant==="encoder";
-  return {panel:num(s.panel,enc?1:2),module:num(s.module,input.modules.length-1),
+  return {panel:num(s.panel,enc?1:input.variant==="classic"?3:2),module:num(s.module,input.modules.length-1),
     mode:input.variant==="classic"?num(s.mode,2):enc?0:1,row:num(s.row,3),column:num(s.column,3),head:num(s.head,1),
     scale:Number.isFinite(s.scale)?Math.min(4,Math.max(0,s.scale)):1,mask:num(s.mask,1),token:num(s.token,3)};
 }
@@ -439,8 +448,8 @@ export function figureSnapshot(scene,s){
   if(scene.kind!=="transformer")return;
   const {panel,module,mode,row,column,head,scale,mask,token}=currentState(input,s);
   const common={layout:input.variant,teachingExample:true};
-  if(panel===2)return {...common,focus:"逐词生成 · 第 "+(token+1)+" 步",...decoderRows(input)[token]};
-  if(!panel)return {...common,focus:labels[input.modules[module]],
+  if(panel===2||panel===3&&input.modules[module]==="output")return {...common,focus:"逐词生成 · 第 "+(token+1)+" 步",...decoderRows(input)[token]};
+  if(!panel||panel===3&&!["encode","masked","cross"].includes(input.modules[module]))return {...common,focus:labels[input.modules[module]],
     ...(input.variant!=="decoder" && {source:input.source}),
     ...(input.variant!=="encoder" && decoderRows(input)[token])};
   const quantity=attentionExample(mode,head,mask,scale)[row];

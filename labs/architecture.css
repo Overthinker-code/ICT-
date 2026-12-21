@@ -98,3 +98,17 @@ main[data-kind=network] .paper-figure {max-height:none}
 .weight-tile[aria-current=true]{outline:2px solid #ba7226;outline-offset:1px}
 
 .matrix-details {display:grid;gap:8px}
+.tour-view{background:radial-gradient(ellipse at 25% 0%,#1b4351,#11273a 70%);border-radius:15px;overflow:hidden}
+.tour-view svg{width:100%;display:block;font-family:system-ui,sans-serif;font-variant-numeric:tabular-nums}
+.tour-nav,.tour-tools{display:flex;gap:4px;justify-content:center;flex-wrap:wrap}
+.tour-nav button,.tour-tools button{font-size:13px;padding:6px 9px;border:1px solid #dce7e4;border-radius:8px;background:white;color:#29534c}
+.tour-nav button[aria-pressed=true],.tour-tools button[aria-pressed=true]{background:#096c61;color:white}
+.tour-caption{font-size:15px;line-height:1.65;color:#254742;padding:0 8px}
+.tour-trace{stroke-dasharray:6 10;animation:tour-flow var(--travel) linear infinite}
+.still .tour-trace{animation-play-state:paused}
+@keyframes tour-flow{to{stroke-dashoffset:-32}}
+@media(prefers-reduced-motion:reduce){.tour-trace{animation:none}}
+.tour-signal{stroke-dasharray:8 192;stroke-dashoffset:8;animation:tour-pulse calc(var(--travel) * 3.6) linear infinite}
+@keyframes tour-pulse{0%{stroke-dashoffset:8}33%,100%{stroke-dashoffset:-105}}
+.still .tour-signal{animation-play-state:paused}
+@media(prefers-reduced-motion:reduce){.tour-signal{animation:none}}

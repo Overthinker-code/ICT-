@@ -76,7 +76,8 @@ export function transformerLesson(q, previous) {
     revisit && !/交叉注意|cross[- ]attention/i.test(q) && Object.hasOwn(topics,previous?.input?.variant)?previous.input.variant:"classic";
   const classic=type==="classic", enc=type==="encoder";
   const focused=/交叉注意力|自注意力|因果掩码|多头|层归一化|位置编码|前馈|残差|QKV|cross[- ]attention/i.test(q);
-  const full=transformer.test(q) && (/整体|全貌|原论文|先.{0,6}架构|总图|全景/.test(q) ||
+  const tour=classic&&/动画|动态演示|跟踪数据流|演示因果掩码|掩码.{0,10}对比.{0,12}交叉注意力/.test(q);
+  const full=tour||transformer.test(q) && (/整体|全貌|原论文|先.{0,6}架构|总图|全景/.test(q) ||
     !focused && !/(仅|重点|只|专门)(?:用|想|看|讲|解释|演示|展示)|为什么|怎么计算|是干什么|起什么作用/.test(q));
   let focus = full?"overview":/交叉|cross[- ]attention/i.test(q)?"cross":
     /因果|遮|掩码|未来|masked/i.test(q)?"masked":/位置编码|词嵌入/.test(q)?"embed":
@@ -107,14 +108,18 @@ export function transformerLesson(q, previous) {
     decoder:"GPT 类模型每次只根据已有前缀预测下一项。把提示和已生成的词放在一起，层层做因果自注意力，就能用同一条路径反复生成。",
     encoder:"BERT 类模型用双向自注意力读完整个输入。它先为每个位置形成上下文表示，后续任务再利用这些表示。"
   }[type];
+  if(tour){
+    statements.masked=["为什么要遮住未来","把参考译文向右移一位，第二行输入 I，标签是 like。右移仍把 like 留在第三列，所以还要在 Softmax 之前把未来列设为负无穷。关闭掩码，观察第三列的权重。"];
+    statements.block=["一个词怎样经过前馈网络","同一套前馈网络逐行处理各词。第一层把 512 维扩到 2048 维，ReLU 将负数置零，第二层压回 512 维。输出与原输入逐维相加后再做层归一化。"];
+  }
   const mode = focus==="cross"?2:focus==="masked"||type==="decoder"?1:0;
   const row=requestedRow(q);
   return {
     kind:"transformer",title:header,
     input:{variant:type,focus,keys:timeline,modules:topics[type],source:["我","喜欢","读","书"],target:["I","like","reading","books"]},
-    defaults:{panel:focus==="overview"||focus==="embed"||focus==="block"||focus==="feature"?0:focus==="output"?2:1,
-      module:topics[type].indexOf(focus),mode,row,column:Math.min(row,1),head:0,mask:1,token:row,scale:1},
-    quantities:{},opening:focus==="overview"?opening:statements[focus][1],
+    defaults:{panel:tour?3:focus==="overview"||focus==="embed"||focus==="block"||focus==="feature"?0:focus==="output"?2:1,
+      module:topics[type].indexOf(tour?"embed":focus),mode,row,column:Math.min(row,1),head:0,mask:1,token:row,scale:1},
+    quantities:{},opening:tour?"训练时，解码器可以并行计算整句译文，但每一行能读取的范围不同。以「我喜欢读书」为例，跟着第 "+(row+1)+" 行，看它怎样预测 "+["I","like","reading","books"][row]+"。先看右移后的输入，再关闭因果掩码，最后对照交叉注意力。":focus==="overview"?opening:statements[focus][1],
     steps:timeline.map(key=>[key,...statements[key]]),
   };
 }

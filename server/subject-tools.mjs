@@ -101,6 +101,8 @@ export function translationRequest(text) {
   // input to the explanation, without changing explicit translation requests.
   const directive=/(?:^|[。；，,;:：\n])\s*(?:请|帮我|请帮我|直接|只需|只要|只)?\s*(?:翻译(?:一下|这|下|成|为|以下|[：:「“"《])|译成|译为|英译中|中译英|translate\b)|(?:翻译|译|翻)(?:为|成)(?:中|英|德|日|法|韩|西班牙)|(?:将|把).{0,50}(?:译成|译为|翻译一下|翻译出来)/i;
   if (directive.test(text)) return true;
+  if (/transformer/i.test(text)&&/掩码|交叉注意力|解码器/.test(text)&&/为什么|怎么|演示|讲解|动画/.test(text)&&
+      !/(?:请|帮我|直接|给我|麻烦)(?:把.{0,24})?翻译|翻译[：:「“"]/.test(text)) return false;
   // A process clause describes what a system is doing, even when the
   // teaching question follows it. Explicit output-language directives win.
   if (/(?:翻译|译出)[^。！？\n]{0,22}(?:时|的过程中|的时候|是怎么|是如何)/.test(text) &&

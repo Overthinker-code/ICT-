@@ -153,3 +153,25 @@ test("掩码后的列取自右移的矩阵输入，不把最后一个译词填�
  const original='预测 “often” 时，未来的 “play” 被遮住。';
  assert.equal(alignDecoderText(original,rows),original);
 });
+
+test("翻译教学动画共用注意力读数，并保留显式翻译指令",async()=>{
+  const {conceptLab}=await import("./concept-lab.mjs");
+  const {translationRequest}=await import("./subject-tools.mjs");
+  const scene=conceptLab("Transformer 训练时能看到整句译文，解码器为什么不能偷看下一个词？演示因果掩码和交叉注意力的区别。");
+  assert.equal(scene.defaults.panel,3);
+  const state={...scene.defaults,module:scene.input.modules.indexOf("masked"),mode:1};
+  assert.deepEqual(figureSnapshot(scene,state).visibleKeys,["⟨s⟩","I"]);
+  assert.equal(figureSnapshot(scene,{...state,mask:0}).visibleKeys[2],"like");
+  assert.equal(translationRequest("请翻译这段 Transformer 因果掩码的讲解"),true);
+  assert.equal(transformerLesson("用动画讲解 GPT 的架构").input.variant,"decoder");
+});
+
+test("缩维前馈层执行非线性、残差及归一化",async()=>{
+  const {feedForward}=await import("../labs/transformer-tour.mjs");
+  const {hidden,ff,out}=feedForward([1,0,0,0]);
+  assert.deepEqual(hidden,[1,0,.5,0,1,0,0,.5]);
+  assert.deepEqual(ff,[.75,-1,.5,.75]);
+  assert.ok(Math.abs(out.reduce((a,b)=>a+b))<1e-8);
+  assert.ok(Math.abs(out.reduce((a,b)=>a+b*b,0)/4-1)<.0001);
+  assert.deepEqual(feedForward([0,0,0,0]).out,[0,0,0,0]);
+});
