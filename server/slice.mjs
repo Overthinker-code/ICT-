@@ -88,14 +88,21 @@ export function sliceLesson(query,previous){
         ["area","把三个角的面积扣掉","前一段面积随 $u^2$ 增长。后一段面积为 $S=\\frac{\\sqrt3}{2}[u^2-3(u-a)^2]$。配方得 $S=3\\sqrt3 a^2/4-\\sqrt3(u-3a/2)^2$。当平方项为零，正视图中的六边形六边等长，面积达到这一方向的最大值。"]
       ]};
   }
-  if(outOfScope.test(query))return null;
-  const q=tidy(query),cube=/正方体|立方体/.test(q),box=/长方体|长方盒|矩形盒/.test(q);
+  // A centre plane perpendicular to any body diagonal of an unlabelled
+  // cube is the same section up to symmetry. Boxes do not have this property
+  // relative to diagonalSlice's reciprocal-length normal.
+  const perpendicular=/(?:与|和)(?:一条)?体对角线(?:相互|相)?垂直|垂直于(?:一条)?体对角线/;
+  const centerCut=perpendicular.test(clean) && /(?:过|通过)(?:正方体|立方体)?的?(?:正中|正中心|中心)/.test(clean);
+  const q=centerCut?clean.replace(perpendicular,""):clean;
+  if(outOfScope.test(centerCut?q:query))return null;
+  if(centerCut && /不|非|斜|平行|倾角|夹角|方位|法向|移动到|水平|竖直|垂直|证明|求证|棱上/.test(q))return null;
+  const cube=/正方体|立方体/.test(q),box=/长方体|长方盒|矩形盒/.test(q);
   if(cube&&box)return null;
   const old=previous?.kind==="slice"&&["box","cube"].includes(previous.input?.shape)&&previous.defaults?previous:null;
   const follow=old&&/^(?:请|把|帮我|再|改|换|调|设|如果|继续|现在|那|仍|位置|倾角|方位角)/.test(q)&&
     (!cube&&!box||/这[个只]|仍|继续|原来|刚才|之前|改|换|调(?:为|到|成)/.test(q));
   const shape=cube?"cube":box?"box":follow?old.input.shape:null;
-  if(!shape)return null;
+  if(!shape || (centerCut && !cube))return null;
   if(!follow&&(!/切|截/.test(q)||!present.test(q)))return null;
   if(/正[五六]边形|等腰三角形/.test(q)&&/证明|必然|恒|求证|所有|恰好|当且仅当/.test(q))return null;
   const prior=follow&&old.input.shape===shape?old:undefined;
@@ -106,6 +113,10 @@ export function sliceLesson(query,previous){
     !Object.hasOwn(angle,"position")&&!Object.hasOwn(angle,"tilt")&&!Object.hasOwn(angle,"azimuth");
   const lengths=shape==="cube"?Array(3).fill(params.side):[params.length,params.width,params.height];
   const normal=diagonalSlice(...lengths);
+  if(centerCut){
+    if(angle.position!==50||Object.keys(angle).length!==1)return null;
+    Object.assign(angle,normal);
+  }
   const topologyTour=asksForTour&&(!prior||Math.abs(prior.defaults.azimuth-normal.azimuth)+Math.abs(prior.defaults.tilt-normal.tilt)<1e-6);
   const defaults={...params,azimuth:prior?.defaults.azimuth??normal.azimuth,tilt:prior?.defaults.tilt??normal.tilt,
     position:prior?.defaults.position??(topologyTour?18:43),...angle,stage:0};
@@ -119,16 +130,20 @@ export function sliceLesson(query,previous){
   const setup=(fullySpecified?"按题设，":prior?"沿用上次的":"用来演示的")+word+size+"。";
   const cubeTour=topologyTour&&shape==="cube";
   return {kind:"slice",input:{shape,unit:u,topologyTour},title:word+"的平面截面",defaults,quantities:quantities(u),
-    opening:setup+(topologyTour?"先让平面从一个顶角切进去，再平移到盒子中心。留意三条新棱什么时候开始和截平面相交。":initial+"拖动截平面的位置，再改变倾角，对照右侧的真实截面。"),
+    opening:setup+(centerCut?
+      "截面是正六边形。空间图里的六个交点恰好落在六条棱的中点，沿体对角线看，右图显示它的真实形状。"+initial:
+      topologyTour?"先让平面从一个顶角切进去，再平移到盒子中心。留意三条新棱什么时候开始和截平面相交。":initial+"拖动截平面的位置，再改变倾角，对照右侧的真实截面。"),
     steps:[
-      ["plane","确定截平面的位置",cubeTour?
+      ["plane","确定截平面的位置",centerCut?
+        "从一个顶点沿三条棱建坐标轴，棱长记作 $a$。以该顶点为起点的体对角线方向为 $(1,1,1)$，过中心且垂直于它的平面为 $x+y+z=3a/2$。拖动切面时，观察右边的变化。":cubeTour?
         "沿一个顶角伸出的三条棱建坐标轴。以 $a$ 表示棱长，起始示例中的截平面是 $x+y+z=t$。拖动绿色切面，相当于改变 $t$，法向保持不变。":
         "拖动绿色切面或下面的位置轨。保持方向时，各顶点到平面的有向距离随平移一起改变。轨上的刻度是截平面经过盒体顶点的位置。"],
-      ["polygon","跟踪交点与边数",cubeTour?
+      ["polygon","跟踪交点与边数",centerCut?
+        "把 $(0,a/2,a)$ 的三个分量作全排列，得到六个交点。它们到中心等距，相邻两点的距离也相等，所以中心截面是正六边形。平移一点，六条边还会一样长吗？":cubeTour?
         "当 $0<t<a$ 时，平面只交靠近原点的三条棱。到 $t=a$ 时经过三个顶点；继续到 $a<t<2a$，它会截到六条棱，截面变为六边形。":topologyTour?
         "保持示例方向，移到中心后，平面与六条棱相交。靠近角时只有三条棱相交；跨过顶点的瞬间，同一个交点只数一次。":
         "逐条检查十二条棱的两端。两端在平面异侧时求交点，整条棱落在平面内时保留两个端点。将不同交点沿边界依次连接。转动空间图，右边沿法线观察的形状保持不变。"],
-      ["area","从正面量出面积",cubeTour?
+      ["area","从正面量出面积",cubeTour||centerCut?
         "中心截面对应 $t=3a/2$，六个顶点是六条棱的中点。正六边形边长为 $a/\\sqrt2$，面积为 $3\\sqrt3\\,a^2/4$。改动倾角后，用图中三角剖分重新求面积。":
         "将截面从一个顶点分成不重叠的三角形，再把面积相加。三维中每块面积为 $\\tfrac12\\lVert(\\mathbf b-\\mathbf a)\\times(\\mathbf c-\\mathbf a)\\rVert$。沿法线正视，边长和面积都保持原值。"],
     ]};

@@ -64,11 +64,20 @@ function text(c,content,x,y,color=ink,size=12,weight=550) {
   c.textAlign="center";c.textBaseline="middle";c.fillStyle=color;
   c.font=weight+" "+size+"px system-ui,sans-serif";c.fillText(content,x,y);
 }
+function nightSky(c) {
+  return c.canvas?.ownerDocument?.documentElement?.dataset.look==="mist";
+}
 function planet(c,x,y,r,half) {
   c.save();c.translate(x,y);c.scale(r,r);
   dot(c,0,0,1,"#81c3d3");c.clip();
   c.fillStyle="#70ab91";
   c.fill(new Path2D("M-.92 -.52L-.56 -.88L-.04 -.75L-.12 -.49L-.43 -.34L-.31 -.12L-.44 .13L-.27 .43L-.54 .81L-.65 .4L-.62 .04L-.92 -.13Z M.22 -.68L.34 -.82L.84 -.71L1.1 -.25L.66 -.3L.46 -.06L.24 -.31L-.06 -.37ZM.19 -.15L.52 -.08L.62 .08L.32 .57L.19 .32L.05 .12ZM.66 .38L1 .3L.9 .72L.49 .56Z"));
+  if(nightSky(c)){
+    const relief=c.createRadialGradient(.5,-.32,.1,.1,0,1.06);
+    relief.addColorStop(0,"#fffffa47");relief.addColorStop(.72,"#00669e37");
+    relief.addColorStop(.95,"#053d71a6");relief.addColorStop(1,"#abffffd7");
+    c.fillStyle=relief;c.fillRect(-1,-1,2,2);
+  }
   if(half){c.beginPath();c.arc(0,0,1,Math.PI/2,Math.PI*1.5);c.fillStyle="#0f354aab";c.fill();}
   c.restore();
 }
@@ -89,6 +98,7 @@ export function eclipseLayout(w,h) {
 }
 function top(c,h,layout,state,reading) {
   const {split,x,y,r,handle,small}=layout;
+  const dark=nightSky(c);
   const phase=state.elongation*rad,n=state.node*rad;
   const mx=x+r*Math.cos(phase),my=y-r*Math.sin(phase);
   const moonRadius=Math.min(12,Math.max(7,r*.127));
@@ -99,33 +109,33 @@ function top(c,h,layout,state,reading) {
     line(c,9,row,14,row-3,"#ce9231");line(c,9,row,14,row+3,"#ce9231");
   }
   solarDisc(c,solarX,y,solarRadius);
-  text(c,"太阳",solarX,y+solarRadius+14,amber,small?10:12);
+  text(c,"太阳",solarX,y+solarRadius+14,dark?"#ffe698":amber,small?10:12);
   // This is a longitude diagram. The second panel resolves out-of-plane motion.
-  c.beginPath();c.arc(x,y,r,0,Math.PI*2);c.strokeStyle="#8db9b4";c.lineWidth=1.7;c.stroke();
+  c.beginPath();c.arc(x,y,r,0,Math.PI*2);c.strokeStyle=dark?"#8ccac9ae":"#8db9b4";c.lineWidth=1.7;c.stroke();
   if(state.inclination>0){
     const dx=(r+handle)*Math.cos(n),dy=-(r+handle)*Math.sin(n);
-    line(c,x-dx,y-dy,x+dx,y+dy,"#1c72b0",1.4,[4,3]);
+    line(c,x-dx,y-dy,x+dx,y+dy,dark?"#70bfff":"#1c72b0",1.4,[4,3]);
     dot(c,x+dx,y+dy,6.5,"#276daa","#fff",1.5);
     dot(c,x-dx,y-dy,3,"white","#276daa",1.5);
   }
-  line(c,x,y,mx,my,"#4e8d84",1.2);
+  line(c,x,y,mx,my,dark?"#85d6ce":"#4e8d84",1.2);
   const earthRadius=Math.min(25,r*.285);
   planet(c,x,y,earthRadius,true);
   if(earthRadius>16)text(c,"地球",x,y,"white",11,680);
   dot(c,mx,my,moonRadius+3.7,"#fff8","#bc7530",1.6);
   dot(c,mx,my,moonRadius,night);
   c.beginPath();c.arc(mx,my,moonRadius,-Math.PI/2,Math.PI/2);c.fillStyle="#ffde9a";c.fill();
-  text(c,reading.phase+" · "+(state.inclination?"拖月球或蓝点":"拖动月球"),split/2,16,ink,small?11:13,650);
+  text(c,reading.phase+" · "+(state.inclination?"拖月球或蓝点":"拖动月球"),split/2,16,dark?"#e3f5ff":ink,small?11:13,650);
   // Looking along the node, the tilted orbit projects to a line. The
   // projected Moon uses the same latitude as the shadow test.
   const ox=split/2,oy=h-52,a=state.inclination*rad;
   const orbit=Math.min(101,split*.383);
-  line(c,ox-orbit,oy,ox+orbit,oy,"#6481a1",1.25,[4,3]);
-  line(c,ox-orbit*Math.cos(a),oy+orbit*Math.sin(a),ox+orbit*Math.cos(a),oy-orbit*Math.sin(a),teal,1.65);
-  dot(c,ox,oy,4,night);
+  line(c,ox-orbit,oy,ox+orbit,oy,dark?"#98b5d7":"#6481a1",1.25,[4,3]);
+  line(c,ox-orbit*Math.cos(a),oy+orbit*Math.sin(a),ox+orbit*Math.cos(a),oy-orbit*Math.sin(a),dark?"#72ded2":teal,1.65);
+  dot(c,ox,oy,4,dark?"#badeff":night);
   const beta=reading.latitude*rad;
   dot(c,ox+orbit*Math.cos(beta)*Math.sin(phase-n),oy-orbit*Math.sin(beta),5,"#ffcd6f","#a46320",1.2);
-  text(c,state.inclination?"侧视 · 倾角 "+state.inclination+"°":"侧视 · 两轨道共面",split/2,h-14,teal,small?11:12);
+  text(c,state.inclination?"侧视 · 倾角 "+state.inclination+"°":"侧视 · 两轨道共面",split/2,h-14,dark?"#88efe1":teal,small?11:12);
 }
 function phaseDisc(c,cx,cy,r,state,reading) {
   dot(c,cx,cy,r,night);
@@ -179,12 +189,31 @@ function paint(c,w,h,state) {
   const layout=eclipseLayout(w,h);
   const reading=eclipseReading(state);
   c.fillStyle="white";c.fillRect(0,0,w,h);
+  if(nightSky(c)){
+    // Both projections share one geometric layout. Keep the detector
+    // on paper so the umbra and penumbra retain their reference colours.
+    const {x,y,r,split}=layout;
+    const sky=c.createRadialGradient(x,y,0,x,y,Math.max(split,h)*.67);
+    sky.addColorStop(0,"#224a63");sky.addColorStop(.55,"#142c48");sky.addColorStop(1,"#0f192e");
+    c.fillStyle=sky;c.fillRect(0,0,split,h);
+    c.beginPath();
+    for(let i=1;i<116;i++){
+      const u=split*((i*.754877666)%1),v=34+(h-120)*((i*.56984029)%1);
+      if(Math.abs(Math.hypot(u-x,v-y)-r)>4)c.rect(u,v,i%7?1:1.6,i%7?1:1.6);
+    }
+    c.fillStyle="#b7deff64";c.fill();
+    line(c,14,h-80,split-14,h-80,"#c4eaff36");
+    const sheet=c.createLinearGradient(split,0,w,h);
+    sheet.addColorStop(0,"#fff");sheet.addColorStop(1,"#ebf2fa");
+    c.fillStyle=sheet;c.fillRect(split,0,w-split,h);
+  }
   line(c,layout.split,10,layout.split,h-10,"#e0e9e8");
   top(c,h,layout,state,reading);alignment(c,w,h,layout,state,reading);
 }
 
 export function eclipses(lab) {
   const draw=lab.canvasView(lab.stage,paint);
+  lab.stage.ownerDocument?.defaultView?.addEventListener("huiyu:repaint",()=>draw(lab.state));
   const initial=lab.scene.defaults;
   const at=(elongation,node,inclination=lunarInclination)=>({elongation,node,inclination});
   const cues={initial:()=>initial,solar:()=>at(0,0),lunar:()=>at(180,0),

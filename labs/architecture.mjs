@@ -209,7 +209,10 @@ function drawMatrix(root,scene,state,set,choose,details){
       const hidden=r.scores[j]===-Infinity;
       const cell=action(hidden?"—":(100*w).toFixed(1)+"%",()=>set({row:i,column:j}),null,"weight-tile");
       if(i===row && j===column)cell.setAttribute("aria-current","true");
-      cell.style.setProperty("--mass",Math.min(1,Math.sqrt(w)*1.06));
+      const mass=Math.min(1,Math.sqrt(w)*1.06);
+      cell.style.setProperty("--mass",mass);
+      // sRGB mix from #f1f9f7 to #00574f crosses black/white contrast at ~74.4%.
+      cell.style.setProperty("--tile-ink",mass>.744?"white":mass>.63?"black":"#072324");
       if(!hidden && w<.39)cell.style.color="#123b38";
       cell.dataset.selected=i===row;
       cell.dataset.masked=hidden;

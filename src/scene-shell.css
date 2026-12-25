@@ -1,0 +1,29 @@
+.canvas-workbench .look-switch {
+  position:relative; flex:none; display:inline-flex; align-items:center; gap:5px;
+  padding:0 8px; height:30px; border-radius:9px; font-size:12px; font-weight:550;
+  background:#edf5f3; color:#184e4a;
+}
+.look-switch select { position:absolute; inset:0; width:100%; height:100%; opacity:0; cursor:pointer; }
+.look-switch:focus-within {outline:2px solid #087568;outline-offset:2px}
+.canvas-workbench .look-switch:hover {background:#d8ede8}
+@container (max-width: 615px) {
+  .canvas-workbench .look-switch :is(span,svg:last-of-type) {display:none}
+}
+.canvas-workbench[data-look=mist] {
+  --lab-top:linear-gradient(102deg,#eef9f6,#f3f7fc 65%,#f1effc);
+  --lab-accent:#006b61;
+  --lab-stroke:#dce7e9;
+}
+.canvas-workbench[data-look=print] {
+  --lab-top:#faf9f5;
+  --lab-accent:#234663;
+  --lab-stroke:#dedfdc;
+}
+.canvas.canvas-workbench:not([data-look=classic]) > header {
+  background:var(--lab-top); border-bottom:1px solid var(--lab-stroke); padding-block:8px;
+}
+.canvas-workbench:not([data-look=classic]) > header h2 {color:#142f38; font-weight:650;}
+.canvas-workbench:not([data-look=classic]) .look-switch {background:white;box-shadow:inset 0 0 0 1px var(--lab-stroke);color:var(--lab-accent)}
+.canvas-workbench:not([data-look=classic]) .lesson-start {background:var(--lab-accent)}
+.canvas-workbench:not([data-look=classic]) .reading-actions .chip {min-height:32px; color:var(--lab-accent);background:white; border:1px solid var(--lab-stroke)}
+.canvas-workbench:not([data-look=classic]) :is(.reading-actions .chip,.look-switch):hover {background:var(--lab-top);border-color:var(--lab-accent)}

@@ -2,6 +2,7 @@ import { exploration } from "./exploration.mjs";
 import {LabCheck} from "./LabCheck.jsx";
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
+  Palette,
   PanelRightClose,
   RotateCcw,
   Maximize2,
@@ -25,12 +26,16 @@ import { api } from "./api.js";
 import { readLab, saveLab, readLabProgress, saveLabProgress, selectedReadings, usesTimeline, canRestoreReading, workshopCaption } from "./lab-session.js";
 import CanvasLesson, { useCanvasPopup } from "./CanvasLesson.jsx";
 import "./canvas-workbench.css";
+import "./scene-shell.css";
+import frameCSS from "./scene-frame.css?inline";
+import { looks, sceneLook, listenForLook } from "./scene-look.mjs";
 import { labViewSnapshot, validParameter } from "../shared/lab-parameters.mjs";
 import { cueEvidence, cueReceipt, sameFocus, selectedStep, validCue } from "../labs/cue-targets.mjs";
 
 const policy =
   "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; media-src blob: data:; connect-src 'none'; form-action 'none'; base-uri 'none'";
 const widthKey = "whatif:canvas-width";
+const lookKey = "huiyu:canvas-look";
 const themeKey = "whatif:canvas-theme";
 function savedPreference(key) {
   try { return localStorage.getItem(key); } catch { return null; }
@@ -275,6 +280,10 @@ export default function CanvasPane({
   const [practicing, setPracticing] = useState(false);
   const [playback, setPlayback] = useState("manual");
   const [loaded, setLoaded] = useState(0);
+  const [look, setLook] = useState(() => sceneLook(savedPreference(lookKey)));
+  useEffect(() => {
+    if (loaded) frame.current?.contentWindow?.postMessage({ type: "learning:look", value: look }, "*");
+  }, [look, loaded]);
   const [trajectory, setTrajectory] = useState(null);
   const [trackFocus, setTrackFocus] = useState(null);
   const trackView = useRef(null);
@@ -498,6 +507,8 @@ export default function CanvasPane({
   const frameDoc = useMemo(() => !data?.html ? "" :
     '<!doctype html><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="' +
     policy + '"><meta name="viewport" content="width=device-width,initial-scale=1">' +
+    "<style>" + frameCSS + "</style><script>(" + listenForLook.toString() + ")('" +
+    sceneLook(savedPreference(lookKey)) + "');</script>" +
     "<script>const reportFrameFailure=()=>parent.postMessage({type:'learning:render-error'},'*');" +
     "addEventListener('error',reportFrameFailure);addEventListener('unhandledrejection',reportFrameFailure);" +
     "let followNarration=false;addEventListener('message',event=>{if(event.source!==parent)return;const d=event.data;if(d?.type==='learning:follow')followNarration=d.enabled===true;if(d?.type==='learning:cue'&&d.automatic&&!followNarration){event.stopImmediatePropagation();parent.postMessage({type:'learning:cue-result',ticket:d.ticket,applied:false},'*')}},{capture:true});" +
@@ -925,10 +936,20 @@ export default function CanvasPane({
   return (
     <>
     <CanvasDivider wide={wide} onResize={() => setWide(false)} />
-    <aside className={"canvas canvas-workbench" + (wide ? " wide" : "")} aria-label="互动面板" onPointerDownCapture={onEngage}>
+    <aside data-look={look} className={"canvas canvas-workbench" + (wide ? " wide" : "")} aria-label="互动面板" onPointerDownCapture={onEngage}>
       <header>
         <Box size={17} aria-hidden="true" />
         <ExperimentTitle {...{data,openPrevious,notice}}/>
+        {data && <label className="look-switch" title={"画布风格 · " + looks[look]}>
+          <Palette size={15} aria-hidden="true"/><span>{looks[look]}</span><ChevronDown size={12} aria-hidden="true"/>
+          <select aria-label="画布风格" value={look} onChange={event => {
+            const value = sceneLook(event.target.value);
+            savePreference(lookKey, value);
+            setLook(value);
+          }}>
+            {Object.entries(looks).map(([id, name]) => <option key={id} value={id}>{name}</option>)}
+          </select>
+        </label>}
         {openNewer && <button type="button" className="canvas-newer" onClick={openNewer} aria-label="查看新版本">新版</button>}
         {onReadStep && !!steps?.length && <button type="button" className="icon canvas-read-lesson"
           title="查看对应讲解" aria-label="查看对应讲解" onClick={() => onReadStep(Math.max(activeIndex,0))}><BookOpenText/></button>}

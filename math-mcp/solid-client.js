@@ -302,7 +302,10 @@ function sphereConstruction(project) {
   }
   dot(o,7,"#80a6ec44");dot(o,3.3,(lightMode?"#305fb0":"#d2e3ff"));label(o,"O",(lightMode?"#255b9e":"#d4e4ff"),[9,13]);
 }
+addEventListener("huiyu:repaint",paint);
 function paint() {
+  const look = lightMode && document.documentElement.dataset.look;
+  const mist = look === "mist";
   if (width !== canvas.clientWidth || height !== canvas.clientHeight) heightView = null;
   width = canvas.clientWidth;
   height = canvas.clientHeight;
@@ -327,7 +330,11 @@ function paint() {
   );
   light.addColorStop(0, "#243a3b");
   light.addColorStop(1, "#111c20");
-  ctx.fillStyle = lightMode?"#ffffff":light;
+  const backdrop = ctx.createLinearGradient(0, 0, width, height);
+  backdrop.addColorStop(0, "#e1f3f2");
+  backdrop.addColorStop(.48, "#fbfdff");
+  backdrop.addColorStop(1, "#e5ebfa");
+  ctx.fillStyle = mist ? backdrop : lightMode?"#ffffff":light;
   ctx.fillRect(0, 0, width, height);
   apexHandle = null;
   sliceView = null;
@@ -426,12 +433,19 @@ function paint() {
     return screen([center[0] + size * 0.82 * Math.cos(a),
       center[1] + size * 0.63 * Math.sin(a), z0]);
   });
+  if(mist)path(floor,null,0,[],"#375c8910");
   if(!lightMode)path(floor, null, 0, [], "#0a1a2038");
   for (const f of faces.filter((f) => f.visible)) {
     const opacity = 0.08 + 0.13 * Math.abs(vec.dot(f.normal, camera));
     const sheen = ctx.createLinearGradient(right * 0.15, 0, right * 0.8, height);
-    sheen.addColorStop(0, "rgba(164,235,213," + (opacity + 0.05) + ")");
-    sheen.addColorStop(1, "rgba(82,160,195," + (opacity * 0.65) + ")");
+    if (mist) {
+      sheen.addColorStop(0,"#ffffffa8");
+      sheen.addColorStop(.52,"rgba(85,198,208," + (opacity+.045) + ")");
+      sheen.addColorStop(1,"rgba(64,112,195," + (opacity+.19) + ")");
+    } else {
+      sheen.addColorStop(0, "rgba(164,235,213," + (opacity + 0.05) + ")");
+      sheen.addColorStop(1, "rgba(82,160,195," + (opacity * 0.65) + ")");
+    }
     path(
       f.face.map((n) => screen(points[n])),
       null,
@@ -449,7 +463,7 @@ function paint() {
       path(
         [screen(points[s]), screen(points[e])],
         visible ? (lightMode?"#304851":"#c5dace") : (lightMode?"#759096":"#7894859c"),
-        visible ? 1.65 : 1,
+        visible ? (look ? 2 : 1.65) : 1,
         visible ? [] : [4, 4],
       );
   }
@@ -572,7 +586,7 @@ function paint() {
     const local = drag?.pick;
     sliceView=sliceUI.view({size:boxSize(),box:sol,section:sol.section,n:planeVector(),offset:p.offset,
       screen,eye:camera,frame:{l:9,r:right-9,t:7,b:height-39},gesture:local,vertices:active>0});
-    const obstacles=sliceUI.draw(ctx,sliceView,{section:amber,fill:lightMode?"#f8aa3e":"#dc9547",
+    const obstacles=sliceUI.draw(ctx,sliceView,{showHandles:!!look,section:mist?"#aa420a":amber,fill:mist?"#ff9820":lightMode?"#f8aa3e":"#dc9547",
       ink:paper,paper:lightMode?"#ffffff":"#162b2c",blue:lightMode?"#225ca2":"#85c6ff",muted:dim,
       active:active>0,gesture:local,hover,showHidden:shown});
     labelBoxes.push(...obstacles.map(({x,y,w,h})=>[x,y,2*w,2*h]));

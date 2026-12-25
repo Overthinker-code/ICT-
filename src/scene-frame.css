@@ -1,0 +1,134 @@
+/* Imported as a static string into the sandbox. Never change a canvas' CSS
+   transform, hit area, intrinsic resolution, or the visibility of hidden controls. */
+:root[data-look=mist] {
+  --lab-surface:radial-gradient(ellipse 85% 270px at 100% 8%,#e9e9fb,transparent),
+    radial-gradient(ellipse 96% 320px at 2% 5%,#daf4ef,transparent),linear-gradient(#f4f8fc,#f6faf9);
+  --lab-card:#ffffffcf; --lab-line:#d6e5e8; --lab-action:#00695f;
+  --lab-wash:#e2f4f0; --lab-radius:16px;
+  --lab-lift:0 6px 16px -10px #243d6640,inset 0 1px 0 #fff;
+  --lab-board:#ffffffed; --lab-muted:#445e69;
+}
+:root[data-look=print] {
+  --lab-surface:#faf9f5; --lab-card:#fffefa; --lab-line:#ced6d8;
+  --lab-action:#234663; --lab-wash:#e6eef5; --lab-radius:5px;
+  --lab-lift:none; --lab-board:#fff; --lab-muted:#445560;
+}
+:root[data-look]:not([data-theme=ink]) body:has(>main:is([data-kind],#experiment,:has(>.plate,>.instrument))) {
+  background:var(--lab-surface); min-height:100vh; box-sizing:border-box;
+}
+:root[data-look]:not([data-theme=ink]) main:is([data-kind],#experiment,:has(>.plate,>.instrument)) {
+  background:transparent; font-variant-numeric:tabular-nums;
+}
+:root[data-look]:not([data-theme=ink]) :is(button,select,summary,input[type=range]) {cursor:pointer}
+:root[data-look]:not([data-theme=ink]) :disabled {cursor:default}
+:root[data-look]:not([data-theme=ink]) :focus-visible {outline:2.5px solid #2165b2; outline-offset:2px}
+:root[data-look]:not([data-theme=ink]) canvas:focus-visible {outline-offset:-4px;outline-color:#3889d5}
+:root[data-look]:not([data-theme=ink]) :is(.stage[data-canvas],.stage[data-panel=division],main[data-kind=transformer] .stage,main[data-kind=network] .stage),
+:root[data-look]:not([data-theme=ink])[data-theme=paper] :is(.plate,.instrument) {
+  background:var(--lab-board); border-radius:var(--lab-radius);
+  border:1px solid var(--lab-line); box-shadow:var(--lab-lift);
+}
+:root[data-look]:not([data-theme=ink]) .stage[data-canvas] canvas {border-radius:calc(var(--lab-radius) - 2px)}
+:root[data-look]:not([data-theme=ink]) #experiment #bench {border-radius:var(--lab-radius);box-shadow:0 5px 14px -8px #18305799}
+:root[data-look]:not([data-theme=ink]) :is(.figure-tabs,.division-timeline,#experiment nav,#stages) {
+  background:var(--lab-card); border:1px solid var(--lab-line); padding:3px;
+  gap:3px; border-radius:calc(var(--lab-radius) * .77); box-shadow:var(--lab-lift);
+}
+:root[data-look]:not([data-theme=ink]) :is(.figure-tabs,.division-timeline,#experiment nav,#stages) button {
+  color:var(--lab-muted); font-weight:580; border-color:transparent; background:transparent;
+  border-radius:calc(var(--lab-radius) * .57); box-shadow:none; min-height:30px;
+}
+:root[data-look]:not([data-theme=ink]) :is(.figure-tabs,.division-timeline,#experiment nav,#stages) button:hover {
+  color:var(--lab-action);background:var(--lab-wash)
+}
+:root[data-look]:not([data-theme=ink]) :is(.figure-tabs,.division-timeline,#experiment nav,#stages,#apertures) button[aria-pressed=true],
+:root[data-look]:not([data-theme=ink]) .toolbar .primary,:root[data-look]:not([data-theme=ink]) #experiment #play {
+  background:var(--lab-action);color:#fff;border-color:transparent;
+}
+:root[data-look]:not([data-theme=ink]) :is(.controls,#parameters,#params) input[type=range] {accent-color:var(--lab-action)}
+:root[data-look]:not([data-theme=ink]) :is(.controls,#parameters,#params) :is(.control,.field) {
+  background:var(--lab-card);border-radius:calc(var(--lab-radius) * .7);color:#233f47;
+  box-shadow:inset 0 0 0 1px var(--lab-line);
+}
+:root[data-look]:not([data-theme=ink]) #parameters .control {padding:4px 7px}
+:root[data-look]:not([data-theme=ink]) #params .field.focus,:root[data-look]:not([data-theme=ink]) :is(.controls,#parameters,#params) :is(.control,.field):focus-within {
+  background:var(--lab-wash);box-shadow:inset 0 0 0 1px var(--lab-action);
+}
+:root[data-look]:not([data-theme=ink]) :is(#readings,#metrics,.metrics:has(>.measure),.division-numbers) {
+  border:1px solid var(--lab-line); border-radius:calc(var(--lab-radius) * .75);
+  background:var(--lab-card); padding:9px 4px; font-variant-numeric:tabular-nums;
+}
+:root[data-look]:not([data-theme=ink]) :is(#readings,#metrics,.metrics:has(>.measure),.division-numbers) > div {
+  padding-inline:clamp(5px,1.45vw,14px); border-left:0;
+}
+:root[data-look]:not([data-theme=ink]) :is(#readings,#metrics,.metrics:has(>.measure),.division-numbers) :is(dt,small,span) {
+  font-size:12px;color:var(--lab-muted);font-weight:520;
+}
+:root[data-look]:not([data-theme=ink]) :is(#readings,#metrics,.metrics:has(>.measure),.division-numbers) :is(b,dd,strong) {
+  font-size:clamp(15px,2.9vw,20px); font-weight:650; line-height:1.35;letter-spacing:-.018em;
+}
+:root[data-look]:not([data-theme=ink]) :is(#explain,#feedback,main[data-kind]>.status:not(:empty),#problem:not(:empty),.figure-note) {
+  background:var(--lab-wash);color:#1b4246;border:0;border-inline-start:3px solid var(--lab-action);
+  border-radius:2px calc(var(--lab-radius) * .6) calc(var(--lab-radius) * .6) 2px;
+  padding:8px 12px; font-size:13px; line-height:1.55;
+}
+:root[data-look]:not([data-theme=ink]) :is(#experiment,#stages,.toolbar,.views,.cap) button {min-height:29px}
+:root[data-look]:not([data-theme=ink]) :is(#stages,.toolbar,#apertures) button:not(:disabled):hover {box-shadow:inset 0 0 0 1px var(--lab-action)}
+:root[data-look]:not([data-theme=ink]) main[data-kind=transformer] .stage {padding:10px 6px 7px}
+:root[data-look]:not([data-theme=ink]) .paper-figure .stack-box {fill:#eff5f8;stroke:#c5d6e1;stroke-dasharray:none}
+:root[data-look]:not([data-theme=ink]) .paper-figure .normalization {fill:#e0eaee;stroke:none}
+:root[data-look]:not([data-theme=ink]) .paper-figure .lane-title {fill:#29495a;font-weight:670}
+:root[data-look]:not([data-theme=ink]) .paper-figure .link.base {stroke:#668391}
+:root[data-look]:not([data-theme=ink]) .paper-figure .link.memory {stroke:#385bbb;stroke-width:2.5}
+:root[data-look]:not([data-theme=ink]) .paper-figure .module {stroke-opacity:.9;stroke-width:1.2}
+:root[data-look=mist] .paper-figure .module {filter:drop-shadow(0 2px 1.5px #11325518)}
+:root[data-look=print] .paper-figure .module {rx:3px;fill:#fff}
+:root[data-look]:not([data-theme=ink]) .paper-figure .diagram-node:is([aria-pressed=true],:focus-visible) .module {fill:var(--lab-action);stroke:var(--lab-action)}
+:root[data-look]:not([data-theme=ink]) .paper-figure .diagram-node:is([aria-pressed=true],:focus-visible) :is(.caption,.node-label) {fill:white}
+:root[data-look]:not([data-theme=ink]) .paper-figure .diagram-node:focus-visible {outline:none}
+@media (prefers-reduced-motion:reduce) {
+  :root[data-look]:not([data-theme=ink]) .paper-figure .moving-ink {animation:none}
+  :root[data-look]:not([data-theme=ink]) :is(button,.paper-figure .module) {transition:none}
+}
+
+/* Keep labels together when the pane is resized beside a long solution. */
+:root[data-look]:not([data-theme=ink]) #parameters .control {
+  min-width:min(100%,180px); grid-template-columns:max-content minmax(32px,1fr) 60px;
+}
+:root[data-look]:not([data-theme=ink]) #parameters {gap:6px 9px}
+:root[data-look]:not([data-theme=ink]) #parameters .control span {white-space:nowrap}
+:root[data-look]:not([data-theme=ink]) #stages {margin:7px 12px 4px}
+:root[data-look]:not([data-theme=ink]) #stages button {flex:1}
+:root[data-look]:not([data-theme=ink]) #metrics:has(>div:nth-child(7):last-child) {
+  display:grid; grid-template-columns:repeat(4,minmax(0,1fr));
+}
+:root[data-look]:not([data-theme=ink]) #metrics:has(>div:nth-child(7):last-child) > div:last-child {grid-column:span 2}
+:root[data-look]:not([data-theme=ink]) main:has(>.instrument) {padding:10px 12px}
+:root[data-look]:not([data-theme=ink]) .instrument {padding:0 5px}
+:root[data-look]:not([data-theme=ink]) .instrument .tools {border-top:1px solid var(--lab-line)}
+:root[data-look=mist] .division-figures {background:radial-gradient(ellipse at 25% 50%,#dfefec,transparent 65%);padding-block:6px}
+:root[data-look=mist] .division-inset {background:linear-gradient(135deg,#f4f8fc,#e7eef8);border:0;border-radius:13px;padding:13px 6px}
+:root[data-look=mist] .division-figures g[role=button] path {filter:drop-shadow(0 1px 1px #19354e36)}
+:root[data-look] .division-heading strong {color:var(--lab-action)}
+:root[data-look] .division-figures > svg {max-height:clamp(255px,38vh,370px)}
+:root[data-look=mist] .paper-figure .stack-box {fill:#ecf5f7;stroke:#bad9dd}
+:root[data-look=mist] .paper-figure .stack-box ~ .stack-box {fill:#f1f2fc;stroke:#d3d6ee}
+:root[data-look=mist] .paper-figure .diagram-node.blue {--fill:#dbeaff;--stroke:#4075be}
+:root[data-look=mist] .paper-figure .diagram-node.sand {--fill:#fff3dc;--stroke:#bd8935}
+:root[data-look=mist] .paper-figure .diagram-node.teal {--fill:#cdf2e7;--stroke:#22846d}
+:root[data-look=mist] .paper-figure .diagram-node.violet {--fill:#e6e2fd;--stroke:#7968b5}
+:root[data-look=mist] .paper-figure .diagram-node[data-key=output]:last-of-type .module {fill:#00695f}
+:root[data-look=mist] .paper-figure .diagram-node[data-key=output]:last-of-type .node-label {fill:white}
+@media(max-width:520px) {
+  :root[data-look]:not([data-theme=ink]) #metrics:has(>div:nth-child(7):last-child) {grid-template-columns:repeat(2,1fr)}
+  :root[data-look]:not([data-theme=ink]) #parameters .control {flex-basis:100%}
+  :root[data-look]:not([data-theme=ink]) #experiment #readings {grid-template-columns:1fr 1fr}
+}
+/* Text never animates through a low-contrast intermediate fill. Preserve
+   the inline colour from the classic renderer when switching back. */
+:root[data-look] .weight-tile[data-masked=false][style*="--tile-ink"] {
+  background:color-mix(in srgb,#00574f calc(var(--mass) * 100%),#f1f9f7);
+  color:var(--tile-ink,#000) !important; transition:none;
+}
+:root[data-look] .weight-tile[data-masked=true] {color:#40575b}
+:root[data-look] .weight-tile[aria-current=true] {box-shadow:inset 0 0 0 2px #9b470a,inset 0 0 0 3px white}

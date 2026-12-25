@@ -94,3 +94,18 @@ test("公开对话入口选中可重放场景，三段讲解都能绑定各自�
     assert.match(artifact.html,/id="lab-data"/);
   }
 });
+
+test("垂直体对角线的中心截面只在无冲突的正方体条件下生成",()=>{
+  for(const q of ["过正方体中心且垂直于体对角线的截面是什么，拖动截面看看",
+    "画出棱长为4厘米的立方体中过中心且与体对角线垂直的截面"]){
+    const scene=conceptLab(q);
+    assert.equal(scene.kind,"slice");
+    const m=sliceReadings(scene.defaults);
+    assert.equal(m.vertices,6);
+    near(m.area,3*Math.sqrt(3)*scene.defaults.side**2/4);
+    assert.match(scene.opening,/正六边形/);
+  }
+  for(const q of ["画过长方体中心且垂直于体对角线的截面","画过正方体中心且不垂直于体对角线的截面",
+    "画过正方体中心且垂直于体对角线的截面，倾角30度","画正方体内平行于体对角线的截面"])
+    assert.equal(sliceLesson(q),null);
+});

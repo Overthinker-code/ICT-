@@ -72,6 +72,8 @@ function diagram(c,w,h,input,state,model,data,curve){
   const {ox,oy,scale,left,right,top,base}=linkageLayout(w,h,input);
   const X=x=>ox+x*scale,Y=y=>oy+y*scale;
   const small=w<390;
+  const look=c.canvas?.ownerDocument?.documentElement?.dataset.look;
+  const mist=look==="mist";
   const {x,y,u,v,readings}=data;
   const ax=X(x),ay=Y(y),bx=X(u),by=Y(v),dx=slider?bx:X(input.ground);
   const R=state.radius*scale,t=readings.rockAngle*rad;
@@ -97,7 +99,29 @@ function diagram(c,w,h,input,state,model,data,curve){
     c.font="550 "+size+"px system-ui,sans-serif";c.textBaseline="middle";c.textAlign=align;c.fillStyle=color;
     c.fillText(value,x,y,Math.max(2,max));
   }
+  if(look){
+    c.save();
+    c.beginPath();c.rect(0,60,w,top-76);c.clip();
+    if(mist){
+      const wash=c.createLinearGradient(0,60,w,top);
+      wash.addColorStop(0,"#e4f5f3");wash.addColorStop(.6,"#f6fafc");wash.addColorStop(1,"#e6eefa");
+      c.fillStyle=wash;c.fillRect(0,60,w,top);
+    }
+    // Grid pitch in whole centimetres, referenced to the fixed pivot.
+    const step=scale*Math.max(1,Math.ceil(14/scale));
+    c.beginPath();
+    for(let x=ox%step;x<w;x+=step)for(let y=oy%step;y<top;y+=step)c.rect(x-.7,y-.7,1.4,1.4);
+    draw("#36577033");
+    if(slider)line(0,oy,w,oy,"#59768380",1,[7,4,2,4]);
+    c.restore();
+  }
   function bar(x1,y1,x2,y2,tone,highlight,width){
+    if(look && !small)width*=1.32;
+    if(look==="print"){
+      line(x1,y1,x2,y2,tone,width);
+      line(x1,y1,x2,y2,"#ffffffa8",width*.42);
+      return;
+    }
     line(x1,y1+1.5,x2,y2+1.5,"#284b5821",width+2);
     line(x1,y1,x2,y2,tone,width);
     const angle=Math.atan2(y2-y1,x2-x1);
@@ -134,6 +158,17 @@ function diagram(c,w,h,input,state,model,data,curve){
   if(slider){
     const start=X(state.rod-state.radius),stop=X(state.rod+state.radius),r=Math.min(15,scale);
     const topEdge=oy-r-4,lower=oy+r+4;
+    if(mist){
+      const rail=c.createLinearGradient(0,topEdge,0,lower);
+      rail.addColorStop(0,"#9fb4c4");rail.addColorStop(.14,"#d3dfe8");
+      rail.addColorStop(.65,"#fdfefe");rail.addColorStop(1,"#b4c5d1");
+      c.beginPath();c.roundRect(start-r-4,topEdge,stop-start+2*r+8,lower-topEdge,3);
+      draw(rail);
+      for(const j of [topEdge,lower]){
+        line(start-r-4,j,stop+r+4,j,"#455c6a",6.5);
+        line(start-r-4,j-1,stop+r+4,j-1,"#b2c4ce",3);
+      }
+    }
     for(const j of [topEdge,lower]){
       line(start-r-4,j,stop+r+4,j,"#597783",3.2);
       line(start-r-4,j-.8,stop+r+4,j-.8,"#c0cfd2",1.5);
@@ -142,6 +177,12 @@ function diagram(c,w,h,input,state,model,data,curve){
     line(start,lower+13,stop,lower+13,amber,1.3);
     text("行程 "+fmt(2*state.radius)+" cm",(start+stop)/2,lower+25,amber,"center",11);
     c.beginPath();c.roundRect(bx-r,oy-r,2*r,2*r,3);draw("#cee1ee",blue,1.4);
+    if(mist && r>8){
+      const steel=c.createLinearGradient(bx-r,oy-r,bx+r,oy+r);
+      steel.addColorStop(0,"#eff7fd");steel.addColorStop(.53,"#94c0e8");steel.addColorStop(1,"#456fa7");
+      c.beginPath();c.roundRect(bx-r+1,oy-r+1,2*r-2,2*r-2,2);draw(steel);
+      for(const side of [-1,1])line(bx+side*r*.8,oy-r*.61,bx+side*r*.8,oy+r*.61,"#305888b0",1.3);
+    }
     if(Math.abs(velocity)>.001){
       const dir=Math.sign(velocity),tx=bx+dir*19,ty=topEdge-12;
       line(bx,ty,tx,ty,blue,1.7);
@@ -173,6 +214,12 @@ function diagram(c,w,h,input,state,model,data,curve){
     fixed(dx,oy);
   }
   dot(ox,oy,R,"#ecf7f4");
+  if(look && R>22){
+    c.beginPath();c.moveTo(ox,oy);c.arc(ox,oy,R,0,state.angle*rad);c.closePath();
+    draw("#11887825");
+    arc(ox,oy,R*.55,0,tau,"#65aa9c88",1);
+    line(ox,oy,ox+R,oy,"#40756691",1,[3,3]);
+  }
   arc(ox,oy,R,0,tau,"#78b4a9",1.6,[3,4]);
   if(R>36)for(let i=0;i<36;i++){
     const a=tau*i/36,inner=R-(i%3===0?7:3);
@@ -207,7 +254,12 @@ function diagram(c,w,h,input,state,model,data,curve){
     text(angle+"°",x,base+13,slate,"center",10);
   }
   c.beginPath();curve.forEach(([angle,value],i)=>i?c.lineTo(graphX(angle),graphY(value)):c.moveTo(graphX(angle),graphY(value)));
-  draw(null,blue,1.9);
+  draw(null,blue,look?2.25:1.9);
+  if(mist){
+    c.lineTo(right,base);c.lineTo(left,base);c.closePath();
+    const wash=c.createLinearGradient(0,top,0,base);
+    wash.addColorStop(0,"#4381c649");wash.addColorStop(1,"#4381c605");draw(wash);
+  }
   for(const {angle,value} of [model.turn,model.reverse]){
     dot(graphX(angle),graphY(value),3.6,amber,"#fff",1);
   }
@@ -234,6 +286,7 @@ export function linkage(lab){
   }
   const view=lab.canvasView(lab.stage,(ctx,w,h,state)=>diagram(ctx,w,h,input,state,model,data,curve));
   const canvas=lab.stage.querySelector("canvas");
+  canvas.ownerDocument?.defaultView?.addEventListener("huiyu:repaint",()=>view(lab.state));
   canvas.style.height="clamp(346px,min(74vw,55vh),520px)";
   canvas.style.minHeight=slider?"305px":"346px";
   canvas.tabIndex=0;

@@ -170,7 +170,7 @@ export function sectionTools(vec, boxSection) {
     else if (!gesture && hover?.mark) for (const edge of hover.mark.hosts) stroke(edge.path, section+"55", 5);
     const obstacles = [];
     for (const m of ui.marks) {
-      if(!active && xy.length>=3)continue;
+      if(!active && xy.length>=3 && !(options.showHandles && m.hosts.length))continue;
       const hot = !gesture && hover?.mark?.index === m.index;
       const radius = !active || !m.hosts.length ? 3.2 : hot ? 6.3 : 4.7;
       if (hot) circle(m.at, 10, section+"26");

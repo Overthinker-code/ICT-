@@ -240,6 +240,12 @@ export function slice(lab){
   const diagram=lab.canvasView(lab.stage,(ctx,w,h,state)=>{
     ctx.fillStyle=paper;ctx.fillRect(0,0,w,h);ctx.lineCap="round";ctx.lineJoin="round";
     const split=Math.round(w*(w<410?.53:.55)),pad=w<410?6:11;
+    const look=ctx.canvas?.ownerDocument?.documentElement?.dataset.look;
+    if(look==="mist" && !frontOnly){
+      const wash=ctx.createLinearGradient(0,0,split,h);
+      wash.addColorStop(0,"#e0f4f2");wash.addColorStop(.6,"#f8fbfd");wash.addColorStop(1,"#e3ebfa");
+      ctx.fillStyle=wash;ctx.fillRect(0,0,split,h);
+    }
     const left={l:pad,r:split-5,t:30,b:h-42},right={l:frontOnly?pad:split+pad,r:w-pad,t:30,b:h-30};
     const cam=projection(model,left,yaw,pitch);
     if(!frontOnly){
@@ -257,6 +263,7 @@ export function slice(lab){
     front(ctx,model,right,state.stage,unit,frontOnly);
   });
   const canvas=lab.stage.querySelector("canvas");canvas.classList.add("direct");canvas.tabIndex=0;
+  canvas.ownerDocument?.defaultView?.addEventListener("huiyu:repaint",()=>diagram(s));
   const instructions="拖切面平移，拖绿色交点沿棱移动，拖蓝点转法向，拖空白转视角。左右键平移，上下键改倾角，按 Shift 加快。";
   canvas.setAttribute("aria-label",instructions);
   canvas.setAttribute("aria-keyshortcuts","ArrowLeft ArrowRight ArrowUp ArrowDown Home");

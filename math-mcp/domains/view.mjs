@@ -335,12 +335,30 @@ export function mountDomain(config,family,h,mountRuler,sampleChart) {
     if(!d.columns)for(let i=Math.ceil(x0/tx);i<=Math.floor(x1/tx);i++)stroke(ctx,[[X(i*tx),top],[X(i*tx),bottom]],i===0?"ink":"grid");
     for(let i=Math.ceil(y0/ty);i<=Math.floor(y1/ty);i++)stroke(ctx,[[left,Y(i*ty)],[right,Y(i*ty)]],i===0?"ink":"grid");
     if(unitCircle && canvas===secondary)stroke(ctx,[[X(p.angle),top],[X(p.angle),bottom]],"dim",1,[3,4]);
+    const look=document.documentElement.dataset.look;
+    const samples=[];
     for(const rect of d.rectangles??[]){
       if(!Number.isFinite(rect.y))continue;
       const tint=color(rect.y>=0?"blue":"rose");
       const x=X(rect.from),y=Math.min(Y(0),Y(rect.y)),w=X(rect.to)-x,ht=Math.abs(Y(rect.y)-Y(0));
       ctx.fillStyle=tint+"27";ctx.strokeStyle=tint+"a0";ctx.lineWidth=1;
+      if(look==="mist" && ht>0){
+        const wash=ctx.createLinearGradient(0,Y(0),0,Y(rect.y));
+        wash.addColorStop(0,tint+"14");
+        wash.addColorStop(1,tint+"62");
+        ctx.fillStyle=wash;
+      }
       ctx.fillRect(x,y,w,ht);ctx.strokeRect(x,y,w,ht);
+      // The thick edge, then the actual left/mid/right sample. Suppress
+      // points when the partition is denser than their screen diameter.
+      if(look && w>=8 && ht>0){
+        const yTop=Y(rect.y);
+        ctx.fillStyle=tint;
+        ctx.fillRect(x,yTop-1,w,2);
+        if([0,1,2].includes(p.sample)){
+          samples.push([x+w*p.sample/2,yTop,tint]);
+        }
+      }
     }
     for(const fill of d.fills??[]){
       const points=fill.points.map(([x,y])=>[X(x),Y(y)]);
@@ -373,6 +391,11 @@ export function mountDomain(config,family,h,mountRuler,sampleChart) {
         const sides=[-.5,.5].map(a=>[end[0]-head*Math.cos(angle+a),end[1]-head*Math.sin(angle+a)]);
         stroke(ctx,[sides[0],end,sides[1]],ln.color,2);
       }
+    }
+    for(const [x,y,tint] of samples){
+      ctx.beginPath();ctx.arc(x,y,3.4,0,2*Math.PI);
+      ctx.fillStyle=tint;ctx.fill();
+      ctx.lineWidth=1.3;ctx.strokeStyle=color("paper");ctx.stroke();
     }
     if(d.detail){
       const a=X(d.detail.start),b=X(d.detail.end),x=(a+b)/2;
@@ -900,6 +923,7 @@ export function mountDomain(config,family,h,mountRuler,sampleChart) {
     };
     primary.addEventListener("wheel",e=>{e.preventDefault();zoomFold(Math.exp(-Math.max(-150,Math.min(150,e.deltaY))*.003));},{passive:false});
   }
+  addEventListener("huiyu:repaint",()=>schedule());
   function setTheme(value){
     get("theme").value=value==="ink"?"ink":"paper";
     document.documentElement.dataset.theme=get("theme").value;
