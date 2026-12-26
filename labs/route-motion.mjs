@@ -1,4 +1,5 @@
-const fmt = (x) => String(+x.toFixed(4));
+import { readingText } from "./reading-text.mjs";
+const fmt = readingText;
 export function routeReading({ travelPercent }, input) {
   const part = travelPercent / 100;
   if (input.legs) {

@@ -1,4 +1,7 @@
+import { repairRotorMarkers } from "./stage-rotation-repair.mjs";
+import { normalizeStage } from "./stage-recovery.mjs";
 import { compileSystem, systemGuide } from "./stage-system.mjs";
+import { recoverEquations } from "./stage-equation-repair.mjs";
 import { bindStageSymbols, bindControlNames, unmeasuredOutput } from "./stage-symbols.mjs";
 import { compileShapes, shapesGuide, regionGuide } from "./stage-shapes.mjs";
 import { focusDraws } from "./draws-audit.mjs";
@@ -34,7 +37,7 @@ import { compileLinkage, linkageGuide, prepareLinkage } from "./stage-linkage.mj
 import { balanceGuide, compileBalance } from "./stage-balance.mjs";
 import { clockModel } from "./stage-clock.mjs";
 import { locateEvents, includeEvents, eventsGuide } from "./stage-events.mjs";
-import { completeMotionGeometry } from "./scene-invariants.mjs";
+import { assumesRolling, completeMotionGeometry } from "./scene-invariants.mjs";
 import { scanStage } from "./stage-audit.mjs";
 import { buildConceptArtifact } from "./concept-artifact.mjs";
 
@@ -97,7 +100,7 @@ export const stageTool = {
         "1–64 个物件 {type,label?,tone?,readout?}。直线段与圆相切时，在线段上声明 tangentTo:[圆心点名,...]，切点须在线段上。标注动态量时 label 只给名称，readout 给控件或读数的 key，点坐标给 @xy。不要把初值写死在标签中。加以下定位与尺寸字段。tone 可选 jade blue amber rose ink mist。point pin ball source 用 at:点名；circle wheel gear 用 at,r,angle?,teeth?；block tank lens 用 at 为中心,w,h,angle?。tank 用 fill 表达液位占高，用 shade 表达颜色深浅，二者独立，均在0–1。体积不变时 fill 固定，浓度、温度等用 shade 表达。block、area、rect 的 fill 只表示填充不透明度。图片淡入淡出用 block,texture:'landscape',fill 逐帧联动；line guide rod rope spring arrow ray track dimension band 用 from,to，填点名或 [x,y]。arrow 推荐 {from:点名,dx,dy} 按向量画，或用独立终点 to。直滑道和杆的端点距离须等于标称长度。时间轴须覆盖目标事件，到达终点后位置和速度按同一阶段处理；rack 为齿条，需 from,to,r,teeth，后两项取自配对齿轮；" + shapesGuide + "trail 用 at 示运动轨迹。show? 表达式>0才显示。",
       ),
       readings: rows(
-        "1–9 个 {key,label,unit,expr} 、{key,label,unit,distance:[点名,点名]} 或 {key,label,unit,area:[按周界依次列点名]}。" + regionGuide + "两区域交集面积直接用 {key,label,unit,overlap:[区域名1,区域名2]}，不得再传 expr。在 objects 中两个实际 circle、rect 或凸多边形 area 各填唯一英文 shape，保持可见，程序逐帧计算并高亮相交部分。速度等变化率另加 rateOf:被求导的读数名，按 driver 差分核验。",
+        "1–9 个 {key,label,unit,expr} 、{key,label,unit,distance:[点名,点名]} 或 {key,label,unit,area:[按周界依次列点名]}。量三点夹角用 {key,label,unit:'°'或'rad',angle:[A,B,C]}，B为顶点，读取BA与BC间的无向小角，端点不得与B重合，不另传expr。" + regionGuide + "两区域交集面积直接用 {key,label,unit,overlap:[区域名1,区域名2]}，不得再传 expr。在 objects 中两个实际 circle、rect 或凸多边形 area 各填唯一英文 shape，保持可见，程序逐帧计算并高亮相交部分。速度等变化率另加 rateOf:被求导的读数名，按 driver 差分核验。",
       ),
       checks: rows(
         "至多 12 条约束或守恒关系 {label,left,op,right}，op 为 eq ge le，左右各为合法数式，应在全区间成立。",
@@ -126,7 +129,7 @@ function rowList(value, key, keys) {
 const numeric = (x) => (typeof x === "string" && x.trim() && Number.isFinite(+x) ? +x : x);
 const series = (args, k, fields) => rowList(args[k], k, fields.split(" "));
 const objectFields = "type shape tangentTo from to at points vertices x y dx dy param count halfplanes min max baseY w h r angle teeth fill shade show label tone readout texture";
-const readingFields = "key label unit expr distance area region fractionOf overlap rateOf";
+const readingFields = "key label unit expr distance angle area region fractionOf overlap rateOf";
 const toneNames = ["jade", "blue", "amber", "rose", "ink", "mist"];
 
 // Preserve real spatial units only. Litres describe inventory, never the
@@ -235,6 +238,21 @@ function describeProtocol(input) {
   };
 }
 export function stageLab(args, previous, question = "") {
+  try {
+    return buildStage(args, previous, question);
+  } catch (error) {
+    // Never silently rewrite a saved experiment, a dedicated protocol or a
+    // model whose explicit constraints cannot be solved. Retry at most once.
+    if (previous || !error.message?.startsWith("约束未满足：")) throw error;
+    const candidate = recoverEquations(args);
+    if (!candidate) throw error;
+    const lab = buildStage(candidate, previous, question);
+    lab.repairedSource = candidate;
+    lab.verification.solvedOutputs = candidate.system.unknowns;
+    return lab;
+  }
+}
+function buildStage(args, previous, question) {
   if (!args || typeof args !== "object" || JSON.stringify(args).length > 26000)
     throw Error("请精简场景数据。");
   const title = text(args.title, 52, "动态实验");
@@ -243,7 +261,7 @@ export function stageLab(args, previous, question = "") {
   args = resolveProtocol(raw, previous, question);
   if (raw.slider) checkAnchor(question,raw.slider,spatialUnit(raw.unit));
   const protocol = args !== raw ? protocolFields.find((k) => args[k]) : null;
-  if (!protocol && !args.rolling && !args.optics) args = bindControlNames(args);
+  if (!protocol && !args.rolling && !args.optics) args = bindControlNames(normalizeStage(args));
   const objects = series(args, "objects", objectFields);
   const counts = new Set(objects.filter(o => o.type === "contour").map(o => o.count));
   const controls = series(args, "controls", "key label unit min max step value discrete").map((c) => ({
@@ -307,7 +325,14 @@ export function stageLab(args, previous, question = "") {
       checks: series(raw, "checks", "label left right op"),
     };
   }
-  if (args.system != null) compileSystem(input, args.system);
+  if (args.system != null) {
+    const original = input.checks.slice();
+    compileSystem(input, args.system);
+    // Original labels, inequalities and equation order survive recovery.
+    // Do not count a copied equation as additional independent evidence.
+    input.checks = input.checks.filter((c, i) => i < original.length || !original.some((row) =>
+      (row.op ?? "eq") === "eq" && row.left === c.left && row.right === c.right));
+  }
   const aliases = bindStageSymbols(input);
   // User-facing queries keep the author's name, including an explicitly
   // shadowed constant whose internal control had to be renamed.
@@ -358,9 +383,12 @@ export function stageLab(args, previous, question = "") {
     input.events=series(args,"events","key op target").map(e=>({...e,key:aliases.get(e.key)??e.key}));
     input.stops=includeEvents(input.stops,locateEvents(input,model),model);
   }
-  if (!protocol && !input.optics && !input.assembly && !input.rigging && !input.rolling && !input.linkage)
+  if (!protocol && !input.optics && !input.assembly && !input.rigging && !input.rolling &&
+      (!input.linkage || !input.linkage.controls?.length && assumesRolling(question)))
     completeMotionGeometry(input, question, aliases);
-  const { bounds, primary, verification, initial } = scanStage(input, defaults);
+  if (!previous && !protocol) repairRotorMarkers(input, question);
+  const { bounds, primary, verification, initial, vectorDisplay } = scanStage(input, defaults);
+  if (vectorDisplay) input.vectorDisplay = vectorDisplay;
   input.bounds = bounds;
   input.primary = primary;
   const quantities = Object.fromEntries(input.readings.map(({ key, label, unit }) => [key, { label, unit }]));
@@ -440,7 +468,7 @@ export function composeStage(args, previous, question = "") {
     };
   }
   const evidence = stageEvidence(lab, describeProtocol(lab.input).points ? question : "");
-  lab.opening = stageOpening(lab.input, evidence);
+  lab.opening = stageOpening(lab.input, { ...evidence, displayQuestion:question, displayInitial:lab.initial });
   const artifact = buildConceptArtifact(lab);
   const { input, initial, verification } = lab;
   // A task with replayed numeric witnesses can use the same one-pass

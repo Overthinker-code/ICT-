@@ -133,7 +133,9 @@ function diskPolygon({ center, radius: r, area }, vertices) {
   return result;
 }
 
-export function overlapArea(a, b) {
+// Divide by the area of the SAME frame's named geometry, never a supplied
+// constant. This also handles moving radii and moving polygon vertices.
+export function overlapArea(a, b, relativeTo) {
   const left = validate(a ?? {}),
     right = validate(b ?? {});
   const area =
@@ -145,5 +147,8 @@ export function overlapArea(a, b) {
           ? diskPolygon(left, right.points)
           : disks(left, right);
   if (!Number.isFinite(area)) throw new RangeError("交叠面积超出有效数值范围。");
-  return Math.min(left.area, right.area, Math.max(0, area));
+  const intersection = Math.min(left.area, right.area, Math.max(0, area));
+  if (relativeTo == null) return intersection;
+  if (relativeTo !== a && relativeTo !== b) throw new RangeError("占比的基准须为相交区域之一。");
+  return intersection / (relativeTo === a ? left.area : right.area);
 }

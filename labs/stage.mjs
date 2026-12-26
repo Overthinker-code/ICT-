@@ -1,3 +1,4 @@
+import { readingText } from "./reading-text.mjs";
 import { cameraBlend } from "./stage-finish.mjs";
 import { layersScene } from "./stage-layers.mjs";
 import { accumulationScene } from "./stage-accumulation.mjs";
@@ -11,11 +12,12 @@ import { fieldStatus, snapFieldProbe } from "./stage-field.mjs";
 import { stageCompiler, stageReadings, onGrid, pulleyMotion } from "./stage-model.mjs";
 import { camera, invertPath } from "./stage-layout.mjs";
 import { profileChart } from "./stage-profile.mjs";
-import { paintStage } from "./stage-painter.mjs";
+import { linkReadings } from "./stage-focus.mjs";
+import { paintStage, stageTone } from "./stage-painter.mjs";
 import { trendsScene } from "./stage-trends.mjs";
 import { railMotion, railLocus } from "./stage-chain.mjs";
 
-const format = (x) => (Math.abs(x) < 1e-11 ? 0 : Number(x.toPrecision(5)));
+const format = readingText;
 function riggingStatus(law, {vars,measurements}) {
   if (law.system==="fixedPulley") {
     const {speed:v,origin}=pulleyMotion(law,vars[law.time]);
@@ -24,7 +26,7 @@ function riggingStatus(law, {vars,measurements}) {
     const motion=v===0 ? (vars[law.time]===0?"从静止释放":"瞬时停住，即将反向") :
       v>0?"正在下降":"正在上升";
     const shift=origin ? "在起点" :
-      "比起点"+(y>0?"低 ":"高 ")+Number(Math.abs(y).toPrecision(5))+" "+law.unit;
+      "比起点"+(y>0?"低 ":"高 ")+format(Math.abs(y))+" "+law.unit;
     return side+"较重，"+motion+"，"+shift+"。"+
       (law.arrow==="acceleration"?"箭头表示加速度。两块速度反向时，重块的加速度仍然向下。":"一侧放出的绳长等于另一侧收回的绳长。");
   }
@@ -63,7 +65,7 @@ function transmissionStatus(input, { vars: { angle }, measurements: m }) {
 }
 function sliderStatus(input,{measurements:m}) {
   const {unit,offset,source}=input.slider;
-  const n=v=>Number(v.toPrecision(5));
+  const n=format;
   if(m.gap>0)return "宽度超出杆长 "+n(m.gap)+unit+"。图中平放是极限位置，红色间隙无法接合。";
   const dh=m.height-Math.sqrt(Math.max(0,source.length**2-source.initial**2));
   const height="高度 "+n(m.height)+unit;
@@ -337,6 +339,7 @@ export function mechanicalScene(lab) {
     false,
     tools,
   );
+  let linked;
   const draw = lab.canvasView(stage, (ctx, width, height) => {
     if (!(width > 1 && height > 1) || !shot) return;
     const { start, target } = travel ?? {};
@@ -366,11 +369,13 @@ export function mechanicalScene(lab) {
       cache,
       paths,
       selected,
+      highlighted:linked?.index,
       midpoint,
       locus: overview && locus,
       dragging: drag?.id,
       measure: measure.map((p) => shot.points[p.id] ?? p),
     });
+    linked?.update(labels);
     // Preserve uncommon crowded labels in the key below, never stack them.
     const visible = new Set(labels.map((t) => t.id));
     const hidden = shot.objects.filter((o) => o.label && !visible.has(o.index));
@@ -394,6 +399,11 @@ export function mechanicalScene(lab) {
   });
   const canvas = stage.querySelector("canvas");
   canvas.dataset.minHeight = "288";
+  if (lab.metricBlocks && mist() && !input.field && !input.levels && !input.intersections) {
+    linked = linkReadings(input, canvas, lab.metricBlocks, stageTone, () => {
+      if (shot && stage.isConnected) draw(state);
+    });
+  }
   const legend = document.createElement("div");
   legend.className = "stage-key";
   legend.hidden = true;
@@ -592,6 +602,7 @@ export function mechanicalScene(lab) {
       overview = false;
       zoom = 1;
       selected = focus = undefined;
+      linked?.reset();
       cache.clear();
       set(scene.defaults);
     },

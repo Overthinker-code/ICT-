@@ -1,7 +1,8 @@
+import { readingText } from "./reading-text.mjs";
 const inks=["#237b71","#5578a4","#ad7539","#865c80"];
 const fills=["#9ecdc0","#b8cce5","#e9c798","#d7bfd2"];
 const clamp=(x,min,max)=>Math.min(max,Math.max(min,x));
-const fmt=x=>String(Number(x.toPrecision(6)));
+const fmt = readingText;
 
 export function squareLayer(k){
   if(!Number.isInteger(k)||k<1||k>24)throw Error("层数应为 1 到 24 的整数。");

@@ -1,3 +1,4 @@
+import { readingText } from "./reading-text.mjs";
 import { dragOnCanvas } from "./experiments.mjs";
 import { clamp, marketCeiling } from "./models.mjs";
 import { canvasView } from "./lab-dom.mjs";
@@ -8,7 +9,7 @@ export const drawCeiling = (lab) => {
   const eq = measure(0).equilibrium;
   const given = lab.scene.defaults.cap;
   const maximum = Math.max(eq * 1.45, given * 1.15, (next ?? 0) * 1.15);
-  const label = (x) => Number(x.toPrecision(5)).toString();
+  const label = (x) => readingText(x);
   const top = 34;
   const priceY = (p, h) => h - 33 - ((h - 33 - top) * p) / maximum;
   const draw = canvasView(lab.stage, (ctx, w, h, { cap, price, supply: qs, demand: qd, shortage }) => {

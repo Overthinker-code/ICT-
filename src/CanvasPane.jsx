@@ -20,7 +20,7 @@ import {
   CircleAlert,
 } from "lucide-react";
 import { Measurements } from "./Observation.jsx";
-import { readingLines } from "./reading-view.js";
+import { displayReading, readingLines, snapshotReading } from "./reading-view.js";
 import { lightObservation } from "../shared/instrument-scenes.mjs";
 import { api } from "./api.js";
 import { readLab, saveLab, readLabProgress, saveLabProgress, selectedReadings, usesTimeline, canRestoreReading, workshopCaption } from "./lab-session.js";
@@ -151,20 +151,21 @@ function restoreCue(data, steps, position, ticket) {
     return { ...cue, local:true, restoring:true };
   return null;
 }
-function ExperimentSummary({ text }) {
+function ExperimentSummary({ text, quantities }) {
   return String(text).split(/\n+/).map((line,index) => {
-    const timed = line.match(/^(t\s*=\s*[-+.\deE]+\s*s)[，,]\s*(.+)$/);
-    if (!timed) return <p key={index}>{line}</p>;
+    const timed = line.match(/^t\s*=\s*([-+.\deE]+)\s*s[，,]\s*(.+)$/);
+    const seconds = timed && Number(timed[1]);
+    if (!Number.isFinite(seconds)) return <p key={index}>{line}</p>;
     return <details key={index}>
-      <summary>{timed[1]} 的读数</summary>
-      <ul>{timed[2].split("，").map((value,i) => <li key={i}>{value}</li>)}</ul>
+      <summary>t={displayReading(seconds)} s 的读数</summary>
+      <ul>{timed[2].split("，").map((value,i) => <li key={i}>{snapshotReading(value, quantities)}</li>)}</ul>
     </details>;
   });
 }
 function RevisionSummary({ data, openPrevious }) {
   const { previous } = data;
   if (!previous) return null;
-  const value = v => v === null ? "未设置" : typeof v === "boolean" ? (v ? "是" : "否") : String(v);
+  const value = v => v === null ? "未设置" : typeof v === "boolean" ? (v ? "是" : "否") : String(displayReading(v));
   const changes = (previous.changes ?? []).map(({ key, label, before, after, operation }) =>
     <small key={key}>
       {label ?? data.quantities?.[key]?.label ?? key}　
@@ -206,7 +207,7 @@ function ExperimentTitle({ data, openPrevious, notice }) {
       {selection?.conditions && <p>已确认条件　{selection.conditions}</p>}
       {selection?.target && <p>待求　{selection.target}</p>}
       <RevisionSummary data={data} openPrevious={openPrevious}/>
-      {data.summary && data.summary !== data.title && <ExperimentSummary text={data.summary}/>}
+      {data.summary && data.summary !== data.title && <ExperimentSummary text={data.summary} quantities={data.quantities}/>}
     </section>}
   </div>;
 }

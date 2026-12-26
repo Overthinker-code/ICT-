@@ -1,8 +1,9 @@
+import { readingText } from "./reading-text.mjs";
 import {dragOnCanvas} from "./experiments.mjs";
 
 const turn=2*Math.PI, rad=turn/360, au=149597870.7, year=365.25, rest=656.28;
 const speedOfLight=299792.458;
-const fmt=x=>String(+x.toFixed(3));
+const fmt = readingText;
 
 // Circular two-body model. AU, solar masses and Julian years, G ≈ 4π².
 // Positive line-of-sight velocity = receding. The system barycentre is at rest.
@@ -115,7 +116,7 @@ function draw(c,w,h,s){
   stars.forEach((f,i)=>{
     const y=h-51+i*26;
     label(f.id+"   "+fmt(f.v)+" km/s",15,y,f.tone,"left",13,cx*1.2-14);
-    label((rest+f.shift).toFixed(3)+" nm",x0-12,y,white,"right",12,cx*.8-5);
+    label(readingText(rest+f.shift)+" nm",x0-12,y,white,"right",12,cx*.8-5);
     c.fillStyle=gradient;c.fillRect(x0,y-6,span,12);
     const pos=xMid+f.v/peak*span*.47;
     line(xMid,y-9,xMid,y+9,"#fff9");line(pos,y-7,pos,y+7,"#06101e",3);

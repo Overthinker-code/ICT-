@@ -6,9 +6,69 @@ import { isLight, lightDefaults } from "../physics-mcp/studio/light.mjs";
 const coverSlit=/(?:遮|挡|堵|关|盖)(?:住|掉|上|闭|去|起|起来)?(?:其中的?|另外的?|另)?(?:任意|任|某)?(?:[上下](?:边|方|面|侧)?的?那?)?(?:一|1)?(?:条|根|边|侧|个)?(?:狭|窄)?缝|只(?:开|留|剩|有|让).{0,4}缝|单(?:狭|窄)?缝衍射/;
 const pathLabel=/标记路径|路径标记|区分路径|探测.{0,6}哪条缝|哪条缝.{0,6}标记/;
 
-// Reserve a physical scene before the generic curve / comparison planner.
-// A request for observations alone is different from a numerical exam problem.
+// Counts refer to distinct components in the same experiment. Two settings
+// of one dial, reference values and repeated observations need no extra slots.
+const capacities = {
+  polarization: { filter: 1 },
+  stress_optics: { filter: 2, sample: 1 },
+  refraction: { boundary: 1, medium: 2 },
+  double_slit: { slit: 2, screen: 1 },
+  photoelectric: { tube: 1 },
+  duality: { slit: 2, screen: 1, tube: 1 },
+  gas: { chamber: 1 },
+  piston: { chamber: 1, piston: 1 },
+  wave: { wave: 1 },
+};
+const components = {
+  filter: "偏振片|偏光片|偏振器|起偏器|检偏器|偏振膜|太阳镜",
+  sample: "样品|塑料片|薄膜",
+  medium: "介质|透明层",
+  boundary: "界面|分界面|折射面",
+  screen: "光屏|接收屏",
+  slit: "狭缝|窄缝|缝隙",
+  tube: "光电管|光电池",
+  chamber: "气缸|气室|气柱|气腔|气体",
+  piston: "活塞|注射器|针筒",
+  wave: "(?:简谐)?(?:横波|行波|波列)|简谐波",
+};
+const countPatterns = Object.fromEntries(Object.entries(components).map(([role, noun]) => [
+  role, new RegExp("(?:第)?(\\d+|[一二两三四五六七八九十百多几双])(?:个|枚|只|片|块|根|道|条|层|种|组|列|支|台|束|团|份)?(?:相同的?|不同的?|理想的?|透明的?|薄的?|平行的?|线|相互垂直的?){0,3}(?:"+noun+")","g"),
+]));
+function count(token) {
+  return Number(token) || ({一:1,二:2,两:2,双:2}[token] ?? 3);
+}
+export function exceedsInstrument(type, text) {
+  if (!Object.hasOwn(capacities,type) || typeof text!=="string" || text.length>2200) return false;
+  const q=text.normalize("NFKC").replace(/\s/g,"");
+  const slots=capacities[type];
+  for (const [role,limit] of Object.entries(slots)) {
+    for (const m of q.matchAll(countPatterns[role])) if (count(m[1])>limit) return true;
+  }
+  // Numbered parameter assignments must fit the actual published schema.
+  // A sweep of one parameter through several values is still one parameter.
+  const fields = Object.keys(models[type]?.fields ?? {});
+  for (const [,base,index] of q.matchAll(/(?:^|[^A-Za-z])([A-Za-z]+)_?(\d+)(?=[=为是])/g)) {
+    if (fields.some(k=>k.replace(/\d+$/,"")===base) && !fields.includes(base+index)) return true;
+  }
+  if (slots.filter) {
+    for (const [,n] of q.matchAll(/第(\d+|[一二两三四五六七八九十])片/g)) if (count(n)>slots.filter) return true;
+    if (slots.filter===1 && /自然光|非偏振光|非偏光|串联|级联|叠放|叠加|正交偏振片|交叉偏振片|起偏器.*检偏器|检偏器.*起偏器|(?:加|插入|放入|转动|旋转)(?:另|中间|第二)一?片|(?:另|再)(?:穿过|经过|放入|插入|加|放)?[一1]片/.test(q)) return true;
+  }
+  if (slots.boundary && /多层|平行玻璃板|[多二两三2-9]次折射|折射[两三2-9]次|再次折射|再(?:次)?射(?:入|出)|(?:进入|射入).{1,14}(?:离开|穿出|射出)/.test(q)) return true;
+  if (slots.chamber && /循环过程|热力学循环|串联|级联|(?:压缩|膨胀|吸热|放热).{0,18}(?:再|接着|随后|然后|之后).{0,12}(?:压缩|膨胀|吸热|放热)/.test(q)) return true;
+  return false;
+}
+
+// Separate the instrument's topic from its ability to express this request.
+export function instrumentRoute(text, previous) {
+  const type = instrumentTopic(text,previous);
+  if (!type) return;
+  return exceedsInstrument(type,text) ? { assembly:true } : { type };
+}
 export function instrumentIntent(text,previous) {
+  return instrumentRoute(text,previous)?.type;
+}
+function instrumentTopic(text,previous) {
   if (!independentExplanation(text)||shortAnswerRequested(text)||presentationMode(text)==="text" ||
     /编程|写代码|写.{0,4}(?:诗|文案|论文)|修辞|小说|教案|设计题目|只要(?:结论|结果)|只画.{0,5}(?:曲线|图表)|只列|数据拟合|误差分析/.test(text))return;
   const q=text.replace(/\s/g,"");
@@ -23,7 +83,8 @@ export function instrumentIntent(text,previous) {
   if (slit)return "double_slit";
   if(/光弹性|应力双折射|(?:偏振|太阳镜|偏光镜|偏光片).{0,25}(?:塑料|薄膜|透明|彩色|应力|玻璃纸)|(?:透明|塑料|薄膜|胶带|玻璃纸).{0,26}(?:太阳镜|偏振|偏光镜|偏光片)/.test(q))return "stress_optics";
   if (/凸透镜|凹透镜|棱镜|主虹|副虹|双虹|望远镜|显微镜|彩虹|偏振相机|平面镜/.test(q))return;
-  if (/全反射|光.{0,6}折射|折射角|折射线|斯涅尔|折射率|折射定律|^折射[？?]?$/.test(q))return "refraction";
+  if (/全反射|光.{0,6}折射|折射角|折射线|斯涅尔|折射率|折射定律|^折射[？?]?$/.test(q) ||
+    /折射/.test(q) && exceedsInstrument("refraction",q))return "refraction";
   if (/偏振|马吕斯|检偏器/.test(q))return "polarization";
   // A pressure-equilibrium keyword alone is not evidence for a sealed
   // gaseous working medium. Keep incompressible systems in open construction.
@@ -237,6 +298,7 @@ export function suggestedInstrument(spec,q){
     typeof spec.parameters!=="object" || Array.isArray(spec.parameters) || /\d|[=＝]|算出|求解|求证|证明|题图|公式推导|波粒|多光子|电子双缝|物质波|量子擦除|题设|哪一项/.test(q) ||
     presentationMode(q)==="text" || !independentExplanation(q))return;
   const {type,parameters}=spec;
+  if (exceedsInstrument(type,q)) return;
   const model=models[type],fields=Object.entries(model.fields).filter(([,f])=>!f.optional);
   if(Object.keys(parameters).length!==fields.length || fields.some(([k,{min,max}])=>
     !Number.isFinite(parameters[k]) || parameters[k]<min || parameters[k]>max))return;

@@ -1,3 +1,5 @@
+import { readingText } from "../labs/reading-text.mjs";
+
 // Keep construction and explanation responsibilities separate. No untrusted
 // title, label, question or measurement is interpolated in a system message.
 export const planningGuide = [
@@ -6,6 +8,32 @@ export const planningGuide = [
   "先辨别独立变量和待求量。保留单位、正负号、限制、物理方向和每一步的实际顺序。只传合法 JSON，数值字段不用字符串。不要传读数、推导文字或代码。",
   "示意题可以选简洁的教学输入并在标题标明示例。若求解条件不足且无法做适当的演示，直接指出缺少什么。",
 ].join("");
+
+// Only learner-facing approximations have a display limit. A solver or
+// tool request must never use a rounded caption as a numeric input.
+export const decimalGuide = "正文和表格中的近似值默认最多保留两位小数，省略末尾多余的零，用“约”或 ≈ 标明。题目另有精度或有效数字要求时按题意。保留原始输入、精确值和科学计数法，中间计算不舍入。微小非零量用科学计数法，临界条件用原式判断。";
+
+// Read the precision of a question, never rewrite a model response. The
+// returned formatter is for approximate numerical observations, not for
+// question data, formula coefficients, inequalities or slider positions.
+export function lessonReading(question = "") {
+  const text = String(question).normalize("NFKC").replace(/\s+/g, "");
+  const request = /([零一二两三四五六七八九十]|\d{1,2})(?:位小数|位有效数字|decimalplaces?|significantfigures?)|小数点后([零一二两三四五六七八九十]|\d{1,2})位|精确到(0\.0*1)(?!\d)/i.exec(text);
+  const scientific = /科学计数法|scientificnotation/i.test(text);
+  if (!request && !scientific) return readingText;
+  const digit = request?.[1] ?? request?.[2];
+  const places = request?.[3] ? request[3].length-2 : !digit ? 2 :
+    /^\d+$/.test(digit) ? Number(digit) : "零一二三四五六七八九十".indexOf(digit.replace("两","二"));
+  const significant = /有效数字|significant/i.test(request?.[0] ?? "");
+  if (places < Number(significant) || places > 15) return String;
+  const options = significant
+    ? {minimumSignificantDigits:places,maximumSignificantDigits:places}
+    : {minimumFractionDigits:request ? places : 0,maximumFractionDigits:places};
+  const format = new Intl.NumberFormat("zh-CN", {
+    ...options, useGrouping:false, notation:scientific ? "scientific" : "standard",
+  });
+  return value => Number.isFinite(value) ? format.format(value) : "—";
+}
 
 const coreGuide = [
   "你是绘语的教学助手。已用用户问题生成可操作的画布。以用户的语言、学习偏好和当前问题为准，读者能看到开场白，无需再写一次。",
@@ -16,6 +44,7 @@ const coreGuide = [
 
 export function narrationGuide(verified, guide = coreGuide) {
   if (!verified?.verification?.checked) return "";
+  guide += decimalGuide;
   if (verified.type === "dynamicScene")
     guide += "按原题逐问回答。共用一套坐标、符号和单位，先列独立约束，保留符号式，再代入完整数值，最后才近似。用原式、边界和量纲自行复算。正文只保留必要推导和一处可操作的核对，写清控件、对应读数与单位。图与题设不符时说明具体差异。未要求的极限、变化顺序、推广和复核清单不展开。";
   if (verified.type === "dynamicScene" && verified.evidence?.reviewLevel)
@@ -31,7 +60,7 @@ export function narrationGuide(verified, guide = coreGuide) {
   if (verified.type === "dynamicScene" && verified.evidence?.unresolved)
     guide += "独立校验仍有差异，unresolved 仅为线索。必须从题意独立推导；分清画布值与正确答案，若不符要具体解释差异，不得为错误画面编造解释。";
   if (verified.type === "dynamicScene" && verified.evidence?.answers?.length)
-    guide += "evidence.answers 是在实际画布上按题意复算的结果。at 给出指定输入的读数，min/max 给出极值和一个对应输入，不能据此声称唯一，above/below 给出严格高于或低于 threshold 的区间，leftClosed/rightClosed 表示端点是否取到。discrete 的 runs 是穷举指定刻度所得连续合格段，first/last 为首末合格档，before/after 为相邻不合格档，atLeast 与 atMost 含等号。问首次达到门限时，必须将第一段 first 和 before 一并代回，不用连续近似或心算代替。只回答用户问到的项，先按 read 核对量和单位。sampledOnly 表示数值扫描，只能报告找到的候选结果，未采到不能推出不存在。polynomialAscending 是由画布表达式展开的驱动变量多项式系数（从常数项起升幂排列），推导时与它逐项核对。给出推导时逐项代回核验，勿另猜区间或补造数据。近似值保留合适有效位数。若模型与原题冲突，明确指出差异。";
+    guide += "evidence.answers 是在实际画布上按题意复算的结果。at 给出指定输入的读数，min/max 给出极值和一个对应输入，不能据此声称唯一，above/below 给出严格高于或低于 threshold 的区间，leftClosed/rightClosed 表示端点是否取到。discrete 的 runs 是穷举指定刻度所得连续合格段，first/last 为首末合格档，before/after 为相邻不合格档，atLeast 与 atMost 含等号。问首次达到门限时，必须将第一段 first 和 before 一并代回，不用连续近似或心算代替。只回答用户问到的项，先按 read 核对量和单位。sampledOnly 表示数值扫描，只能报告找到的候选结果，未采到不能推出不存在。polynomialAscending 是由画布表达式展开的驱动变量多项式系数（从常数项起升幂排列），推导时与它逐项核对。给出推导时逐项代回核验，勿另猜区间或补造数据。若模型与原题冲突，明确指出差异。";
   if (verified.type === "solid_section" && verified.verification.polygon)
     return guide+"按截面边界顺序使用 polygon.vertices。判断正多边形要同时核对边长平方 sideSquared 与相邻有向边的转角余弦 turnCos，不能仅凭共圆。举相邻向量算一次，再交代其余边。每个棱内交点属于一条不同的棱。若问移动截面，sweep.offsets 是平面常数经过各顶点的临界值，at 为恰好经过时的交点数，between 为相邻临界值间的交点数，分清临界点和开区间。";
   if (verified.type === "discreteScene") {
@@ -83,7 +112,7 @@ export function narrationGuide(verified, guide = coreGuide) {
     return guide + [
       "按原题逐问说明。先写题设关系和适用区间，用一个已实测的状态把关系代进去核对，再解释能看到的变化。",
       "观测中 set、read 一一对应。initial.xy 为初始坐标，changedXY 只列相对初始移动的点；结合坐标区分位置、方向和变化率，别把标注当运动。",
-      "samples 来自候选取值，只引用与题目所问变量、单位相符的数据。求最小达标档时只列出达标档与相邻反例，直接使用系统的穷举结果，不列未经测量的数表。保留足够有效数字，不能把估算写成实测。交叠只计公共区域。event 是数值定位，不能代替推导。",
+      "samples 来自候选取值，只引用与题目所问变量、单位相符的数据。求最小达标档时只列出达标档与相邻反例，直接使用系统的穷举结果，不列未经测量的数表。不能把估算写成实测。交叠只计公共区域。event 是数值定位，不能代替推导。",
       "把每个化简后的公式代回两个不同的已知状态，数值不吻合就重新推导。按初值、端点和实测极值核对单调性。核对方向时先做坐标差，涉及平行、垂直、共线或切向必须按分量计算，不能只看示意图。仅解释题目要求，不附加无关猜测。比较大小时直接引相同条件下的两项实测值。每个等式只写已核准的形式。不重复换算，不猜颜色或按钮作用；若操作范围不够，明确哪些结论依靠推导。",
     ].join("");
   if (verified.type === "dynamicScene")

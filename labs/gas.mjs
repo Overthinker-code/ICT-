@@ -1,7 +1,8 @@
+import { readingText } from "./reading-text.mjs";
 import { dragOnCanvas } from "./experiments.mjs";
 import { clamp } from "./models.mjs";
 
-export const formatGas=n=>String(Number(n.toPrecision(5)));
+export const formatGas = readingText;
 function niceStep(span,count) {
   const raw=span/count, base=10**Math.floor(Math.log10(raw));
   return ([1,2,2.5,5,10].find(x=>x*base>=raw)??10)*base;

@@ -1,3 +1,4 @@
+import { readingScript } from "../format.mjs";
 import { models } from "../models.mjs";
 import { createScenePlayback } from "../../shared/scene-playback.mjs";
 
@@ -28,7 +29,7 @@ function mountProcess({type,current,original,fields,metrics,steps},solve){
   if(embedded)el("heading").hidden=true;
   const teal="#087768",blue="#386ca5",amber="#b85b1a",ink="#204448",muted="#526d72";
   const clamp=(v,a,b)=>Math.max(a,Math.min(v,b));
-  const fmt=n=>Math.abs(n)<1e-12?"0":String(Number(n.toPrecision(5)));
+  const fmt=n=>Math.abs(n)<1e-12?"0":readingText(n);
   const short=n=>Math.abs(n)<1e-10?"0":Math.abs(n)>=1e5||Math.abs(n)<1e-3?n.toExponential(1):String(Number(n.toPrecision(4)));
   const put=(node,value)=>{if(node.textContent!==value)node.textContent=value;};
   const valid=(key,value)=>Number.isFinite(value)&&value>=fields[key].min&&value<=fields[key].max;
@@ -284,7 +285,7 @@ function mountProcess({type,current,original,fields,metrics,steps},solve){
       const n=m[key];
       put(output,fmt(key==="pressure"||key==="adiabatic"||key==="isothermal"?n/1000:gas&&key==="volume"?n*1000:n));
     }
-    if(piston&&document.activeElement!==inputs.displacement)inputs.displacement.value=fmt(value);
+    if(piston&&document.activeElement!==inputs.displacement)inputs.displacement.value=value;
     if(wave){
       put(el("guide"),"波长 "+fmt(state.wavelength)+" m，周期 "+fmt(1/state.frequency)+" s。拖动 P 改位置，拖下图回看。");
     }else if(piston){
@@ -379,7 +380,7 @@ function mountProcess({type,current,original,fields,metrics,steps},solve){
     if(!validForm)return;
     pause();
     const next=clamp(x,0,fields.x.max);
-    state.x=next;solution=solve(state);inputs.x.value=fmt(next);
+    state.x=next;solution=solve(state);inputs.x.value=next;
     if(next<domain.origin||next>domain.origin+2*state.wavelength)domain=processDomain(type,state,solution);
     layout();report();
   }
@@ -518,5 +519,5 @@ export function renderProcess(scene){
 <details><summary>更改题设参数</summary><form id="parameters"></form>
 <label class="row">画布字号<input type="range" id="size" min="12" max="22" value="15"></label></details>
 <footer>${assumption}${note}</footer></main>
-<script>${processDomain}\n${createScenePlayback}\n(${mountProcess})(${json},({${solve}}).solve);</script></html>`;
+<script>${readingScript}${processDomain}\n${createScenePlayback}\n(${mountProcess})(${json},({${solve}}).solve);</script></html>`;
 }

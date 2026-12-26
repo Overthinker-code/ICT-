@@ -1,5 +1,6 @@
+import { readingText } from "./reading-text.mjs";
 const clamp=(n,lo,hi)=>Math.max(lo,Math.min(hi,n));
-const fmt=(n,precision=5)=>String(Number(n.toPrecision(precision)));
+const fmt=(n,precision)=>precision == null ? readingText(n) : String(Number(n.toPrecision(precision)));
 const rounded=n=>Number(n.toPrecision(13));
 const equal=(a,b)=>Math.abs(a-b)<=Math.max(Math.abs(a),Math.abs(b))*1e-12;
 

@@ -1,3 +1,4 @@
+import { lessonReading } from "./scene-narration.mjs";
 import { isProgramKind } from "./scene-kinds.mjs";
 import { calculusOpening, calculusSampling } from "./calculus-answer.mjs";
 import { canvasCue } from "../shared/canvas-lesson.mjs";
@@ -41,8 +42,10 @@ export async function runTurn({
   interpret,
   onTiming,
   requestCanvas = false,
+  independentRebuild = false,
   finishCanvas = false,
   focusedCalculus = false,
+  displayQuestion = "",
   verifiedExplanation = false,
   firstCall,
 }) {
@@ -281,7 +284,12 @@ export async function runTurn({
       else if (failedTools.has(key)) {
         status="skipped";
         result={error:true, summary:"同一组建模条件已被拒绝，未重复执行。"+failedTools.get(key)};
-        rejectedRepeat=true;
+        if (independentRebuild && invalidStages===1 && call.server==="visual" && call.name==="compose_scene" &&
+            observations.length===1 && observations[0].error && observations[0].tool===call.name) {
+          // Do not run the duplicate. Reserve the last attempt for an
+          // independent reconstruction, with a fresh prompt and derivation.
+          result.rebuildCanvas = result.repairCanvas = advanced = true;
+        } else rejectedRepeat=true;
       }
       else if (admitted >= perBatch || count >= maxCalls) {
         status = "skipped";
@@ -302,7 +310,7 @@ export async function runTurn({
             if (now - lastProgress < 160 || signal.aborted) return;
             lastProgress = now;
             emit?.({ ...action, type: "tool-progress", progress });
-          });
+          }, { invalidStages });
           if (result.error) status = "failed";
         } catch (error) {
           signal.throwIfAborted();
@@ -335,7 +343,8 @@ export async function runTurn({
         invalidStages++;
         // A scoped patch cannot change the topology or control ranges.
         // A repeated symptom after a real edit still warrants one clean build.
-        if(n>=2 && !call.patchCount)rejectedRepeat=true;
+        if(n>=2 && !call.patchCount && !(independentRebuild && invalidStages===2 &&
+          call.server==="visual" && call.name==="compose_scene"))rejectedRepeat=true;
       }
       if (result.error && result.stopCanvas === true && call.server === "visual") stopCanvas = true;
       repairable ||= result.repairCanvas === true || result.failure === "invalid-input";
@@ -404,10 +413,10 @@ export async function runTurn({
       const list=Object.entries(values??{}).filter(([,r])=>Number.isFinite(r.value)).slice(0,3);
       if(list.length && controls?.length){
         const clean=s=>String(s).replace(/[\x00-\x1F\x7F<>\[\]*`$\\]/g,"").slice(0,36);
-        const fmt=v=>Number(v.toPrecision(6));
+        const fmt=lessonReading(displayQuestion);
         const control=controls.find(c=>Number.isFinite(constructed.defaults?.[c.key]));
         if(control){
-          opening="**先看初始状态。** "+clean(control.label)+"为 "+fmt(constructed.defaults[control.key])+" 时，"+
+          opening="**先看初始状态。** "+clean(control.label)+"为 "+constructed.defaults[control.key]+" 时，"+
             list.map(([key,r])=>clean(key)+"约为 "+fmt(r.value)).join("，")+"。";
           emit?.({type:"answer",text:opening});
         }
@@ -415,7 +424,7 @@ export async function runTurn({
     }
     if (focusedCalculus && canvasAnswer && calculusScene) {
       const { scene, verified, lessonTargets = [] } = calculusScene;
-      opening = calculusOpening(calculusScene);
+      opening = calculusOpening({...calculusScene, displayQuestion});
       if (opening) emit?.({ type: "answer", text: opening });
       const initialParameters = calculusScene.defaults ?? scene.parameters;
       const values = Object.fromEntries(Object.entries(initialParameters).filter(([key]) => key !== "sample"));

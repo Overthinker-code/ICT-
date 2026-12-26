@@ -3,6 +3,8 @@
 !package-lock.json
 !chord-studio.mjs
 !conic-hit.mjs
+!labs/
+!labs/reading-text.mjs
 !math-mcp/
 !math-mcp/**
 !physics-mcp/

@@ -1,3 +1,4 @@
+import { readingText } from "./reading-text.mjs";
 // Each ribbon carries one value vector, scaled by its cell in the selected row.
 const ice="#eaf6ff",dim="#a6c3d8",mint="#70ebce",gold="#ffca87",sky="#88bdff";
 const percent=w=>(w*100).toFixed(1)+"%";
@@ -61,7 +62,7 @@ export function attentionFlow({svg,svgNode,queries,keys,matrix,s,select}){
   add("rect",{x:632,y:135,width:106,height:94,rx:14,stroke:accent,fill:"#102e41"});
   label(685,163,"Σ αⱼ Vⱼ",accent,17);
   current.value.forEach((n,k)=>{
-    label(685,189+k*24,n.toFixed(4),ice,18);
+    label(685,189+k*24,readingText(n),ice,18);
   });
   const blocked=!Number.isFinite(current.scores[column]),w=current.weights[column];
   add("rect",{x:14,y:302,width:732,height:126,rx:14,fill:"#091e30","fill-opacity":.8});
@@ -69,7 +70,7 @@ export function attentionFlow({svg,svgNode,queries,keys,matrix,s,select}){
   label(305,332,"K  ·  "+keys[column],sky,17);
   label(486,332,blocked?"掩码后得分":"点积 / √2",dim);
   label(650,332,"归一化权重",gold);
-  [pair(current.query),"·",pair(current.K[column]),"→",blocked?"−∞":current.scores[column].toFixed(3),"→",percent(w)]
+  [pair(current.query),"·",pair(current.K[column]),"→",blocked?"−∞":readingText(current.scores[column]),"→",percent(w)]
     .forEach((v,i)=>label([118,213,305,399,486,567,650][i],363,v,i%2?dim:ice,18));
   label(380,406,blocked?"未来列被屏蔽，当前输出不包含这个位置的信息。":
     "第 "+(column+1)+" 列贡献     "+percent(w)+"   ×   [ "+pair(current.V[column])+" ]    =    [ "+pair(current.V[column].map(x=>x*w))+" ]",gold,16);

@@ -11,6 +11,7 @@ import { overlapArea } from "./stage-overlap.mjs";
 import { orderConstruction, orderReadings } from "./stage-order.mjs";
 import { compileCurve, compileContour } from "./stage-curve.mjs";
 import { compileClip } from "./stage-clipping.mjs";
+import { linearOperators } from "./stage-linear.mjs";
 import { scalarCompiler } from "../math-mcp/scalar-expression.mjs";
 
 // An acyclic, data-only scene graph. The same bounded expressions drive
@@ -116,7 +117,8 @@ export function stageCompiler(input, observeCall) {
     operations = [],
     geometric = [];
   const operands = [];
-  const compile = scalarCompiler(names, limit, (op, tokens) => operands.push([op, tokens]), math, observeCall);
+  const functions = { ...math, ...linearOperators() };
+  const compile = scalarCompiler(names, limit, (op, tokens) => operands.push([op, tokens]), functions, observeCall);
   const safeName = (key) =>
     test(
       typeof key === "string" &&
@@ -365,11 +367,20 @@ export function stageCompiler(input, observeCall) {
       const [a,b]=requireList(r.overlap,2,2,"交叠区域");
       test(a!==b && regions.has(a) && regions.has(b),"overlap 须引用两个不同的 shape 区域名。");
       test(r.expr==null,"交叠面积由图形直接测量，请移除同一读数的 expr。");
+      test(!items.some(o => ["area", "contour", "clip"].includes(o.type) &&
+          o.readout === r.key && !r.overlap.includes(o.shape)),
+        "交集自动按真实边界着色，不能把交集读数标在额外的替代多边形上。");
+      if (r.fractionOf != null) {
+        test(r.fractionOf === a || r.fractionOf === b, "覆盖率的 fractionOf 须指定 overlap 中的一个区域。");
+        test((!r.unit || r.unit === "%") && r.rateOf == null, "覆盖率单位留空或填 %，不能兼作变化率。");
+      } else test(r.unit !== "%", "交叠面积以 % 显示时须用 fractionOf 指定基准区域。");
       const left=regions.get(a),right=regions.get(b);
       add(r.key,s=>{
         const A = left(s), B = right(s);
+        const whole = r.fractionOf === a ? A : r.fractionOf === b ? B : null;
+        if (whole?.type === "area") test(whole.nodes.length >= 3, "覆盖率的基准区域必须有正面积。");
         if ((A.type === "area" && A.nodes.length < 3) || (B.type === "area" && B.nodes.length < 3)) return 0;
-        return overlapArea(A,B);
+        return overlapArea(A,B,whole) * (r.unit === "%" ? 100 : 1);
       });
     } else if (r.area) {
       const ids = requireList(r.area,3,r.fractionOf ? 16 : 12,"区域顶点").map(connected);

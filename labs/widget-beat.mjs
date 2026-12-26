@@ -1,3 +1,4 @@
+import { readingText } from "./reading-text.mjs";
 import { beatReading } from "./models.mjs";
 import { beatProbe } from "./beat-probe.mjs";
 
@@ -15,7 +16,7 @@ export const drawBeat = lab => {
       probe.render();
       const frequency=Math.abs(state.f1-state.f2);
       compare.textContent=frequency?"设为同频":"改为相差 2 Hz";
-      lab.status.textContent=frequency?state.detail?"橙线是两波的和，绿色边界是振幅包络。":"频差为 "+frequency+" Hz。相邻强音间隔约 "+Number((1/frequency).toPrecision(5))+" 秒。":
+      lab.status.textContent=frequency?state.detail?"橙线是两波的和，绿色边界是振幅包络。":"频差为 "+frequency+" Hz。相邻强音间隔约 "+readingText(1/frequency)+" 秒。":
         state.detail?"两个波同频同相，合波振幅恒定。橙线起伏表示振动，不代表有拍频。":"频率相同，包络保持水平，没有相邻强音间隔。";
       return beatReading(state);
     }

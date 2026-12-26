@@ -34,7 +34,7 @@ function equation() {
   const rounded=[...n,p.offset].some(x=>Number(fmt(x))!==x);
   return terms.join(" ")+(rounded?" ≈ ":" = ")+fmt(p.offset);
 }
-const readNumber = x => cut && x && Math.abs(x) < .001 ? String(Number(x.toPrecision(6))) : short(x);
+const readNumber = readingText;
 // A fixed yaw can make a central hexagon look like a single segment. Keep
 // three faces and a substantial part of the section visible on first open.
 function initialCamera() {
@@ -141,6 +141,7 @@ function updateModel(report = false) {
             : readNumber(sol.measurements[key])) + (unit === "°" ? "°" : "");
       value.dataset.measure = key;
       value.dataset.value = String(sol.measurements[key]);
+      if (key !== "parallel") value.title = value.dataset.value + (unit === "°" ? "°" : "");
       span.append(name, value);
       deck.append(span);
     }
@@ -243,7 +244,7 @@ function drawApexHandle(apex, base, center, pixelsPerUnit, project) {
   const side = apex[0] < center[0] ? -1 : 1;
   label(apex, "拖动 P", mint, [side < 0 ? -46 : 13, 4], "11px sans-serif");
   label([(apex[0] + base[0]) / 2, (apex[1] + base[1]) / 2],
-    "PA " + Number(p.PA.toPrecision(4)), mint, [9, 0], "11px sans-serif");
+    "PA " + readNumber(p.PA), mint, [9, 0], "11px sans-serif");
   apexHandle = { at: apex, pixelsPerUnit, project };
 }
 function sphereSurface(project, units, camera) {
@@ -610,7 +611,7 @@ function paint() {
     if (active === 0) {
       for (const [i, name] of ["A", "B", "C", "D"].entries()) {
         const mid = vec.mul(vec.add(points[name], points.P), 0.5);
-        label(screen(mid), short(sol.lateralEdges[i]), mint, [6, -4], "12px system-ui");
+        label(screen(mid), readNumber(sol.lateralEdges[i]), mint, [6, -4], "12px system-ui");
       }
     } else {
       const h = screen(sol.projection), a = screen(points.A), apex = screen(points.P);
@@ -785,7 +786,7 @@ function drawInset(left) {
       path([[cx-r*.95,cy],[cx+r*.95,cy]],mint,1.6,[4,3]);
       if(Math.abs(h)>1) path([[cx,y],[cx,cy]],amber,1.5,[3,3]);
       dot([cx,y],3.8,(lightMode?"#305fb0":"#d2e3ff"));label([cx,y],"O",(lightMode?"#305fb0":"#d2e3ff"));
-      const value=" = "+short(center[2]), yLabel=cy+r+28;
+      const value=" = "+readNumber(center[2]), yLabel=cy+r+28;
       ctx.fillStyle=amber;ctx.font="italic 16px Georgia";
       const ow=ctx.measureText("O").width;
       ctx.font="italic 11px Georgia";const zw=ctx.measureText("z").width;
@@ -805,7 +806,7 @@ function drawInset(left) {
     label(ray(theta),"OP",amber);
     label(ray(0),"∥ AC",mint,[0,15]);
     caption("移到同一点看方向",cy-r-23,"#cbdcf4");
-    caption(short(sol.measurements.lineAngle)+"°",cy+r+23,amber,"16px Georgia");
+    caption(readNumber(sol.measurements.lineAngle)+"°",cy+r+23,amber,"16px Georgia");
   } else if (!cut && !parallel) {
     const theta = sol.measurements.dihedral / degree;
     const polar = (t) => [cx + r * Math.cos(t), cy - r * Math.sin(t)];
@@ -1001,7 +1002,7 @@ for (const [key, field] of Object.entries(def.fields)) {
     min: field.min,
     max: field.max,
     step: "any",
-    value: readNumber(p[key]),
+    value: String(p[key]),
   });
   function set(v) {
     if (!Number.isFinite(v) || v < field.min || v > field.max) return false;
@@ -1009,7 +1010,7 @@ for (const [key, field] of Object.entries(def.fields)) {
     slider.min = Math.min(Number(slider.min), v);
     slider.max = Math.max(Number(slider.max), v);
     slider.value = v;
-    input.value = readNumber(v);
+    input.value = String(v);
     return true;
   }
   slider.oninput = () => {
@@ -1020,7 +1021,7 @@ for (const [key, field] of Object.entries(def.fields)) {
   input.onchange = () => {
     stopScan();
     heightView = null;
-    if (!set(input.valueAsNumber)) input.value = readNumber(p[key]);
+    if (!set(input.valueAsNumber)) input.value = String(p[key]);
     updateModel(true);
   };
   label.append(title, slider, input);

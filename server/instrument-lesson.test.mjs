@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import katex from "katex";
 import { Script } from "node:vm";
 import { conceptLab, diagramCandidate } from "./concept-lab.mjs";
-import { instrumentPlan, instrumentBody, instrumentIntent, suggestedInstrument, lacksPhysicalDimension } from "./instrument-lesson.mjs";
+import { instrumentPlan, instrumentBody, instrumentIntent, instrumentRoute, suggestedInstrument, lacksPhysicalDimension } from "./instrument-lesson.mjs";
 import { instrumentSteps, lightObservation } from "../shared/instrument-scenes.mjs";
 import { compareReadings } from "../shared/lab-comparison.mjs";
 import { lessonTargets } from "../shared/canvas-lesson.mjs";
@@ -158,4 +158,35 @@ test("只有能表达全部显式物理量的专用工具才优先保留",()=>{
     assert.equal(lacksPhysicalDimension("refraction",query),true,query);
   assert.equal(lacksPhysicalDimension("photoelectric","波长480 nm"),false);
   assert.equal(lacksPhysicalDimension("no-such-tool","质量20g"),false);
+});
+
+test("多元件与串联过程转入自主建模，不能以单一元件的观察值代替整套装置",()=>{
+  for (const q of [
+    "将四块理想偏振片串接，画出各片出射光强",
+    "线偏振光穿过一片偏振片，再穿过一片，两次各衰减多少？",
+    "自然光正入射偏振片，怎么求透射光强？",
+    "光在三种透明介质中发生折射，分别画每段光线",
+    "入射角三十度，折射率 n₁=1、n₂=1.4、n₃=1.6，帮我画折射光线",
+    "两个气室各有一只绝热活塞，平衡位置怎么比较",
+    "先绝热压缩再等温膨胀，比较两个阶段的压强变化",
+    "双缝后方放两个光屏，条纹间距如何比较",
+    "两列简谐横波一起传播，如何观察各处位移",
+  ]) {
+    assert.deepEqual(instrumentRoute(q),{assembly:true},q);
+    assert.equal(instrumentIntent(q),undefined,q);
+    assert.equal(instrumentPlan(q),undefined,q);
+  }
+  const fallback={layout:"instrument",type:"polarization",parameters:{angle:40,intensity:10}};
+  assert.equal(suggestedInstrument(fallback,"两块偏振片串联时，转动后一块会怎样"),undefined);
+});
+
+test("角度扫描、对照实验和既有复合实验保持原路由",()=>{
+  for(const [q,type] of [
+    ["线偏振光经过检偏器，比较三个不同角度的透射强度","polarization"],
+    ["旋转偏振片，先转三十度，再转四十五度","polarization"],
+    ["两种透明介质间，折射率 n₁=1、n₂=1.6，入射角从20调到40度","refraction"],
+    ["封闭气体等温压缩与绝热压缩有什么区别","gas"],
+    ["把透明塑料夹在两片偏振片之间看颜色","stress_optics"],
+    ["双缝干涉和光电效应分别体现什么","duality"]
+  ]) assert.deepEqual(instrumentRoute(q),{type},q);
 });

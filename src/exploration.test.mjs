@@ -14,6 +14,7 @@ test("操作提示只解释单个变量，有效读数重复三轮后改变建�
   assert.equal(exploration(a, { ...b, measurements: {} }, fields), null);
   const one = exploration(a, b, fields);
   assert.match(one.finding, /0 ° → -45 °/);
+  assert.equal(exploration(a, { ...b, measurements: { tilt: -42.8571 } }, fields).finding, "偏角 · 0 ° → -42.86 °");
   assert.match(exploration(a, b, fields, exploration(b, a, fields, one)).cue, /换一种/);
 });
 

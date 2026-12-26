@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useRef } from "react";
 import { ScanLine, RotateCcw, ChevronDown, Trash2, X, FlaskConical } from "lucide-react";
 import { api } from "./api.js";
+import { readingText } from "../labs/reading-text.mjs";
 import "./lab-check.css";
 
 function Choices({ label, options, selected, choose, ready }) {
@@ -33,7 +34,7 @@ function Answer({ event, restore, ready }) {
         {event.comparisons.map((c) => (
           <button key={c.label} disabled={!ready} onClick={() => restore(c)}>
             {c.label}
-            {c.measurements.intensity != null ? " · " + c.measurements.intensity.toFixed(2) : ""}
+            {Number.isFinite(c.measurements?.intensity) && " · " + readingText(c.measurements.intensity)}
           </button>
         ))}
         <button disabled={!ready} onClick={() => restore(event.reading)}>
@@ -303,7 +304,7 @@ function ExperimentReview({ event, openFigure }) {
         {event.comparisons?.map((c, i) => (
           <button key={i} onClick={() => restore(c)}>
             {c.label}
-            {Number.isFinite(c.measurements?.intensity) && " · " + c.measurements.intensity.toFixed(2)}
+            {Number.isFinite(c.measurements?.intensity) && " · " + readingText(c.measurements.intensity)}
           </button>
         ))}
       </div>

@@ -1,3 +1,4 @@
+import { readingText } from "./reading-text.mjs";
 import { dragOnCanvas } from "./experiments.mjs";
 import { clamp, period } from "./models.mjs";
 import { pendulumFrame, pendulums } from "./dynamics.mjs";
@@ -28,7 +29,7 @@ export const drawPendulum = lab => {
     render(state){
       draw(state);
       const leftPeriod=period(state.left,state.gravity),rightPeriod=period(state.right,state.gravity);
-      lab.status.textContent="拖动摆球改变摆长，拖下方角度曲线回看。右摆走一周时，左摆完成 "+Number((rightPeriod/leftPeriod).toFixed(3))+" 个周期。";
+      lab.status.textContent="拖动摆球改变摆长，拖下方角度曲线回看。右摆走一周时，左摆完成 "+readingText(rightPeriod/leftPeriod)+" 个周期。";
       return {leftPeriod,rightPeriod,ratio:rightPeriod/leftPeriod};
     }
   };

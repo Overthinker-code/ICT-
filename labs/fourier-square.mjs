@@ -1,3 +1,4 @@
+import { readingText } from "./reading-text.mjs";
 export function partialSum(n, phasePi, A) {
   if (Number.isInteger(phasePi)) return 0;
   let sum = 0;
@@ -13,7 +14,7 @@ export function fourierReadings({ termCount: n, squareAmplitude: A, phasePi: x }
     overshoot: 50 * (partialSum(n, 1 / (2 * n), A) / A - 1),
   };
 }
-const fmt = (x) => String(+x.toFixed(4));
+const fmt = readingText;
 const maxPhase = 1.2;
 function draw(c, w, h, s) {
   if (w < 100 || h < 100) return;

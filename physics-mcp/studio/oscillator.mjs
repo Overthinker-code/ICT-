@@ -1,3 +1,4 @@
+import { readingScript } from "../format.mjs";
 import { createScenePlayback } from "../../shared/scene-playback.mjs";
 
 const field=(label,unit,min,max,defaultValue)=>({label,unit,min,max,...(defaultValue!==undefined&&{defaultValue})});
@@ -58,7 +59,7 @@ function mountOscillator({current,original,fields},solve){
   const clamp=(v,l,h)=>Math.min(h,Math.max(l,v));
   const valid=(k,v)=>Number.isFinite(v)&&v>=fields[k].min&&v<=fields[k].max&&(!fields[k].values||fields[k].values.includes(v));
   const txt=(id,t)=>{const n=el(id);if(n.textContent!==t)n.textContent=t;};
-  const fmt=n=>Math.abs(n)<1e-11?"0":String(Number(n.toPrecision(5)));
+  const fmt=n=>Math.abs(n)<1e-11?"0":readingText(n);
   const teal="#087869",copper="#b26023",blue="#3969a2",ink="#203d43",gray="#567074",lineColor="#dce8e7";
   const embedded=parent!==window;
   const controls={},steps=["equilibrium","motion","energy"];
@@ -412,5 +413,5 @@ export function renderOscillator(scene){
 <p id="error" role="alert"></p><details><summary>精确设定与初速度</summary><form id="parameters"></form>
 <label class="row">画布字号<input type="range" id="size" min="12" max="22" value="15"></label>
 <p>原长处的重力势能取零，振动能量以平衡时的总势能为基准。箭头按同一力标度绘制，动画速度作教学调整。</p></details>
-</main><script>${createScenePlayback}\n(${mountOscillator})(${data},${solveOscillator});</script></html>`;
+</main><script>${readingScript}${createScenePlayback}\n(${mountOscillator})(${data},${solveOscillator});</script></html>`;
 }

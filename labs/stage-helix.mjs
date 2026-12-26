@@ -1,3 +1,4 @@
+import { readingText } from "./reading-text.mjs";
 import { scanScene } from "./stage-scan.mjs";
 import { element } from "./lab-dom.mjs";
 
@@ -11,7 +12,7 @@ const views = [
 ];
 const ink = "#163d47", muted = "#5a737c", teal = "#087b73", blue = "#406aba";
 const orange = "#cf6026", violet = "#805896", line = "#cfdfdf";
-const fmt = (v) => Number(v.toPrecision(5));
+const fmt = readingText;
 const bound = (n,lo,hi) => Math.min(hi, Math.max(lo, n));
 
 // All projections share the same signed angle and axial displacement.

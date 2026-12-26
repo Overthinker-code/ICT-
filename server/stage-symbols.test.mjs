@@ -183,3 +183,75 @@ test("中间量和同名换算读数分开，只有标注和测量使用显示�
     assert.throws(() => stageLab({ ...g, readings: [{ ...g.readings[0], expr }] }), /重复/);
   }
 });
+
+test("对象标注的中间量自动绑定唯一直接读数，保留控件、原始变量和坐标", () => {
+  const spec = {
+    ...graph,
+    objects: [
+      ...graph.objects,
+      { type: "point", at: "P", readout: "t" },
+      { type: "point", at: "P", readout: "@xy" },
+    ],
+    readings: [
+      { key: "height", label: "高度", unit: "m", expr: "((h))" },
+      { key: "millimetres", label: "毫米高度", unit: "mm", expr: "1000*h" },
+      { key: "elapsed", label: "时间", unit: "s", expr: "t" },
+    ],
+  };
+  const lab = stageLab(spec);
+  assert.deepEqual(lab.input.objects.map(o => o.readout), ["height", "t", "@xy"]);
+  const shot = stageCompiler(lab.input).frame({ t: 3 });
+  assert.match(shot.objects[0].label, /7 m$/);
+  assert.equal(shot.points.P.y, 7);
+  assert.equal(spec.objects[0].readout, "h");
+});
+
+test("对象引用没有唯一直接读数，不能猜读数或吞掉单位冲突", () => {
+  for (const readings of [
+    [{ key: "a", expr: "h" }, { key: "b", expr: "(h)" }],
+    [{ key: "a", expr: "1000*h", unit: "mm" }],
+    [{ key: "a", expr: "h/t*t" }],
+    [{ key: "a", expr: "2*t+1" }],
+  ]) assert.throws(() => stageLab({ ...graph, readings }), /readout/);
+  assert.throws(() => stageLab({
+    ...graph,
+    objects: [{ ...graph.objects[0], label: "h=5 mm" }],
+    readings: [{ key: "height", expr: "h", unit: "m" }],
+  }), /单位/);
+});
+
+test("显式换算的整条原式前乘或后乘十进制幂，读数与作图分离", () => {
+  for (const [source, expr, factor, unit] of [
+    ["2*t+1", "1000 * (2*t+1)", 1000, "mm"],
+    ["2*t+1", "((2.00*t + 1.0)*1e-3)", 0.001, "kPa"],
+    ["2*t", "2*t*1e3", 1000, "mA"],
+    ["2*t", "1e6*2*t", 1e6, "μC"],
+    ["max(2*t,1)", "100*max(2*t,1)", 100, "%"],
+  ]) {
+    const lab = stageLab({
+      ...graph,
+      values: [{ key: "h", expr: source }],
+      readings: [{ key: "h", expr, unit }],
+    });
+    const row = lab.input.readings[0];
+    assert.equal(row.expr, factor+"*h");
+    assert.equal(row.key,lab.input.objects[0].readout);
+    assert.notEqual(row.key,"h");
+    const frame = stageCompiler(lab.input).frame({t:3});
+    assert.equal(frame.measurements[row.key],factor*frame.points.P.y);
+  }
+});
+
+test("局部乘法、奇点消去、混合比例或未知单位不认作整式换算", () => {
+  for (const [expr,unit="mm"] of [
+    ["1000*2*t+1"], ["2*t+1*1000"], ["1000*(2*t+1)/t*t"],
+    ["1000*((2*t+1)/t*t)"], ["-1000*(2*t+1)"], ["10*100*(2*t+1)"],
+    ["(2*t+1)*5"], ["1e13*(2*t+1)"], ["(2*t+1)*1000",""],
+    ["(2*t+1)*1000","unknown"], ["(2*t+1)*1000","m A"],
+  ]) assert.throws(()=>stageLab({...graph,readings:[{key:"h",expr,unit}]}), /重复/);
+  assert.throws(()=>stageLab({
+    ...graph,
+    values:[{key:"h",expr:"1/(t-2)"}],
+    readings:[{key:"h",expr:"1000*(1/(t-2))",unit:"mm"}],
+  }), /零|有限|定义域|无效|范围/);
+});

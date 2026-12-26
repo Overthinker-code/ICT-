@@ -1,3 +1,4 @@
+import { readingText } from "../labs/reading-text.mjs";
 import { stageReadings } from "../labs/stage-model.mjs";
 import { fail } from "./experiment-rules.mjs";
 import { riggingVerifier } from "./stage-rigging.mjs";
@@ -340,7 +341,10 @@ export function stageBindings(input) {
       value(_shot, shown) {
         // The renderer can already rebind legacy captions such as r=10%.
         const current = captionQuantity(shown.get(index)?.label);
-        if (current?.unit === "%") return { expected: Number(current.token) };
+        if (current?.unit === "%") {
+          const bound = item.readout === field.key || (claim.name === field.key && /[=＝]/.test(label));
+          return { expected: Number(current.token), caption: bound };
+        }
       },
     });
   });
@@ -365,9 +369,12 @@ export function stageBindings(input) {
         if (!witness) continue;
         const { expected, uncertainty = 0 } = witness;
         const actual = shot.vars[field.key];
-        // Numeric labels are shown to five significant digits. Do not flag
-        // a rounded caption or the last few bits of an equivalent expression.
-        if (!Number.isFinite(expected) || Math.abs(expected - actual) > uncertainty + tolerance(expected, actual)) {
+        // Only generated on-screen strings are rounded. Physical lengths,
+        // static claims and other independent witnesses retain full precision.
+        const mismatch = witness.caption
+          ? expected !== Number(readingText(actual))
+          : Math.abs(expected - actual) > uncertainty + tolerance(expected, actual);
+        if (!Number.isFinite(expected) || mismatch) {
           fail("reading-binding", rule + "不符。在 " + setting(input, shot) + " 时，图中为 " + format(expected) +
             "，" + field.key + " 为 " + format(actual) + "。" + fix);
         }

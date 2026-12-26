@@ -1,3 +1,4 @@
+import { readingText } from "./reading-text.mjs";
 // Lengths inside this lab are centimetres. For a left clamp the standing
 // shape is sin(kx). A free end has zero transverse force, hence cos(kL)=0.
 const validMode=n=>Number.isInteger(n)&&n>=1&&n<=6;
@@ -150,7 +151,7 @@ export function strings({stage,state,scene,set,canvasView,status,button,control,
       const {nodes,antinodes}=sites(s.harmonic);
       for(const [i,points] of [nodes,antinodes].entries()){
         const row=list.children[i];
-        row.textContent=row.dataset.label+"　"+points.map(f=>Number((s.span*f/100).toPrecision(5))).join("、")+" m";
+        row.textContent=row.dataset.label+"　"+points.map(f=>readingText(s.span*f/100)).join("、")+" m";
         presets[i].setAttribute("aria-pressed",String(s.harmonic===i+1));
       }
     }

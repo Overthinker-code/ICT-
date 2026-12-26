@@ -1,7 +1,8 @@
+import { readingText } from "./reading-text.mjs";
 import { dragOnCanvas } from "./experiments.mjs";
 
 const teal="#00796e",blue="#3b69a3",ink="#213f43",amber="#ad5a1c";
-const fmt=n=>String(Number(n.toPrecision(6)));
+const fmt = readingText;
 const reach=w=>w/2-24;
 
 export function mirrorGeometry(w,h,distance,max) {

@@ -1,20 +1,30 @@
 import { compareReadings } from "../shared/lab-comparison.mjs";
-
-const decimal = new Intl.NumberFormat("zh-CN", { useGrouping: false, maximumFractionDigits: 4 });
-const scientific = new Intl.NumberFormat("zh-CN", { notation: "scientific", maximumSignificantDigits: 4 });
+import { readingText as numberText } from "../labs/reading-text.mjs";
 
 export function displayReading(value) {
-  if (!Number.isFinite(value)) return value ?? "—";
-  const magnitude = Math.abs(value);
-  const formatter = magnitude > 0 && (magnitude < 0.0001 || magnitude >= 1e8) ? scientific : decimal;
-  return formatter.format(value === 0 ? 0 : value);
+  return typeof value === "number" ? numberText(value) : value ?? "—";
 }
 
-export function readingCell(field, value, precise = false) {
+// Saved physics snapshots contain "label number unit" strings. Only touch
+// fields whose complete label and unit match. Other text may be a formula.
+export function snapshotReading(text, quantities = {}) {
+  for (const field of Object.values(quantities)) {
+    if (!field?.label || field.states) continue;
+    const prefix = field.label + " ", suffix = field.unit ? " " + field.unit : "";
+    if (!text.startsWith(prefix) || !text.endsWith(suffix)) continue;
+    const token = text.slice(prefix.length, text.length - suffix.length);
+    if (/^[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?$/.test(token) && Number.isFinite(Number(token)))
+      return prefix + numberText(Number(token)) + suffix;
+  }
+  return text;
+}
+
+export function readingCell(field, value, roundedPair = false) {
   if (value === undefined || value === null) return "—";
   if (field.states?.[value] != null) return field.states[value];
   if (field.key === "head" && Number.isInteger(value)) return String(value + 1);
-  return precise && Number.isFinite(value) ? String(value) : displayReading(value);
+  // The delta column still uses the original samples, even when A and B round alike.
+  return roundedPair && Number.isFinite(value) ? "≈" + numberText(value) : displayReading(value);
 }
 
 const excluded = new Set(["seed", "sampleSeed", "fontSize"]);

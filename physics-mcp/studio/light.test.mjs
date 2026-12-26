@@ -180,5 +180,13 @@ test("光学台实际播放、暂停、单步、路径对照与参数恢复",()=
   near(last().values.reverse,.41);
   navigate("Home");navigate("ArrowLeft");
   near(last().values.reverse,0);
+  send({type:"learning:init",values:{panel:2,frequency:7.125,work:2.03125}});
+  assert.equal(Number(get("edit-frequency").value),7.125);
+  assert.equal(Number(get("edit-work").value),2.03125);
+  assert.equal(get("reading-0").textContent,"2.95 eV");
+  assert.equal(get("reading-2").textContent,"0.92 eV");
+  assert.equal(last().values.frequency,7.125);
+  assert.notEqual(last().measurements.energy,.92);
+  near(last().measurements.energy,readLight(last().values).energy);
   send({type:"learning:pause-demo"});assert.equal(onframe,undefined);
 });

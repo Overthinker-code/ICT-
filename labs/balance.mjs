@@ -1,7 +1,8 @@
+import { readingText } from "./reading-text.mjs";
 import { dragOnCanvas } from "./experiments.mjs";
 import { clamp } from "./models.mjs";
 
-const fmt=n=>String(Number(n.toPrecision(4)));
+const fmt = readingText;
 const colors=["#345e9d","#81538d","#8b6529"];
 const green="#067869",blue="#265e99",orange="#b55319",gray="#567078",ink="#253e45";
 function loads(s){

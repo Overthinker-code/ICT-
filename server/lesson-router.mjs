@@ -8,7 +8,7 @@ import { conceptLab, instrumentModel, diagramCandidate, readConceptScene } from 
 import { electrostaticLesson } from "./electrostatic-lesson.mjs";
 import { impactLesson } from "./impact-lesson.mjs";
 import { inclineLesson } from "./incline-lesson.mjs";
-import { instrumentIntent, lacksPhysicalDimension } from "./instrument-lesson.mjs";
+import { instrumentRoute, lacksPhysicalDimension } from "./instrument-lesson.mjs";
 import { canBuildConcept, timedPreparation } from "./lesson-policy.mjs";
 import { wantsRelatedPapers } from "./literature.mjs";
 import { provider, supportsEffort } from "./model.mjs";
@@ -63,18 +63,20 @@ export async function answer(context, entry, runtime, continued) {
   if (exact || physics)context={...context,labDisplay:"canvas",resolvedMath:exact,resolvedPhysics:physics};
   // Detect a data shape before a broad concept matches one word of the question.
   // Existing exact subject plans, the user's display preference and source scopes win.
-  const model = canVisualize && !unitCircle?.render && !exact && !physics && instrumentModel(context.q,previous);
+  const bench = physical && !unitCircle?.render && !exact && !physics && instrumentRoute(context.q,priorBench);
+  const needsAssembly = bench && (bench.assembly ||
+    !priorBench && standalone && !context.history.length && lacksPhysicalDimension(bench.type,context.q));
+  const model = canVisualize && !unitCircle?.render && !exact && !physics && !needsAssembly && instrumentModel(context.q,previous);
   const affinity = !model && canVisualize && !unitCircle?.render && !exact && !physics && provider==="maas" &&
     supportsEffort && !wantsRelatedPapers(context.q) && context.enabled.some(s=>s.id==="math"||s.id==="physics") &&
     !/只给提示|不要直接|不揭晓|先让我|不要.{0,4}(?:作图|画图|实验|可视化)/.test(context.user.instructions||"")
-    ? sceneAffinity(context.q,{editing:isProgramKind(previous?.kind),priorQuery:context.history.findLast(m=>m.role==="user")?.body}) : null;
+    ? sceneAffinity(context.q,{editing:isProgramKind(previous?.kind),priorQuery:context.history.findLast(m=>m.role==="user")?.body}) ??
+      (needsAssembly ? { interactive:true } : null) : null;
   if(affinity)context={...context,affinity};
-  const candidate = canVisualize && !affinity?.method && !unitCircle?.render && !exact && !physics ? conceptLab(context.q,previous,model) : null;
+  const candidate = canVisualize && !needsAssembly && !affinity?.method && !unitCircle?.render && !exact && !physics ? conceptLab(context.q,previous,model) : null;
   const knownLab = candidate && !sceneConflict(context.q,candidate.kind) ? candidate : null;
-  const instrument=physics?.args?.type || physical && !knownLab && !exact && !affinity?.method && instrumentIntent(context.q,priorBench);
-  const needsAssembly = instrument && !physics && !priorBench && standalone && !context.history.length &&
-    affinity?.interactive && lacksPhysicalDimension(instrument, context.q);
-  if(instrument && !needsAssembly)context={...context,labDisplay:"canvas",instrument,priorBench};
+  const instrument=physics?.args?.type || !needsAssembly && !knownLab && !affinity?.method && bench?.type;
+  if(instrument)context={...context,labDisplay:"canvas",instrument,priorBench};
   // Offline, a formatting preference must not disable the only exact solver.
   // Keep the original routing for restrictions and for cloud personalization.
   const allowsCalculus=!context.memory.length || provider==="offline" && context.memory.every(m=>

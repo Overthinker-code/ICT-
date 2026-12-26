@@ -188,3 +188,31 @@
     transition: border-color 150ms ease, color 150ms ease, background-color 150ms ease;
   }
 }
+
+[data-kind=dynamicScene] .measure[role=button] {
+  cursor:pointer;
+  border-radius:8px;
+}
+[data-kind=dynamicScene] .measure[role=button] strong {
+  color:var(--reading-tone);
+}
+[data-kind=dynamicScene] .measure[role=button] > span::before {
+  content:"";
+  display:inline-block;
+  width:3px;
+  height:.78em;
+  margin-right:6px;
+  background:var(--reading-tone);
+  border-radius:2px;
+}
+[data-kind=dynamicScene] .measure[data-linked] {
+  background:color-mix(in srgb,var(--reading-tone) 8%,white);
+  box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--reading-tone) 36%,transparent);
+}
+.measure[role=button]:focus-visible {
+  outline:2px solid var(--reading-tone);
+  outline-offset:1px;
+}
+@media (prefers-reduced-motion:no-preference) {
+  .measure[role=button] { transition:background-color 120ms ease, box-shadow 120ms ease; }
+}

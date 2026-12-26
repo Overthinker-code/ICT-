@@ -1,3 +1,4 @@
+import { readingText } from "./reading-text.mjs";
 import { curveBands } from "./stage-curve.mjs";
 import { alignedLabels, stageFinish } from "./stage-finish.mjs";
 import { paintLevels } from "./stage-levels-painter.mjs";
@@ -16,6 +17,7 @@ const tones = {
   ink: ["#344d53", "#d5e2e3"],
   mist: ["#637e84", "#dce9eb"],
 };
+export const stageTone = tone => (tones[tone] ?? tones.jade)[0];
 const ink = "#243f44";
 const defaults = {
   guide: "mist",
@@ -30,7 +32,7 @@ const defaults = {
   area: "jade",
 };
 const font = ' "Avenir Next", "PingFang SC", system-ui,sans-serif';
-const round = (n, places = 4) => Number(n.toPrecision(places));
+const round = readingText;
 const midpoint = (a, b) => ({ x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 });
 const shift = (p, x, y) => ({ x: p.x + x, y: p.y + y });
 function niceScale(scale) {
@@ -53,7 +55,7 @@ const ranks = {
   ray: 4,
 };
 
-export function paintStage(ctx, view, shot, { input, paths, cache, measure, selected, dragging, locus, midpoint: showMidpoint }) {
+export function paintStage(ctx, view, shot, { input, paths, cache, measure, selected, highlighted, dragging, locus, midpoint: showMidpoint }) {
   if(input.levels)return paintLevels(ctx,view,shot,{input,dragging});
   if(input.intersections)return paintIntersections(ctx,view,shot,{input,measure,cache,dragging});
   if (input.field) return paintField(ctx, view, shot, { input, measure, cache, dragging });
@@ -122,13 +124,14 @@ export function paintStage(ctx, view, shot, { input, paths, cache, measure, sele
     if (solid) poly(wings, color, color, 1);
     else line(wings, color, 1.4);
   }
-  function label(id, s, a, c = ink, radius = 0, priority = 1) {
+  function label(id, s, a, c = ink, radius = 0, priority = 1, outward) {
     if (!s) return;
     ctx.font = "600 " + (w < 470 ? 12 : 13) + "px" + font;
     annotations.push({
       id,
       s,
       anchor: a,
+      outward,
       c,
       radius,
       priority,
@@ -204,6 +207,7 @@ export function paintStage(ctx, view, shot, { input, paths, cache, measure, sele
       len = Math.hypot(u, v),
       center = midpoint(a, b);
     if (len < 1) return;
+    if (highlighted === o.index) segment(a, b, c + "26", 11);
     const n = { x: -v / len, y: u / len },
       along = (f, m = 0) => shift(a, u * f + n.x * m, v * f + n.y * m);
     if (o.type === "dimension") {
@@ -311,7 +315,9 @@ export function paintStage(ctx, view, shot, { input, paths, cache, measure, sele
     const spring = o.type === "spring", rod = o.type === "rod";
     const clearance = finish ? (rod ? 17 : spring ? 22 : 6) : (rod ? 11 : 6);
     if (o.type !== "guide" && o.type !== "band") avoidLine(a, b, clearance);
-    label(o.index, o.label, center, c, spring || (finish && rod) ? 9 : 4);
+    if (o.type === "arrow" && !rail)
+      label(o.index, o.label, b, c, 5, 2, { x:u / len, y:v / len });
+    else label(o.index, o.label, center, c, spring || (finish && rod) ? 9 : 4);
   }
   function rotating(o, p, r, c, tint) {
     ctx.save();
@@ -833,8 +839,13 @@ export function paintStage(ctx, view, shot, { input, paths, cache, measure, sele
   }
   // Canvas clipping is independent of the area solver. Use the same moving
   // objects for both boundaries so the highlight follows camera and handles.
+  const shadedPairs = new Set();
   for (const r of input.readings ?? []) {
     if (!r.overlap) continue;
+    // Showing both area and coverage must not darken the same intersection.
+    const key = [...r.overlap].sort().join("/");
+    if (shadedPairs.has(key)) continue;
+    shadedPairs.add(key);
     const pair=r.overlap.map(name=>visible.find(o=>input.objects[o.index].shape===name));
     if (pair.some(o=>!o || (o.type !== "circle" && o.nodes.length < 3))) continue;
     ctx.save();
@@ -856,6 +867,25 @@ export function paintStage(ctx, view, shot, { input, paths, cache, measure, sele
   // The automatic clipping window is appended after authored objects to
   // preserve their indices. Paint it underneath the measured boundary.
   const rank = o => o.type === "area" && input.objects?.[o.index]?.type === "clip" ? -4.5 : ranks[o.type] ?? 0;
+  // Short co-origin vectors use one shared display scale. Zooming or
+  // panning can leave less room, so constrain the group as a whole.
+  const gains = input.vectorDisplay?.length ? new Map() : null;
+  if (gains) {
+    const arrows = new Map(visible.filter(o => o.type === "arrow").map(o => [o.index, o]));
+    for (const { indices, gain } of input.vectorDisplay) {
+      let fit = gain;
+      for (const index of indices) {
+        const arrow = arrows.get(index);
+        if (!arrow) continue;
+        const [a,b] = arrow.nodes.map(screen);
+        for (const [start,end,limit] of [[a.x,b.x,w],[a.y,b.y,h]]) {
+          if (end > start) fit = Math.min(fit, (limit-12-start)/(end-start));
+          if (end < start) fit = Math.min(fit, (start-12)/(start-end));
+        }
+      }
+      if (fit > 1 && Number.isFinite(fit)) for (const index of indices) gains.set(index, fit);
+    }
+  }
   for (const o of visible.sort((a, b) => rank(a) - rank(b))) {
     const nodes = o.nodes.map(screen),
       p = nodes[0];
@@ -924,7 +954,8 @@ export function paintStage(ctx, view, shot, { input, paths, cache, measure, sele
       continue;
     }
     if (nodes.length === 2) {
-      drawLink(o, p, nodes[1], c, tint);
+      const gain = o.type === "arrow" && gains?.get(o.index), q = nodes[1];
+      drawLink(o, p, gain ? shift(p, (q.x-p.x)*gain, (q.y-p.y)*gain) : q, c, tint);
       continue;
     }
     let r = o.r * scale || 6;
@@ -1150,13 +1181,15 @@ export function paintStage(ctx, view, shot, { input, paths, cache, measure, sele
       const f = radius / len;
       segment(shift(p, (lead.x - p.x) * f, (lead.y - p.y) * f), lead, c + "9c", 1.05);
     }
-    if (finish) {
+    const focused = highlighted !== undefined && item.id === highlighted;
+    if (focused) box(b, 5, c, c);
+    else if (finish) {
       box({ ...b, y:b.y+1.3 }, 5, "#0c344018");
       box(b, 5, "#fffffff7", c + "35");
       finish.label(b, c);
     } else box(b, 5, "#fffffff0", c + "2b");
     ctx.font = "600 " + (w < 470 ? 12 : 13) + "px" + font;
-    ctx.fillStyle = c;
+    ctx.fillStyle = focused ? "#fff" : c;
     ctx.textAlign = "center";
     ctx.textBaseline = "middle";
     ctx.fillText(s, b.x + b.w / 2 + (finish ? 1 : 0), b.y + b.h / 2 + 1, b.w - 9);

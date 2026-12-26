@@ -1,3 +1,4 @@
+import { readingScript } from "../format.mjs";
 import { createScenePlayback } from "../../shared/scene-playback.mjs";
 
 const field=(label,unit,min,max,defaultValue)=>({label,unit,min,max,...(defaultValue!==undefined&&{defaultValue})});
@@ -96,7 +97,7 @@ function mountIncline({parameters,original,fields},solve,criticalAngle){
   const el=id=>document.getElementById(id);
   const scene=el("bench"),plot=el("timeline");
   const frame=parent!==window,buttons=["resolve","friction","motion"];
-  const fmt=n=>Math.abs(n)<1e-11?"0":String(Number(n.toPrecision(5)));
+  const fmt=n=>Math.abs(n)<1e-11?"0":readingText(n);
   const brief=n=>Math.abs(n)<1e-10?"0":String(Number(n.toPrecision(3)));
   const clamp=(x,a,b)=>Math.min(b,Math.max(a,x));
   const put=(n,v)=>{if(n.textContent!==v)n.textContent=v;};
@@ -515,5 +516,5 @@ export function renderIncline(scene){
 <details><summary>精确设定与初速度</summary><form id="parameters"></form>
 <label class="row">画布字号<input type="range" id="size" min="12" max="22" value="15"></label>
 <p>沿坡向上为正，向下为负。绿色区间代表静摩擦能平衡的驱动力。滑杆联动保持 μₛ ≥ μₖ。临界角按从静止释放计算。</p>
-</details></main><script>${createScenePlayback}\n(${mountIncline})(${data},${solveIncline},${limitingAngle});</script></html>`;
+</details></main><script>${readingScript}${createScenePlayback}\n(${mountIncline})(${data},${solveIncline},${limitingAngle});</script></html>`;
 }

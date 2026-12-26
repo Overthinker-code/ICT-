@@ -1,3 +1,4 @@
+import { readingText } from "./reading-text.mjs";
 import { clamp, tau } from "./models.mjs";
 import { dragOnCanvas } from "./experiments.mjs";
 
@@ -20,7 +21,7 @@ export function dopplerAt({sourceSpeed:v,soundSpeed:c,frequency:f,distance:d,tim
 
 const limit=2;
 const ink="#385563", front="#08796a", rear="#3a6da5", copper="#be5c23";
-const label=n=>String(Number(n.toPrecision(4)));
+const label = readingText;
 
 function layout(w,h,s) {
   const divider=Math.round(h*.61), top=31, baseline=divider-44;

@@ -16,8 +16,7 @@ import FigureShelf from "./FigureShelf.jsx";
 import { EvidenceList } from "./StudyPlan.jsx";
 import LearningPath from "./LearningPath.jsx";
 import { api } from "./api.js";
-
-const format = (n) => Number(n.toFixed(2));
+import { readingText as format } from "../labs/reading-text.mjs";
 
 // Every dimension in the experiment and the outgoing question uses the
 // same parameter. Dragging P changes only the inspection point.

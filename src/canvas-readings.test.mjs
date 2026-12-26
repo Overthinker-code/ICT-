@@ -9,7 +9,7 @@ import {
   workshopCaption,
   canRestoreReading,
 } from "./lab-session.js";
-import { comparisonRows, readingText } from "./reading-view.js";
+import { comparisonRows, displayReading, readingCell, readingText, snapshotReading } from "./reading-view.js";
 
 function storage() {
   const values = new Map();
@@ -90,6 +90,40 @@ test("missing trajectory events stay absent and tiny changes retain their precis
   assert.equal(main[0].after, null);
   assert.equal(main[0].delta, null);
   assert.equal(other[0].precise, true);
+  const angle = other[0];
+  assert.equal(readingCell(angle, angle.before, angle.precise), "≈12");
+  assert.equal(readingCell(angle, angle.after, angle.precise), "≈12");
+  assert.equal(displayReading(angle.delta), "2E-6");
+  assert.equal(angle.delta, b.measurements.angle - a.measurements.angle);
+});
+
+test("record labels round only measured numbers and preserve strings, states and replay data", () => {
+  const sample = {
+    values: { mode: 1, input: "1.23450" },
+    measurements: { height: 1.005, velocity: -1.234549, power: 0.000123456, t: -0 },
+  };
+  const raw = structuredClone(sample);
+  const fields = {
+    mode: { label: "模式", states: ["关", "开"] },
+    input: { label: "输入" },
+    height: { label: "高度", unit: "m" },
+    velocity: { label: "速度", unit: "m/s" },
+    power: { label: "功率", unit: "W" },
+    t: { label: "时刻", unit: "s" },
+  };
+  assert.equal(
+    readingText(sample, fields),
+    "模式 开 · 输入 1.23450 · 高度 1.01 m · 速度 -1.23 m/s · 功率 1.23E-4 W · 时刻 0 s",
+  );
+  assert.deepEqual(sample, raw);
+});
+
+test("archived reading labels must match the quantity and unit before rounding", () => {
+  const fields = { p: { label: "总动量", unit: "kg·m/s" }, n: { label: "折射率" } };
+  assert.equal(snapshotReading("总动量 -1.2378 kg·m/s", fields), "总动量 -1.24 kg·m/s");
+  assert.equal(snapshotReading("折射率 1.6667", fields), "折射率 1.67");
+  for (const text of ["总动量 1.2378 kg", "折射率 n = 1.6667", "t=2026.11.28", "折射率 1/1.6667"])
+    assert.equal(snapshotReading(text, fields), text);
 });
 
 test("workshop owns its controls and citation follows the selected actor or active frame", () => {

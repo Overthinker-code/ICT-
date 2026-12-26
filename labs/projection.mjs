@@ -1,6 +1,7 @@
+import { readingText } from "./reading-text.mjs";
 const ink={text:"#244348",muted:"#566c72",teal:"#08796f",blue:"#39769b",gold:"#b76517",faint:"#dbe4e4"};
 const clamp=(v,lo,hi)=>Math.max(lo,Math.min(hi,v));
-const format=n=>String(Number(n.toPrecision(5)));
+const format = readingText;
 
 export function projectionReadings(mode,s){
   if(mode==="shadow"){

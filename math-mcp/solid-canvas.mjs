@@ -1,3 +1,4 @@
+import { createReadingText } from "../labs/reading-text.mjs";
 import { readFileSync } from "node:fs";
 import { solidStepMarkup, sourceHTML } from "./math-markup.mjs";
 import { geometryTypes } from "./definitions.mjs";
@@ -30,5 +31,5 @@ export function solidHTML(scene, sectionNames) {
 <p id="explain"></p><div id="parameters"></div>
 <details id="conditions"><summary>题设与原图</summary><p id="scope"></p><p id="source">${sourceHTML(scene.source) || "按当前对话给定的几何条件构造。"}</p></details>
 <span role="status" id="issue"></span></main>
-<script>${kernel}\n${net}\n${createScenePlayback}\n${scene.type === "solid_section" ? sectionTools : ""}\nconst boot=${embed({ scene, sectionNames, stepsHTML:solidStepMarkup(scene.type), def: geometryTypes[scene.type] })};\n${client}</script></html>`;
+<script>const readingText = (${createReadingText})();\n${kernel}\n${net}\n${createScenePlayback}\n${scene.type === "solid_section" ? sectionTools : ""}\nconst boot=${embed({ scene, sectionNames, stepsHTML:solidStepMarkup(scene.type), def: geometryTypes[scene.type] })};\n${client}</script></html>`;
 }

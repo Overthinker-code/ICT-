@@ -1,4 +1,4 @@
-import { displayNumber } from "./statistics.mjs";
+import { readingText } from "./reading-text.mjs";
 import { sendWidgetAction } from "./actions.mjs";
 import { rangeGrid } from "./range-grid.mjs";
 import { challengeFor } from "./challenges.mjs";
@@ -21,8 +21,12 @@ export function mountLab(maker) {
   let lastChapter=-1;
   const metricViews=derived.map(([key,{label,unit}])=>{
     const block=element("div",undefined,"measure"), value=element("strong","—");
+    const digits=document.createTextNode("—");
+    const suffix=element("small",unit ? " "+unit : "", "measure-unit");
+    suffix.hidden=true;
+    value.replaceChildren(digits,suffix);
     block.append(element("span",label),value);metrics.append(block);
-    return [key,value,unit];
+    return [key,value,unit,digits,suffix];
   });
   metrics.hidden=!metricViews.length;
   function render(send=true){
@@ -34,11 +38,11 @@ export function mountLab(maker) {
       const message=success ? "做到了！"+challenge.result : challenge.prompt+" "+challenge.hint;
       if (challengeText.textContent!==message) challengeText.textContent=message;
     }
-    for(const [key,text,unit] of metricViews){
+    for(const [key,text,unit,digits,suffix] of metricViews){
       const exact=readings[key];
       const result=scene.input?.motion && Math.abs(exact)<1e-12 ? 0 : exact;
       if(scene.kind==="freeSurface"&&(key==="period"||key==="elapsed"))text.parentElement.hidden=!state.slosh;
-      let output=Number.isFinite(result)?(scene.kind==="statistics"?displayNumber(result):unit==="元"?result.toFixed(2):Number(result.toPrecision(5)))+ (unit?" "+unit:""):"—";
+      let output=Number.isFinite(result)?(unit==="元" && Math.abs(result)>=0.01 ? result.toFixed(2) : readingText(result))+ (unit?" "+unit:""):"—";
       if(scene.input?.imaging&&key==="focused")output=result?"是":"否";
       if(scene.input?.imaging&&key==="v"&&!Number.isFinite(result))output="无穷远";
       if(scene.input?.quotient&&key==="x"&&!readings.defined)output=scene.input.quotient.display.excluded;
@@ -50,7 +54,10 @@ export function mountLab(maker) {
       if(scene.input?.field&&key==="defined"&&Number.isFinite(result))output=result?"可读":"暂停";
       if(scene.input?.span&&key==="reachable"&&Number.isFinite(result))
         output=!result?"未接合":!readings.base?"无穷多解":!readings.height?"共线":"两种装配";
-      if(text.textContent!==output)text.textContent=output;
+      const withUnit = unit && output.endsWith(" " + unit);
+      const visible = withUnit ? output.slice(0, -unit.length - 1) : output;
+      if (digits.data !== visible) digits.data=visible;
+      if (suffix.hidden !== !withUnit) suffix.hidden=!withUnit;
     }
     if(send){
       const trial=prediction?.trial;
@@ -97,7 +104,7 @@ export function mountLab(maker) {
       if(previous===state[key] && Number.isFinite(input.valueAsNumber))return;
       previous=state[key];
       input.value=state[key];
-      value.textContent=Number(state[key].toPrecision(5))+unit;
+      value.textContent=readingText(state[key])+unit;
       if(type==="range")input.style.setProperty("--progress",100*(state[key]-min)/(max-min)+"%");
     });
     const change=n=>{
@@ -191,7 +198,8 @@ export function mountLab(maker) {
     };
     return stop;
   }
-  const widget=maker({scene,stage,status,state,set,button,control,choice,animate,canvasView});
+  const metricBlocks=new Map(metricViews.map(([key,text])=>[key,text.parentElement]));
+  const widget=maker({scene,stage,status,state,set,button,control,choice,animate,canvasView,metricBlocks});
   const prediction=predictionPanel({scene,state,widget,set,button,toolbar});
   // Keep the live readings immediate. Wait for a pause in the gesture or
   // animation before computing a narrative, and don't reveal an answer early.
@@ -200,7 +208,7 @@ export function mountLab(maker) {
     if(note.kind==="target")return note.finding.split("。")[0];
     if(note.kind!=="prediction")return "";
     if(scene.kind==="liquid"&&scene.input.mode!=="oil")
-      return "右侧水位 "+Number(columnReadings(state).right.toPrecision(5))+" cm";
+      return "右侧水位 "+readingText(columnReadings(state).right)+" cm";
     const key={
       liquid:"freeGap",sampling:"standardError",pivot:"tension",
       slice:"area",opticalBench:"focal2" in state?"imageDistance":"transmission",capillary:"rise",
@@ -208,7 +216,7 @@ export function mountLab(maker) {
     }[scene.kind];
     const field=scene.quantities[key];
     if(!field||!Number.isFinite(m[key]))return "";
-    return field.label+" "+Number(m[key].toPrecision(5))+(field.unit?" "+field.unit:"");
+    return field.label+" "+readingText(m[key])+(field.unit?" "+field.unit:"");
   }
   function queueExplanation(readings){
     clearTimeout(coachTimer);

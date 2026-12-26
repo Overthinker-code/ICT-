@@ -1,3 +1,4 @@
+import { readingText } from "./reading-text.mjs";
 import {sliceGraph,levelText} from "./stage-levels.mjs";
 import {summarizeSample,sampleExtent,displayNumber} from "./statistics.mjs";
 import {relativeAmplitude} from "./strings.mjs";
@@ -12,7 +13,7 @@ import {rollingRaceReadings} from "./rolling-race.mjs";
 import {balanceReading} from "./balance.mjs";
 import {populationModel} from "./sampling.mjs";
 
-const fmt=x=>String(Number(x.toPrecision(5)));
+const fmt = readingText;
 const changed=(a,b,unit)=>fmt(a)+" → "+fmt(b)+(unit?" "+unit:"");
 const options=["减小","不变","增大"];
 function compare(prompt,patch,a,b,unit,reason){

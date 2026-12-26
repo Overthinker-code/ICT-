@@ -1,8 +1,9 @@
+import { readingText } from "./reading-text.mjs";
 import { dragOnCanvas } from "./experiments.mjs";
 import { clamp } from "./models.mjs";
 
 const rad=Math.PI/180;
-const fmt=n=>String(Number(n.toPrecision(5)));
+const fmt = readingText;
 
 // K(sin(a/2)) = π / (2 AGM(1,cos(a/2))). See NIST DLMF 19.8.5.
 export function finiteAnglePeriod(degrees,length,gravity) {
@@ -97,7 +98,7 @@ export function largeAngle(lab){
       ball(x,y,ballSize,light,color);
     });
     label("相对摆角  θ / θ₀",12,floor+15,ink,12,"left",w*.55);
-    label("t = "+s.time.toFixed(3)+" s",w-12,floor+15,gray,12,"right",w*.4);
+    label("t = "+readingText(s.time)+" s",w-12,floor+15,gray,12,"right",w*.4);
     for(const i of [-1,0,1]){
       line(x0,py(i),x1,py(i),i?"#e1ebeb":"#9eb7b6");
       label(String(i),x0-8,py(i),gray,10,"right");

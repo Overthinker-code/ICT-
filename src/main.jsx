@@ -33,6 +33,7 @@ import { api, runEvents } from "./api.js";
 import { brand } from "./brand.js";
 import ComposerActions from "./ComposerActions.jsx";
 import { Observation, readingText } from "./Observation.jsx";
+import { displayReading } from "./reading-view.js";
 import StepExercise from "./StepExercise.jsx";
 import CanvasPane from "./CanvasPane.jsx";
 import { LessonLinks } from "./CanvasLesson.jsx";
@@ -1858,7 +1859,7 @@ function App() {
                               >
                                 <Box size={13} aria-hidden="true" />{" "}
                                 {m.experiment.title} · {m.experiment.figure?.focus ||
-                                  (m.experiment.view ? "回到 "+Number(m.experiment.view.time.toFixed(3))+" s" : "恢复参数")}
+                                  (m.experiment.view ? "回到 "+displayReading(m.experiment.view.time)+" s" : "恢复参数")}
                               </button>
                             )
                           )}

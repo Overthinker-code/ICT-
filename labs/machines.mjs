@@ -1,3 +1,4 @@
+import { readingText } from "./reading-text.mjs";
 import { dragOnCanvas } from "./experiments.mjs";
 import { clamp } from "./models.mjs";
 
@@ -112,7 +113,7 @@ export function pulleyGeometry(width,height,supports,progress){
 }
 
 const ink="#193c40",gray="#557276",teal="#087c6d",blue="#396995",amber="#b95d20",pale="#deebe9";
-const fmt=n=>String(Number(n.toPrecision(5)));
+const fmt = readingText;
 const compact=n=>String(Number(n.toPrecision(4)));
 const tau=Math.PI*2;
 function painter(ctx,w,h){

@@ -1,3 +1,4 @@
+import { readingScript } from "./format.mjs";
 import { eventCueTime } from "../shared/canvas-lesson.mjs";
 import { createScenePlayback } from "../shared/scene-playback.mjs";
 import { solveCoupledSpring } from "./coupled-spring.mjs";
@@ -14,7 +15,7 @@ function mountCoupled(scene) {
   const plot = by("graph");
   const playButton = by("play");
   let solution, t, mapX, scaleX, graphX, drag, maxGap, maxSpeed;
-  const precision = n => Number(n.toFixed(3)).toString();
+  const precision = readingText;
   const clamp = (n, lo, hi) => Math.min(hi, Math.max(lo, n));
   const initial = { ...defaults, ...(scene.original?.parameters ?? scene.parameters) };
   const readings = Object.fromEntries(["va", "vs", "vb", "elastic", "gap"].map(key => [key, by(key)]));
@@ -292,5 +293,5 @@ button:hover{border-color:#588570}
 <div class="cases"><button data-ratio=".05">更轻的 A</button><button data-ratio="${1/11}">临界质量比 1/11</button><button data-ratio=".24">更重的 A</button><strong id="prediction"></strong></div>
 <div class="settings"><label>质量比 m/M <input id="ratio" type="number" min=".02" max="5" step="any"></label><label>无量纲劲度 κ <input id="stiffness" type="number" min=".25" max="20" step="any"></label><button id="reset">恢复原题演示</button></div>
 <footer>2026 江苏高考物理第 16 题。球径为展示比例，κ 用于演示。可拖 B 或下方曲线回看，画布播放到二次接触或首次复原。</footer>
-</main><script>${eventCueTime}\n${springWire}\n${solveCoupledSpring}\n${createScenePlayback}\n(${mountCoupled})(${state});</script></html>`;
+</main><script>${readingScript}${eventCueTime}\n${springWire}\n${solveCoupledSpring}\n${createScenePlayback}\n(${mountCoupled})(${state});</script></html>`;
 }

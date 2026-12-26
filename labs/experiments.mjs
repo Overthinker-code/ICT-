@@ -1,8 +1,9 @@
+import { readingText } from "./reading-text.mjs";
 import { clamp, tau, transmission, waveProbe } from "./models.mjs";
 import { scalarCompiler } from "../math-mcp/scalar-expression.mjs";
 
 const emerald = "#087e72", amber = "#cf691e", blue = "#366fbb", ink = "#204049";
-const fmt = v => String(Number(v.toPrecision(5)));
+const fmt = readingText;
 function dot(ctx, x, y, r, color) {
   ctx.fillStyle = color;
   ctx.beginPath();

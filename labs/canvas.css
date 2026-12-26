@@ -396,3 +396,20 @@ main:has(.prediction:not([hidden])) .status{display:none}
   main:is([data-kind=telescope],[data-kind=linkage]) :is(.metrics,.controls):has(> :nth-child(6)),
   main[data-kind=binaryStar] .controls{grid-template-columns:repeat(3,minmax(0,1fr))}
 }
+
+/* Keep the unit stationary within the numeric line when a frame updates. */
+.metrics .measure strong {
+  font-variant-numeric: lining-nums tabular-nums;
+  line-height: 1.35;
+  margin-block-start: 2px;
+}
+.metrics .measure .measure-unit {
+  font-size: .78em;
+  font-weight: 500;
+  color: #435f62;
+  white-space: nowrap;
+}
+:root[data-look=mist] .metrics .measure { display:flex; flex-direction:column; justify-content:space-between; gap:2px }
+:root[data-look=mist] .metrics .measure[hidden] { display:none }
+:root[data-look=mist] .measure > span { font-size:12.5px; line-height:1.4; color:#496169 }
+:root[data-look=mist] .measure strong { letter-spacing:.005em }

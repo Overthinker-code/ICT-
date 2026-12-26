@@ -1,3 +1,4 @@
+import { createReadingText } from "../labs/reading-text.mjs";
 import { scalarCompiler } from "./scalar-expression.mjs";
 import { spatialAngleGuide, spatialCamera, spatialTrack, spatialVisibility } from "./spatial-view.mjs";
 
@@ -232,7 +233,7 @@ function mountSpatial(spec, original) {
   const areas=initial.values.filter(m=>m.kind==="area");
   const initialFocus=areas.length===1 && !initial.dash.length ? areas[0].key : null;
   let model, yaw=home.yaw, pitch=home.pitch, zoom=1, drag=null, hit=[], project, focused=initialFocus, lessonFocus=[];
-  const fmt=n=>n&&Math.abs(n)<.001?Number(n.toPrecision(6)):Number(n.toFixed(5));
+  const fmt=readingText;
   // Preserve the construction names used by the solver and typeset point indices in the diagram.
   const pointNames=text=>String(text).replace(/([A-Za-z])_?\{?(\d+)\}?/g,(_,base,index)=>
     base+[...index].map(i=>"₀₁₂₃₄₅₆₇₈₉"[i]).join(""));
@@ -255,7 +256,7 @@ function mountSpatial(spec, original) {
       model=solveSpatial(spec,params);by("error").textContent="";render();
       by("measurements").replaceChildren(...model.values.map(({key,label,value,unit})=>{
         const box=document.createElement("button"), name=document.createElement("small"), number=document.createElement("b");
-        name.textContent=pointNames(label);number.textContent=fmt(value)+unit;number.dataset.measure=key;
+        name.textContent=pointNames(label);number.textContent=fmt(value)+unit;number.title=String(value)+unit;number.dataset.measure=key;
         number.dataset.value=String(value);
         box.dataset.focus=key;box.setAttribute("aria-pressed",String(key===focused));box.onclick=()=>focus(key);
         box.append(name,number);return box;
@@ -710,5 +711,5 @@ label input[type=number]{width:105px;font-variant-numeric:tabular-nums}
 </style><main><h1 id="title"></h1><figure><canvas id="spatial" tabindex="0" aria-keyshortcuts="ArrowLeft ArrowRight ArrowUp ArrowDown Home" aria-label="${draggable?"可旋转、可拖点的空间几何图":"可旋转的空间几何图"}"></canvas>
 <div id="focus-description" role="status" hidden></div><figcaption><span>拖空白旋转${draggable?" · 金色点可拖动":""}</span><label><input id="aux" type="checkbox" checked>辅助线</label><button id="smaller" aria-label="缩小视图">−</button><button id="larger" aria-label="放大视图">＋</button><button id="reset">恢复题设</button></figcaption></figure>
 <section id="measurements"></section><div id="params"></div><p id="error" role="status"></p></main>
-<script>${spatialAngleGuide}\n${spatialCamera}\n${spatialVisibility}\n${spatialTrack}\n${scalarCompiler}\n${solveSpatial}\n(${mountSpatial})(...${config});</script></html>`;
+<script>const readingText = (${createReadingText})();\n${spatialAngleGuide}\n${spatialCamera}\n${spatialVisibility}\n${spatialTrack}\n${scalarCompiler}\n${solveSpatial}\n(${mountSpatial})(...${config});</script></html>`;
 }

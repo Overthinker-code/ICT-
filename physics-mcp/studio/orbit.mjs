@@ -1,9 +1,8 @@
 // One coupled view of the magnetic field, the actual orbit and the force
 // triangle. Rebuild the static guides only when the orbit changes.
-export function magneticInstrument(svg){
+export function magneticInstrument(svg,fmt){
   const ns="http://www.w3.org/2000/svg";
   const ink="#1c3942",blue="#255da8",teal="#027668",orange="#b85c20";
-  const fmt=x=>String(Number(x.toPrecision(4)));
   function add(name,attrs,text){
     const node=document.createElementNS(ns,name);
     for(const [key,value] of Object.entries(attrs))node.setAttribute(key,value);

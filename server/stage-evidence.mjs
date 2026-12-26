@@ -1,3 +1,4 @@
+import { lessonReading } from "./scene-narration.mjs";
 import { sampleVariation } from "./scene-variation.mjs";
 import { strokeContacts } from "./stage-witness.mjs";
 import { beamCaption, fmtLens } from "../labs/stage-imaging-model.mjs";
@@ -39,7 +40,7 @@ function conclusions(input) {
   if (input.slider) {
     const {offset:d,source:{length:L,crossed},unit}=input.slider;
     return "横向开度 w，竖直高度 h 满足 w²+h²="+L+"²。宽度超过杆长无解。"+
-      (crossed?"两杆中点是共同铰点。":"")+(d===null?"":"P 从水平轨道上的底端 B 量 "+d+unit+"，从上端 A 量 "+(L-d)+unit+"。P=("+fmt(1-d/L)+"w, "+fmt(d/L)+"h)，轨迹两半轴 "+fmt(L-d)+" 和 "+fmt(d)+"，相等时才是圆弧。");
+      (crossed?"两杆中点是共同铰点。":"")+(d===null?"":"P 从水平轨道上的底端 B 量 "+d+unit+"，从上端 A 量 "+(L-d)+unit+"。P=("+rounded(1-d/L)+"w, "+rounded(d/L)+"h)，轨迹两半轴 "+rounded(L-d)+" 和 "+d+"，相等时才是圆弧。");
   }
   if (input.span)
     return "两支点距离 d，杆长 a,b。|a−b|≤d≤a+b 时可接合，只有严格不等时形成非退化三角形。d=0 且 a=b 时接点有无穷多种。支点不同且可接合时才读垂足、高和面积。底边有向坐标从左端起算。";
@@ -349,26 +350,27 @@ const clean = (x) =>
   String(x)
     .replace(/[\x00-\x1f<>\[\]*\x60$\\]/g, "")
     .slice(0, 36);
-const fmt = (x) => (Math.abs(x) < 1e-11 ? 0 : Number(x.toPrecision(6)));
-const pair = (xy) => "(" + xy.map(fmt).join(", ") + ")";
+
 export function stageOpening(input, evidence) {
+  const fmt = lessonReading(evidence.displayQuestion);
+  const pair = (xy) => "(" + xy.map(fmt).join(", ") + ")";
   const located=input.stops?.find(s=>s.event);
   if(located) {
     const c=input.controls.find(k=>k.key===input.driver);
     const f=input.readings.find(k=>k.key===located.event.key);
     const {value,op}=located.event;
     const threshold = {atLeast:"不低于", atMost:"不高于", above:"超过", below:"低于"}[op];
-    const action = threshold ? "首次"+threshold+fmt(located.event.target)+clean(f.unit) :
+    const action = threshold ? "首次"+threshold+located.event.target+clean(f.unit) :
       op==="first"?"达到目标":op==="min"?"取到采样低点":"取到采样高点";
-    return "沿"+clean(c.label)+"从 "+fmt(c.min)+clean(c.unit)+" 到 "+fmt(c.max)+clean(c.unit)+" 观察，"+
-      clean(f.label)+"在 "+fmt(located.set[c.key])+clean(c.unit)+(threshold?" 这一档":" 附近")+action+"，约为 "+fmt(value)+clean(f.unit)+"。";
+    return "沿"+clean(c.label)+"从 "+c.min+clean(c.unit)+" 到 "+c.max+clean(c.unit)+" 观察，"+
+      clean(f.label)+"在 "+located.set[c.key]+clean(c.unit)+(threshold?" 这一档":" 附近")+action+"，约为 "+fmt(value)+clean(f.unit)+"。";
   }
   if(input.rigging?.law){
     const law=input.rigging.law;
     if(law.system==="fixedPulley"){
       const side=law.heavy==="left"?"左":"右";
       const turn=law.turnAtSeconds;
-      return side+"边较重，加速度向下，大小为 "+fmt(law.heavyDownAcceleration)+" m/s²。两侧张力相同，都是 "+fmt(law.tensionN)+" N。"+
+      return side+"边较重，加速度向下，大小约为 "+fmt(law.heavyDownAcceleration)+" m/s²。两侧张力相同，都约为 "+fmt(law.tensionN)+" N。"+
         (turn?"到 "+fmt(turn)+" 秒时速度为零，随后反向。比较这一刻与计时起点的高度。":
          "拖动时间滑块，对照虚线量出两侧相反的位移。");
     }
@@ -421,20 +423,20 @@ export function stageOpening(input, evidence) {
   if(input.slider){
     if(read.gap>0)return "水平开度超出杆长 "+fmt(read.gap)+unit+"，缩小开度后观察两端的运动。";
     const arc=input.slider.axes?.every(v=>v>0)? "P 的轨迹是第一象限内的四分之一"+(input.slider.axes[0]===input.slider.axes[1]?"圆":"椭圆")+"弧，包含两个轴上端点。":"";
-    return arc+"水平开度 "+fmt(read.width)+unit+"，竖直高度 "+fmt(read.height)+unit+"。"+
+    return arc+"水平开度 "+read.width+unit+"，竖直高度 "+fmt(read.height)+unit+"。"+
       (input.slider.offset==null?"拖动 B，观察两条直角边的变化。":"沿水平导轨拖动 B，观察 P 的轨迹和到原点的距离。");
   }
   if (input.span) {
     const { lower, upper } = input.span;
-    const interval = "两支点相距 " + fmt(lower) + " 到 " + fmt(upper) + unit + " 时，两杆能接上。";
+    const interval = "两支点相距 " + lower + " 到 " + upper + unit + " 时，两杆能接上。";
     if (!read.reachable)
-      return interval + "当前相距 " + fmt(read.base) + unit + "，两端至少还差 " + fmt(read.gap) + unit + "。";
+      return interval + "当前相距 " + read.base + unit + "，两端至少还差 " + fmt(read.gap) + unit + "。";
     if (!read.base) return interval + "此时两支点重合，等长的两杆可以朝任意方向重合，不能围成三角形。";
     if (!read.height) return interval + "当前两杆在同一条直线上，面积为零。";
     return (
       interval +
       "底边长 " +
-      fmt(read.base) +
+      read.base +
       unit +
       " 时，高为 " +
       fmt(read.height) +
@@ -449,11 +451,11 @@ export function stageOpening(input, evidence) {
     const [base, joint, slider] = input.chain.names ?? ["基点", "铰点", "滑块"];
     const { control, reachable } = evidence.rail;
     const key = control === "gx" ? "横坐标" : control === "gy" ? "纵坐标" : "距轨道起点";
-    const intervals = reachable.map(([a,b]) => (a === b ? fmt(a) : fmt(a) + " 到 " + fmt(b)) + unit);
+    const intervals = reachable.map(([a,b]) => (a === b ? a : a + " 到 " + b) + unit);
     const domain = intervals.length
       ? slider + "沿导轨移动，" + key + "为 " + intervals.join(" 或 ") + " 时两杆能接上。"
       : "这段导轨上没有能让两杆接上的位置。";
-    const target = slider + "现在位于 " + pair(initial.goal);
+    const target = slider + "现在位于 (" + initial.goal.join(", ") + ")";
     if (initial.assembly === "unreachable")
       return domain + target + "，杆端到它至少还差 " + fmt(read.residual) + unit + "。";
     if (initial.assembly === "infinite")
@@ -467,7 +469,7 @@ export function stageOpening(input, evidence) {
     const [a, b] = input.chain.lengths;
     const working =
       "两段杆的末端距基点最短 " + fmt(Math.abs(a - b)) + unit + "，最远 " + fmt(a + b) + unit + "。";
-    const target = "目标 " + pair(initial.goal) + " 距基点 " + fmt(read.span) + unit;
+    const target = "目标 (" + initial.goal.join(", ") + ") 距基点 " + fmt(read.span) + unit;
     if (read.residual > 1e-10 * (a + b))
       return (
         working + target + "，最近能到 " + pair(initial.tip) + "，还差 " + fmt(read.residual) + unit + "。"
@@ -489,15 +491,15 @@ export function stageOpening(input, evidence) {
     const { min, max, inner, outer, fullTurn, regular } = input.assembly;
     return (
       "若主动杆转一整圈，两圆的圆心距会从 " +
-      fmt(min) +
+      min +
       unit +
       " 变到 " +
-      fmt(max) +
+      max +
       unit +
       "。两杆能接合的距离范围是 " +
-      fmt(inner) +
+      inner +
       " 到 " +
-      fmt(outer) +
+      outer +
       unit +
       "。" +
       (fullTurn
@@ -517,7 +519,7 @@ export function stageOpening(input, evidence) {
         fmt(read.total) +
         clean(current.unit) +
         " 开始，经过 " +
-        fmt(change.set.elapsed) +
+        change.set.elapsed +
         clean(current.timeUnit) +
         " 后为 " +
         fmt(change.read.total) +
@@ -529,14 +531,18 @@ export function stageOpening(input, evidence) {
       );
   }
   const fields = input.readings.filter((r) => r.key !== c.key);
-  const label = (r, at) => clean(r.label) + " " + fmt(at[r.key]) + clean(r.unit);
+  const label = (r, at) => {
+    const value = at === read ? evidence.displayInitial?.[r.key] ?? at[r.key] : at[r.key];
+    const text = fmt(value);
+    return clean(r.label) + (Number(text) === value ? " " : "约 ") + text + clean(r.unit);
+  };
   if (input.transmission?.source.kind === "belt") {
     const { rpm, angle, crossed, exampleDistance } = input.transmission.source;
     if (rpm && angle === undefined) {
       const speed = fields.find((r) => r.key === "beltSpeed");
       return (
         "主动轮每分钟转 " +
-        fmt(rpm) +
+        rpm +
         " 圈，从动轮每分钟转 " +
         fmt(read.outRPM) +
         " 圈。" +
@@ -571,7 +577,7 @@ export function stageOpening(input, evidence) {
         "把" +
         clean(c.label) +
         "调到 " +
-        fmt(other.set[c.key]) +
+        other.set[c.key] +
         clean(c.unit) +
         " 时，" +
         label(field, other.read) +
@@ -582,7 +588,7 @@ export function stageOpening(input, evidence) {
     "初始" +
     clean(c.label) +
     "为 " +
-    fmt(c.value) +
+    c.value +
     clean(c.unit) +
     "，" +
     fields

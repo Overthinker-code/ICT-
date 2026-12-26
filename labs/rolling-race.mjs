@@ -1,3 +1,4 @@
+import { readingText } from "./reading-text.mjs";
 import {dragOnCanvas} from "./experiments.mjs";
 
 export const rollingObjects={
@@ -358,7 +359,7 @@ export function rollingRace(lab){
       if(safe)safe.hidden=!m.blocked;
       slider.value=m.blocked?0:s.raceProgress;
       slider.style.setProperty("--progress",slider.value+"%");
-      clock.textContent=m.blocked?"—":m.raceTime.toFixed(3)+" s";
+      clock.textContent=m.blocked?"—":readingText(m.raceTime)+" s";
       slider.setAttribute("aria-valuetext",clock.textContent);
       for(const [i,b] of m.bodies.entries()){
         const {cells,jump,translation,spin,value}=rows[i];

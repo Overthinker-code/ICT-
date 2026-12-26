@@ -1,3 +1,5 @@
+import { readingText } from "../labs/reading-text.mjs";
+
 // One sample per settled gesture. Playback frames, navigation and a return to
 // the same value do not count as independent experiments or assessment data.
 const targets = {
@@ -32,7 +34,7 @@ export function exploration(before, after, fields, last) {
   const a = before.measurements[reading],
     b = after.measurements[reading];
   if (!field?.label || ![a, b].every(Number.isFinite)) return null;
-  const fmt = (x) => Number(x.toPrecision(5)) + (field.unit ? " " + field.unit : "");
+  const fmt = (x) => readingText(x) + (field.unit ? " " + field.unit : "");
   const turns = key === last?.key ? last.turns + 1 : 1;
   const finding =
     field.label + " · " + (fmt(a) === fmt(b) ? "约 " + fmt(a) + "，显示值未变" : fmt(a) + " → " + fmt(b));

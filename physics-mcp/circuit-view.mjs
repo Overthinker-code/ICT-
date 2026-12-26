@@ -1,3 +1,4 @@
+import { readingScript } from "./format.mjs";
 import { solveCircuitNetwork } from "./circuit-network.mjs";
 
 function activateCircuit(scene, solve) {
@@ -6,7 +7,7 @@ function activateCircuit(scene, solve) {
   const initial = {voltage:0,internalResistance:0,ratio:1,closed:1,...scene.parameters};
   const values = {...initial};
   let selected=scene.network.probe ?? scene.network.branches.find(b=>b.kind==="resistor")?.id ?? scene.network.branches[0].id;
-  const precision = number => number == null ? "未定" : String(Number(number.toPrecision(6)));
+  const precision = number => number == null ? "未定" : readingText(number);
   const ns="http://www.w3.org/2000/svg";
   function node(tag, attrs, target = svg, content) {
     const el=document.createElementNS(ns,tag);
@@ -146,5 +147,5 @@ input[type=number]{width:7.3em}input[type=range]{width:min(160px,36vw);accent-co
 <svg id="diagram" viewBox="0 0 580 287" role="img" aria-label="电路连接图，圆点代表已连接的节点"></svg><div id="stats"></div>
 <div class="controls"><label>观察支路 <select id="branch"></select></label><button id="switch"></button><button id="reset">恢复题设</button></div>
 <div id="inspect"></div><div class="controls"><label>电源电动势 <input type="number" id="voltage" min="0" max="1000" step="any"> V</label><label id="ratio-row"><span id="ratio-name"></span><input type="range" id="ratio" min="0" max="1" step=".01"><output id="ratio-out"></output></label></div>
-<p id="warning" role="status"></p><script>(${activateCircuit})(${data},${solveCircuitNetwork})</script></body></html>`;
+<p id="warning" role="status"></p><script>${readingScript}(${activateCircuit})(${data},${solveCircuitNetwork})</script></body></html>`;
 }

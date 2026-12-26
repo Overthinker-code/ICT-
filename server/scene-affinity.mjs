@@ -104,7 +104,7 @@ const contracts = [
   ],
   [
     "discrete:marks",
-    /数轴|一条线|一条直线|同一条.*?轴|number line/i,
+    /数轴|一条线|一条直线|同一条[^。！？，,；;\n]{0,6}轴|number line/i,
     /(?:[-+]?\d+(?:[./]\d+)?)[、，,\s和与至]{1,4}[-+]?\d/,
     /小数|分数|排|大小|比|标出|标到|放在|指出|谁大|谁小|compare|order|mark/i,
   ],
@@ -400,6 +400,10 @@ export function quantitativeView(q) {
   const operation = /(?:拖|调|拨|滑|拉|平移|挪动|改变|移动|拖拽)\s*(?:[A-Za-zα-ω]|.{1,10}(?:到|从|变|大小|位置|高度|角度))|(?:从|在|让|把).{0,32}\d.{0,8}(?:到|至|~|～|—).{0,15}(?:拖|调|变|滑|移|选)/i;
   const feedback = /实时|联动|观察|看[到看出]|想看|测量|显示|读[取出数]|图上|一起变|同步/;
   if (operation.test(q) && feedback.test(q)) return true;
+  // Step-through timelines are direct manipulation, too. Require an
+  // explicit visual medium so “逐步推导” stays a prose request.
+  if (/(?:图|画布|动画|视图|演示)/u.test(q) &&
+      /(?:可[以否]?|能|让.{0,3}|支持|请)?(?:逐.|单步|一步步|一.{1,3}一.{1,3})(?:操作|操控|调节|播放|回放|切换|推进|演示|查看)/u.test(q)) return true;
   // Spoken imperatives often put a long list of objects between the drawing
   // request and the gesture. Match the two intents across clauses, without
   // naming a subject or treating an isolated motion verb as a UI request.
@@ -469,7 +473,12 @@ export function sceneAffinity(query, { editing = false, priorQuery = "" } = {}) 
   // Prefer the measured x-interval or the conserved mass when both fit.
   // A pair inside parentheses belongs to a coordinate or interval. It
   // cannot on its own establish the existence of a sequence of readings.
-  if (hits.has("trace:series") && spatialIntent(q) &&
+  // A one-dimensional representation needs evidence of an actual data
+  // series or number-line task. Coordinate tuples and part attributes
+  // are not such evidence, regardless of the subject being taught.
+  if (hits.has("discrete:marks") && (spatialIntent(q) || quantitativeView(q)) &&
+      !/数轴|number line|从小到大|从大到小|按大小|标出各数|排列大小/i.test(q)) hits.delete("discrete:marks");
+  if (hits.has("trace:series") && (spatialIntent(q) || quantitativeView(q)) &&
       !/\d\s*[,，、]\s*[-+]?\d/.test(q.replace(/[（(][^()（）]*[）)]/g, ""))) hits.delete("trace:series");
   if (hits.has("accumulation") && !/面积|积分|累计|积累|integral|area/i.test(q)
       && !/宽|窗|时间框|持续|任意.{0,5}秒|连续.{0,5}秒|区间|window|interval/i.test(q))

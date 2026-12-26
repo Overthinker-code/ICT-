@@ -1,3 +1,4 @@
+import { readingText } from "./reading-text.mjs";
 // Evaluate the ideal radial pitch curve in the rotating frame. Each knot
 // is a vertex, even when the angular span is smaller than one sample.
 export function pitchCurve(profile, progress) {
@@ -129,7 +130,7 @@ export function profileChart({ stage, scene, set }, stop) {
     read.setAttribute("x", x + (x > 475 ? -12 : 12));
     read.setAttribute("y", y < 29 ? y + 21 : y - 9);
     read.setAttribute("text-anchor", x > 475 ? "end" : "start");
-    read.textContent = +v.toPrecision(5);
+    read.textContent = readingText(v);
     if (area) area.setAttribute("d", path([[min, 0], ...knots.filter(([a]) => a < u), [u, v], [u, 0]]) + "Z");
   };
 }

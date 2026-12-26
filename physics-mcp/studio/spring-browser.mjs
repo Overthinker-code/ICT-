@@ -1,7 +1,7 @@
 import {createRig} from './rig.mjs';
 import {createScenePlayback} from '../../shared/scene-playback.mjs';
+import {readingText as fmt} from '../../labs/reading-text.mjs';
 
-const fmt=(x,places=2)=>Number.isFinite(x)?Number(x.toFixed(places)).toString():'—';
 const clamp=(v,lo,hi)=>Math.max(lo,Math.min(hi,v));
 const by=id=>document.getElementById(id);
 function paintCanvas(canvas,draw){

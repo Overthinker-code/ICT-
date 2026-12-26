@@ -1,3 +1,4 @@
+import { readingText } from "./reading-text.mjs";
 import { boxSection, vec } from "../math-mcp/geometry.mjs";
 import { sectionTools } from "../math-mcp/solid-section.mjs";
 
@@ -5,7 +6,7 @@ const sectionUI = sectionTools(vec, boxSection);
 const radians=angle=>angle*Math.PI/180;
 const degrees=angle=>angle*180/Math.PI;
 const clamp=(x,a,b)=>Math.max(a,Math.min(b,x));
-const fmt=x=>String(Number(x.toPrecision(5)));
+const fmt = readingText;
 const subs=n=>[...String(n)].map(d=>"₀₁₂₃₄₅₆₇₈₉"[d]).join("");
 
 export function diagonalSlice(length,width,height){
@@ -85,7 +86,7 @@ function planeEquation(model){
     const magnitude=Math.abs(c)===1?"":fmt(Math.abs(c));
     terms.push(sign+magnitude+["x","y","z"][i]);
   }
-  const approximate=[...model.n,model.offset].some(v=>Number(v.toPrecision(5))!==v);
+  const approximate=[...model.n,model.offset].some(v=>Number(fmt(v))!==v);
   return terms.join(" ")+(approximate?" ≈ ":" = ")+fmt(model.offset);
 }
 

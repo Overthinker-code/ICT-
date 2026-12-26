@@ -1,4 +1,4 @@
-export function mountDomain(config,family,h,mountRuler,sampleChart) {
+export function mountDomain(config,family,h,mountRuler,sampleChart,displayReading) {
   const model={...family[config.type],lessonTargets:config.targets??[]};
   const get=id=>document.getElementById(id);
   const primary=get("plot"), secondary=get("secondary"), controls=new Map();
@@ -557,7 +557,7 @@ export function mountDomain(config,family,h,mountRuler,sampleChart) {
     const {ctx,w}=sheet,left=27,right=w-27;
     const position=x=>left+(right-left)*(d.total?x/d.total:0);
     const boundary=position(d.reactionDistance),x=position(d.distance);
-    const display=d.phase+"　"+h.format(d.time)+" s　·　"+h.format(d.distance)+" m　·　"+h.format(d.speed)+" m/s";
+    const display=d.phase+"　"+displayReading(d.time)+" s　·　"+displayReading(d.distance)+" m　·　"+displayReading(d.speed)+" m/s";
     road.status.textContent=display;road.canvas.setAttribute("aria-valuemax",String(d.end));
     road.canvas.setAttribute("aria-valuenow",String(Math.min(d.time,d.end)));
     road.canvas.setAttribute("aria-valuetext",display);
@@ -762,7 +762,10 @@ export function mountDomain(config,family,h,mountRuler,sampleChart) {
       const div=document.createElement("div"),small=document.createElement("small"),b=document.createElement("b");
       div.dataset.reading=r.key;
       if(mainReading.includes(r.key))div.dataset.featured="";
-      small.textContent=r.label;b.textContent=(sampleChart?sampleChart.number(r.value):h.format(r.value))+(r.unit?" "+r.unit:"");
+      small.textContent=r.label;
+      const suffix=r.unit?" "+r.unit:"";
+      b.textContent=displayReading(r.value)+suffix;
+      if(Number.isFinite(r.value))b.title=String(r.value)+suffix;
       div.append(small,b);
       const parts=current.parts;
       if(parts?.includes(r)){

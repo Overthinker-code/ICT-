@@ -1,3 +1,4 @@
+import { readingText } from "../labs/reading-text.mjs";
 // Author rates as changes of regime (step) or instantaneous samples (linear).
 // Both are bounded stocks. A ramp must never become a step by omission.
 export const balanceGuide =
@@ -298,7 +299,7 @@ export function verifyBalance(info, frame) {
       const visible = from !== "Rim" || displayed > 0;
       const type = displayed > 0 && from !== "Demand" ? "arrow" : "guide";
       const caption = dynamic
-        ? label + " = " + Number(displayed.toPrecision(5)) + (units ? " " + units : "")
+        ? label + " = " + readingText(displayed) + (units ? " " + units : "")
         : flowCaption(label, value, units);
       require(shown.length === Number(visible) &&
         (!visible || (shown[0].type === type && shown[0].label === caption)), label +

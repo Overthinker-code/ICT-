@@ -1,3 +1,4 @@
+import { readingScript, axisLabels } from "../format.mjs";
 import { opticalFields, readLight, slitIntensity } from "../models.mjs";
 import { slitSweep } from "../../shared/instrument-scenes.mjs";
 
@@ -100,7 +101,7 @@ export function electronPath(energy,reverse,t) {
 function mountLight(initial,bounds,sweep) {
   const $=id=>document.getElementById(id), canvas=$("bench"),g=canvas.getContext("2d");
   const clamp=(x,a,b)=>Math.max(a,Math.min(x,b)), tau=2*Math.PI;
-  const fmt=(x,n=3)=>Number.isFinite(x)?(x!==0 && Math.abs(x)<.001?x.toExponential(2):String(+x.toFixed(n))):"—";
+  const fmt=readingText;
   const systemReduced=matchMedia("(prefers-reduced-motion: reduce)").matches;
   let reduce=systemReduced;
   let p={...initial}, r=readLight(p), playing=!reduce, tick=0, prev=0, frame=0, focus="", dragging=false;
@@ -187,7 +188,7 @@ function mountLight(initial,bounds,sweep) {
     num.onchange=()=>{
       const v=num.valueAsNumber;
       if(!Number.isFinite(v)||!num.checkValidity()){
-        num.value=fmt(p[key],6);
+        num.value=p[key];
         $("feedback").textContent="可调范围为 "+bounds[key].min+" 到 "+bounds[key].max+" "+unit+"。";
       } else edit(key,v);
     };
@@ -207,9 +208,9 @@ function mountLight(initial,bounds,sweep) {
       }
       if(key==="separation")el.min=Math.max(.01,(Math.floor(p.slitWidth*100)+1)/100);
       el.value=p[key];
-      if(document.activeElement!==$("edit-"+key))$("edit-"+key).value=fmt(p[key],6);
+      if(document.activeElement!==$("edit-"+key))$("edit-"+key).value=p[key];
       el.style?.setProperty("--pct",100*(p[key]-el.min)/(el.max-el.min)+"%");
-      el.setAttribute("aria-valuetext",fmt(p[key],6)+" "+unit);
+      el.setAttribute("aria-valuetext",fmt(p[key])+" "+unit);
     }
     $("params").classList.toggle("tube",photo());
     for(const el of document.querySelectorAll("[data-panel]"))el.setAttribute("aria-pressed",+el.dataset.panel===p.panel);
@@ -242,8 +243,8 @@ function mountLight(initial,bounds,sweep) {
     canvas.setAttribute("aria-valuemin",String(photo()?0:bottom()));
     canvas.setAttribute("aria-valuemax",String(photo()?voltageMax():top()));
     canvas.setAttribute("aria-valuenow",String(photo()?p.reverse:p.probe));
-    canvas.setAttribute("aria-valuetext",photo()?fmt(p.reverse,5)+" 伏，"+(r.arrival?"有光电流":"无光电流"):
-      fmt(p.probe,6)+" 毫米，相对光强 "+fmt(r.intensity,5));
+    canvas.setAttribute("aria-valuetext",photo()?fmt(p.reverse)+" 伏，"+(r.arrival?"有光电流":"无光电流"):
+      fmt(p.probe)+" 毫米，相对光强 "+fmt(r.intensity));
     $("chart-caption").textContent=photo()?"最大初动能与频率":r.firstZero?"屏上相对光强 · 虚线为双开衍射包络":"屏上相对光强";
     $("chart").setAttribute("aria-label",photo()?"在曲线上拖动光频率":"在光强曲线上拖动探针");
     $("chart").setAttribute("aria-valuemin",String(photo()?0:bottom()));
@@ -260,23 +261,23 @@ function mountLight(initial,bounds,sweep) {
     let row, message;
     if(photo()){
       row=[["光子能量",fmt(r.photon)+" eV"],["截止频率",fmt(r.threshold/1e14)+" ×10¹⁴ Hz"],
-        ["最大初动能",r.energy===null?"无逸出":fmt(r.energy,5)+" eV"],["遏止电压",r.energy===null?"—":fmt(r.stopping,5)+" V"]];
+        ["最大初动能",r.energy===null?"无逸出":fmt(r.energy)+" eV"],["遏止电压",r.energy===null?"—":fmt(r.stopping)+" V"]];
       message=(!p.frequency || !p.brightness)?"光源关闭。这里显示的是按频率计算的单光子能量条件，当前没有入射光子。":
         r.energy===null?"光子还差 "+fmt(p.work-r.photon)+" eV 才能克服逸出功。增加通量会让更多光子打在金属上，仍然没有电子飞出。":
         r.energy===0?"光子能量刚好抵消逸出功。最大初动能为零，电子无法自行飞到收集极。":
-        !r.arrival?"有电子逸出，但反向电场使它减速。"+(Math.abs(r.energy-p.reverse)<1e-12?"最快的电子恰好在收集极处速度降为零，没有持续光电流。":"最快的电子只走过板间距的 "+fmt(100*r.energy/p.reverse,2)+"% 就折返。"):
+        !r.arrival?"有电子逸出，但反向电场使它减速。"+(Math.abs(r.energy-p.reverse)<1e-12?"最快的电子恰好在收集极处速度降为零，没有持续光电流。":"最快的电子只走过板间距的 "+fmt(100*r.energy/p.reverse)+"% 就折返。"):
         "一个光子交出 "+fmt(r.photon)+" eV，先用掉 "+fmt(p.work)+" eV 克服逸出功。最快的电子到达收集极时还剩 "+fmt(r.energy-p.reverse)+" eV。";
     } else {
       const incoherent=p.blocked||p.marked;
-      row=[[p.panel===1?"累计落点":"中央到第一暗纹",p.panel===1?p.hits+" 次":fmt(incoherent?r.firstZero:r.spacing/2,6)+" mm"],
-        incoherent&&r.firstZero?["中央相对光强",p.blocked?"0.25":"0.5"]:["干涉间距",p.marked?"无条纹":fmt(r.spacing,5)+" mm"],["探针位置",fmt(p.probe,6)+" mm"],["相对光强",r.intensity<1e-15?"0":fmt(r.intensity,5)]];
+      row=[[p.panel===1?"累计落点":"中央到第一暗纹",p.panel===1?p.hits+" 次":fmt(incoherent?r.firstZero:r.spacing/2)+" mm"],
+        incoherent&&r.firstZero?["中央相对光强",p.blocked?"0.25":"0.5"]:["干涉间距",p.marked?"无条纹":fmt(r.spacing)+" mm"],["探针位置",fmt(p.probe)+" mm"],["相对光强",r.intensity<1e-15?"0":fmt(r.intensity)]];
       message=p.marked?"两屏按相同数量分别模拟。中间保留无标记的对照，右边两条路径可区分，干涉项消失。增加落点，比较两屏上亮带的变化。":
         p.panel===1?"一次探测只留下一个亮点。"+(p.hits<100?"按「累积 1,000 个」，看中间的落点统计怎样变化。":"中间各横条表示相应高度的落点数。"+(r.firstZero?"试着遮住一条缝，再累积一组对照。":"试试标记路径后重新累积。")):
         "上下拖动屏上的白色探针，光程差约为 "+fmt(Math.abs(p.probe)/r.spacing)+" 个波长。"+(r.intensity>.97?"这里两列波几乎同相，形成亮纹。":r.intensity<.03?"这里两列波几乎反相，形成暗纹。":"继续向相邻的暗纹移动，观察两列波如何抵消。");
-      if(p.blocked)message="只开"+(p.blocked===1?"下":"上")+"缝。双缝细条纹消失，单缝衍射仍在。第一暗纹距中央 "+fmt(r.firstZero,5)+" mm。"+(p.panel===1?"点「累积 1,000 个」，对比两屏的形状。":"");
+      if(p.blocked)message="只开"+(p.blocked===1?"下":"上")+"缝。双缝细条纹消失，单缝衍射仍在。第一暗纹距中央 "+fmt(r.firstZero)+" mm。"+(p.panel===1?"点「累积 1,000 个」，对比两屏的形状。":"");
       else if(p.marked&&r.firstZero)message="两条缝都通光，但路径已标记。干涉消失，两个单缝的光强相加，中央是只开一缝的两倍。";
       else if(r.firstZero&&p.panel===0)message="双缝产生细条纹，缝宽决定衍射包络。拖动探针，比较中央与两侧的亮纹。";
-      if(center!==0)message="当前屏幕中心位于 "+fmt(center,6)+" mm。"+message;
+      if(center!==0)message="当前屏幕中心位于 "+fmt(center)+" mm。"+message;
       if(Math.abs(p.probe)>50*p.distance)message="探针已超出本演示的近轴范围，数值仅为公式外推。请点「探针归中」。";
     }
     row.forEach(([k,v],i)=>{
@@ -299,7 +300,7 @@ function mountLight(initial,bounds,sweep) {
     if(!Number.isFinite(v)||!bounds[k]||v<bounds[k].min||v>bounds[k].max)return;
     if(k==="slitWidth" && (v>=p.separation || v===0&&p.blocked) || k==="separation"&&v<=p.slitWidth){
       $("feedback").textContent="每条缝的宽度必须小于缝距，遮住一缝时需要正的缝宽。";
-      $("edit-"+k).value=fmt(p[k],6);
+      $("edit-"+k).value=p[k];
       return;
     }
     if(p[k]!==v && ["wavelength","separation","distance","slitWidth"].includes(k)){
@@ -468,7 +469,7 @@ function mountLight(initial,bounds,sweep) {
       line(171,y,191,y,"#d9e5f79c");
       grip(171,y,focus==="separation");
     }
-    label("d = "+fmt(p.separation,4)+" mm",compact()?133:182,compact()?290:270,activeColor("separation"),14,"center",204);
+    label("d = "+fmt(p.separation)+" mm",compact()?133:182,compact()?290:270,activeColor("separation"),14,"center",204);
     if(!single){
       line(236,236,455,236,"#90a6bb");for(const x of [236,455])line(x,231,x,241,"#90a6bb");
       box(266,compact()?198:209,158,compact()?35:23,"#081728be",6);
@@ -481,17 +482,17 @@ function mountLight(initial,bounds,sweep) {
       if(lastHit&&tick-lastHitTime<.3)glow(482+lastHit.x*93,146+lastHit.y*93,3,color);
     }else interference(color);
     for(let i=-3;i<=3;i++)if(i)line(581,146-i*23.5,586,146-i*23.5,"#718fa0");
+    const ticks=axisLabels([center-e,center,center+e],fmt);
     for(const i of [-1,0,1]){
       const y=146-i*94;
       line(581,y,586,y,"#c2d5df",1.3);
-      const value=+(center+i*e).toPrecision(4);
-      label(fmt(value,6),634,y+5,"#d8e7f8",12,"right",41);
+      label(ticks[i+1],634,y+5,"#d8e7f8",12,"right",41);
     }
     const y=screenY();
     line(475,y,579,y,"#091a2aad",3.5);
     line(475,y,579,y,"#ffffffdf",1.1);
     grip(478,y,focus==="probe");
-    label("y = "+fmt(p.probe,4)+" mm",536,compact()?290:270,activeColor("probe","#c2d7e4"),13,"center",184);
+    label("y = "+fmt(p.probe)+" mm",536,compact()?290:270,activeColor("probe","#c2d7e4"),13,"center",184);
     label(fmt(p.wavelength)+" nm",55,compact()?228:217,color,14,"center",95);
   }
   const knob=()=>281+140*Math.min(1,p.reverse/voltageMax());
@@ -514,7 +515,7 @@ function mountLight(initial,bounds,sweep) {
     // determine whether one photon can free an electron.
     const high=Math.max(r.photon,p.work);
     const meter=(y,value,title,color)=>{
-      label(title+"  "+fmt(value,3)+" eV",103,y,color,13,"center",191);
+      label(title+"  "+fmt(value)+" eV",103,y,color,13,"center",191);
       box(26,y+7,154,5,"#3b5266",2.5);
       if(value>0)box(26,y+7,154*value/high,5,color,2.5);
     };
@@ -528,7 +529,7 @@ function mountLight(initial,bounds,sweep) {
     // disappear before reaching either plate. Compress only the display clock.
     const flightRate=emit?Math.max(.6,.66/Math.sqrt(r.energy)):1;
     const phase=tick+delay+.35;
-    const beam="光子 · "+(nm()<380?"紫外":nm()>780?"红外":fmt(nm(),0)+" nm");
+    const beam="光子 · "+(nm()<380?"紫外":nm()>780?"红外":Math.round(nm())+" nm");
     label(on?beam:"光源关闭",compact()?93:78,30,activeColor("frequency","#d8e9fd"),14,"center",150);
     label(compact()?"阴极 K":"金属薄膜阴极  K",242,30,activeColor("work"));label("收集极  A",516,30);
     line(242,38,242,90,"#9eafbf",1,[4,4]);line(516,38,516,90,"#9eafbf",1,[4,4]);
@@ -550,7 +551,7 @@ function mountLight(initial,bounds,sweep) {
       g.beginPath();g.moveTo(78,84);g.lineTo(239,105);g.lineTo(239,152);g.lineTo(78,96);g.closePath();g.fill();g.restore();
     }
     g.save();g.translate(79,90);g.rotate(.22);source(0,0,light);g.restore();
-    label("通量 "+fmt(p.brightness,2)+"%",78,153,activeColor("brightness","#bdd0df"),13,"center",145);
+    label("通量 "+fmt(p.brightness)+"%",78,153,activeColor("brightness","#bdd0df"),13,"center",145);
     if(p.reverse>0&&emit){
       for(const x of [337,394,451]){
         line(x,91,x-28,91,"#d5e5f073",1.2);line(x-22,87,x-28,91,"#d5e5f073");line(x-22,95,x-28,91,"#d5e5f073");
@@ -591,7 +592,7 @@ function mountLight(initial,bounds,sweep) {
     }
     line(281,240,knob(),240,"#f1be74",3);grip(knob(),240,focus==="reverse");
     label("+",259,230,"#f5c278",18);label("−",445,230,"#d1e6fa",18);
-    label("反向电压 "+fmt(p.reverse,5)+" V",351,compact()?296:277,activeColor("reverse","#e2e9f1"),14,"center",225);
+    label("反向电压 "+fmt(p.reverse)+" V",351,compact()?296:277,activeColor("reverse","#e2e9f1"),14,"center",225);
     orb(516,239,21,r.arrival?"#66cdb3":"#7d90a8");orb(516,239,19,"#0d2236");
     label("μA",516,245,r.arrival?"#91ffe1":"#b3bfd4",14,"center",30);
     if(r.arrival)glow(547,239,3.4,"#7ef1cb");else orb(547,239,3.4,"#8397a7");
@@ -635,7 +636,7 @@ function mountLight(initial,bounds,sweep) {
     const X=x=>46+536*(x-lower)/(upper-lower),Y=y=>99-78*y/high;
     ctx.setTransform(2,0,0,2,0,0);ctx.clearRect(0,0,640,136);ctx.textAlign="center";ctx.font=(compact()?20:14)+"px system-ui";
     ctx.fillStyle="#425666";ctx.strokeStyle="#bacacb";ctx.lineWidth=1;ctx.beginPath();ctx.moveTo(46,14);ctx.lineTo(46,99);ctx.lineTo(582,99);ctx.stroke();
-    ctx.fillText(fmt(high,2),22,25,44);ctx.fillText(fmt(lower),54,123,104);ctx.fillText(fmt(upper),582,123,108);
+    ctx.fillText(fmt(high),22,25,44);ctx.fillText(fmt(lower),54,123,104);ctx.fillText(fmt(upper),582,123,108);
     ctx.fillText(photo()?"光频率 / 10¹⁴ Hz":"探测位置 / mm",319,124);
     if(photo()){ctx.fillText("eV",21,62);ctx.fillText("截止",X(r.threshold/1e14),87);}
     if(photo()){
@@ -943,7 +944,7 @@ details{border-block-start:1px solid #dae5e4;padding:8px 0}summary{cursor:pointe
 <details id="theory"><summary id="chart-caption">辅助图</summary><canvas width="1280" height="272" id="chart" role="slider" tabindex="0"></canvas>
 <input id="space" type="range" aria-label="探测位置"></details>
 <p id="note"></p></main>
-<script>
+<script>${readingScript}${axisLabels}
 ${slitIntensity}
 ${readLight}
 ${lightReadings}

@@ -66,6 +66,12 @@ export function arrange(captions, obstacles, view, cache = new Map()) {
         const box = rect(center, w, h);
         const lead = { x: clamp(a.x, box.x, box.x + w), y: clamp(a.y, box.y, box.y + h) };
         let rank = ring * 12 + i + (old && old.direction !== i ? 19 : 0);
+        // Prefer a caption in front of a vector tip. Behind a short arrow
+        // it can be mistaken for another vector of the same origin.
+        if (item.outward) {
+          const advance = (center.x - a.x) * item.outward.x + (center.y - a.y) * item.outward.y;
+          rank += Math.max(0, 8 - advance) * 1.8;
+        }
         const len = Math.hypot(lead.x - a.x, lead.y - a.y);
         rank += Math.max(0, radius + 5 - len) * 28 + len * 0.1;
         // Collision costs only increase. Long trails and linkages can have

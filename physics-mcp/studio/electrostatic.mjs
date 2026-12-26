@@ -1,3 +1,4 @@
+import { readingScript } from "../format.mjs";
 // SI distances, nanocoulombs. The same evaluator drives the MCP tool,
 // the displayed vectors and the samples along field lines in the browser.
 export function electricAt(p,x=p.x,y=p.y){
@@ -62,7 +63,7 @@ function mountField({current,original,fields},electricAt,fieldZero){
   const red="#bd4937",blue="#3867bc",ink="#183c41",teal="#007869";
   const TAU=Math.PI*2,clamp=(x,a,b)=>Math.max(a,Math.min(b,x));
   const valid=(key,x)=>Number.isFinite(x)&&x>=fields[key].min&&x<=fields[key].max;
-  const fmt=x=>x==null?"—":Math.abs(x)>99999||x&&Math.abs(x)<.001?x.toExponential(2):String(+x.toPrecision(5));
+  const fmt=readingText;
   const tag=(id,text)=>{if(el(id).textContent!==text)el(id).textContent=text;};
   const p={...current},keys=Object.keys(fields);
   const mid=()=>({x:(p.x1+p.x2)/2,y:(p.y1+p.y2)/2});
@@ -529,5 +530,5 @@ export function renderElectrostatic(scene){
 <div class="coordinates">${positions}</div>
 <label>字号 <input type="range" id="size" min="12" max="22" value="15"></label></details>
 <footer>场强单位 N/C，电势单位 V。分矢量与合矢量在同一位置按同一比例显示，移点时自动缩放。${assumption}</footer>
-</main><script>(${mountField})(${data},${electricAt},${fieldZero});</script></html>`;
+</main><script>${readingScript}(${mountField})(${data},${electricAt},${fieldZero});</script></html>`;
 }

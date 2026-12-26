@@ -1,5 +1,135 @@
-import { fail } from "./experiment-rules.mjs";
+import { fail, same } from "./experiment-rules.mjs";
 import { rateUnitScale } from "./scene-invariant-rates.mjs";
+
+// Independent of the construction solver. Read only the boundaries that the
+// painter actually receives, including changes of radius and topology.
+const offset = (p, q) => ({ x: p.x - q.x, y: p.y - q.y });
+const det = (a, b) => a.x * b.y - a.y * b.x;
+const norm = (p) => Math.hypot(p.x, p.y);
+function signedArea(v) {
+  return v.reduce((sum, p, i) => sum + det(offset(p, v[0]), offset(v[(i + 1) % v.length], v[0])), 0) / 2;
+}
+function areaOf(o) {
+  return o.type === "circle" ? Math.PI * o.r ** 2 : Math.abs(signedArea(o.nodes));
+}
+
+// Split every oriented edge at its circle crossings. Integrate triangles on
+// interior pieces and signed sectors on exterior pieces (including wrap).
+function circleEdges(circle, polygon) {
+  const r = circle.r,
+    v = polygon.nodes.map((p) => offset(p, circle.nodes[0]));
+  let twice = 0;
+  for (let i = 0; i < v.length; i++) {
+    const a = v[i],
+      b = v[(i + 1) % v.length],
+      d = offset(b, a);
+    const square = d.x * d.x + d.y * d.y;
+    const mid = -(a.x * d.x + a.y * d.y) / square;
+    const half = Math.sqrt(Math.max(0, (r * r - det(a, d) ** 2 / square) / square));
+    const cuts = [0, ...[mid - half, mid + half].filter((t) => t > 0 && t < 1), 1];
+    const at = (t) => ({ x: a.x + t * d.x, y: a.y + t * d.y });
+    for (let j = 1; j < cuts.length; j++) {
+      const lo = cuts[j - 1],
+        hi = cuts[j],
+        p = at(lo),
+        q = at(hi);
+      twice += norm(at((lo + hi) / 2)) < r ? det(p, q) : r * r * Math.atan2(det(p, q), p.x * q.x + p.y * q.y);
+    }
+  }
+  return Math.abs(twice) / 2;
+}
+
+// Intersection vertices consist of contained corners and edge crossings.
+// Sort around an interior point rather than reusing the clipping algorithm.
+function convexCorners(a, b) {
+  const points = [];
+  const edges = (v) => v.map((p, i) => [p, offset(v[(i + 1) % v.length], p)]);
+  const left = edges(a),
+    right = edges(b);
+  const collect = (v, w, sides) => {
+    const sign = Math.sign(signedArea(w));
+    for (const p of v) if (sides.every(([q, e]) => sign * det(e, offset(p, q)) >= 0)) points.push(p);
+  };
+  collect(a, b, right);
+  collect(b, a, left);
+  for (const [p, u] of left)
+    for (const [q, v] of right) {
+      const den = det(u, v);
+      if (!den) continue;
+      const d = offset(q, p),
+        t = det(d, v) / den,
+        s = det(d, u) / den;
+      if (t >= 0 && t <= 1 && s >= 0 && s <= 1) points.push({ x: p.x + t * u.x, y: p.y + t * u.y });
+    }
+  if (points.length < 3) return 0;
+  const center = (k) => points.reduce((sum, p) => sum + (p[k] - points[0][k]), 0) / points.length;
+  const x = center("x"),
+    y = center("y"),
+    o = points[0];
+  const angle = (p) => Math.atan2(p.y - o.y - y, p.x - o.x - x);
+  return Math.abs(signedArea(points.sort((p, q) => angle(p) - angle(q))));
+}
+
+function intersection(a, b) {
+  if (!a || !b || ![a, b].every((o) => o.type === "circle" || o.nodes.length >= 3)) return 0;
+  if (a.type !== "circle") return b.type === "circle" ? circleEdges(b, a) : convexCorners(a.nodes, b.nodes);
+  if (b.type !== "circle") return circleEdges(a, b);
+  const d = norm(offset(a.nodes[0], b.nodes[0])),
+    R = Math.max(a.r, b.r),
+    r = Math.min(a.r, b.r);
+  if (d >= R + r) return 0;
+  if (d <= Math.abs(R - r)) return Math.PI * Math.min(R, r) ** 2;
+  // Measure the half chord on the smaller disk. Use the series in h/R
+  // for thin caps so a wide disk never cancels the small disk's area.
+  const x = d > R / 2 ? ((d - R) * (d + R) + r * r) / (2 * d) : (d - ((R - r) * (R + r)) / d) / 2;
+  const h = Math.sqrt(Math.max(0, (r - x) * (r + x)));
+  const z = Math.min(1, h / R),
+    t = z * z;
+  const cap = z < 0.01 ? z * t * (2 / 3 + t * (1 / 5 + (t * 3) / 28)) : Math.asin(z) - z * Math.sqrt(1 - t);
+  return r * r * Math.atan2(h, x) - x * h + R * R * cap;
+}
+
+// Independently reconstruct the half-angle from the two chord lengths
+// of the unit circle. Do not read the generated ray components or formula.
+export function inspectAngles(readings, points, vars) {
+  for (const field of readings) {
+    const [a,b,c] = field.angle.map(id => points[id]);
+    const direction = p => {
+      const u = offset(p,b), length = norm(u);
+      const scale = Math.max(Math.abs(b.x),Math.abs(b.y),Math.abs(p.x),Math.abs(p.y));
+      if (!(length > 16 * Number.EPSILON * scale))
+        fail("angle", "夹角 " + field.key + " 的端点与顶点重合或过近，无法确定方向。");
+      return {x:u.x/length, y:u.y/length};
+    };
+    const u = direction(a), v = direction(c);
+    const half = Math.atan2(norm(offset(u,v)),Math.hypot(u.x+v.x,u.y+v.y));
+    if (!["°","rad"].includes(field.unit))
+      fail("angle", "三点夹角单位只能是 ° 或 rad。");
+    same("夹角 " + field.key, vars[field.key], half * (field.unit === "°" ? 360 / Math.PI : 2));
+  }
+}
+
+export function inspectOverlaps(input, visible, vars) {
+  const named = new Map(visible.map((o) => [input.objects[o.index].shape, o]));
+  for (const r of input.readings) {
+    if (!r.overlap) continue;
+    for (const id of r.overlap) {
+      const source = input.objects.find((o) => o.shape === id),
+        actual = named.get(id);
+      if (source?.type === "clip") continue; // May shrink to an edge, point or empty set.
+      if (!actual || actual.type !== (source?.type === "contour" ? "area" : source?.type))
+        fail("area", "交集边界必须与实际圆盘或多边形一致。");
+    }
+    const [a, b] = r.overlap.map((id) => named.get(id));
+    const common = intersection(a, b);
+    const unit = r.unit === "%" ? 100 : 1;
+    const whole = named.get(r.fractionOf);
+    const area = r.fractionOf == null ? 1 : whole && areaOf(whole);
+    if (!(area > 0)) fail("area", "覆盖率的基准区域必须有正面积。");
+    const scale = a && b ? Math.min(areaOf(a), areaOf(b)) : 0;
+    same("可见交集 " + r.key, vars[r.key], (common / area) * unit, (scale / area) * unit);
+  }
+}
 
 // Audit the polygon from edge trapezoids rather than using the renderer’s triangulation.
 // A collapsed figure has zero area. A proper crossing does not define a simple region.
@@ -192,6 +322,7 @@ export function measuredRegions(input) {
       .replace(/(?:的)?(?:区域|面积|部分|多边形|area)$/i, "");
   const bindings = [];
   for (const r of input.readings) {
+    if (r.overlap) continue;
     if (r.fractionOf) {
       const part = regions.find(o => o.shape===r.region), whole = regions.find(o => o.shape===r.fractionOf);
       if (!part || !whole || part===whole || part.show!=null || whole.show!=null ||
@@ -200,7 +331,6 @@ export function measuredRegions(input) {
       bindings.push({...r, whole:whole.points});
       continue;
     }
-    if (r.overlap) continue;
     if (r.area) bindings.push(r);
     if (
       !r.area &&

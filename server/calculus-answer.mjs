@@ -1,16 +1,24 @@
+import { lessonReading } from "./scene-narration.mjs";
 import { polynomialTools } from "../math-mcp/domains/polynomial.mjs";
 import { canvasCue } from "../shared/canvas-lesson.mjs";
 
-const number = value => Number(value.toPrecision(6)).toString()
-  .replace(/e([+-]?\d+)$/, (_, exponent) => "\\times 10^{" + Number(exponent) + "}");
+// Format numeric observations only at the last step. Endpoints and exact
+// coefficients must survive unrounded, even next to an approximate area.
+const tex = text => text.replace(/e([+-]?\d+)$/i, (_, exp) => "\\times 10^{" + Number(exp) + "}");
+const literal = value => tex(String(value));
+function displayedNumber(question) {
+  const format = lessonReading(question);
+  return value => tex(format(value));
+}
 
 export function calculusSampling(parameters) {
   return ["左端点", "中点", "右端点"][parameters.sample];
 }
 
 export function calculusOpening({
-  scene, measurements = {}, defaults = scene.parameters, verified, lessonTargets, artifactId,
+  scene, measurements = {}, defaults = scene.parameters, verified, lessonTargets, artifactId, displayQuestion,
 }) {
+  const number = displayedNumber(displayQuestion);
   const { mode = "relationship" } = scene.inputs;
   const { a, b, n, x0 } = defaults;
   const { riemann, integral, positive, negative, secant, derivative, added, areaRate, height } = measurements;
@@ -25,7 +33,7 @@ export function calculusOpening({
     const signed = lessonTargets?.find(item => item.action.key === "signed");
     if (!regions?.length || !signed || !artifactId) return opening;
     const pieces = regions.map(({ from, to, area }) =>
-      "在 $[" + number(from) + ", " + number(to) + "]$ 上，有向面积约为 $" + number(area) + "$");
+      "在 $[" + literal(from) + ", " + literal(to) + "]$ 上，有向面积约为 $" + number(area) + "$");
     return opening + "\n\n" + canvasCue(artifactId + "-" + signed.id) +
       "**按函数的正负分段。** " + (b<a?"先从左往右计算，最后把分段和取反。":"") + pieces.join("。") + "。" +
       "上方区域的面积合计约为 $" + number(positive) + "$，下方区域的面积大小合计约为 $" +
@@ -79,7 +87,7 @@ function polynomialPrimitive(expression, variable) {
   for (const [degree, coefficient] of [...powers].sort((a, b) => b[0] - a[0])) {
     if (!coefficient) continue;
     const exponent = degree + 1, magnitude = Math.abs(coefficient), ratio = magnitude / exponent;
-    const factor = ratio === 1 ? "" : Number.isInteger(ratio) ? number(ratio) : "\\frac{" + number(magnitude) + "}{" + exponent + "}";
+    const factor = ratio === 1 ? "" : Number.isInteger(ratio) ? literal(ratio) : "\\frac{" + literal(magnitude) + "}{" + exponent + "}";
     primitive += (coefficient < 0 ? "-" : primitive ? "+" : "") + factor + variable + (degree ? "^{" + exponent + "}" : "");
   }
   return primitive || "0";
@@ -110,7 +118,7 @@ function completeTrigPeriods(expression,a,b,measured){
   return {cycles,half:"\\frac{"+half+"}{\\pi}",area:"\\frac{"+2*half+"}{\\pi}"};
 }
 
-function partitionComparison(expression, {a,b,n,sample}, m) {
+function partitionComparison(expression, {a,b,n,sample}, m, number) {
   const direction=m.error===0?"在当前计算精度内两者一致":m.riemann>m.integral?"此次取样高估了有向积分":"此次取样低估了有向积分";
   const width=Math.abs(b-a)/n;
   const first=Math.min(a,b)+width*sample/2;
@@ -140,6 +148,7 @@ export function verifiedCalculusLesson(result, plan) {
   const { scene, measurements: m, defaults: p } = result;
   const { mode, expression } = scene.inputs;
   const v = plan.variable;
+  const number = displayedNumber(result.displayQuestion);
   const opening = calculusOpening(result);
   if (!opening) return;
   const finite = (...values) => values.every(Number.isFinite);
@@ -160,37 +169,37 @@ export function verifiedCalculusLesson(result, plan) {
     const at=tools.texFraction(x), derivative=tools.expression(derived,true);
     const location=plan.examplePoint?"题目没有指定切点，示例取 $P("+at+","+tangent.y+")$。":"固定 $P$ 的横坐标 $x_0="+at+"$。";
     return [
-      readLesson(result,"secant","**先看两点之间。** "+location+"把 $Q$ 放在"+(m.interval<0?"左侧":"右侧")+" $h="+number(m.interval)+"$ 处。图中割线斜率 $\\frac{f(x_0+h)-f(x_0)}{h}$ 约为 $"+number(m.secant)+"$，它描述这段区间的平均变化率。"),
+      readLesson(result,"secant","**先看两点之间。** "+location+"把 $Q$ 放在"+(m.interval<0?"左侧":"右侧")+" $h="+literal(m.interval)+"$ 处。图中割线斜率 $\\frac{f(x_0+h)-f(x_0)}{h}$ 约为 $"+number(m.secant)+"$，它描述这段区间的平均变化率。"),
       readLesson(result,"tangent","**让两点靠近。** 对每项用幂法则 $(x^n)'=n x^{n-1}$，常数项的导数为零。于是 $f'(x)="+derivative+"$，代入得 $f'("+at+")="+tangent.slope+"$。过切点 $P("+at+","+tangent.y+")$，用点斜式 $y-f(x_0)=f'(x_0)(x-x_0)$ 得切线 $y="+tangent.line+"$。分别从两侧将 Q 拖近 P，观察割线斜率趋向这个值。两点重合时差商本身没有定义。")
     ].join("\n\n");
   }
   if (mode === "integral") {
     const regions=result.verified.signedRegions??[];
     if(!finite(m.positive,m.negative,m.integral,m.riemann,m.error))return;
-    if(p.a===p.b)return readLesson(result,"signed","**两个端点重合。** 当前 $a=b="+number(p.a)+"$，区间宽度为零，有向积分、轴上面积、轴下面积与几何总面积均为 $0$。拖开两个端点，再交换它们，就能比较积分的两个方向。");
+    if(p.a===p.b)return readLesson(result,"signed","**两个端点重合。** 当前 $a=b="+literal(p.a)+"$，区间宽度为零，有向积分、轴上面积、轴下面积与几何总面积均为 $0$。拖开两个端点，再交换它们，就能比较积分的两个方向。");
     const primitive = polynomialPrimitive(expression, v);
     const pText = primitive === null
       ? "画布用适应曲线变化的数值积分作参考。分段数值只给到读数精度。"
-      : "逐项找原函数 $F(" + v + ")=" + primitive + "$。各段用右端点的 $F$ 值减左端点的 $F$ 值，整个有向积分是 $F(" + number(p.b) + ")-F(" + number(p.a) + ")\\approx " + number(m.integral) + "$。";
+      : "逐项找原函数 $F(" + v + ")=" + primitive + "$。各段用右端点的 $F$ 值减左端点的 $F$ 值，整个有向积分是 $F(" + literal(p.b) + ")-F(" + literal(p.a) + ")\\approx " + number(m.integral) + "$。";
     const total=Number.isFinite(m.geometricArea)?m.geometricArea:m.positive+m.negative;
     const relation=plan.compareGap?" 两者相差约 $"+number(Math.max(0,total-m.integral))+"$。"+
       (p.a<=p.b?"轴下部分在积分中取负，在总面积里取正，所以差值是负面积大小的两倍。":"上下限反向后，轴上部分在积分中取负，所以差值是正面积的两倍。"):"";
     const signed = readLesson(result, "signed",
       "**按过零点分段。** " + (p.a>p.b?"以下各段先按从左到右算，按题设反向积分时再将总和取反。":"") + (regions.length===0?"各区段按实际有向面积汇总。":regions.length===1?"这个区间内没有需要分开的变号点。":"") + regions.map(({from, to, area}) =>
-        "$[" + number(from) + "," + number(to) + "]$ 的积分 $\\approx " + number(area) + "$").join("，") +
+        "$[" + literal(from) + "," + literal(to) + "]$ 的积分 $\\approx " + number(area) + "$").join("，") +
       "。\n\n" + pText + " 正面积约为 $" + number(m.positive) + "$，负面积的大小约为 $" + number(m.negative) +
       "$。几何总面积把它们相加，约为 $" + number(total) + "$。有向积分按区间方向求差，约为 $" + number(m.integral) + "$。" + relation +
       (plan.flow ? " 这里有向积分是净流入，负值表示流出的量更多。总流量把两个方向都计入。若流量单位是体积每秒，积分结果的单位就是体积。" : ""));
     const rectangles = readLesson(result, "rectangles",
       "**用矩形逼近。** 等分区间后，每块的有向面积是 $" + (plan.flow ? "q" : "f") + "(" + v + "_i)\\,\\Delta " + v + "$。以 " + p.n +
       " 个矩形为例，" + calculusSampling(p) + "取样，黎曼和约为 $" + number(m.riemann) + "$，和参考值相差约 $" +
-      number(m.error) + "$。"+(plan.explicitSample?partitionComparison(expression,p,m):"")+"保持区间，先切换取样位置，再增加矩形数量。曲线连续时，各种固定取样规则都会趋向同一个有向积分。");
+      number(m.error) + "$。"+(plan.explicitSample?partitionComparison(expression,p,m,number):"")+"保持区间，先切换取样位置，再增加矩形数量。曲线连续时，各种固定取样规则都会趋向同一个有向积分。");
     const drag = readLesson(result, "signed", "**拖动上限检验。** 看新划入的区域在横轴上方还是下方。当上限向右移时，新增的轴上部分让有向积分增加，轴下部分让它减少。几何面积随两端围住的区域大小变化。交换上下限时，有向积分变号，两侧区域的几何面积大小保持不变。");
     if(p.b<p.a){
       const exact=exactPolynomialIntegral(expression,p.a,p.b,m.integral);
       const f=plan.functionName??(plan.flow?"q":"f");
       const signResult=exact?"="+exact:"\\approx "+number(m.integral);
-      const rule="**为什么反向会变号？** 从 $a="+number(p.a)+"$ 走到 $b="+number(p.b)+"$，每段 $\\Delta "+v+"<0$。交换起点和终点，函数高度不变，每个小段的有向宽度都取相反数。所以 $\\int_{"+number(p.a)+"}^{"+number(p.b)+"}"+f+"("+v+")\\,d"+v+"=-\\int_{"+number(p.b)+"}^{"+number(p.a)+"}"+f+"("+v+")\\,d"+v+signResult+"$。两种方向的几何总面积都约为 $"+number(total)+"$。";
+      const rule="**为什么反向会变号？** 从 $a="+literal(p.a)+"$ 走到 $b="+literal(p.b)+"$，每段 $\\Delta "+v+"<0$。交换起点和终点，函数高度不变，每个小段的有向宽度都取相反数。所以 $\\int_{"+literal(p.a)+"}^{"+literal(p.b)+"}"+f+"("+v+")\\,d"+v+"=-\\int_{"+literal(p.b)+"}^{"+literal(p.a)+"}"+f+"("+v+")\\,d"+v+signResult+"$。两种方向的几何总面积都约为 $"+number(total)+"$。";
       return [rule,rectangles,signed,drag].join("\n\n");
     }
     if(plan.explainCancellation){

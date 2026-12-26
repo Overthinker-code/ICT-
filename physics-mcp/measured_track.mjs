@@ -1,3 +1,4 @@
+import { readingScript } from "./format.mjs";
 const optional=(label,unit,min,max)=>({label,unit,min,max,optional:true});
 export function circleOfLandings(input) {
   if(!input.length)return null;
@@ -51,7 +52,7 @@ function mountLanding(initial,original,points){
   const defs={m1:'入射球质量 m₁ / kg',m2:'被碰球质量 m₂ / kg',OP:'碰前 OP / m',OM:'碰后 OM / m',ON:'碰后 ON / m'};
   const colors={P:'#addcc2',M:'#efb46f',N:'#82cfe0'};
   const names={P:'未碰 · 入射球',M:'碰后 · 入射球',N:'碰后 · 被碰球'};
-  const fmt=v=>Number.isFinite(v)?Number(v.toPrecision(6)).toString():'待测';
+  const fmt=v=>Number.isFinite(v)?readingText(v):'待测';
   const node=(tag,attrs,text)=>{const n=document.createElementNS(ns,tag);for(const [k,v] of Object.entries(attrs))n.setAttribute(k,v);if(text)n.textContent=text;svg.append(n);return n};
   let current;
   function draw(){
@@ -107,5 +108,5 @@ export function renderLanding(scene){
   return `<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><style>
 *{box-sizing:border-box}body{font:14px/1.5 system-ui,sans-serif;background:#f6f8f2;color:#294536;margin:0}header,#status,details,footer{padding:7px 12px}header{background:#193329;color:#d8e9d6}svg{width:100%;height:clamp(175px,36vh,320px);background:#183027;touch-action:none;display:block}h2{font-size:17px;margin:0}small{font-size:11px}#keys,footer,#fields{display:flex;gap:7px;flex-wrap:wrap}button,input{border:1px solid #b8caba;background:white;color:inherit;border-radius:5px;font:inherit;padding:3px 7px}button,summary{cursor:pointer}#keys{padding:7px 12px}#fields label{display:grid;gap:4px;flex:1 1 112px}input{min-width:0;width:100%}details{border-top:1px solid #d7e2d4}footer{font-variant-numeric:tabular-nums;justify-content:space-between;background:#e8f0e5}p{margin:3px 0 8px}</style>
 <header><h2>碰撞前后的三个落点</h2><small id="state"></small></header><svg id="plot" viewBox="0 0 400 160" aria-label="O 点和碰撞前后 P、M、N 的有向落点"></svg><div id="keys"></div><div id="status"></div><footer>m₁·OP = m₁·OM + m₂·ON <button id="reset">恢复题设</button></footer><details open><summary>输入实测值</summary><div id="fields"></div><p>碰前 <b id="before"></b>　碰后 <b id="after"></b>　差值 <b id="diff"></b> kg·m</p><small>同高度水平离台时，三次飞行时间相同。用统一时间除各项即可比较碰撞前后的动量。</small></details>
-<script>${circleOfLandings.toString()}\n${model}\n(${mountLanding})(${data.join(',')});</script></html>`;
+<script>${readingScript}${circleOfLandings.toString()}\n${model}\n(${mountLanding})(${data.join(',')});</script></html>`;
 }

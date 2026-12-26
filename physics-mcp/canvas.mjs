@@ -4,7 +4,7 @@ import { createScenePlayback } from "../shared/scene-playback.mjs";
 import { renderCoupledSpring } from "./coupled-canvas.mjs";
 import { solveMagneticGap } from "./magnetic-gap.mjs";
 import { solveMagneticChannel } from "./magnetic-channel.mjs";
-import { formatNumber } from "./format.mjs";
+import { readingScript, axisLabels } from "./format.mjs";
 import { models } from "./models.mjs";
 import { renderTrack } from "./track-view.mjs";
 import { renderLanding } from "./measured_track.mjs";
@@ -34,8 +34,8 @@ function mount({type, parameters, points, network, original}) {
     if(input.name==="staticFriction"&&value==null){
       inputValues.delete(input);input.value="";return;
     }
-    inputValues.set(input, { text: formatNumber(value), value });
-    input.value = formatNumber(value);
+    inputValues.set(input, { text: String(value), value });
+    input.value = String(value);
   }
   const model = type==="circuit" && parameters.voltmeter===undefined ? {
     ...models.circuit,
@@ -49,7 +49,7 @@ function mount({type, parameters, points, network, original}) {
   const svg = byId("chart");
   const ns = "http://www.w3.org/2000/svg";
   const stage = instrument(svg);
-  const magnetic=type==="magnetic"?magneticInstrument(svg):null;
+  const magnetic=type==="magnetic"?magneticInstrument(svg,readingText):null;
 
   const timeUnit = model.timeUnit || "s";
   let notifyFrame = 0;
@@ -87,8 +87,7 @@ function mount({type, parameters, points, network, original}) {
   const steps = 240;
   const allowedSize = n => Number.isInteger(n) && n >= 12 && n <= 22;
   const quickControls = new Map();
-  const format = n => n == null ? "—" : seekSimple ? String(Number(n.toPrecision(5))) : formatNumber(n);
-  const formatTime = t => doubleRod ? String(Number(t.toFixed(3))) : format(t);
+  const format = readingText;
   let firstSetup=true, drawPoint;
 
   function element(tag, attributes, label, target = svg) {
@@ -115,14 +114,16 @@ function mount({type, parameters, points, network, original}) {
     }
     const project = ([x,y]) => [66+294*(x-left)/width, 163-139*(y-bottom)/height];
     drawPoint=project;
+    const axis = (start, span) => axisLabels([0,.25,.5,.75,1].map(f=>start+span*f),format);
+    const xTicks = axis(left,width), yTicks = axis(bottom,height);
     const tick = (x,y,value,anchor) =>
-      element("text",{x,y,"text-anchor":anchor,fill:"#38535e","font-size":11},format(value));
+      element("text",{x,y,"text-anchor":anchor,fill:"#38535e","font-size":11},value);
     for (let i=0;i<=4;i++) {
       const fraction=i/4;
       const x=66+294*fraction, y=163-139*fraction;
       element("path",{d:`M${x} 24V163 M66 ${y}H360`,fill:"none",stroke:"#dee8ec"});
-      tick(x,180,left+width*fraction,"middle");
-      tick(59,y+4,bottom+height*fraction,"end");
+      tick(x,180,xTicks[i],"middle");
+      tick(59,y+4,yTicks[i],"end");
     }
     element("path",{d:"M66 24V163H360",fill:"none",stroke:"#78909c"});
     if (left<0 && left+width>0) {
@@ -151,7 +152,7 @@ function mount({type, parameters, points, network, original}) {
     const wire="#365460",primary=closed?"#00796d":"#788787",secondary=closed?"#336db5":"#788787";
     const label=(x,y,s,color=wire,size=12)=>element("text",{x,y,fill:color,"font-size":size,"text-anchor":"middle","font-weight":550},s);
     const path=(d,stroke=wire)=>element("path",{d,fill:"none",stroke,"stroke-width":1.9,"stroke-linecap":"round","stroke-linejoin":"round"});
-    const short=n=>String(Number(n.toPrecision(5)));
+    const short=readingText;
     const amps=n=>n&&n<.000001?short(n*1e9)+" nA":n&&n<.001?short(n*1e6)+" μA":n&&n<.1?short(n*1000)+" mA":short(n)+" A";
     const first=voltmeter?142:163,second=voltmeter?233:310,last=voltmeter?329:second;
     if(circuitFocus==="branch")for(const x of [first,second])
@@ -187,7 +188,7 @@ function mount({type, parameters, points, network, original}) {
     if(voltmeter){instrument(last,98,"V");label(last,20,"电压表");label(last,175,amps(meter),wire,11);}
     element("rect",{x:9,y:186,width:358,height:27,rx:6,fill:"#eff6f5"});
     label(104,204,"支路电压 "+short(terminal)+" V");
-    label(272,204,"总电流 "+String(Number(total.toPrecision(8)))+" A",primary);
+    label(272,204,"总电流 "+short(total)+" A",primary);
   }
 
   function sample(t) {
@@ -348,13 +349,13 @@ function mount({type, parameters, points, network, original}) {
       input.value=sceneParameters[key];
       output.textContent=format(sceneParameters[key]);
     }
-    byId("clock").textContent = scan?.text ?? (solution.timeLabel ? formatTime(frame) : format(frame)+" "+timeUnit);
+    byId("clock").textContent = scan?.text ?? (solution.timeLabel ? format(frame) : format(frame)+" "+timeUnit);
     byId("readings").replaceChildren(...Object.entries(model.metrics).map(([key,{label,unit}])=>{
       const item = document.createElement("li");
       if(type==="circuit" && ({voltage:["terminal"],branch:["i1","i2"],total:["total"]}[circuitFocus]??[]).includes(key)){
         item.style.background="#d6eee8";item.style.fontWeight="650";item.dataset.focus=circuitFocus;
       }
-      item.textContent = label+" "+(type==="circuit"?String(Number(current[key].toPrecision(8))):format(current[key]))+(current[key]==null || !unit ? "" : " "+unit);
+      item.textContent = label+" "+format(current[key])+(current[key]==null || !unit ? "" : " "+unit);
       return item;
     }));
     if(seekSimple){
@@ -553,7 +554,7 @@ function mount({type, parameters, points, network, original}) {
           button.onclick=()=>{stop();restartRail=false;if(horizontalSpring)selectedEvent=value===t?label:null;frame=value;draw();reportState();};
           return button;
         };
-        return [makeButton(label+" "+formatTime(t)+" "+timeUnit,t),...(t>start?[makeButton(t===0?"碰撞前一刻":label+"前一刻",Math.max(start,t-0.001))]:[])];
+        return [makeButton(label+" "+format(t)+" "+timeUnit,t),...(t>start?[makeButton(t===0?"碰撞前一刻":label+"前一刻",Math.max(start,t-0.001))]:[])];
       }));
       draw();
     } catch (error) {
@@ -1026,5 +1027,5 @@ ${["faraday_half_loop","spring_friction_track","magnetic","collision_1d"].includ
 <div id="flight-controls" hidden><label class="ribbon"><span>各自离轨后的时间</span><input id="flight" type="range" min="0" max="1" step=".005" value="0"><output id="flight-clock"></output></label><footer><p>P、Q 离轨时刻不同。滑杆比较两棒各自离轨后的同一段飞行时间，T 为从同一高度落地所需的时间。</p></footer></div>
 <div id="orbit-actions" hidden></div><div id="events"></div><div id="quick-controls" class="quick-controls" hidden></div><details ${["spring_friction_track","faraday_half_loop","collision_1d","magnetic"].includes(scene.type)?"":"open"}><summary>更改题设参数</summary><form id="parameters"></form></details><details><summary>全部实验读数与显示设置</summary><ul id="readings"></ul><label>画布字号<input id="size" type="range" min="12" max="22" value="15"></label></details>
 <footer><p id="status" role="status"></p><p>${models[scene.type].assumption}</p></footer></section>
-<script>${eventCueTime}\n${formatNumber.toString()}\n${solveMagneticGap}\n${solveMagneticChannel}\n${solvers}\n${scene.type==="magnetic"?magneticInstrument.toString():""}\n${scene.type==="spring_friction_track"?springWire.toString():""}\n${instrument.toString()}\n${signalPlot.toString()}\n${createScenePlayback}\n(${mount.toString()})(${data});</script></html>`;
+<script>${readingScript}${axisLabels}\n${eventCueTime}\n${solveMagneticGap}\n${solveMagneticChannel}\n${solvers}\n${scene.type==="magnetic"?magneticInstrument.toString():""}\n${scene.type==="spring_friction_track"?springWire.toString():""}\n${instrument.toString()}\n${signalPlot.toString()}\n${createScenePlayback}\n(${mount.toString()})(${data});</script></html>`;
 }

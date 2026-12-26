@@ -158,7 +158,8 @@ test("比等距采样更窄的极点、不可达构型、错名、超额与代�
     ["objects", Array(65).fill({ type: "ball", at: "P" }), /有限数组/],
     ["objects", [{ type: "rod", from: "P", to: "ghost" }], /先定义/],
     ["values", [{ key: "toString", expr: "1" }], /保留/],
-    ["values", [{ key: "x", expr: "max(time,3,4)" }], /需要/],
+    ["values", [{ key: "x", expr: "max(time)" }], /需要/],
+    ["values", [{ key: "x", expr: "max(time,3,4)" }], /held/],
   ]) {
     const bad = composeStage({ ...trough, checks: [], [field]: value });
     assert.ok(bad.error);

@@ -1,3 +1,4 @@
+import { readingText } from "./reading-text.mjs";
 import { attention, clamp } from "./models.mjs";
 import { element } from "./lab-dom.mjs";
 
@@ -112,7 +113,7 @@ export const drawAttention = lab => {
           tag.hidden=heads>2 && index!==active;
           tag.toggleAttribute("data-active",index===active);
         }
-        const text="["+output.map(value=>value.toFixed(3)).join(", ")+"]";
+        const text="["+output.map(value=>readingText(value)).join(", ")+"]";
         if(reading.textContent!==text)reading.textContent=text;
         if(index!==active && heads>2)return;
         bars.forEach(({row,fill,value},i)=>{

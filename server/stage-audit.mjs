@@ -1,3 +1,4 @@
+import { vectorDisplayProbe } from "./stage-vector-display.mjs";
 import { verifyLayers } from "./stage-layers.mjs";
 import { verifyAccumulation } from "./stage-accumulation.mjs";
 import { verifyHelix } from "./stage-helix.mjs";
@@ -26,7 +27,7 @@ import { stageBindings } from "./stage-bindings.mjs";
 import { fail, result, same } from "./experiment-rules.mjs";
 
 import { checkEvents } from "./stage-events.mjs";
-import { auditRates, checkCurrentRates, strokeContacts, inspectAreas, measuredRegions } from "./stage-witness.mjs";
+import { auditRates, checkCurrentRates, strokeContacts, inspectAreas, measuredRegions, inspectOverlaps, inspectAngles } from "./stage-witness.mjs";
 
 function auditModel(input) {
   const model = stageCompiler(input);
@@ -40,7 +41,8 @@ function auditModel(input) {
     );
     contours.set(i, areas);
   }
-  return { ...model, contours, bindings: stageBindings(input), regions: measuredRegions(input) };
+  const angles = input.readings.filter(r => r.angle);
+  return { ...model, contours, angles, bindings: stageBindings(input), regions: measuredRegions(input) };
 }
 
 // Check signed triangle area directly, without using the construction's
@@ -122,7 +124,9 @@ function inspectGeometry(model, { vars: s, points, objects }) {
         fail("branch", g.id + " 的装配方向发生翻转。");
     }
   }
+  if (model.angles.length) inspectAngles(model.angles,points,s);
   inspectAreas(model.regions,points,s,objects);
+  if (model.readings.some(r => r.overlap)) inspectOverlaps(model.input,objects,s);
   for (const [index, sample] of model.clips) {
     const nodes = objects.find(o => o.index === index)?.nodes ?? [];
     checkClip(sample(s),nodes);
@@ -150,9 +154,10 @@ function inspectFrame(model, p) {
   try {
     shot = model.frame(p);
   } catch (e) {
+    const collapsed = model.input.shapeSource?.angleKeys?.some(key => e.message.startsWith("量 " + key + " "));
     fail(
-      "state",
-      e.message +
+      collapsed ? "angle" : "state",
+      (collapsed ? "三点夹角的端点与顶点重合，射线方向未定义。请调整点位或参数范围。" : e.message) +
         " 对应参数 " +
         Object.entries(p)
           .map(([k, v]) => k + "=" + Number(v.toPrecision(6)))
@@ -237,6 +242,7 @@ export function checkStageFrame(input, p, m) {
     "读数复算",
     ...checkCurrentRates(model, p, shot.measurements),
     ...geometryChecks(model),
+    ...(model.angles.length ? ["三点夹角独立复算"] : []),
     ...(model.regions.length?["区域边界与面积复算"]:[]),
     ...model.bindings.rules,
     ...model.checks.map((c) => c.label),
@@ -327,6 +333,36 @@ function railSamples(model) {
   for(const [i,t] of rail.stations.slice(1).entries())positions.push((t+rail.stations[i])/2);
   return positions.map(t=>({...model.defaults,[rail.key]:rail.control(t)}));
 }
+// A direct switch can open and close between adjacent frames. Include the
+// exact thresholds (especially equality) and an interior point per interval.
+// These are extra observations, never a substitute for domain checking.
+function switchSamples({ input, controls, defaults }, put) {
+  const cut = new Map(controls.map(c => [c.key, new Set()]));
+  const comparison = /\b([A-Za-z]\w*)\s*(?:[<>!=]=?|=)\s*([+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?)(?![.\w])/g;
+  for (const table of [input.values, input.points, input.objects, input.readings, input.checks]) {
+    for (const row of table ?? []) {
+      for (const [field, expr] of Object.entries(row)) {
+        if (typeof expr !== "string" || (field !== "show" && !expr.includes("select"))) continue;
+        for (const [, name, n] of expr.matchAll(comparison)) {
+          const positions = cut.get(name);
+          if (positions && positions.size < 16) positions.add(Number(n));
+        }
+      }
+    }
+  }
+  for (const c of controls) {
+    const values = [...cut.get(c.key)].filter(x => x > c.min && x < c.max).sort((a, b) => a - b);
+    if (!values.length) continue;
+    let prior = c.min;
+    for (const x of [...values, c.max]) {
+      for (const v of [x, prior + (x - prior) / 2]) {
+        // Do not count an inaccessible off-grid switch as a visible response.
+        put({ ...defaults, [c.key]: c.step ? onGrid(c, v) : v });
+      }
+      prior = x;
+    }
+  }
+}
 function samples(model, presets) {
   const { controls, defaults, driver } = model;
   const entries = controls.map((c) => [c.key, c]);
@@ -338,6 +374,7 @@ function samples(model, presets) {
     states.set(Object.values(state).join(","), state);
   }
   put(defaults);
+  switchSamples(model, put);
   if(model.input.chain?.rail) {
     // A line can cross the reachable annulus twice. Its admissible pieces
     // can be much narrower than one frame of the uniform sweep.
@@ -419,6 +456,7 @@ function curveDomainCheck(curve, controls) {
 export function scanStage(input, defaults) {
   const model = auditModel(input);
   const probeCrossing = crossingProbe(model);
+  const vectors = vectorDisplayProbe(input);
   if (defaults) for (const c of model.controls) same(c.key, defaults[c.key], c.value);
   const controls = model.controls.filter((c) => !c.discrete).map((c) => [c.key, c]);
   let domainChecks = auditOperands(model.operands, controls, model.defaults);
@@ -449,6 +487,7 @@ export function scanStage(input, defaults) {
   for (const p of samples(model, input.stops ?? [])) {
     const shot = inspectFrame(model, p);
     probeCrossing?.(p, shot.points);
+    vectors?.sample(shot);
     for (const inspect of curveChecks) domainChecks += inspect(shot.vars);
     for (const o of shot.objects) {
       if (!o.label || (o.type !== "dimension" && o.type !== "line") || liveSpans.has(o.index)) continue;
@@ -490,11 +529,6 @@ export function scanStage(input, defaults) {
       if (!close(P.x, Q.x) || !close(P.y, Q.y)) drag.add(point.id);
     }
   }
-  if (!animated)
-    fail(
-      "feedback",
-      "驱动参数 " + model.driver.key + " 改变后物体没有响应。请将坐标、尺寸、液面或角度与它关联。",
-    );
   for (const p of input.points)
     if (p.drag && !drag.has(p.id)) fail("drag", p.id + " 的位置不随 " + p.drag + " 变化，请检查拖动关系。");
   if (flatSpans.size) {
@@ -505,13 +539,13 @@ export function scanStage(input, defaults) {
   }
   if (emptyRectangles.size)
     fail("empty", "矩形 " + ([...emptyRectangles][0]+1) + " 在采样范围内始终退化，请检查尺寸。");
-  const inactive = model.controls.filter((c) => !influence.has(c.key));
+  const inactive = model.controls.filter((c) => !influence.has(c.key) || (c === model.driver && !animated));
   for (const c of inactive) {
     // A secondary control may have no effect at t=0 or at a closed valve.
     // Exercise one degree of freedom while keeping every other variable
     // fixed. An out-of-reach initial target can mask both elbow branches.
     const probes = [...(input.stops ?? [])].map((s) => ({ ...model.defaults, ...s.set }));
-    for (const fraction of [1, 0.5, 0.25, 0.75, 0]) {
+    for (const fraction of [1, 0.5, 0.25, 0.75, 0, 0.3819660112501051]) {
       const setting = (knob) => {
         const v = knob.min + fraction * (knob.max - knob.min);
         return knob.discrete ? onGrid(knob, v) : v;
@@ -527,19 +561,32 @@ export function scanStage(input, defaults) {
       } = input.chain;
       probes.push({ ...model.defaults, gx: x + Math.max(...lengths), gy: y });
     }
+    const driver = c === model.driver;
     const responsive = probes.some((q) => {
-      const a = inspectFrame(model, { ...q, [c.key]: c.min }),
-        b = inspectFrame(model, { ...q, [c.key]: c.max });
-      n += 2;
-      return (
-        different(a, b) || model.readings.some((r) => !close(a.measurements[r.key], b.measurements[r.key]))
-      );
+      // A zero initial amplitude can hide real motion. Require a pair of
+      // visible frames with EVERY other control fixed. A moving readout
+      // alone is insufficient. Probe the interior for a full return cycle.
+      const measure = (v) => {
+        const shot = inspectFrame(model, { ...q, [c.key]: c.step ? onGrid(c, v) : v });
+        for (const inspect of curveChecks) domainChecks += inspect(shot.vars);
+        scene.add(shot);
+        n++;
+        return shot;
+      };
+      const a = measure(c.min);
+      return [c.max, c.min + (c.max - c.min) * 0.3819660112501051].some(v => {
+        const b = measure(v);
+        return different(a, b) || (!driver && model.readings.some(r => !close(a.measurements[r.key], b.measurements[r.key])));
+      });
     });
+    if (!responsive && driver)
+      fail("feedback", "驱动参数 " + model.driver.key + " 改变后物体没有响应。请将坐标、尺寸、液面或角度与它关联。");
     if (!responsive) fail("unused", c.label + " 没有影响物体或读数。");
   }
   const rules = [
     "控件边界与组合",
     "运动与读数联动",
+    ...(model.readings.some(r => r.overlap) ? ["可见边界与交集面积独立复算"] : []),
     ...(input.layers ? ["图层顺序、透过权重和合成通道"] : []),
     ...(input.accumulation ? ["原折线裁剪面积、过零点、两端变化率"] : []),
     ...(input.helix ? [input.helix.field?"磁力方向、等速回旋、轴向位移与周期":"半径、旋向、周期和轴向位移"] : []),
@@ -569,6 +616,7 @@ export function scanStage(input, defaults) {
     ...(input.objects.some(o => o.baseY != null) ? ["填色曲线横坐标单调性与基线范围"] : []),
     ...(domainChecks ? ["表达式定义域"] : []),
     ...geometryChecks(model),
+    ...(model.angles.length ? ["三点夹角独立复算"] : []),
     ...(model.regions.length?["区域边界与面积复算"]:[]),
     ...checkEvents(input,model),
     ...auditRates(model),
@@ -576,9 +624,14 @@ export function scanStage(input, defaults) {
     ...model.checks.map((c) => c.label),
   ];
   if (input.linkage) reconcileLinkageStops(input,model);
+  const focus = structure?.bounds ?? (animated ? primary : scene).bounds;
+  const vectorDisplay = vectors?.finish(focus);
   return {
+    ...(vectorDisplay && {vectorDisplay}),
     bounds: scene.bounds,
-    primary: structure?.bounds ?? primary.bounds,
+    // When secondary controls must first be engaged, the normal driver-only
+    // sweep can have zero extent. Frame the validated joint motion instead.
+    primary: focus,
     initial: initial.measurements,
     verification: {
       version: "stage-1",

@@ -1,7 +1,8 @@
+import { readingText } from "./reading-text.mjs";
 // Labels are a view of the current frame. Only a declared reading, a
 // control or the coordinates of the bound point can contribute a value.
 // No expression, markup or arbitrary property path is parsed from text.
-const show = (x) => String(Number(x.toPrecision(5))).replace("-", "−");
+const show = (x) => readingText(x).replace(/^-/, "−");
 const number = "[+−-]?(?:\\d+(?:\\.\\d*)?|\\.\\d+)(?:[eE][+-]?\\d+)?";
 const assignment = new RegExp("^([A-Za-z][A-Za-z0-9_]*)\\s*[=＝]\\s*" + number + "\\s*([^=＝\\s]*)$");
 const tuple = new RegExp("[（(]\\s*" + number + "\\s*[,，]\\s*" + number + "\\s*[)）]");

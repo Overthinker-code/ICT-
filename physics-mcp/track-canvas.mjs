@@ -1,3 +1,4 @@
+import { readingScript, axisLabels } from "./format.mjs";
 import { solveBandedTrack } from "./banded-track.mjs";
 import { eventCueTime } from "../shared/canvas-lesson.mjs";
 import { createScenePlayback } from "../shared/scene-playback.mjs";
@@ -120,8 +121,7 @@ function mountTrack(spec, initial, initialTime, captureFields, springRamp) {
   let traceRange, contactLens, contactBar, handles=[], replay=null,manualWindow=false;
   if(springRamp) layout.classList.add("contact-track");
   let metrics = new Map();
-  const format = n => Number.isFinite(n) ? Math.abs(n)<1e-11 ? "0" :
-    String(Math.abs(n)<.01||Math.abs(n)>9999?Number(n.toPrecision(4)):Number(n.toFixed(4))) : "—";
+  const format = n => Number.isFinite(n) && Math.abs(n)<1e-11 ? "0" : readingText(n);
   by("title").textContent = spec.title;
   if (parent !== window) by("title").hidden = true;
   if (spec.scale==="slope") {
@@ -583,11 +583,13 @@ function mountTrack(spec, initial, initialTime, captureFields, springRamp) {
     const low=view==="position"?lo:Math.min(0,...extents), high=view==="position"?hi:Math.max(.01,...extents);
     const Y=x=>h-19-(h-41)*(x-low)/(high-low);
     ctx.font="10px system-ui";
+    const xTicks=axisLabels([from,(from+to)/2,to],format);
+    const yTicks=axisLabels([low,(low+high)/2,high],format);
     for (const ratio of [0,.5,1]) {
       const reading=low+(high-low)*ratio,y=Y(reading);
       stroke(ctx,[[44,y],[w-21,y]],ratio===.5?"#e7eeea":"#edf1ef");
       ctx.fillStyle="#526860";
-      const label=String(Number(reading.toPrecision(2)));
+      const label=yTicks[ratio*2];
       ctx.textAlign="right";ctx.fillText(label,37,y+3,35);ctx.textAlign="left";
     }
     if(low<0 && high>0) stroke(ctx,[[44,Y(0)],[w-21,Y(0)]],"#a8bfbb");
@@ -596,7 +598,7 @@ function mountTrack(spec, initial, initialTime, captureFields, springRamp) {
       stroke(ctx,[[X(tick),21],[X(tick),h-18]],"#e4eae7");
       if (i%2===0) {
         ctx.fillStyle="#526860";ctx.font="10px system-ui";
-        const label=format(tick);
+        const label=xTicks[i/2];
         ctx.fillText(label,Math.min(X(tick)-ctx.measureText(label).width/2,w-5-ctx.measureText(label).width),h-5);
       }
     }
@@ -1009,5 +1011,5 @@ button:hover{background:#f4f8f8}#play{background:#006a62}input[type=range]{accen
 <button type="button" id="reading-toggle" hidden aria-controls="readings">显示全部读数</button><section id="readings"></section><div class="bar"><button id="play">播放</button><input id="timeline" type="range" min="0" step="any" aria-label="实验时间"><output id="clock"></output><select id="speed" aria-label="演示速度"><option value=".5">0.5×</option><option value="1" selected>1×</option><option value="1.5">1.5×</option></select><select id="graph-view" aria-label="曲线读数"><option value="position">位置</option><option value="velocity">速度</option><option value="energy">能量</option></select><select id="graph-window" aria-label="曲线范围" hidden><option value="all">全程</option><option value="first">第一次碰撞</option><option value="second">第二次碰撞</option></select></div>
 <div id="events"></div><div id="settings"></div><button id="reset">恢复题设</button><p id="error" role="status"></p>
 <footer id="track-notes">数值模拟 · 轨道按米刻度，物体图标按可读性缩放。可拖动物体或时间曲线查看过程。</footer></main>
-<script>${captureFields?[springWire,captureProjection,captureTangent].join("\n"):""}\n${timeAtCompression}\n${dragInterval}\n${timeOnLeg}\n${compressionWindow}\n${springEndpoints}\n${eventCueTime}\n${captureRig}\n${solveTrack}\n${springRamp?solveSpringRamp:""}\n${spec.banded?solveBandedTrack:""}\n${trackReadings}\n${createScenePlayback}\n(${mountTrack})(...${data});</script></html>`;
+<script>${readingScript}${axisLabels}\n${captureFields?[springWire,captureProjection,captureTangent].join("\n"):""}\n${timeAtCompression}\n${dragInterval}\n${timeOnLeg}\n${compressionWindow}\n${springEndpoints}\n${eventCueTime}\n${captureRig}\n${solveTrack}\n${springRamp?solveSpringRamp:""}\n${spec.banded?solveBandedTrack:""}\n${trackReadings}\n${createScenePlayback}\n(${mountTrack})(...${data});</script></html>`;
 }

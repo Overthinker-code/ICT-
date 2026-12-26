@@ -1,6 +1,7 @@
+import { readingText } from "./reading-text.mjs";
 // Both the sandbox and the server reconstruct the question and verdict.
 // The only user claims are the previous controls and which option was picked.
-import { summarizeSample, displayNumber } from "./statistics.mjs";
+import { summarizeSample } from "./statistics.mjs";
 import { relativeAmplitude } from "./strings.mjs";
 import { levelStatus, sliceGraph } from "./stage-levels.mjs";
 import { prediction } from "./prediction.mjs";
@@ -11,7 +12,7 @@ import { benchLimits } from "./optical-bench.mjs";
 import { pivotLimits } from "./pivot.mjs";
 import { maxSamples, maxTrials } from "./sampling.mjs";
 
-const f = (x) => String(Number(x.toPrecision(5)));
+const f = readingText;
 const finite = (...xs) => xs.every(Number.isFinite);
 const close = (a, b) => Math.abs(a - b) <= 1e-10 * Math.max(1, Math.abs(a), Math.abs(b));
 const observation = (finding, next) => ({ finding, next });
@@ -118,7 +119,7 @@ export function explainState(scene, s, m) {
       const {values,unit=""}=scene.input;
       const {mean,median}=summarizeSample(values.with(s.index,s.value));
       if(!close(m.mean,mean)||!close(m.median,median))return null;
-      return observation("第 "+(s.index+1)+" 项为 "+displayNumber(s.value)+unit+"，平均数 "+displayNumber(mean)+unit+"，中位数 "+displayNumber(median)+unit+"。",
+      return observation("第 "+(s.index+1)+" 项为 "+readingText(s.value)+unit+"，平均数 "+readingText(mean)+unit+"，中位数 "+readingText(median)+unit+"。",
         "先看蓝圈标出的居中位置，再只移动一项，比较中位数与平均数。");
     }
     case "liquid": {
@@ -359,7 +360,7 @@ function review(scene, before, state) {
     case "strings":
       return "保留探针，切回第 "+before.harmonic+" 振型。比较两个振型在这点的最大位移，别只看某一帧。";
     case "statistics":
-      return "把第 "+(before.index+1)+" 项还原为 "+displayNumber(before.value)+(scene.input.unit??"")+"。对比两次排序的中间位置。";
+      return "把第 "+(before.index+1)+" 项还原为 "+readingText(before.value)+(scene.input.unit??"")+"。对比两次排序的中间位置。";
     case "sampling":
       return "把每组样本量调回 " + before.sampleSize + "，只改重复组数，看看理论标准差变不变。";
     case "pivot":

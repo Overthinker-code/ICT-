@@ -1,3 +1,5 @@
+import { inSI } from "./scene-invariant-relations.mjs";
+
 // Structural comparison only. Preserve token boundaries, function calls and
 // grouping. In particular, neither matching a few frames nor stripping spaces
 // from "a b" makes it safe to replace an expression by an existing quantity.
@@ -84,6 +86,53 @@ function displayScale({ key, expr, unit }) {
   );
 }
 
+// Some builders repeat the source formula rather than its name. Only
+// factor a single decimal power off an entire product. A sum must be
+// parenthesized: "1000*a+b" is not a conversion of "a+b".
+function scaledDefinition(row, definition) {
+  const unit = row.unit;
+  if (typeof unit !== "string" || !unit || /\s/.test(unit)) return;
+  if (!unitFamily(unit) && !["%", "Pa", "A", "V", "C", "F", "Ω", "Hz", "kg"].some(u => inSI(unit, u))) return;
+  const source = signature(definition), product = signature(row.expr);
+  if (!source || !product?.startsWith("(")) return;
+  const tokens = product.slice(1, -1).match(tokenPattern);
+  if (!tokens || tokens.length < 3) return;
+  let depth = 0;
+  for (const t of tokens) {
+    if (t === "(") depth++;
+    else if (t === ")") depth--;
+    else if (!depth && /^[+\-,<>=!]$/.test(t)) return;
+  }
+  for (const [factor, op, body] of [
+    [tokens[0], tokens[1], tokens.slice(2)],
+    [tokens.at(-1), tokens.at(-2), tokens.slice(0, -2)],
+  ]) {
+    if (op !== "*" || signature(body.join(" ")) !== source) continue;
+    const expr = factor + "*" + row.key;
+    if (displayScale({ ...row, expr })) return expr;
+  }
+}
+
+// Labels may name a source variable instead of the unique readout that
+// displays it. Never select between competing views or follow a conversion.
+function bindReadouts(input, controls, definitions, coords) {
+  if (!input.objects.some(o => o.readout)) return;
+  const fields = new Set(input.readings.map(r => r.key));
+  const direct = new Map();
+  for (const r of input.readings) {
+    if (r.distance || r.area || r.overlap) continue;
+    const key = signature(r.expr);
+    if (!definitions.has(key) && !coords.has(key)) continue;
+    direct.set(key, direct.has(key) ? null : r.key);
+  }
+  for (const object of input.objects) {
+    const key = object.readout;
+    if (!key || controls.has(key) || fields.has(key)) continue;
+    const field = direct.get(key);
+    if (field) object.readout = field;
+  }
+}
+
 // A repeated self-reference is harmless only when another declaration
 // actually supplies its value. A lone x=x stays in the graph and fails.
 export function bindStageSymbols(input) {
@@ -127,15 +176,20 @@ export function bindStageSymbols(input) {
     if (r.distance || r.area || r.overlap) continue;
     const key = r.key;
     if (!(controls.has(key) || coords.has(key) || definitions.has(key))) continue;
-    const scale = definitions.has(key) && !coords.has(key) && !controls.has(key) && displayScale(r);
+    let scale;
     if (
       !Object.hasOwn(r, "expr") ||
       signature(r.expr) === key ||
       (definitions.has(key) && equal(r.expr, definitions.get(key), expand))
     )
       r.expr = key;
-    else if (!scale)
-      throw Error("名称 " + key + " 重复，引用原量请填 expr 为 " + key + "，换算或新公式须另取读数名。");
+    else {
+      if (definitions.has(key) && !coords.has(key) && !controls.has(key))
+        scale = displayScale(r) ? r.expr : scaledDefinition(r, definitions.get(key));
+      if (!scale)
+        throw Error("名称 " + key + " 重复，引用原量请填 expr 为 " + key + "，换算或新公式须另取读数名。");
+      r.expr = scale;
+    }
     if (controls.has(key) || scale) {
       if (aliases.has(key)) throw Error("读数名不能重复。");
       let stem = scale ? key.slice(0, 26) + "_out" : ("read" + key).slice(0, 31),
@@ -149,6 +203,7 @@ export function bindStageSymbols(input) {
       r.key = candidate;
     }
   }
+  bindReadouts(input, controls, definitions, coords);
   for (const r of input.readings) if (aliases.has(r.rateOf)) r.rateOf = aliases.get(r.rateOf);
   return aliases;
 }
@@ -157,9 +212,13 @@ export function bindStageSymbols(input) {
 // binding before compiling, including drags and stored settings. No general
 // text substitution: labels, units, scientific notation and point ids survive.
 export function bindControlNames(args) {
-  if (!Array.isArray(args.controls) || !args.controls.some(c => c?.key === "e")) return args;
+  if (!Array.isArray(args.controls))return args;
+  const control=args.controls.some(c=>c?.key==="e");
+  const declared=Array.isArray(args.values) && args.values.filter(v=>v?.key==="e");
+  if (!control && (!declared || declared.length!==1 ||
+      !/^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?$/i.test(String(declared[0].expr).trim()))) return args;
   const serialized = JSON.stringify(args);
-  let alias = "controlE";
+  let alias = control ? "controlE" : "declaredE";
   while (serialized.includes(alias)) alias += "x";
   if (alias.length > 26) throw Error("请为控制量 e 指定唯一的英文名。");
   const token = s => typeof s === "string" ? s.replace(/\be\b/g, alias) : s;
@@ -179,7 +238,14 @@ export function bindControlNames(args) {
   rows(out.points, "x y drag dragY ratio radius angle");
   rows(out.objects, "x y w h dx dy r baseY angle show fill shade min max count readout");
   rows(out.checks, "left right");
-  rows(out.system?.rows, "speed rhs");
+  for (const name of ["rows", "equations"]) {
+    const equations = out.system?.[name];
+    if (!Array.isArray(equations)) continue;
+    rows(equations, "speed rhs contactY left right");
+    for (const r of equations)
+      if (Array.isArray(r?.coefficients)) r.coefficients = r.coefficients.map(token);
+    out.system[name] = equations.map(token);
+  }
   for (const point of Array.isArray(out.points) ? out.points : [])
     if (Array.isArray(point?.radii)) point.radii = point.radii.map(token);
   // Coordinates embedded in a shape have the same expression scope as

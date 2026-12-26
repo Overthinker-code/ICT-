@@ -1,3 +1,4 @@
+import { readingScript } from "./format.mjs";
 import { eventCueTime } from "../shared/canvas-lesson.mjs";
 import { models } from "./models.mjs";
 import { springWire } from "./studio/diagrams.mjs";
@@ -30,7 +31,7 @@ function mountTrack(config,solve) {
   for(const [key,field] of Object.entries(config.fields)) values[key]??=field.defaultValue;
   const entrance={...values},inputs=new Map(), ns="http://www.w3.org/2000/svg";
   const arc=config.type==="spring_vertical_track", scaled=config.type==="water_jet_scaled";
-  const fmt=n=>Number.isFinite(n)?String(Number(n.toPrecision(4))):"—";
+  const fmt=readingText;
   const teal="#086e66",blue="#256b9b",ink="#34545a",amber="#a75a1e";
   let solution,frame=0,animation=null,previous=0,lastReport=0;
   let layer,point,paint,samples,turn,drag;
@@ -327,5 +328,5 @@ button:disabled{opacity:.48;cursor:default}
 <dl id="readings"></dl></figure>
 <div class="row"><button id="play">播放</button><button id="step">单步</button><input type="range" aria-label="实验进度" id="time" min="0" max="1" step=".001"><output id="clock"></output></div>
 <div id="events"></div><div id="condition"></div><div id="controls"></div><div id="extras"><button id="reset">恢复题设</button></div><p id="warning" role="status"></p>
-<script>${eventCueTime}\n${jetLayout}\n${trackPick}\n${springWire}\nconst defaultGravity=9.8;(${mountTrack})(${data},({${model.solve}}).solve)</script></body></html>`;
+<script>${readingScript}${eventCueTime}\n${jetLayout}\n${trackPick}\n${springWire}\nconst defaultGravity=9.8;(${mountTrack})(${data},({${model.solve}}).solve)</script></body></html>`;
 }

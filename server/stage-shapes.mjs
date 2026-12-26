@@ -7,6 +7,7 @@ export const shapesGuide =
   "area 按周界给 vertices:[[x,y],点名,…]（3–12个坐标对或已有点名，不重复起点），也可给 points 点名数组；rect 给左下角 x,y 和宽高 w,h（可随控件减到零，不能为负），不传 at。解析曲线用 {type:curve,param:局部变量名,min,max,x,y}，局部变量与其他变量不同名，只在 x,y 表达式内有效，不能用折线代替曲边。x 严格单调时可选 baseY，自动沿曲线和水平基线填色，勿另画多边形代替曲边。坐标、尺寸均可用表达式。";
 export const regionGuide =
   "用 {key,label,unit,region:区域名} 测实际面积，在对应 rect、area、contour、clip 或 circle 上给 shape:区域名。" +
+  "覆盖率用 {key,overlap:[A,B],fractionOf:A,unit:'%'}，分母须是两者之一；省略单位返回比例。圆盘用 {type:circle,shape:A,at:[x,y],r}，直接参与交集；阴影自动随真实边界变动，不另画三角形代替弧线。" +
   "面积占比用 {key,label,region:部分名,fractionOf:整体名}，不传 expr。两者都是始终可见的 rect 或 area；整体须为非退化凸多边形，部分不能越界、自交。无单位返回 0–1，unit 为 % 返回 0–100。";
 
 function scalar(value) {
@@ -140,9 +141,103 @@ function halfplane(row, point) {
   return [dx, dy, "(" + dx + "*(" + a + "_x+" + b + "_x)+" + dy + "*(" + a + "_y+" + b + "_y))/2"];
 }
 
+// Measure an unsigned turn using the existing scalar graph. Normalising
+// each ray before multiplication avoids over/underflow and ensures that
+// a collapsed ray cannot turn into atan2(0, 0) = 0. Share common rays.
+function angleReader(input, source) {
+  const reserved = new Set(JSON.stringify(input).match(/[A-Za-z]\w*/g));
+  const rays = new Map();
+  const declared = new Set(input.points.map(p => p.id));
+  let index = 0;
+  source.angleKeys = [];
+  function ray(tip, vertex) {
+    const key = vertex + ":" + tip;
+    if (rays.has(key)) return rays.get(key);
+    const dx = "(" + tip + "_x-" + vertex + "_x)";
+    const dy = "(" + tip + "_y-" + vertex + "_y)";
+    const magnitude = "hypot(" + dx + "," + dy + ")";
+    const pair = [dx,dy].map(component => {
+      let id;
+      do id = "unitRay" + index++; while (reserved.has(id));
+      input.values.push({key:id, expr:component + "/" + magnitude});
+      source.angleKeys.push(id);
+      return id;
+    });
+    rays.set(key,pair);
+    return pair;
+  }
+  return r => {
+    const ids = r.angle;
+    if (!Array.isArray(ids) || ids.length !== 3 || new Set(ids).size !== 3 ||
+        !ids.every(id => typeof id === "string" && /^[A-Za-z]\w{0,25}$/.test(id) && declared.has(id)))
+      throw Error("angle 需要三个不同的已声明点名 [A,B,C]，中间的 B 为顶点。");
+    if (!["°","rad"].includes(r.unit)) throw Error("三点夹角单位只能是 ° 或 rad。");
+    if (["expr","distance","area","region","fractionOf","overlap","rateOf"].some(k => r[k] != null))
+      throw Error("angle 从三点实际位置测量，不能同时指定公式或其他测量。");
+    const [a,b,c] = ids;
+    const [x,y] = ray(a,b), [u,v] = ray(c,b);
+    const cross = x + "*" + v + "-" + y + "*" + u;
+    const dot = x + "*" + u + "+" + y + "*" + v;
+    const expr = "atan2(abs(" + cross + ")," + dot + ")" + (r.unit === "°" ? "*180/pi" : "");
+    return {...r,expr};
+  };
+}
+
+// A measurement explicitly naming a pair of outgoing rays has its own
+// geometric source. Resolve by identity only, never by nearest angle.
+// A scalar used in the construction cannot be replaced by its measurement.
+function anchorAngleMeasurements(input) {
+  const endpoints = new Set(input.points.map(p => p.id));
+  const pairs = new Map();
+  for (const o of input.objects) {
+    if (!["line", "ray", "arrow", "rod"].includes(o.type) || typeof o.label!=="string") continue;
+    const label = o.label.replace(/\s/g, "");
+    const name = label.replace(/(?:[₀-₉0-9]+|[一二甲乙])$/u, "");
+    if (!name) continue;
+    if (!pairs.has(name)) pairs.set(name, []);
+    pairs.get(name).push(o);
+  }
+  for (const r of input.readings) {
+    if (!r || !r.expr || !["rad","°"].includes(r.unit) ||
+        Object.keys(r).some(k=>!["key","label","unit","expr"].includes(k) && r[k]!=null)) continue;
+    const label = String(r.label).replace(/\s/g,"");
+    const named = [...pairs].filter(([name]) =>
+      [name+"夹角", "两"+name+"夹角", "两条"+name+"夹角", "两束"+name+"夹角", "两"+name+"的夹角"].includes(label)
+    );
+    if (named.length!==1 || named[0][1].length!==2) continue;
+    const [a,b]=named[0][1];
+    if (a.from!==b.from || a.show!=null || b.show!=null) continue;
+    const ids=[a.to,a.from,b.to];
+    if (new Set(ids).size!==3 || !ids.every(id=>endpoints.has(id))) continue;
+    if (input.controls.some(c=>c.key===r.key) || input.values.filter(v=>v.key===r.key).length>1) continue;
+    const sibling=input.values.find(v=>v.key===r.key);
+    if (sibling && String(r.expr).trim()!==r.key) continue;
+    const rest=[input.points,input.checks,input.values.filter(v=>v!==sibling),
+      input.readings.filter(o=>o!==r),input.objects.map(({readout,...o})=>o)];
+    if (JSON.stringify(rest).match(/[a-zA-Z]\w*/g)?.includes(r.key)) continue;
+    if (sibling) input.values=input.values.filter(v=>v!==sibling);
+    delete r.expr;
+    r.angle=ids;
+  }
+}
+
 export function compileShapes(input) {
-  if (input.readings.some((r) => Object.hasOwn(r, "fractionOf") && !Object.hasOwn(r, "region")))
-    throw Error("fractionOf 须与 region 一起给出，不能直接指定公式或顶点。");
+  if (input.readings.some(r=>r?.expr && ["rad","°"].includes(r.unit))) anchorAngleMeasurements(input);
+  if (input.readings.some((r) => Object.hasOwn(r, "fractionOf") && !Object.hasOwn(r, "region") && !r.overlap))
+    throw Error("fractionOf 须与 region 或 overlap 一起给出，不能直接指定公式或顶点。");
+  for (const o of input.objects) {
+    if (o.type === "area" && o.r != null)
+      throw Error("多边形按直线闭合，不能附加圆半径。弧形交集请用 circle 与另一 shape 的 overlap。");
+    if (o.type === "circle" && o.points != null)
+      throw Error("圆盘只需一个圆心 at 和半径 r，不能使用顶点列表。");
+    if (o.type === "circle" && (o.x != null || o.y != null)) {
+      if (o.at != null || o.x == null || o.y == null)
+        throw Error("圆心只用 at 或完整 x,y 二者之一。");
+      o.at = [o.x, o.y];
+      delete o.x;
+      delete o.y;
+    }
+  }
   const endpoints = ["from", "to", "at"];
   const inline = (v) => v != null && typeof v === "object";
   const compact = (o) =>
@@ -156,7 +251,7 @@ export function compileShapes(input) {
     !input.objects.some(
       (o) => o.type === "clip" || compact(o) || (["block", "tank"].includes(o.type) && (o.x != null || o.y != null)),
     ) &&
-    !input.readings.some((r) => Object.hasOwn(r, "region"))
+    !input.readings.some((r) => Object.hasOwn(r, "region") || Object.hasOwn(r, "angle"))
   )
     return;
   const source = {
@@ -165,6 +260,7 @@ export function compileShapes(input) {
     points: input.points.length,
     checks: input.checks.length,
   };
+  const angle = input.readings.some(r => Object.hasOwn(r, "angle")) ? angleReader(input,source) : null;
   const vertex = vertexPool(input);
   const sourcePoint = (id) => typeof id === "string" && input.points.find((p) => p.id === id);
   // Keep the clipping window visible even if the intersection vanishes.
@@ -232,6 +328,7 @@ export function compileShapes(input) {
     return { ...style, type: "area", points };
   });
   input.readings = input.readings.map((r) => {
+    if (Object.hasOwn(r, "angle")) return angle(r);
     if (!Object.hasOwn(r, "region")) return r;
     const { region, ...field } = r;
     if (["area", "expr", "overlap", "distance"].some((k) => r[k] != null))
@@ -267,6 +364,7 @@ export function compileShapes(input) {
 export function authoredShapes(input) {
   if (!input.shapeSource) return input;
   const { shapeSource: source, ...result } = input;
+  if (source.angleKeys) result.values = input.values.filter(v => !source.angleKeys.includes(v.key));
   result.objects = source.objects;
   result.readings = source.readings;
   result.points = input.points.slice(0, source.points);

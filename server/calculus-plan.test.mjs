@@ -22,7 +22,7 @@ test("明确的定积分保留原函数和区间，正负面积与原函数推�
   assert.ok(Math.abs(result.measurements.negative - 16/3) < 1e-8);
   assert.equal(result.verified.signedRegions.length, 2);
   assert.match(lesson, /F\(t\)=\\frac\{1\}\{3\}t\^\{3\}-4t/);
-  assert.match(lesson, /7\.66667/);
+  assert.match(lesson, /几何总面积把它们相加，约为 \$7\.67\$/);
   assert.doesNotMatch(lesson, /m³/);
   assert.match(lesson, /test-v1/);
   assert.match(lesson, /test-v2/);
@@ -107,7 +107,7 @@ test("几何总面积与积分差额，交换上下限后按新的方向核对",
   for (const [interval,expected] of [["[-2,2]",8/3],["[2,-2]",16/3]]) {
     const {result,lesson}=solve("用矩形演示定积分 f(x)=x²-1 在 "+interval+" 上的正负面积，面积和积分差多少？");
     assert.ok(Math.abs(result.measurements.areaGap-expected)<1e-8);
-    assert.ok(lesson.includes("相差约 $"+Number(expected.toPrecision(6))+"$"));
+    assert.ok(lesson.includes("相差约 $"+Number(expected.toFixed(2))+"$"));
   }
 });
 

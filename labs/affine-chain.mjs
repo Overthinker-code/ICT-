@@ -1,3 +1,4 @@
+import { readingText } from "./reading-text.mjs";
 // Fold a sequence of affine maps. Columns are recorded in evaluation order,
 // from the innermost input to the final output. A viewport restricts dragging,
 // never the mathematical domain of the transformations.
@@ -6,7 +7,7 @@ const check = (ok, msg) => {
 };
 const bounded = (x) => Number.isFinite(x) && Math.abs(x) <= 1e6;
 const same = (a, b) => Math.abs(a - b) <= 32 * Number.EPSILON * Math.max(Math.abs(a), Math.abs(b));
-const show = (x) => String(Number(x.toPrecision(5))).replace("-", "−");
+const show = (x) => readingText(x).replace(/^-/, "−");
 export function linearChain(source) {
   check(
     Object.keys(source).every((k) => ["pipeline", "window", "at", "initial"].includes(k)),
