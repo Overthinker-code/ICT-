@@ -63,11 +63,17 @@
 !server/rigging-shared.mjs
 !server/stage-helix.mjs
 !labs/stage-order.mjs
+!labs/stage-curve.mjs
 !labs/stage-overlap.mjs
 !server/scene-review.mjs
 !server/construction-menu.mjs
 !server/stage-events.mjs
 !server/stage-witness.mjs
+!server/stage-query.mjs
+!server/stage-shapes.mjs
+!server/stage-symbols.mjs
+!server/stage-geometry-report.mjs
+!server/scene-bindings.mjs
 !server/stage-imaging.mjs
 !server/stage-bindings.mjs
 !server/quantity-audit.mjs

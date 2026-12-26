@@ -11,7 +11,7 @@ import { verifyTrendsFrame } from "./stage-trends.mjs";
 import { verifySliderFrame } from "./stage-slider.mjs";
 import { verifySpanFrame } from "./stage-span.mjs";
 import { stageCompiler, onGrid, stageReadings } from "../labs/stage-model.mjs";
-import { axisSamples, jointSamples, auditOperands } from "./plot-domain.mjs";
+import { axisSamples, jointSamples, auditOperands, polynomialRange } from "./plot-domain.mjs";
 import { verifyRollingFrame } from "./stage-rolling.mjs";
 import { verifyChainFrame } from "./stage-chain.mjs";
 import { railMotion } from "../labs/stage-chain.mjs";
@@ -34,7 +34,7 @@ function auditModel(input) {
 
 // Back-substitute constraints in Cartesian coordinates independently of how
 // the model finds the points. Squared lengths alone lose the elbow branch.
-function inspectGeometry(model, { vars: s, points }) {
+function inspectGeometry(model, { vars: s, points, objects }) {
   for (const g of model.geometric) {
     const P = points[g.id],
       origin = points[g.center ?? g.a],
@@ -65,7 +65,7 @@ function inspectGeometry(model, { vars: s, points }) {
         fail("branch", g.id + " 的装配方向发生翻转。");
     }
   }
-  inspectAreas(model.regions,points,s);
+  inspectAreas(model.regions,points,s,objects);
   for (const r of model.readings) {
     if (!r.distance) continue;
     const [a, b] = r.distance.map((id) => points[id]);
@@ -193,6 +193,7 @@ function framing() {
           (o.r ?? 0) *
           (o.type === "gear" ? 1 + 2 / (o.teeth || 12) : o.type === "rack" ? 5 / (o.teeth || 12) : 1);
         for (const p of o.nodes) include(p.x, p.y, Math.max(r, c * w + s * h), Math.max(r, s * w + c * h));
+        if (o.baseY != null) include(o.nodes[0].x, o.baseY);
       }
     },
     get bounds() {
@@ -259,11 +260,37 @@ function different(a, b) {
   return a.objects.some((o, i) => {
     const next = b.objects[i];
     return (
-      o.index !== next.index ||
+      o.index !== next.index || o.nodes.length !== next.nodes.length ||
       o.nodes.some((p, j) => !close(p.x, next.nodes[j].x) || !close(p.y, next.nodes[j].y)) ||
-      ["angle", "fill", "shade", "r", "w", "h", "teeth"].some((k) => !close(o[k] ?? 0, next[k] ?? 0))
+      ["angle", "fill", "shade", "r", "w", "h", "teeth", "baseY"].some((k) => !close(o[k] ?? 0, next[k] ?? 0))
     );
   });
+}
+
+function curveDomainCheck(curve, controls) {
+  // A fixed parameter interval also permits an exact bivariate check with a
+  // slider. A moving interval must be evaluated at its actual slider state.
+  const deps = [...new Set(curve.operands.flatMap(([, tokens]) => tokens).concat(curve.abscissa?.keys ?? []))];
+  let previous;
+  return vars => {
+    const field = curve.range(vars);
+    const signature = [field.min, field.max, ...deps.map(k => vars[k])];
+    if (previous && signature.every((v, i) => Object.is(v, previous[i]))) return 0;
+    if (curve.abscissa) {
+      const { expression, at } = curve.abscissa;
+      const turns = polynomialRange(expression, curve.param, field, vars)?.points;
+      if (turns?.length > 2) {
+        const xs = [...new Set(turns)].sort((a, b) => a - b).map(t => at(vars, t));
+        const direction = Math.sign(xs.at(-1) - xs[0]);
+        if (xs.some((x, i) => i && (x - xs[i - 1]) * direction <= 0))
+          fail("geometry", "填色曲线的横坐标在参数区间内折返，请拆成单调区间或移除 baseY。");
+      }
+    }
+    const entries = [[curve.param, field]];
+    if (!previous && curve.fixed) entries.push(...controls);
+    previous = signature;
+    return auditOperands(curve.operands, entries, { ...vars, [curve.param]: field.min });
+  };
 }
 
 // Compute one camera envelope. Re-fitting on every tick would make expanding
@@ -271,11 +298,9 @@ function different(a, b) {
 export function scanStage(input, defaults) {
   const model = auditModel(input);
   if (defaults) for (const c of model.controls) same(c.key, defaults[c.key], c.value);
-  const domainChecks = auditOperands(
-    model.operands,
-    model.controls.filter((c) => !c.discrete).map((c) => [c.key, c]),
-    model.defaults,
-  );
+  const controls = model.controls.filter((c) => !c.discrete).map((c) => [c.key, c]);
+  let domainChecks = auditOperands(model.operands, controls, model.defaults);
+  const curveChecks = model.curves.filter(c => c.operands.length || c.abscissa).map(c => curveDomainCheck(c, controls));
   const scene = framing(),
     primary = framing(),
     drag = new Set(),
@@ -287,11 +312,34 @@ export function scanStage(input, defaults) {
     primary.add(disk);
     scene.add(disk);
   }
+  // A moving boundary can coincide with an edge at a limit. Demand
+  // positive extent somewhere in the sweep, not at every single instant.
+  // Only inspect visible, labelled spans. Hidden annotations, isolated zero
+  // crossings and arrows showing a legitimately zero force are permitted.
+  const flatSpans = new Set(), liveSpans = new Set();
+  const emptyRectangles = new Set();
+  input.shapeSource?.objects.forEach((o,i) => {
+    if (o.type === "rect") emptyRectangles.add(i);
+  });
   let initial,
     n = 0,
     animated = false;
   for (const p of samples(model, input.stops ?? [])) {
     const shot = inspectFrame(model, p);
+    for (const inspect of curveChecks) domainChecks += inspect(shot.vars);
+    for (const o of shot.objects) {
+      if (!o.label || (o.type !== "dimension" && o.type !== "line") || liveSpans.has(o.index)) continue;
+      const [a,b] = o.nodes;
+      if (a.x === b.x && a.y === b.y) flatSpans.add(o.index);
+      else {
+        liveSpans.add(o.index);
+        flatSpans.delete(o.index);
+      }
+    }
+    for (const i of emptyRectangles) {
+      const [a, , b] = input.objects[i].points.map(id => shot.points[id]);
+      if (b.x > a.x && b.y > a.y) emptyRectangles.delete(i);
+    }
     initial ??= shot;
     scene.add(shot);
     // Auxiliary circles can be orders of magnitude larger than a nearly
@@ -326,6 +374,14 @@ export function scanStage(input, defaults) {
     );
   for (const p of input.points)
     if (p.drag && !drag.has(p.id)) fail("drag", p.id + " 的位置不随 " + p.drag + " 变化，请检查拖动关系。");
+  if (flatSpans.size) {
+    const index = flatSpans.values().next().value;
+    const {from,to} = input.objects[index];
+    fail("empty", "objects[" + index + "] 标注的两端 " + from + " 和 " + to +
+      " 在所有可见采样帧都重合。请检查基点、方向和长度，或移除多余标线。");
+  }
+  if (emptyRectangles.size)
+    fail("empty", "矩形 " + ([...emptyRectangles][0]+1) + " 在采样范围内始终退化，请检查尺寸。");
   const inactive = model.controls.filter((c) => !influence.has(c.key));
   for (const c of inactive) {
     // A secondary control may have no effect at t=0 or at a closed valve.
@@ -383,6 +439,8 @@ export function scanStage(input, defaults) {
     ...(input.chain?.rail ? ["导轨端点、滑块共线与镜像关节复核"] : []),
     ...(input.rolling ? ["节线接触与无滑动传动"] : []),
     ...(input.balance ? ["分段收支与容量回代"] : []),
+    ...(model.curves.length ? ["曲线区间及连续性采样"] : []),
+    ...(input.objects.some(o => o.baseY != null) ? ["填色曲线横坐标单调性与基线范围"] : []),
     ...(domainChecks ? ["表达式定义域"] : []),
     ...(model.geometric.length ? ["几何约束回代"] : []),
     ...(model.regions.length?["区域边界与面积复算"]:[]),

@@ -53,7 +53,7 @@ import { activityTopic, explicitGuidance, preferredStyle, studyTopic } from "./m
 import { createTurn, provider, supportsEffort } from "./model.mjs";
 import { editStageTool, stageCandidate, editGuide, reviseStage } from "./stage-revision.mjs";
 import { sceneAffinity, sheetAffinity, stagePrompt, spatialIntent, quantitativeView } from "./scene-affinity.mjs";
-import { composeStage, stageTool } from "./stage-tool.mjs";
+import { composeStage, requiresDerivation, stageTool } from "./stage-tool.mjs";
 import { diagramSource, singleSheetQuestion, solveDiagram, transcribeDiagram } from "./question-vision.mjs";
 import { subjectMenu } from "./subject-menu.mjs";
 import { plotLesson } from "./plot-lesson.mjs";
@@ -74,6 +74,7 @@ import {
 import { angleRevision, throwLesson } from "./throw-lesson.mjs";
 import { connectTools, validExercise } from "./tools.mjs";
 import { translationLesson } from "./translation-lesson.mjs";
+import { openConstruction } from "./construction-menu.mjs";
 import { planConstruction, reviewConstruction } from "./scene-review.mjs";
 import { runTurn } from "./turn.mjs";
 import { checkCanvasClaims } from "./visual-answer.mjs";
@@ -638,7 +639,7 @@ export async function writeAnswer(context, entry, { signal, emit, checkpoint }, 
       const hintInstruction = context.mode === "hint" ? "分层提示：只给下一步提示并等待作答。" : "";
       const freshGraph=focus && !sheetPlan && !previousStage && !history.length && !evidence.selected.length &&
         !photo && !image && !experiment && !files.length;
-      const freeGraph=freshGraph && focus.interactive && (spatialIntent(q) || quantitativeView(q));
+      const freeGraph=freshGraph && openConstruction(focus) && (focus.interactive || spatialIntent(q) || quantitativeView(q));
       // The checker and builder start from the same user question, never
       // from each other's proposed answers. Only a repair may see the
       // vocabulary of the second reading. Account for its usage even if
@@ -869,12 +870,38 @@ export async function writeAnswer(context, entry, { signal, emit, checkpoint }, 
               signal.throwIfAborted();
               const reviewStarted=performance.now();
               const verdict=await reviewConstruction({
-                makeTurn:createTurn,sessionId:id,question:q,verified:result.verified,signal,plan
+                makeTurn:createTurn,sessionId:id,question:q,verified:result.verified,signal,plan,queries:call.arguments?.queries
               });
               signal.throwIfAborted();
               emit({type:"turn-timing",stage:"scene_review",duration:performance.now()-reviewStarted,
-                finish:verdict.status,probes:verdict.tested});
+                finish:verdict.status, probes:verdict.tested, measurements:verdict.measurements.length,
+                lawChecks:verdict.lawChecks, lawMismatches:verdict.lawMismatches});
+              if (verdict.discrepancy) {
+                result.verified.evidence.unresolved = verdict.discrepancy;
+                result.verified.solvedByConstraint = false;
+              }
+              if (verdict.measurements?.length) {
+                result.verified.evidence.answers = verdict.measurements;
+                // A checked numerical response may use the same direct tutor
+                // as the specialised solvers. Keep planning for open proofs,
+                // partial probes and unanswered questions.
+                const queries = call.arguments?.queries;
+                if (verdict.status === "consistent" && !verdict.discrepancy && !verdict.lawMismatches &&
+                    !requiresDerivation(q) &&
+                    result.verified.verification.checked && Array.isArray(queries) &&
+                    queries.length && queries.every(t => verdict.supportedReads.includes(t?.read) &&
+                      verdict.measurements.some(m =>
+                      t?.read === m.read && t.op === m.op &&
+                      (m.op === "at" ? t.value === m.at : ["min","max"].includes(m.op) || t.value === m.threshold)))) {
+                  result.verified.solvedByConstraint = true;
+                }
+              }
               if(verdict.usage)lessons.push(Promise.resolve(verdict.usage));
+              if (reviewCount === 1 && verdict.discrepancy && verdict.status !== "conflict") {
+                return { summary:verdict.discrepancy + " 重新调用 compose_scene。",
+                  displaySummary:"画面与独立校验存在差异，正在复核几何和读数。",
+                  repairCanvas:true, error:true, status:"needs_clarification" };
+              }
               if(verdict.status==="conflict")return {
                 summary:verdict.issue+(reviewCount===1?" 只修正不符的部分，重新调用 compose_scene。":" 暂停作图，请直接按原问题讲解。"),
                 displaySummary:verdict.issue,repairCanvas:reviewCount===1,stopCanvas:reviewCount>=2,error:true,status:"needs_clarification"

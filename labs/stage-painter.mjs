@@ -1,3 +1,4 @@
+import { curveBands } from "./stage-curve.mjs";
 import { alignedLabels, stageFinish } from "./stage-finish.mjs";
 import { paintLevels } from "./stage-levels-painter.mjs";
 import { paintIntersections } from "./stage-intersections.mjs";
@@ -41,6 +42,7 @@ const ranks = {
   area: -5,
   guide: -4,
   trail: -3,
+  curve: -2,
   track: -2,
   band: -1,
   point: 6,
@@ -804,6 +806,31 @@ export function paintStage(ctx, view, shot, { input, paths, cache, measure, sele
   }
   if (input.transmission) drawTransmission(input.transmission);
   const visible = input.transmission ? [] : shot.objects.slice();
+  // Paint below the axes, reference lines and other curves. Reuse the
+  // samples used for the stroke so there is no second grid or pixel seam.
+  for (const o of visible) {
+    if (o.baseY == null) continue;
+    const [color] = tones[o.tone ?? "jade"];
+    const negative = (o.tone === "amber" ? tones.blue : tones.amber)[0];
+    const left = screen({ x: o.nodes[0].x, y: o.baseY });
+    const right = screen({ x: o.nodes.at(-1).x, y: o.baseY });
+    for (const band of curveBands(o.nodes, o.baseY)) {
+      const nodes = band.nodes.map(screen);
+      ctx.beginPath();
+      ctx.moveTo(nodes[0].x, left.y);
+      for (const p of nodes) ctx.lineTo(p.x, p.y);
+      ctx.lineTo(nodes.at(-1).x, left.y);
+      ctx.closePath();
+      ctx.fillStyle = (band.side > 0 ? color : negative) + "32";
+      ctx.fill();
+    }
+    segment(left, right, "#496671ad", 1.35);
+    avoidLine(left, right, 5);
+    for (const [base, edge] of [[left, o.nodes[0]], [right, o.nodes.at(-1)]]) {
+      const end = screen(edge);
+      if (Math.abs(base.y - end.y) > 6) segment(base, end, color + "91", 1, [3, 3]);
+    }
+  }
   // Canvas clipping is independent of the area solver. Use the same moving
   // objects for both boundaries so the highlight follows camera and handles.
   for (const r of input.readings ?? []) {
@@ -831,6 +858,32 @@ export function paintStage(ctx, view, shot, { input, paths, cache, measure, sele
       p = nodes[0];
     if (input.balance?.previous && o.type === "guide" && o.tone === "rose") continue;
     const [c, tint] = tones[o.tone ?? defaults[o.type] ?? "jade"];
+    if (o.type === "curve") {
+      ctx.save();
+      ctx.lineJoin = ctx.lineCap = "round";
+      line(nodes, c, 2.2);
+      ctx.restore();
+      // Distribute obstacles by screen length, independently of the sampling
+      // density near bends. Keep label cost bounded on long paths.
+      const lengths = [0];
+      for (let i = 1; i < nodes.length; i++) {
+        const a = nodes[i - 1], b = nodes[i];
+        lengths.push(lengths[i - 1] + Math.hypot(b.x - a.x, b.y - a.y));
+      }
+      const total = lengths.at(-1), count = Math.min(99, 3 * Math.ceil(total / 33));
+      // Keep the centre free for vertex handles and axis crossings.
+      const captionAt = count / 3 * (o.index % 2 ? 1 : 2);
+      for (let i = 0, j = 1; i <= count; i++) {
+        const d = count ? total * (i / count) : 0;
+        while (j < lengths.length - 1 && lengths[j] < d) j++;
+        const u = (d - lengths[j - 1]) / (lengths[j] - lengths[j - 1] || 1);
+        const a = nodes[j - 1], b = nodes[j];
+        const anchor = shift(a, u * (b.x - a.x), u * (b.y - a.y));
+        objects.push(rect(anchor, 6, 6));
+        if (i === captionAt) label(o.index, o.label, anchor, c, 5);
+      }
+      continue;
+    }
     if (o.type === "trail") {
       if(input.slider && o.refs[0]==="P"){
         sliderArc(input.slider.source.length-input.slider.offset,input.slider.offset,c+"c4",[4,4]);
@@ -842,7 +895,10 @@ export function paintStage(ctx, view, shot, { input, paths, cache, measure, sele
       continue;
     }
     if (o.type === "area") {
-      poly(nodes, c + "25", c + "b5", 1.4);
+      // A transparent region retains its measured boundary and hit target.
+      const alpha = o.fill == null ? "25" :
+        Math.round(255 * Math.min(1, Math.max(0, o.fill))).toString(16).padStart(2, "0");
+      poly(nodes, c + alpha, c + "b5", 1.4);
       const q = nodes.reduce((sum, n) => shift(sum, n.x / nodes.length, n.y / nodes.length), { x: 0, y: 0 });
       label(o.index, o.label, q, c, 0);
       continue;

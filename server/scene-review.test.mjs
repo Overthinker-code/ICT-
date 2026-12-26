@@ -215,3 +215,10 @@ test("Shape evidence distinguishes edge length from distance to the finite segme
  assert.deepEqual(segment.midpoint,[3.5,0]);
  assert.ok(Math.abs(segment.nearest-Math.hypot(2.75,4))<1e-8);
 });
+
+test("一次误差不足以重建，连续反例返回实测值和独立推算供复核",async()=>{
+  const {conflictingLaw}=await import("./scene-review.mjs");
+  const law={field:"speed",checked:4,disagree:1,example:{set:{t:2},actual:1,independent:-1}};
+  assert.equal(conflictingLaw([law]),undefined);
+  assert.match(conflictingLaw([{...law,disagree:3}]),/speed.*3 个.*"t":2.*图中为 1.*推算为 -1/);
+});

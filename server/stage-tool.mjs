@@ -1,3 +1,5 @@
+import { bindStageSymbols } from "./stage-symbols.mjs";
+import { compileShapes, shapesGuide, regionGuide } from "./stage-shapes.mjs";
 import { focusDraws } from "./draws-audit.mjs";
 import { bindHandles } from "./stage-handles.mjs";
 import { alignWindow, alignProjections } from "./stage-origin.mjs";
@@ -40,7 +42,7 @@ export const stageTool = {
   name: "compose_scene",
   title: "搭建并核验动态场景",
   description:
-    "用有尺寸的实物、连接和约束组合交互实验。适合专用求解器未覆盖的机械、光路、几何构造、流量和多阶段运动。按同一比例建模，x向右 y向上，角为弧度，所有长度用同一单位。按 controls → values → points → readings 的顺序定义，禁用代码，自定义名以字母开头，不能用常量 e、pi。要显示已有中间量的读数时，expr 直接写中间量名。表达式可用 + - * / ^、pi、sin cos tan asin acos atan abs sqrt exp ln floor、min(a,b) max(a,b) clamp(x,lo,hi) hypot(x,y) atan2(y,x) mod(a,b) select(x,非负分支,负分支) 或 select(x<y,真分支,假分支)，各分支须有定义。后续表达式可引用先定义点的 A_x A_y。只绘制 objects 中的对象，标题、标注简短中文。",
+    "用有尺寸的实物、连接和约束组合交互实验。适合专用求解器未覆盖的机械、光路、几何构造、流量和多阶段运动。按同一比例建模，x向右 y向上，角为弧度，所有长度用同一单位。按 controls → values → points → readings 的顺序定义，禁用代码，自定义名以字母开头，不能用常量 e、pi。同名读数直接引用原量，换算或新公式须另取读数名。表达式可用 + - * / ^、pi、sin cos tan asin acos atan abs sqrt exp ln floor、min(a,b) max(a,b) clamp(x,lo,hi) hypot(x,y) atan2(y,x) mod(a,b) select(x,非负分支,负分支) 或 select(x<y,真分支,假分支)，各分支须有定义。后续表达式可引用先定义点的 A_x A_y。只绘制 objects 中的对象，标题、标注简短中文。",
   inputSchema: {
     type: "object",
     required: ["title"],
@@ -93,10 +95,10 @@ export const stageTool = {
         "锚点 {id,x,y,drag?}。x,y 取数或表达式。也可将 x,y 换成 {center:点名,radius,angle} 或 {between:[点名,点名],ratio} 、{foot:[源点,直线端点,直线端点]} 求垂足，或两圆交点 {meet:[点名,点名],radii:[杆长,杆长],side:1或-1}。drag 填改变这个点位置的控件 key。",
       ),
       objects: rows(
-        "每项 {type,label?,tone?,readout?}。直线段与圆相切时，在线段上声明 tangentTo:[圆心点名,...]，切点须在线段上。标注动态量时 label 只给名称，readout 给控件或读数的 key，点坐标给 @xy。不要把初值写死在标签中。加以下定位与尺寸字段。tone 可选 jade blue amber rose ink mist。point pin ball source 用 at:点名；circle wheel gear 用 at,r,angle?,teeth?；block tank lens 用 at 为中心,w,h,angle?。tank 用 fill 表达液位占高，用 shade 表达颜色深浅，二者独立，均在0–1。体积不变时 fill 固定，浓度、温度等用 shade 表达。block 的 fill 只表示不透明度。图片淡入淡出用 block,texture:'landscape',fill 逐帧联动；line guide rod rope spring arrow ray track dimension band 用 from,to 两个点名。arrow 须有独立终点，坐标用起点加矢量分量。直滑道和杆的端点距离须等于标称长度。时间轴须覆盖目标事件，到达终点后位置和速度按同一阶段处理；rack 为齿条，需 from,to,r,teeth，后两项取自配对齿轮；area 用 points 点名数组；trail 用 at 示运动轨迹。show? 表达式>0才显示。",
+        "每项 {type,label?,tone?,readout?}。直线段与圆相切时，在线段上声明 tangentTo:[圆心点名,...]，切点须在线段上。标注动态量时 label 只给名称，readout 给控件或读数的 key，点坐标给 @xy。不要把初值写死在标签中。加以下定位与尺寸字段。tone 可选 jade blue amber rose ink mist。point pin ball source 用 at:点名；circle wheel gear 用 at,r,angle?,teeth?；block tank lens 用 at 为中心,w,h,angle?。tank 用 fill 表达液位占高，用 shade 表达颜色深浅，二者独立，均在0–1。体积不变时 fill 固定，浓度、温度等用 shade 表达。block、area、rect 的 fill 只表示填充不透明度。图片淡入淡出用 block,texture:'landscape',fill 逐帧联动；line guide rod rope spring arrow ray track dimension band 用 from,to，填点名或 [x,y]。arrow 推荐 {from:点名,dx,dy} 按向量画，或用独立终点 to。直滑道和杆的端点距离须等于标称长度。时间轴须覆盖目标事件，到达终点后位置和速度按同一阶段处理；rack 为齿条，需 from,to,r,teeth，后两项取自配对齿轮；" + shapesGuide + "trail 用 at 示运动轨迹。show? 表达式>0才显示。",
       ),
       readings: rows(
-        "1–9 个 {key,label,unit,expr} 、{key,label,unit,distance:[点名,点名]} 或 {key,label,unit,area:[按周界依次列点名]}。两区域交集面积直接用 {key,label,unit,overlap:[区域名1,区域名2]}，不得再传 expr。在 objects 中两个实际 circle 或凸多边形 area 各填唯一英文 shape，保持可见，程序逐帧计算并高亮相交部分。速度等变化率另加 rateOf:被求导的读数名，按 driver 差分核验。",
+        "1–9 个 {key,label,unit,expr} 、{key,label,unit,distance:[点名,点名]} 或 {key,label,unit,area:[按周界依次列点名]}。" + regionGuide + "两区域交集面积直接用 {key,label,unit,overlap:[区域名1,区域名2]}，不得再传 expr。在 objects 中两个实际 circle、rect 或凸多边形 area 各填唯一英文 shape，保持可见，程序逐帧计算并高亮相交部分。速度等变化率另加 rateOf:被求导的读数名，按 driver 差分核验。",
       ),
       checks: rows(
         "约束或守恒关系 {label,left,op,right}，op 为 eq ge le，左右各为合法数式，应在全区间成立。",
@@ -124,6 +126,8 @@ function rowList(value, key, keys) {
 }
 const numeric = (x) => (typeof x === "string" && x.trim() && Number.isFinite(+x) ? +x : x);
 const series = (args, k, fields) => rowList(args[k], k, fields.split(" "));
+const objectFields = "type shape tangentTo from to at points vertices x y dx dy param min max baseY w h r angle teeth fill shade show label tone readout texture";
+const readingFields = "key label unit expr distance area region fractionOf overlap rateOf";
 const toneNames = ["jade", "blue", "amber", "rose", "ink", "mist"];
 
 // Preserve real spatial units only. Litres describe inventory, never the
@@ -256,10 +260,10 @@ export function stageLab(args, previous, question = "") {
     controls,
     values: series(args, "values", "key expr"),
     points: series(args, "points", "id x y foot between ratio center radius angle meet radii side drag dragY"),
-    objects: series(args, "objects", "type shape tangentTo from to at points w h r angle teeth fill shade show label tone readout texture").map(
+    objects: series(args, "objects", objectFields).map(
       (o) => ({ ...o, label: text(o.label, 22), tone: toneNames.includes(o.tone) ? o.tone : undefined }),
     ),
-    readings: series(args, "readings", "key label unit expr distance area overlap rateOf").map((r) => ({
+    readings: series(args, "readings", readingFields).map((r) => ({
       ...r,
       label: text(r.label, 24, r.key),
       unit: text(r.unit, 14),
@@ -269,6 +273,7 @@ export function stageLab(args, previous, question = "") {
       label: text(c.label, 32, "约束"),
     })),
   };
+  compileShapes(input);
   if (input.assembly && raw.linkage.initial == null && previous?.input?.assembly) {
     for (const c of controls) {
       const v = previous.state?.[c.key];
@@ -292,47 +297,12 @@ export function stageLab(args, previous, question = "") {
       controls: series(raw, "controls", "key label unit min max step value discrete"),
       values: series(raw, "values", "key expr"),
       points: series(raw, "points", "id x y foot between ratio center radius angle meet radii side drag dragY"),
-      objects: series(raw, "objects", "type shape tangentTo from to at points w h r angle teeth fill shade show label tone readout texture"),
-      readings: series(raw, "readings", "key label unit expr distance area overlap rateOf"),
+      objects: series(raw, "objects", objectFields),
+      readings: series(raw, "readings", readingFields),
       checks: series(raw, "checks", "label left right op"),
     };
   }
-  // A repeated formula is a reference, not a second declaration. Do not
-  // silently accept another expression for an existing variable.
-  // Whitespace around an operator is insignificant, but stripping all
-  // whitespace would fuse tokens ("a b" -> "ab") and hide syntax errors.
-  const normalized = (v) => typeof v === "string"
-    ? v.trim().replace(/\s*([+*/^(),-])\s*/g, "$1")
-    : v;
-  // Point coordinates have public names such as P_x. If a model declared
-  // that exact coordinate as an intermediate and then used it for P, keep
-  // one producer. External dependants still see P_x. Never guess which of
-  // two different expressions the author intended, or break a real cycle.
-  const coords = new Map();
-  for (const p of input.points) for (const axis of ["x","y"])
-    if (typeof p.id==="string" && p[axis]!=null) coords.set(p.id+"_"+axis,[p,axis]);
-  const inline = new Map();
-  for(const v of input.values) {
-    const pair=coords.get(v.key);
-    if(!pair) continue;
-    const [p,axis]=pair;
-    if(inline.has(v.key) || v.expr==null || (normalized(p[axis])!==v.key && normalized(p[axis])!==normalized(v.expr)))
-      throw Error(v.key+" 已由点坐标定义，请为其他量换一个名称。");
-    p[axis]=v.expr;
-    inline.set(v.key, normalized(v.expr));
-  }
-  input.values=input.values.filter(v=>!inline.has(v.key));
-  const formulas = new Map(input.values.map((v) => [v.key, normalized(v.expr)]));
-  for(const [key,expr] of inline)formulas.set(key,expr);
-  const aliases = new Map();
-  for (const r of input.readings) {
-    if (!r.distance && !r.area && !r.overlap && formulas.has(r.key) && normalized(r.expr) === formulas.get(r.key)) r.expr = r.key;
-    if (r.expr === r.key && controls.some((c) => c.key === r.key)) {
-      aliases.set(r.key,"read"+r.key);
-      r.key = aliases.get(r.key);
-    }
-  }
-  for(const r of input.readings)if(aliases.has(r.rateOf))r.rateOf=aliases.get(r.rateOf);
+  const aliases = bindStageSymbols(input);
   if (!protocol && !args.optics) {
     const stops = prepareRigging(input, series(args, "stops", "title set note"), previous, question, !!prescribedRig?.spec?.springBed);
     if(prescribedRig){
@@ -381,6 +351,7 @@ export function stageLab(args, previous, question = "") {
   const quantities = Object.fromEntries(input.readings.map(({ key, label, unit }) => [key, { label, unit }]));
   return {
     kind: "dynamicScene",
+    ...(aliases.size && { readingAliases: Object.fromEntries(aliases) }),
     title,
     input,
     defaults,
@@ -400,6 +371,9 @@ export function stageLab(args, previous, question = "") {
   };
 }
 
+export function requiresDerivation(question) {
+  return /推导|证明|详细|逐步|分步|严谨|多种方法|完整过程|逐式|prove|derive|in detail|step by step/i.test(question);
+}
 export function composeStage(args, previous, question = "") {
   let lab;
   try {
@@ -448,7 +422,7 @@ export function composeStage(args, previous, question = "") {
   // algebraic identity alone is not such a witness.
   const measured = verification.checked && (input.events?.length>0 ||
     input.readings.some(r=>r.rateOf || r.overlap || r.area) || input.points.some(p=>p.foot) && input.readings.some(r=>r.distance));
-  const needsReasoning = /推导|证明|详细|逐步|分步|严谨|多种方法|完整过程|逐式|prove|derive|in detail|step by step/i.test(question);
+  const needsReasoning = requiresDerivation(question);
   const visible = stageReadings(input, initial);
   const values = Object.fromEntries(
     input.readings
@@ -492,6 +466,7 @@ export function composeStage(args, previous, question = "") {
     values,
     verification,
     driver: input.driver,
+    ...(lab.readingAliases && { readingAliases:lab.readingAliases }),
     stage: describeProtocol(input),
   };
   artifact.summary = lab.opening;

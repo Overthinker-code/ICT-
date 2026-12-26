@@ -448,3 +448,26 @@ test("模型流中断仍保留已结算的 token 和请求次数",async()=>{
   }),e=>e===error);
   assert.deepEqual(error.turnUsage,{input:123,output:82,cachedInput:42,requests:2});
 });
+
+test("画布未通过且正文公式被截断，只补一次完整答案，失败时保留原段", async () => {
+  for (const ending of ["stop","length","error"]) {
+    let n=0;
+    const events=[];
+    const result=await runTurn({
+      requestCanvas:true, signal:new AbortController().signal,
+      emit:e=>events.push(e), describe:()=>"建图",
+      execute:async()=>({error:true,stopCanvas:true,summary:"未通过"}),
+      next:async(obs,opt)=>{
+        if (++n===1) return {calls:[{id:"p",server:"visual",name:"compose_scene",arguments:{}}]};
+        if (n===2) return {calls:[],finish:"length",text:"代入得到 $x="};
+        assert.ok(opt.synthesize && opt.final && opt.replaceFragment);
+        if(ending==="error")throw Error("连接失败");
+        return {calls:[],finish:ending,text:"解得 3。"};
+      }
+    });
+    assert.equal(n,3);
+    assert.equal(result.finish,ending==="stop"?"stop":"length");
+    assert.match(result.text,ending==="stop"?/^解得 3。/:/^代入得到/);
+    assert.equal(events.filter(e=>e.type==="answer"&&e.text.includes("解得")).length,Number(ending==="stop"));
+  }
+});

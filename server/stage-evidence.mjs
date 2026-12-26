@@ -11,6 +11,7 @@ import { projectionEvidence, projectionOpening } from "./stage-projections.mjs";
 import { stageCompiler, stageReadings } from "../labs/stage-model.mjs";
 import { trendsOpening,trendsEvidence } from "./stage-trends.mjs";
 import { railMotion } from "../labs/stage-chain.mjs";
+export { queryStage } from "./stage-query.mjs";
 
 // The tutor and the student must be looking at the same state. A direction
 // to the goal is not a joint angle. A rate at a stop is not the accumulated

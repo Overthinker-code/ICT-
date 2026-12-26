@@ -274,7 +274,7 @@ const contracts = [
   [
     "profile",
     /功|位移|work\b/i,
-    /力|force|F\s*[=-]/i,
+    /施力|外力|推力|阻力|拉力|合力|力随|力与|力.{0,3}位移|force|F\s*[=-]/i,
     /均匀|线性|保持|分段|依次|折线|增至|增大到|减小到|linear|piecewise/i,
     /\d/,
   ],
@@ -395,6 +395,11 @@ const incompatible = {
 // stand alone without a recognised subject, special unit or known exercise.
 export function quantitativeView(q) {
   if(stop.test(q) || q.length>2200 || (q.match(/\d+(?:\.\d+)?/g)??[]).length<2)return false;
+  // Accept an input range or a direct manipulation coupled with a requested
+  // observation. Neither the discipline nor the name of the quantity matters.
+  const operation = /(?:拖|调|拨|滑|拉|平移|挪动|改变|移动|拖拽)\s*(?:[A-Za-zα-ω]|.{1,10}(?:到|从|变|大小|位置|高度|角度))|(?:从|在|让|把).{0,32}\d.{0,8}(?:到|至|~|～|—).{0,15}(?:拖|调|变|滑|移|选)/i;
+  const feedback = /实时|联动|观察|看[到看出]|想看|测量|显示|读[取出数]|图上|一起变|同步/;
+  if (operation.test(q) && feedback.test(q)) return true;
   return /(?:做|给|画|制作|生成).{0,30}(?:可调|调节|可以调|能调|交互|动态).{0,18}(?:图|演示|实验)|(?:请|想|帮|能|要|给|用|并|把).{0,14}(?:画|标出|做.{0,32}图|涂出|图上|演示|动起来|拖动|播放|可视化)|(?:图|线|标记|位置|边界|轨迹).{0,16}(?:显示|标出|联动)|(?:转动|改变|调节|调整|移动).{0,36}(?:看|比较|演示)|(?:draw|plot|animate|visuali[sz]e)\b/i.test(q);
 }
 export function spatialIntent(q) {
@@ -443,6 +448,10 @@ export function sceneAffinity(query, { editing = false, priorQuery = "" } = {}) 
   );
   // A generic series or tape is a possible rendering, not the law.
   // Prefer the measured x-interval or the conserved mass when both fit.
+  // A pair inside parentheses belongs to a coordinate or interval. It
+  // cannot on its own establish the existence of a sequence of readings.
+  if (hits.has("trace:series") && spatialIntent(q) &&
+      !/\d\s*[,，、]\s*[-+]?\d/.test(q.replace(/[（(][^()（）]*[）)]/g, ""))) hits.delete("trace:series");
   if (hits.has("accumulation") && !/面积|积分|累计|积累|integral|area/i.test(q)
       && !/宽|窗|时间框|持续|任意.{0,5}秒|连续.{0,5}秒|区间|window|interval/i.test(q))
     hits.delete("accumulation");

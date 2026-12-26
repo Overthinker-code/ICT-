@@ -154,16 +154,16 @@ function pathsFor(model, input, state) {
   const previous = new Map();
   for (let i = 0; i <= n; i++) {
     const value = c.min + ((c.max - c.min) * i) / n;
-    let frame;
+    let points;
     try {
-      frame = model.frame({ ...state, [c.key]: c.discrete ? onGrid(c, value) : i === n ? c.max : value });
+      points = model.probe({ ...state, [c.key]: c.discrete ? onGrid(c, value) : i === n ? c.max : value });
     } catch {
       previous.clear();
       continue;
     }
     for (const id of ids) {
       const a = previous.get(id),
-        b = frame.points[id];
+        b = points[id];
       const jump =
         a &&
         Math.hypot(a.x - b.x, a.y - b.y) >

@@ -145,7 +145,8 @@ export function invertPath(model, state, point, target, scale) {
     if (c.discrete) value = clamp(c.min + Math.round((value - c.min) / c.step) * c.step, c.min, c.max);
     let p;
     try {
-      p = model.frame({ ...state, [c.key]: value }).points[point.id];
+      const trialState = { ...state, [c.key]: value };
+      p = (model.probe ? model.probe(trialState) : model.frame(trialState).points)[point.id];
     } catch {
       return;
     }

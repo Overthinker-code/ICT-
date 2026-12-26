@@ -16,6 +16,10 @@ const coreGuide = [
 
 export function narrationGuide(verified, guide = coreGuide) {
   if (!verified?.verification?.checked) return "";
+  if (verified.type === "dynamicScene" && verified.evidence?.unresolved)
+    guide += "独立校验仍有差异，unresolved 仅为线索。必须从题意独立推导；分清画布值与正确答案，若不符要具体解释差异，不得为错误画面编造解释。";
+  if (verified.type === "dynamicScene" && verified.evidence?.answers?.length)
+    guide += "evidence.answers 是在实际画布上按题意复算的结果。at 给出指定输入的读数，min/max 给出极值和一个对应输入，不能据此声称唯一，above/below 给出严格高于或低于 threshold 的区间，leftClosed/rightClosed 表示端点是否取到。只回答用户问到的项，先按 read 核对量和单位。polynomialAscending 是由画布表达式展开的驱动变量多项式系数（从常数项起升幂排列），推导时与它逐项核对。给出推导时逐项代回核验，勿另猜区间或补造数据。近似值保留合适有效位数。若模型与原题冲突，明确指出差异。";
   if (verified.type === "solid_section" && verified.verification.polygon)
     return guide+"按截面边界顺序使用 polygon.vertices。判断正多边形要同时核对边长平方 sideSquared 与相邻有向边的转角余弦 turnCos，不能仅凭共圆。举相邻向量算一次，再交代其余边。每个棱内交点属于一条不同的棱。若问移动截面，sweep.offsets 是平面常数经过各顶点的临界值，at 为恰好经过时的交点数，between 为相邻临界值间的交点数，分清临界点和开区间。";
   if (verified.type === "discreteScene") {
@@ -68,7 +72,7 @@ export function narrationGuide(verified, guide = coreGuide) {
       "按原题逐问说明。先写题设关系和适用区间，用一个已实测的状态把关系代进去核对，再解释能看到的变化。",
       "观测中 set、read 一一对应。initial.xy 为初始坐标，changedXY 只列相对初始移动的点；结合坐标区分位置、方向和变化率，别把标注当运动。",
       "samples 来自候选取值，只引用与题目所问变量、单位相符的数据。优先答指定状态；不另编数值举例。交叠只计公共区域。event 是数值定位，不能代替推导。",
-      "检查等号两边数值和符号。不重复换算，不猜颜色或按钮作用；若操作范围不够，明确哪些结论依靠推导。",
+      "回答完用户的问题就结束。比较大小时直接引相同条件下的两项实测值。每个等式只写已核准的形式。不重复换算，不猜颜色或按钮作用；若操作范围不够，明确哪些结论依靠推导。",
     ].join("");
   if (verified.type === "dynamicScene")
     return (

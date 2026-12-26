@@ -2,9 +2,9 @@ import { fail } from "./experiment-rules.mjs";
 
 // Audit the polygon from edge trapezoids rather than using the renderer’s triangulation.
 // A collapsed figure has zero area. A proper crossing does not define a simple region.
-export function inspectAreas(readings, points, s) {
+export function inspectAreas(readings, points, s, visible) {
   for (const r of readings) {
-    if (!r.area) continue;
+    if (!r.area || (r.boundaryOnly && !visible?.some(o => o.index === r.index))) continue;
     const vertices = r.area.map((k) => points[k]);
     const edge = (i) => vertices[(i + 1) % vertices.length];
     const orient = (a, b, p) => (b.x - a.x) * (p.y - a.y) - (b.y - a.y) * (p.x - a.x);
@@ -13,7 +13,7 @@ export function inspectAreas(readings, points, s) {
       scale = 0;
     for (const [i, a] of vertices.entries()) {
       const b = edge(i);
-      const term = ((a.y - vertices[0].y + b.y - vertices[0].y) * (a.x - b.x)) / 2;
+      const term = ((a.y - vertices[0].y + (b.y - vertices[0].y)) * (a.x - b.x)) / 2;
       area += term;
       scale += Math.abs(term);
       for (let j = i + 2; j < vertices.length; j++) {
@@ -24,7 +24,28 @@ export function inspectAreas(readings, points, s) {
           fail("area", r.label + " 的边界交叉，请按周界顺序连接顶点。");
       }
     }
+    if (r.boundaryOnly) continue;
     const expected = Math.abs(area);
+    if (r.fractionOf) {
+      const ring = r.whole.map(k => points[k]);
+      let total = 0;
+      for (const [i,a] of ring.entries()) {
+        const b = ring[(i+1)%ring.length];
+        total += ((a.y-ring[0].y + (b.y-ring[0].y)) * (a.x-b.x))/2;
+      }
+      if (!Number.isFinite(total) || !total || (r.unit && r.unit!=="%"))
+        fail("area","整体面积或占比单位无效。");
+      for (const [i,a] of ring.entries()) {
+        const b = ring[(i+1)%ring.length];
+        if (ring.some(p => p!==a && p!==b && orient(a,b,p)*Math.sign(total)<=0) ||
+            vertices.some(p => orient(a,b,p)*Math.sign(total)<-64*Number.EPSILON*Math.abs(total)))
+          fail("area","整体须凸且包含全部部分区域顶点。");
+      }
+      const ratio = expected/Math.abs(total), value = s[r.key]/(r.unit==="%" ? 100 : 1);
+      if (!Number.isFinite(value) || !(ratio<=1+1e-12) || Math.abs(ratio-value)>2e-9)
+        fail("area",r.label+" 与两区域实际面积之比不一致。");
+      continue;
+    }
     if (Math.abs(expected - s[r.key]) > 2e-8 * Math.max(expected, scale, Math.abs(s[r.key])) + 2e-12)
       fail(
         "area",
@@ -162,6 +183,14 @@ export function measuredRegions(input) {
       .replace(/(?:的)?(?:区域|面积|部分|多边形|area)$/i, "");
   const bindings = [];
   for (const r of input.readings) {
+    if (r.fractionOf) {
+      const part = regions.find(o => o.shape===r.region), whole = regions.find(o => o.shape===r.fractionOf);
+      if (!part || !whole || part===whole || part.show!=null || whole.show!=null ||
+          JSON.stringify(r.area)!==JSON.stringify(part.points))
+        fail("area","面积占比须绑定实际可见的两个区域。");
+      bindings.push({...r, whole:whole.points});
+      continue;
+    }
     if (r.overlap) continue;
     if (r.area) bindings.push(r);
     if (
@@ -175,6 +204,14 @@ export function measuredRegions(input) {
     for (const o of explicit.length ? explicit : inferred.length === 1 ? inferred : []) {
       if (!r.area || JSON.stringify(o.points) !== JSON.stringify(r.area))
         bindings.push({ ...r, area: o.points });
+    }
+  }
+  // A region may be drawn without any measurement. Check the topology of
+  // visible outlines separately, without inventing an area for a readout.
+  const measured = new Set(bindings.map(r => JSON.stringify(r.area)));
+  for (const [index,o] of input.objects.entries()) {
+    if (o.type === "area" && o.points?.length >= 4 && !measured.has(JSON.stringify(o.points))) {
+      bindings.push({boundaryOnly:true, area:o.points, label:o.label || "objects[" + index + "]",index});
     }
   }
   return bindings;

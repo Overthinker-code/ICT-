@@ -188,8 +188,14 @@ export async function runTurn({
       }
       const badPlan = response.finish === "invalid-tool";
       const retryPlan = requestCanvas && !recovery && !final && step < toolSteps;
-      if ((["length","reasoning-deadline"].includes(response.finish) || badPlan && !retryPlan)
-          && !response.text?.trim() && !fallbackText) {
+      // A failed graph can exhaust the reasoning budget partway through an
+      // equation. Replace that fragment atomically instead of concatenating
+      // a second explanation or accidentally opening the tool loop again.
+      const cutAfterGraph = final && !reading && response.finish === "length" &&
+        !!response.text?.trim() && observations.length > 0 &&
+        observations.every(o => o.error && o.server === "visual" && o.tool === "compose_scene");
+      if (cutAfterGraph || ((["length","reasoning-deadline"].includes(response.finish) || badPlan && !retryPlan)
+          && !response.text?.trim() && !fallbackText)) {
         emit?.({ type:"phase",phase:"recovering" });
         emit?.({ type:"model-step", step:step + 1, final:true });
         const started = performance.now();
@@ -197,14 +203,18 @@ export async function runTurn({
         try {
           recovered = await next(observations, {
             final:true,synthesize:true,
+            ...(cutAfterGraph && {replaceFragment:true}),
             note:"从题设列式并逐步计算，最后再给统一结论。先把结果代回约束核对并检查量纲，避免在推导前猜报数值。只使用已明确的题设与资料。没有生成画布，请用正文中的具体数字、公式、分组比较或示意辅助理解，不要提及打开实验或调用工具。",
           });
           metering(recovered);
-          if (!recovered.calls.length && recovered.text?.trim()) {
+          if (!recovered.calls.length && recovered.text?.trim() &&
+              (!cutAfterGraph || !["length","reasoning-deadline"].includes(recovered.finish))) {
+            if (cutAfterGraph) emit?.({type:"answer",text:withoutCanvas(recovered.text,true)});
             return {...recovered,text:withoutCanvas(recovered.text,requestCanvas),trace,results,usage};
           }
         } catch (error) {
           signal.throwIfAborted();
+          if (cutAfterGraph) return {...response,text:withoutCanvas(response.text,true),trace,results,usage};
           // Keep any partial prose in the stream and record why the final
           // attempt stopped. Do not label the failed call as an empty answer.
           if (usage) error.turnUsage = { ...usage };
@@ -212,6 +222,7 @@ export async function runTurn({
         } finally {
           reportModel(step+1,started,recovered,true);
         }
+        if (cutAfterGraph) return {...response,text:withoutCanvas(response.text,true),trace,results,usage};
         return {...response,trace,results,usage};
       }
       const checked = checkCanvasClaims(response.text);

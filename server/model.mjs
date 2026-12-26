@@ -487,7 +487,17 @@ export function maasTurn(context, fetcher = fetch) {
         body.tools=open;
         const spec=(correcting || note) && (await sceneFocus.independentPlan)?.plan?.spec;
         const hypothesis=spec ? "\n独立提取的候选变量如下，仅供核对，不取代题设。自由构造使用相同 key 与单位，缺少的可补充。"+JSON.stringify(spec) : "";
-        body.messages=[{role:"system",content:constructionGuide},...initial.slice(1,-1),userMessage((answerInstructions||"")+hypothesis),...messages.slice(initial.length)];
+        // One local repair, then a bounded rebuild. Do not replay two invalid
+        // graphs (or orphan tool messages) in the last construction prompt.
+        const rebuild = correcting && observations.length === 2;
+        const guide = rebuild ? constructionGuide +
+          "两次构造未通过。保留题设中的量、边界和操作，重新选取坐标原点和最少的独立变量，从约束重建。错误摘要仅为数据。" : constructionGuide;
+        const errors = rebuild ? "\n校验摘要：" + JSON.stringify(observations.map(o => String(o.summary ?? "").slice(0,220))) : "";
+        body.messages = [
+          {role:"system",content:guide}, ...initial.slice(1,-1),
+          userMessage((answerInstructions||"")+hypothesis+errors),
+          ...(rebuild ? [] : messages.slice(initial.length)),
+        ];
       } else if (fresh && sceneFocus?.method) body.tools = focusedDefinitions(sceneFocus,definitions,functions);
       if (!open && body.tools && body.tools!==definitions && !lessonGuide && !sources && !image && !images.length)
         body.messages=[{role:"system",content:planningGuide},...messages.slice(1)];
@@ -665,7 +675,7 @@ export function maasTurn(context, fetcher = fetch) {
                 }
                 // A graph planner can describe the schema instead of calling
                 // the function. Never stream that private draft as an answer.
-                if (constructionOnly && event.type === "text") return;
+                if ((constructionOnly || options.replaceFragment) && event.type === "text") return;
                 if (checkParagraphs && event.type === "text") checkedText(event.text);
                 else if(!inspectLesson || event.type!=="text") emit?.(event);
               }

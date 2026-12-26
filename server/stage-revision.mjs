@@ -1,3 +1,4 @@
+import { authoredShapes } from "./stage-shapes.mjs";
 import { reviseIntersections } from "./stage-intersections.mjs";
 import { reviseField } from "./stage-field.mjs";
 import { editObjects } from "./stage-edits.mjs";
@@ -85,7 +86,7 @@ export function stageCandidate(row, owner, chat, query, experiment) {
 
 export function editGuide(prior) {
   const { version, title, input, state } = prior;
-  const { balance, driver, controls, points, objects, values, unit, checks, readings } = input;
+  const { balance, driver, controls, points, objects, values, unit, checks, readings } = authoredShapes(input);
   function source() {
     if (prior.kind === "discreteScene") return { discrete: input.source };
     if (prior.kind === "affineScene") return { affine: input.source };
@@ -152,10 +153,13 @@ function mergeRows(old, patches, field) {
         ])
           delete merged[k];
     }
-    if (["distance","area","overlap","expr"].some(k=>k in patch)) {
+    if (["distance","area","region","overlap","expr"].some(k=>k in patch)) {
+      if (merged.fractionOf && !("fractionOf" in patch) && !("unit" in patch)) delete merged.unit;
+      delete merged.fractionOf;
       delete merged.expr;
       delete merged.distance;
       delete merged.area;
+      delete merged.region;
       delete merged.overlap;
     }
     result[i] = { ...merged, ...patch };
@@ -384,7 +388,7 @@ export function reviseStage(prior, change, question) {
       ].some((k) => change[k] != null)
     )
       return invalid("还没有提供新条件。");
-    const base = input.rollingSource ? { ...input.rollingSource, unit: input.unit } : { ...(input.rigging?.source ?? input) };
+    const base = input.rollingSource ? { ...input.rollingSource, unit: input.unit } : { ...(input.rigging?.source ?? authoredShapes(input)) };
     // Compiled metadata refers to the previous configuration. Every edit
     // must rebuild the constraint graph, never trust old verification flags.
     delete base.linkage;
@@ -398,9 +402,9 @@ export function reviseStage(prior, change, question) {
     if (input.optics) {
       const { surfaces, span, source } = input.optics;
       base.optics = { surfaces, span, source, ...change.optics };
-      base.points = input.points.filter((p) => !p.bounce);
-      base.readings = input.readings.filter((r) => !/^beam(?:Change|Incidence\d)$/.test(r.key));
-      base.objects = input.objects.filter((o) => o.type !== "ray" && o.type !== "mirror");
+      base.points = base.points.filter((p) => !p.bounce);
+      base.readings = base.readings.filter((r) => !/^beam(?:Change|Incidence\d)$/.test(r.key));
+      base.objects = base.objects.filter((o) => o.type !== "ray" && o.type !== "mirror");
     }
     const updated = {
       ...base,
@@ -412,7 +416,15 @@ export function reviseStage(prior, change, question) {
     };
     const controls = base.controls.map((c) => ({ ...c, value: state?.[c.key] ?? c.value }));
     updated.controls = mergeRows(controls, change.controls, "key");
-    updated.objects = editObjects(base.objects ?? [], change.objects);
+    // Replacing a polygon boundary can switch from named points to inline
+    // coordinates or vice versa. Never keep both geometries after a patch.
+    const patches = Array.isArray(change.objects) ? change.objects.map(o => {
+      if (base.objects?.[o?.index]?.type !== "area" || o.remove || (o.type && o.type !== "area")) return o;
+      if (o.vertices != null && o.points == null) return {...o, points:undefined};
+      if (o.points != null && o.vertices == null) return {...o, vertices:undefined};
+      return o;
+    }) : change.objects;
+    updated.objects = editObjects(base.objects ?? [], patches);
     for (const name of ["values", "points", "readings"])
       updated[name] = mergeRows(
         base[name] ?? [],

@@ -47,6 +47,15 @@ export function stageCaptions(input) {
       return () => item.label;
     }
     const name = assignmentMatch?.[1] ?? (percent.test(label) ? "" : label);
+    // A measured quantity attached to an object is not its name. Make the
+    // two roles explicit, e.g. a platform carrying a load or a tank showing
+    // temperature. Keep coordinate, assignment and percentage labels intact.
+    if (explicit && !assignmentMatch && name && field.label &&
+        ["area","block","tank","circle","curve"].includes(item.type) &&
+        name !== field.label && name !== field.key) {
+      const title = field.label.length <= 10 ? field.label : field.key;
+      return s => name + " · " + title + " " + format(s[field.key],unit);
+    }
     return (s) => (name ? name + " = " : "") + format(s[field.key], unit);
   };
 }
