@@ -471,3 +471,32 @@ test("画布未通过且正文公式被截断，只补一次完整答案，失�
     assert.equal(events.filter(e=>e.type==="answer"&&e.text.includes("解得")).length,Number(ending==="stop"));
   }
 });
+
+test("有图、无图的截断补答沿用展示段号，重放只保留一份终稿且不丢开场", async () => {
+  const {applyTurnEvent, emptyTurn}=await import("../shared/turn-state.mjs");
+  for(const chart of [false,true]) for(const fail of [false,true]){
+    let state=emptyTurn(0), seq=0, count=0;
+    function emit(event){state=applyTurnEvent(state,{...event,seq:++seq,at:seq})}
+    const result=await runTurn({
+      requestCanvas:true,finishCanvas:true,signal:new AbortController().signal,emit,describe:()=>"图",
+      execute:async()=>chart
+        ? {html:"<svg/>",summary:"图已就绪",verified:{type:"dynamicScene",verification:{checked:true}}}
+        : {error:true,stopCanvas:true,summary:"无法定位"},
+      next:async(_,opt)=>{
+        if(++count===1)return {calls:[{id:"scene",server:"visual",name:"compose_scene",arguments:{}}]};
+        if(count===2){
+          emit({type:"text",text:"旧稿待补"});
+          return {calls:[],text:"旧稿待补",finish:"length"};
+        }
+        assert.equal(opt.replaceFragment,true);
+        if(fail)throw Error("中断");
+        return {calls:[],finish:"stop",text:"终稿回答"};
+      }
+    });
+    emit({type:"answer",text:result.closingText??result.text});
+    const shown=state.parts.filter(p=>p.kind==="text").map(p=>p.text).join("\n\n");
+    assert.equal(shown,result.text);
+    assert.ok(shown.includes(fail?"旧稿待补":"终稿回答"));
+    assert.ok(!shown.includes(fail?"终稿回答":"旧稿待补"));
+  }
+});

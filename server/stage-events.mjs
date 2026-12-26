@@ -3,7 +3,7 @@
 import { fail } from "./experiment-rules.mjs";
 
 export const eventsGuide =
-  "自由搭建时用 events:[{key:读数名,op:'min'或'max'或'first',target?:数值}] 求极值或首次等于目标值。沿 driver 全区间搜索，其他控件取初值。最多3项。只指定目标，不要估计时刻。";
+  "自由搭建时用 events:[{key:读数名,op:'min'或'max'或'first',target?:数值}] 求极值或首次精确等于目标值。离散档位“至少/至多”分别用op='atLeast'/'atMost'和target，严格大于/小于用'above'/'below'。沿 driver 全区间搜索，其他控件取初值。最多3项。只指定目标，不要估计时刻。";
 const fmt = (n) => String(+n.toPrecision(7));
 const near = (a, b) => Math.abs(a - b) <= 64 * Number.EPSILON * Math.max(Math.abs(a), Math.abs(b));
 const goalTolerance = (ys, target) => {
@@ -12,6 +12,18 @@ const goalTolerance = (ys, target) => {
 };
 const issue = (message) => fail("event", message);
 
+// Hitting a value and reaching a bound are different queries. In particular,
+// adjacent playback steps can straddle a bound without either being equal.
+const inequalities = new Map([
+  ["atLeast", "首次不低于"], ["atMost", "首次不高于"],
+  ["above", "首次超过"], ["below", "首次低于"],
+]);
+function satisfies(op, value, target) {
+  if (!Number.isFinite(value)) return false;
+  if (near(value, target)) return op === "atLeast" || op === "atMost";
+  return op === "atLeast" || op === "above" ? value > target : value < target;
+}
+
 function requests(input) {
   const rows = input.events;
   if (!Array.isArray(rows) || rows.length > 3) issue("events 最多指定三项测量。");
@@ -19,8 +31,10 @@ function requests(input) {
     const field = input.readings.find((r) => r.key === row?.key);
     if (!field) issue("events.key 只能引用实际读数 " + input.readings.map((r) => r.key).join("、") + "。");
     const { op, target } = row;
-    if (!["min", "max", "first"].includes(op) || (op === "first" ? !Number.isFinite(target) : target != null))
-      issue("极值只填 min 或 max，首次达到用 first 并给 target 对应单位的数值。");
+    const isBound = inequalities.has(op);
+    if ((!isBound && !["min", "max", "first"].includes(op)) ||
+        (op === "first" || isBound ? !Number.isFinite(target) : target != null))
+      issue("极值只填 min 或 max；首次相等用 first，离散档位上下界用 atLeast、atMost、above 或 below，给出 target。");
     return { field, op, target };
   });
 }
@@ -74,6 +88,12 @@ function firstInBasin(lo, hi, y, target, hit) {
 
 function search(xs, measure, { field, op, target }, discrete) {
   const y = (x) => measure(x)[field.key];
+  if (inequalities.has(op)) {
+    if (!discrete) issue("档位阈值只用于离散参数。连续参数的区间请用 queries；精确相等用 first。");
+    const x = xs.find(t => satisfies(op, y(t), target));
+    if (x === undefined) issue(field.label + "没有符合 " + op + " " + fmt(target) + field.unit + " 的档位。");
+    return x;
+  }
   const cost = op === "first" ? (x) => Math.abs(y(x) - target) : op === "min" ? y : (x) => -y(x);
   let best = xs[0],
     basins = 0;
@@ -123,7 +143,8 @@ function search(xs, measure, { field, op, target }, discrete) {
     if (t !== null && cost(t) < cost(best)) best = t;
   }
   if (op === "first")
-    issue(field.label + "在当前区间未定位到 " + fmt(target) + field.unit + "，请检查目标、单位或范围。");
+    issue(field.label + "在当前区间未定位到 " + fmt(target) + field.unit +
+      (discrete ? "。first 要求精确相等，跨过目标时至少/至多用 atLeast/atMost，严格超过/低于用 above/below。" : "，请检查目标、单位或范围。"));
   return best;
 }
 
@@ -148,7 +169,8 @@ export function locateEvents(input, model) {
     const { field, op, target } = goal;
     const x = search(xs, measure, goal, c.discrete),
       value = measure(x)[field.key];
-    const what = op === "first" ? "首次达到" : op === "min" ? "较小值" : "较大值";
+    const what = inequalities.has(op) ? inequalities.get(op) + fmt(target) + field.unit :
+      op === "first" ? "首次达到" : op === "min" ? "较小值" : "较大值";
     return {
       title: field.label.slice(0, 14) + " · " + what,
       note:
@@ -164,7 +186,7 @@ export function locateEvents(input, model) {
         field.unit +
         "。",
       set: { ...defaults, [c.key]: x },
-      event: { key: field.key, op, ...(op === "first" && { target }), value },
+      event: { key: field.key, op, ...(target != null && { target }), value },
     };
   });
 }
@@ -224,7 +246,18 @@ export function checkEvents(input, model) {
       model.controls.some((k) => k.key !== c.key && stop.set[k.key] !== defaults[k.key])
     )
       issue("关键帧不能改动其他实验条件。");
+    if (x < c.min || x > c.max || (c.discrete && !trials.some(t => near(x,t))))
+      issue("关键帧不在可操作区间或离散档位上。");
     const v = probe(x)[key];
+    if (inequalities.has(op)) {
+      if (!c.discrete || !near(v, stop.event.value) || !satisfies(op, v, target))
+        issue(label + " 关键帧未达到档位条件。");
+      for (let j = 0; j < trials.length && trials[j] < x && !near(trials[j], x); j++) {
+        if (satisfies(op, frames[j][key], target))
+          issue(label + " 在 " + fmt(trials[j]) + " 已满足条件，请核对首次档位。");
+      }
+      continue;
+    }
     const eps = goalTolerance(
       frames.map((f) => f[key]),
       op === "first" ? target : v,

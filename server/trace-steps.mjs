@@ -10,7 +10,7 @@ import { stepGuidance, stepPresentation } from "./trace-step-evidence.mjs";
 
 export const stepsGuide =
   "背包正逆序对照 trace:{kind:'knapsack',capacity,items:[[物品名,重量,价值],…],unit}。格子边框 trace:{kind:'border',shape:[行数,列数],thickness:层数}。" +
-  "二分 trace:{kind:'binary',items:原数组,order:'asc'升序或'desc'降序,target:首个目标,targets:可选全部目标,op:'lower'首个≥(降序≤)或'upper'首个>(降序<)或'equal'命中即停,base:0或1,interval:'halfOpen'左闭右开或'closed'闭区间}，中点向下取整。单核时间片轮转 trace:{kind:'roundrobin',jobs:[[名称,运行时长,到达时刻可省默认0],…],quantum:时间片,unit}，最多10个任务128个运行片段。两者只给原始数据，不用预估走势。";
+  "二分 trace:{kind:'binary',items:原数组,order:'asc'升序或'desc'降序,target:首个目标,targets:可选全部目标,op:'lower'首个≥(降序≤)或'upper'首个>(降序<)或'equal'命中即停,base:0或1,interval:'halfOpen'左闭右开或'closed'闭区间}，中点向下取整。单核时间片轮转 trace:{kind:'roundrobin',jobs:[{name:名称,duration:运行时长,arrival:到达时刻可省默认0},…],quantum:时间片,unit}，最多10个任务128个运行片段。两者只给原始数据，不用预估走势。";
 const must = (ok, detail) => {
   if (!ok) throw new RangeError(detail);
 };
@@ -168,12 +168,28 @@ function schedulingFacts(q) {
   }
   return facts;
 }
+// Named columns remove the input-order ambiguity at the model boundary.
+// Existing saved traces and the underlying scheduler retain compact tuples.
+function scheduleJob(row) {
+  if (Array.isArray(row)) return row;
+  must(
+    row && typeof row === "object" &&
+      Object.hasOwn(row, "name") && Object.hasOwn(row, "duration") &&
+      Object.keys(row).every((key) => ["name", "duration", "arrival"].includes(key)),
+    "任务请填 {name:名称,duration:运行时长,arrival:到达时刻}。未指定到达时刻时可省略 arrival。",
+  );
+  return Object.hasOwn(row, "arrival") ? [row.name, row.duration, row.arrival] : [row.name, row.duration];
+}
 function resolveSchedule(raw, q) {
   const facts = schedulingFacts(q);
   must(
     !unsupportedSchedule(q),
     "此演示只支持单核、无切换开销、无阻塞的时间片轮转。",
   );
+  if (raw.kind === "roundrobin" && Array.isArray(raw.jobs)) {
+    must(raw.jobs.length <= 10, "演示最多支持 10 个任务。");
+    raw = { ...raw, jobs: raw.jobs.map(scheduleJob) };
+  }
   let candidate = raw;
   const rows=declaredSchedule(q);
   if (rows && raw.kind==="roundrobin" && Array.isArray(raw.jobs)) {

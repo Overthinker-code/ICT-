@@ -15,14 +15,66 @@ export function scalarCompiler(variables, limit = 1e6, onDomain, functions = {},
     function take(token) {
       if (tokens[i++] !== token) throw Error("请核对表达式 " + value + " 中的括号。");
     }
-    function primary() {
+    // Conditions are a separate grammar used only by the first argument
+    // of select. Arithmetic parentheses are still valid on either side.
+    function comparison() {
+      const left = expression(1, true);
+      if (!["<", ">", "=", "!"].includes(tokens[i])) return left;
+      if (left.predicate) throw Error("表达式中的比较不能串联，请用 and 连接两个完整条件。");
+      let op = tokens[i++];
+      if (tokens[i] === "=") op += tokens[i++];
+      if (op === "!") throw Error("条件中的不等于请写为 !=。");
+      const right = expression(1);
+      if (["<", ">", "=", "!"].includes(tokens[i])) throw Error("表达式中的比较不能串联，请用 and 连接两个完整条件。");
+      return Object.assign((p,t) => {
+        const a = left(p,t), b = right(p,t);
+        if (!Number.isFinite(a) || !Number.isFinite(b)) return NaN;
+        const ok = op === "<" ? a < b : op === ">" ? a > b : op === ">=" ? a >= b :
+          op === "<=" ? a <= b : op === "!=" ? a !== b : a === b;
+        return ok ? 1 : -1;
+      }, { predicate: true });
+    }
+    function condition(conjunction = false) {
+      const next = conjunction ? comparison : () => condition(true);
+      const keyword = conjunction ? "and" : "or", sign = conjunction ? "&" : "|";
+      let left = next();
+      while (tokens[i] === keyword || (tokens[i] === sign && tokens[i + 1] === sign)) {
+        i += tokens[i] === keyword ? 1 : 2;
+        const a = left, b = next();
+        if (!a.predicate || !b.predicate) throw Error("and、or 两侧均须明确比较，如 x>0 and x<1。");
+        left = Object.assign((p,t) => {
+          const x = a(p,t), y = b(p,t);
+          // As with both branches of select, never mask a domain error.
+          if (!Number.isFinite(x) || !Number.isFinite(y)) return NaN;
+          return conjunction ? Math.min(x,y) : Math.max(x,y);
+        }, { predicate: true });
+      }
+      return left;
+    }
+    // Sampling on a decimal grid can turn an exact frame boundary into
+    // 2.9999999999999996. Require an exact safe-integer identity on the
+    // printed decimal grid. A nearby value on either side must stay there.
+    function gridQuotient(a,b) {
+      const q = a/b, nearest = Math.round(q);
+      if (q === nearest || !Number.isSafeInteger(nearest) || nearest === 0 ||
+          Math.abs(q-nearest) > 2*Number.EPSILON*Math.abs(q)) return q;
+      const grid = (n) => {
+        const [mantissa, power = "0"] = String(n).split("e");
+        return (mantissa.split(".")[1]?.length ?? 0) - Number(power);
+      };
+      const scale = 10**Math.max(0,grid(a),grid(b));
+      const x = Math.round(a*scale), y = Math.round(b*scale);
+      return Number.isSafeInteger(scale) && Number.isSafeInteger(x) && Number.isSafeInteger(y) &&
+        x/scale === a && y/scale === b && x === nearest*y ? nearest : q;
+    }
+    function primary(allowCondition) {
       const token = tokens[i++];
       if (token === "+" || token === "-") {
         const part = expression(3);
         return (p,t) => (token === "-" ? -1 : 1) * part(p,t);
       }
       if (token === "(") {
-        const part = expression(1); take(")"); return part;
+        const part = allowCondition ? condition() : expression(1); take(")"); return part;
       }
       if (token && /^(?:\d|\.)/.test(token) && bounded(Number(token))) return () => Number(token);
       if (token === "pi" || token === "e") return () => token === "pi" ? Math.PI : Math.E;
@@ -38,22 +90,7 @@ export function scalarCompiler(variables, limit = 1e6, onDomain, functions = {},
         const fn = functions[token];
         take("(");
         const begin = i;
-        let first = expression(1);
-        // A conditional accepts either a signed threshold or a single
-        // comparison. Comparisons cannot escape into coordinate arithmetic.
-        if (token === "select" && ["<", ">", "=", "!"].includes(tokens[i])) {
-          let op = tokens[i++];
-          if (tokens[i] === "=") op += tokens[i++];
-          if (op === "!") throw Error("条件中的不等于请写为 !=。");
-          const left = first, right = expression(1);
-          first = (p,t) => {
-            const a = left(p,t), b = right(p,t);
-            if (!Number.isFinite(a) || !Number.isFinite(b)) return NaN;
-            const ok = op === "<" ? a < b : op === ">" ? a > b : op === ">=" ? a >= b :
-              op === "<=" ? a <= b : op === "!=" ? a !== b : a === b;
-            return ok ? 1 : -1;
-          };
-        }
+        const first = token === "select" ? condition() : expression(1);
         const args = [first];
         const bare = observeCall && !parameter ? [i === begin + 1 ? tokens[begin] : null] : null;
         while (tokens[i] === ",") {
@@ -86,17 +123,23 @@ export function scalarCompiler(variables, limit = 1e6, onDomain, functions = {},
             return Math.sqrt(Number.isFinite(value) && value < 0 && -value <= limit ? 0 : value);
           };
         }
+        if ((token === "floor" || token === "ceil") && part.quotient) {
+          const [a, b] = part.quotient;
+          return (p,t) => math[token](gridQuotient(a(p,t),b(p,t)));
+        }
         return (p,t) => math[token](part(p,t));
       }
       throw Error("表达式 " + value + " 中有未声明的变量或不支持的符号。");
     }
-    function expression(minimum) {
-      let left = primary();
+    function expression(minimum, allowCondition = false) {
+      let left = primary(allowCondition);
       while (Object.hasOwn(binding,tokens[i]) && binding[tokens[i]] >= minimum) {
+        if (left.predicate) throw Error("比较结果不能参与坐标算术，请用 select 明确返回值。");
         const op = tokens[i++], prior = left, start = i;
         const right = expression(binding[op] + (op === "^" ? 0 : 1));
         if (onDomain && !parameter && op === "/") onDomain("/", tokens.slice(start, i));
         left = (p,t) => operators[op](prior(p,t),right(p,t));
+        if (op === "/") left.quotient = [prior, right];
         if (op === "+" || op === "-") left.sum = [prior, right, op === "+" ? 1 : -1];
       }
       return left;

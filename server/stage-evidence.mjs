@@ -357,9 +357,11 @@ export function stageOpening(input, evidence) {
     const c=input.controls.find(k=>k.key===input.driver);
     const f=input.readings.find(k=>k.key===located.event.key);
     const {value,op}=located.event;
-    const action=op==="first"?"达到目标":op==="min"?"取到采样低点":"取到采样高点";
+    const threshold = {atLeast:"不低于", atMost:"不高于", above:"超过", below:"低于"}[op];
+    const action = threshold ? "首次"+threshold+fmt(located.event.target)+clean(f.unit) :
+      op==="first"?"达到目标":op==="min"?"取到采样低点":"取到采样高点";
     return "沿"+clean(c.label)+"从 "+fmt(c.min)+clean(c.unit)+" 到 "+fmt(c.max)+clean(c.unit)+" 观察，"+
-      clean(f.label)+"在 "+fmt(located.set[c.key])+clean(c.unit)+" 附近"+action+"，约为 "+fmt(value)+clean(f.unit)+"。";
+      clean(f.label)+"在 "+fmt(located.set[c.key])+clean(c.unit)+(threshold?" 这一档":" 附近")+action+"，约为 "+fmt(value)+clean(f.unit)+"。";
   }
   if(input.rigging?.law){
     const law=input.rigging.law;

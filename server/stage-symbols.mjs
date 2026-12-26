@@ -173,22 +173,79 @@ export function bindControlNames(args) {
   const out = structuredClone(args);
   out.driver = token(out.driver);
   rows(out.controls, "key");
-  rows(out.values, "expr");
-  rows(out.readings, "expr");
+  rows(out.values, "key expr");
+  rows(out.readings, "key expr rateOf");
+  rows(out.events, "key");
   rows(out.points, "x y drag dragY ratio radius angle");
   rows(out.objects, "x y w h dx dy r baseY angle show fill shade min max count readout");
   rows(out.checks, "left right");
   rows(out.system?.rows, "speed rhs");
   for (const point of Array.isArray(out.points) ? out.points : [])
     if (Array.isArray(point?.radii)) point.radii = point.radii.map(token);
-  for (const object of Array.isArray(out.objects) ? out.objects : [])
-    for(const field of ["vertices","halfplanes"])
-      if(Array.isArray(object?.[field]))
-        object[field]=object[field].map(row=>Array.isArray(row)?row.map(token):row);
+  // Coordinates embedded in a shape have the same expression scope as
+  // authored points. A reference to a point named "e" is never an expression.
+  const vertex = (row) => {
+    if (Array.isArray(row)) return row.map(token);
+    if (row && typeof row === "object") {
+      for (const k of ["x", "y"]) if (Object.hasOwn(row, k)) row[k] = token(row[k]);
+    }
+    return row;
+  };
+  for (const object of Array.isArray(out.objects) ? out.objects : []) {
+    if (!object || typeof object !== "object") continue;
+    for (const field of ["at", "from", "to"]) if (Object.hasOwn(object, field)) object[field] = vertex(object[field]);
+    for (const field of ["vertices", "points", "halfplanes"])
+      if (Array.isArray(object[field])) object[field] = object[field].map(vertex);
+  }
   for (const stop of Array.isArray(out.stops) ? out.stops : []) {
     if (!stop?.set || !Object.hasOwn(stop.set,"e")) continue;
     stop.set[alias]=stop.set.e;
     delete stop.set.e;
   }
   return out;
+}
+
+// A slider value is useful context, but cannot also be a requested output of
+// a different dimension. Require all three signals before rejecting a draft:
+// an explicit quantitative request, known unlike units, and a graph whose
+// every readout is structurally just a control (including alias chains).
+const physicalDimensions = [
+  [/^(?:[cmunμk]?m|[毫厘千微]?米)$/, /长度|边长|周长|距离|位移|路程|高度|半径|直径/],
+  [/^(?:[cmunμk]?m2|平方[毫厘千微]?米)$/, /面积/],
+  [/^(?:[cmunμk]?m3|立方[毫厘千微]?米|m?L|毫?升)$/, /体积|容积/],
+  [/^(?:[munμ]?s|min|h|毫?秒|分钟|小时)$/, /时间|时长|周期/],
+  [/^(?:[cmunμk]?m\/s|km\/h|米每秒)$/, /(?<!角|加)速度|(?<!角)速率/],
+  [/^(?:[cmunμk]?m\/s2|米每二次方秒)$/, /加速度/],
+  [/^(?:rad|°|度|弧度)$/, /夹角|角度|转角/],
+  [/^(?:[mk]?N|[千毫]?牛顿?)$/, /推力|张力|重力|拉力|合力|摩擦力/],
+  [/^(?:[mkM]?J|[mkM]?Wh|[千毫]?焦耳?|千瓦时)$/, /动能|势能|能量|热量|做功|机械功/],
+  [/^(?:[mkM]?W|[千毫]?瓦特?)$/, /功率/],
+];
+function unitFamily(unit) {
+  const symbol = String(unit ?? "").normalize("NFKC").replace(/[\s^]/g, "");
+  return physicalDimensions.find(([pattern]) => pattern.test(symbol));
+}
+export function unmeasuredOutput(input, question) {
+  if (!question || question.length > 2200 || !input.readings.length) return;
+  const definitions = new Map(input.values.map(({ key, expr }) => [key, expr]));
+  const resolve = expanded(definitions);
+  const incoming = new Set();
+  for (const reading of input.readings) {
+    const name = resolve(reading.expr);
+    const source = input.controls.find((c) => c.key === name);
+    const family = unitFamily(source?.unit);
+    if (!source || !family || unitFamily(reading.unit) !== family) return;
+    incoming.add(family);
+  }
+  for (const clause of question.split(/[，,。！？!?；;\n]/)) {
+    if (/不要|不用|只看|只要|不必|不需|无需|不求|不算|先不|仅需|只需|只标|不显示/.test(clause)) continue;
+    const target = clause.match(/([一-鿿]{1,30}?)(?:分别|应当|应该|能|是|为|有|等于|大约|约|会){0,3}(?:多少|多大|多长|多远|如何变化|怎样变化|怎么变化)/);
+    if (!target) continue;
+    for (const family of physicalDimensions) {
+      const term = target[1].match(family[1])?.[0];
+      if (!term || !target[1].endsWith(term)) continue;
+      if (incoming.has(family) || input.controls.some((c) => c.label?.includes(term))) break;
+      return term;
+    }
+  }
 }

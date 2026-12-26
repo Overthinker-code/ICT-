@@ -82,6 +82,10 @@ const caption = e => e.from + (e.from.length === 1 && e.to.length === 1 ? "" : "
 const variable = /伸缩|变长|可变长度|长度可变|弹性|液压缸|活塞杆|滑槽|telescop|variable length/i;
 const rigid = /刚性|定长|刚杆|rigid|fixed length/i;
 const design = /杆长|长度|臂长|半径|间距|尺寸|比例尺|尺度|radius|length|size/i;
+// A projected segment belongs to image coordinates. Its endpoints may
+// correspond to different instants, so a length constraint is meaningful
+// only on the physical link. Explicit rod declarations still take priority.
+const depiction = /投影|影像|成像|照片|图像|剪影|倒影|轮廓|阴影|视线|[杆棒]像|projection|silhouette|shadow|image of/i;
 const mechanical = /杆|曲柄|机架|摇臂|连架|链节|linkage|\blinks?\b|\bbars?\b/i;
 const fixedRole = /机架|地杆|固定杆|固定边|ground|fixed link/i;
 const scales = new Map([
@@ -404,6 +408,7 @@ export function prepareLinkage(input, question = "") {
     const label = text(o.label);
     if (!(o.type === "rod" || (o.type === "line" || o.type === "guide") &&
       (wholeChain || fixedRole.test(label) || mechanical.test(q) && mechanical.test(label)))) return [];
+    if (o.type !== "rod" && !wholeChain && !fixedRole.test(label) && depiction.test(label)) return [];
     if (!rigid.test(label) && (variable.test(label) || varyingSize || onlyRod && variable.test(q))) return [];
     return [{ index, from: o.from, to: o.to, label }];
   });

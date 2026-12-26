@@ -2,6 +2,7 @@
 // Never edit a compiled frame: it contains fitted points, aliases and cached
 // evidence. The expanded arguments go through composeStage and review again.
 import { isDeepStrictEqual as same } from "node:util";
+import { stageTypes } from "../labs/stage-model.mjs";
 
 const selectors = { values: "key", points: "id", objects: "index", readings: "key" };
 const editable = {
@@ -70,14 +71,21 @@ function patchable(base) {
   if (!record(base) || Object.keys(base).some((k) => !locked.has(k) && !Object.hasOwn(selectors, k)))
     return false;
   // A scoped edit cannot rename symbols or remove excess declarations.
-  if (base.points?.length > 44 || base.controls?.some?.((c) => c?.key === "pi" || c?.key === "e"))
+  if (
+    base.points?.length > 44 ||
+    base.controls?.length > 8 ||
+    base.readings?.length > 9 ||
+    base.values?.length > 42 ||
+    base.checks?.length > 12 ||
+    base.controls?.some?.((c) => c?.key === "pi" || c?.key === "e")
+  )
     return false;
   if (!base.controls?.length || !base.objects?.length || !base.readings?.length) return false;
   for (const [table, selector] of Object.entries({ ...selectors, controls: "key" })) {
     const rows = base[table] ?? [];
     if (!Array.isArray(rows) || rows.length > 64 || !rows.every(record)) return false;
     if (table === "objects") {
-      if (rows.some((row) => typeof row.type !== "string")) return false;
+      if (rows.some((row) => row.type !== "rect" && !stageTypes.includes(row.type))) return false;
       continue;
     }
     const keys = rows.map((r) => r[selector]);
@@ -129,19 +137,44 @@ function update(table, original, change) {
   return next;
 }
 
+// Providers sometimes echo the entire array even for one requested edit.
+// Ignore exact echoes. Unindexed objects can be aligned only with a complete
+// table and an unambiguous position. Never guess by object type or proximity.
+function changedRows(table, rows, originals) {
+  if (rows.length > 64) throw Error("修改行数超限。");
+  if (table !== "objects" || rows.some((r) => r?.index != null || r?.append != null)) return rows;
+  if (rows.length !== originals.length || !rows.every(record)) return rows;
+  const changes = [];
+  for (const [index, row] of rows.entries()) {
+    const old = originals[index];
+    if (same(old, row)) continue;
+    if (row.type !== old.type || Object.keys(old).some((k) => !Object.hasOwn(row, k))) return rows;
+    changes.push({ ...row, index });
+  }
+  if (
+    changes.length > 1 &&
+    changes.some((row) => {
+      const id = row.shape ? "shape" : "label";
+      return !row[id] || originals.filter((o) => o[id] === row[id]).length !== 1;
+    })
+  )
+    return rows;
+  return changes;
+}
+
 function expand(base, delta) {
   if (!record(delta)) throw Error("局部修改需为对象。");
   let changed = 0,
     added = 0;
   for (const [table, rows] of Object.entries(delta)) {
     if (locked.has(table) && same(base[table], rows)) continue;
-    if (!Object.hasOwn(selectors, table) || !Array.isArray(rows) || rows.length > 6)
+    if (!Object.hasOwn(selectors, table) || !Array.isArray(rows))
       throw Error("改动超出局部范围，请保留题目给定的参数、单位和约束。");
     const selector = selectors[table],
       originals = base[table] ?? [];
     const next = originals.slice(),
       seen = new Set();
-    for (const row of rows) {
+    for (const row of changedRows(table, rows, originals)) {
       if (!record(row)) throw Error("改动行需为对象。");
       if (table === "objects" && row.append === true) {
         const { append, ...item } = row;
@@ -161,6 +194,7 @@ function expand(base, delta) {
       if (!Number.isInteger(i) || i < 0 || i >= originals.length || seen.has(i))
         throw Error("每个改动须唯一对应原图已有的名称或物件编号。");
       seen.add(i);
+      if (same(originals[i], row)) continue;
       next[i] = update(table, originals[i], change);
       if (!same(next[i], originals[i])) changed++;
     }
@@ -230,7 +264,11 @@ export function scenePatch(open, messages, observations) {
     };
   }
   return {
-    guide,
+    guide:
+      guide +
+      "可改物件序号从 0 起，依次为 " +
+      original.objects.map((o, index) => index + "=" + o.type).join("、") +
+      '。示例格式 {"objects":[{"index":0,"from":"A"}]}。不要照抄示例，使用原图物件和坐标。',
     tools: [
       {
         ...open[0],

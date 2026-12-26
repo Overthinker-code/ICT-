@@ -1,5 +1,5 @@
 import { compileSystem, systemGuide } from "./stage-system.mjs";
-import { bindStageSymbols, bindControlNames } from "./stage-symbols.mjs";
+import { bindStageSymbols, bindControlNames, unmeasuredOutput } from "./stage-symbols.mjs";
 import { compileShapes, shapesGuide, regionGuide } from "./stage-shapes.mjs";
 import { focusDraws } from "./draws-audit.mjs";
 import { bindHandles } from "./stage-handles.mjs";
@@ -34,6 +34,7 @@ import { compileLinkage, linkageGuide, prepareLinkage } from "./stage-linkage.mj
 import { balanceGuide, compileBalance } from "./stage-balance.mjs";
 import { clockModel } from "./stage-clock.mjs";
 import { locateEvents, includeEvents, eventsGuide } from "./stage-events.mjs";
+import { completeMotionGeometry } from "./scene-invariants.mjs";
 import { scanStage } from "./stage-audit.mjs";
 import { buildConceptArtifact } from "./concept-artifact.mjs";
 
@@ -43,7 +44,7 @@ export const stageTool = {
   name: "compose_scene",
   title: "搭建并核验动态场景",
   description:
-    "用有尺寸的实物、连接和约束组合交互实验。适合专用求解器未覆盖的机械、光路、几何构造、流量和多阶段运动。按同一比例建模，x向右 y向上，角为弧度，所有长度用同一单位。按 controls → values → points → readings 的顺序定义，禁用代码，自定义名以字母开头，不能用常量 e、pi。同名读数直接引用原量，换算或新公式须另取读数名。表达式可用 + - * / ^、pi、sin cos tan asin acos atan abs sqrt exp ln floor、min(a,b) max(a,b) clamp(x,lo,hi) hypot(x,y) atan2(y,x) mod(a,b) select(x,非负分支,负分支) 或 select(x<y,真分支,假分支)，各分支须有定义。后续表达式可引用先定义点的 A_x A_y。只绘制 objects 中的对象，标题、标注简短中文。",
+    "用有尺寸的实物、连接和约束组合交互实验。适合专用求解器未覆盖的机械、光路、几何构造、流量和多阶段运动。按同一比例建模，x向右 y向上，角为弧度，所有长度用同一单位。按 controls → values → points → readings 的顺序定义，禁用代码，自定义名由字母数字和下划线组成，以字母开头，最多 31 位，不能用常量 e、pi。同名读数直接引用原量，换算或新公式须另取读数名。表达式可用 + - * / ^、pi、sin cos tan asin acos atan abs sqrt exp ln floor、min(a,b) max(a,b) clamp(x,lo,hi) hypot(x,y) atan2(y,x) mod(a,b) select(x,非负分支,负分支) 或 select(x<y,真分支,假分支)，条件可用 and、or 连接完整比较，如 x>0 and x<1，禁止连写不等式，各分支须有定义。后续表达式可引用先定义点的 A_x A_y。只绘制 objects 中的对象，标题、标注简短中文。",
   inputSchema: {
     type: "object",
     required: ["title"],
@@ -88,18 +89,18 @@ export const stageTool = {
       ),
       driver: { type: "string", description: "播放时实际驱动物体变化的控件 key" },
       system: {type:"object",description:systemGuide},
-      values: rows("可选，依次命名中间量 {key,expr}。"),
+      values: rows("0–42 个中间量 {key,expr}，不要重复声明读数和点坐标。"),
       points: rows(
-        "锚点 {id,x,y,drag?}。x,y 取数或表达式。也可将 x,y 换成 {center:点名,radius,angle} 或 {between:[点名,点名],ratio}、{foot:[源点,A,B]} 求垂足、{cross:[A,B,C,D]} 取直线 AB 与 CD 交点、{secant:[A,B,圆心点名],radius,side:1或-1} 取直线与圆交点（从垂足沿 A 到 B 为正，允许相切），或两圆交点 {meet:[点名,点名],radii:[杆长,杆长],side:1或-1}。A 等均填点名。drag 填改变这个点位置的控件 key。",
+        "总计至多 44 个锚点 {id,x,y,drag?}，包括隐式坐标和矩形角点。x,y 取数或表达式。也可将 x,y 换成 {center:点名,radius,angle} 或 {between:[点名,点名],ratio}、{foot:[源点,A,B]} 求垂足、{cross:[A,B,C,D]} 取直线 AB 与 CD 交点、{secant:[A,B,圆心点名],radius,side:1或-1} 取直线与圆交点（从垂足沿 A 到 B 为正，允许相切），或两圆交点 {meet:[点名,点名],radii:[杆长,杆长],side:1或-1}。A 等均填点名。drag 填改变这个点位置的控件 key。",
       ),
       objects: rows(
-        "每项 {type,label?,tone?,readout?}。直线段与圆相切时，在线段上声明 tangentTo:[圆心点名,...]，切点须在线段上。标注动态量时 label 只给名称，readout 给控件或读数的 key，点坐标给 @xy。不要把初值写死在标签中。加以下定位与尺寸字段。tone 可选 jade blue amber rose ink mist。point pin ball source 用 at:点名；circle wheel gear 用 at,r,angle?,teeth?；block tank lens 用 at 为中心,w,h,angle?。tank 用 fill 表达液位占高，用 shade 表达颜色深浅，二者独立，均在0–1。体积不变时 fill 固定，浓度、温度等用 shade 表达。block、area、rect 的 fill 只表示填充不透明度。图片淡入淡出用 block,texture:'landscape',fill 逐帧联动；line guide rod rope spring arrow ray track dimension band 用 from,to，填点名或 [x,y]。arrow 推荐 {from:点名,dx,dy} 按向量画，或用独立终点 to。直滑道和杆的端点距离须等于标称长度。时间轴须覆盖目标事件，到达终点后位置和速度按同一阶段处理；rack 为齿条，需 from,to,r,teeth，后两项取自配对齿轮；" + shapesGuide + "trail 用 at 示运动轨迹。show? 表达式>0才显示。",
+        "1–64 个物件 {type,label?,tone?,readout?}。直线段与圆相切时，在线段上声明 tangentTo:[圆心点名,...]，切点须在线段上。标注动态量时 label 只给名称，readout 给控件或读数的 key，点坐标给 @xy。不要把初值写死在标签中。加以下定位与尺寸字段。tone 可选 jade blue amber rose ink mist。point pin ball source 用 at:点名；circle wheel gear 用 at,r,angle?,teeth?；block tank lens 用 at 为中心,w,h,angle?。tank 用 fill 表达液位占高，用 shade 表达颜色深浅，二者独立，均在0–1。体积不变时 fill 固定，浓度、温度等用 shade 表达。block、area、rect 的 fill 只表示填充不透明度。图片淡入淡出用 block,texture:'landscape',fill 逐帧联动；line guide rod rope spring arrow ray track dimension band 用 from,to，填点名或 [x,y]。arrow 推荐 {from:点名,dx,dy} 按向量画，或用独立终点 to。直滑道和杆的端点距离须等于标称长度。时间轴须覆盖目标事件，到达终点后位置和速度按同一阶段处理；rack 为齿条，需 from,to,r,teeth，后两项取自配对齿轮；" + shapesGuide + "trail 用 at 示运动轨迹。show? 表达式>0才显示。",
       ),
       readings: rows(
         "1–9 个 {key,label,unit,expr} 、{key,label,unit,distance:[点名,点名]} 或 {key,label,unit,area:[按周界依次列点名]}。" + regionGuide + "两区域交集面积直接用 {key,label,unit,overlap:[区域名1,区域名2]}，不得再传 expr。在 objects 中两个实际 circle、rect 或凸多边形 area 各填唯一英文 shape，保持可见，程序逐帧计算并高亮相交部分。速度等变化率另加 rateOf:被求导的读数名，按 driver 差分核验。",
       ),
       checks: rows(
-        "约束或守恒关系 {label,left,op,right}，op 为 eq ge le，左右各为合法数式，应在全区间成立。",
+        "至多 12 条约束或守恒关系 {label,left,op,right}，op 为 eq ge le，左右各为合法数式，应在全区间成立。",
       ),
       events: rows(eventsGuide),
       stops: rows("2–4 个关键时刻 {title,set:{参数名:数},note}，解释物体此时的变化。"),
@@ -308,6 +309,13 @@ export function stageLab(args, previous, question = "") {
   }
   if (args.system != null) compileSystem(input, args.system);
   const aliases = bindStageSymbols(input);
+  // User-facing queries keep the author's name, including an explicitly
+  // shadowed constant whose internal control had to be renamed.
+  if (raw !== args && Array.isArray(raw.controls)) {
+    const index = raw.controls.findIndex(c => c?.key === "e");
+    const key = controls[index]?.key;
+    if (key && key !== "e" && aliases.has(key)) aliases.set("e", aliases.get(key));
+  }
   if (!protocol && !args.optics) {
     const stops = prepareRigging(input, series(args, "stops", "title set note"), previous, question, !!prescribedRig?.spec?.springBed);
     if(prescribedRig){
@@ -350,6 +358,8 @@ export function stageLab(args, previous, question = "") {
     input.events=series(args,"events","key op target").map(e=>({...e,key:aliases.get(e.key)??e.key}));
     input.stops=includeEvents(input.stops,locateEvents(input,model),model);
   }
+  if (!protocol && !input.optics && !input.assembly && !input.rigging && !input.rolling && !input.linkage)
+    completeMotionGeometry(input, question, aliases);
   const { bounds, primary, verification, initial } = scanStage(input, defaults);
   input.bounds = bounds;
   input.primary = primary;
@@ -407,6 +417,17 @@ export function composeStage(args, previous, question = "") {
       return composeTrace(text(args.title, 52, "逐步观察"), args.trace, question, previous);
     }
     lab = stageLab(args, previous, question);
+    // A graph valid in isolation can still lack the requested measurement.
+    // Its repair needs new quantities, which a fixed-row patch cannot add.
+    const singleGraph = !previous && Array.isArray(args.controls) && !lab.input.optics &&
+      !lab.input.rigging && !lab.input.assembly && !protocolFields.some((k) => lab.input[k]);
+    const missing = singleGraph && unmeasuredOutput(lab.input, question);
+    if (missing) {
+      const issue = "读数只重复输入控件，未计算题中要求的" + missing +
+        "。从同一组实际几何或状态给出独立输出读数，并与图中物体联动。";
+      return { summary:issue, displaySummary:issue, repairCanvas:true, rebuildCanvas:true,
+        error:true, status:"needs_clarification" };
+    }
   } catch (e) {
     const issue =
       e instanceof TypeError ? "检查各对象的键名、尺寸和引用，控制量与点须先定义。" : e.message.slice(0, 220);

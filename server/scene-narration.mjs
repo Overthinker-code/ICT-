@@ -17,11 +17,11 @@ const coreGuide = [
 export function narrationGuide(verified, guide = coreGuide) {
   if (!verified?.verification?.checked) return "";
   if (verified.type === "dynamicScene")
-    guide += "先不看图中公式，按原题从定义推导并核对一个极限情形，再对照画面。图只证明模型怎样运算，不保证模型假设正确。若冲突请解释差异，不能改对为错。引用读数时写清状态、读数全名和单位，如‘当控件名=数值及单位时，读数名=数值及单位’。每个符号只对应一个物理量和一种单位。";
+    guide += "按原题逐问回答。共用一套坐标、符号和单位，先列独立约束，保留符号式，再代入完整数值，最后才近似。用原式、边界和量纲自行复算。正文只保留必要推导和一处可操作的核对，写清控件、对应读数与单位。图与题设不符时说明具体差异。未要求的极限、变化顺序、推广和复核清单不展开。";
   if (verified.type === "dynamicScene" && verified.evidence?.reviewLevel)
-    guide += "先解决用户实际问的每一项。只写完成推导和复验所需的内容。reviewLevel 中 sampled 只对应已检查的局部约束，模型之间意见一致不保证题设建模正确。勿附加未经核实的延伸结论或泛泛的免责声明。";
+    guide += "sampled 仅核对了局部约束。模型间意见一致不保证假设成立，不能将读数作为推导前提。";
   if (verified.type === "dynamicScene" && verified.evidence?.contactMotion)
-    guide += "contactMotion 由接触面材料速度、轮心位移和半径独立求得。用向右向上为正的坐标，把角速度代回每个接触点。逆时针为正，负值为顺时针。区分支撑的几何边界与表面材料的运动。";
+    guide += "contactMotion 由接触面材料速度、轮心位移和半径独立求得。取向右、向上为正，逆时针为正，负角速度表示顺时针。用叉乘逐点代回带符号的材料速度，转向和位置必须相符。区分支撑的几何边界与表面材料的运动。";
   if (verified.type === "dynamicScene" && verified.evidence?.variation)
     guide += "variation 为驱动量递增时的实测对 [输入,读数]。reversal 说明读数有增有减；pace 描述等量输入的变化幅度，faster 表示增幅或减幅变大，slower 表示变小。样本可反驳整体趋势，不能证明连续域极值。只解释题目问到的变化，避免额外推测。";
   if (verified.type === "dynamicScene" && verified.evidence?.relative)

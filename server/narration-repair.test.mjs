@@ -125,3 +125,22 @@ test("never leave stale conclusions after an arithmetic edit, but unrelated ques
   const b = await reconcileNarration({ ...base, text: "18/10=2.4。\n另一个问题的最大值需要另外计算。" });
   assert.equal(b.stats.finish, "corrected");
 });
+
+test("do not change a possibly correct result just to match a mistaken projection or angle", async () => {
+  for (const prose of ["y=10*sin30°=8.66m", "sinα=0.5，α=60°"]) {
+    let attempts = 0;
+    const res = await reconcileNarration({
+      ...options,
+      arithmeticOnly: true,
+      text: prose,
+      makeTurn: () => {
+        attempts++;
+        throw Error("must not infer");
+      },
+    });
+    assert.equal(attempts, 0);
+    assert.equal(res.text, prose);
+    assert.equal(res.stats.finish, "conflict");
+    assert.match(res.notice, /核对代入/);
+  }
+});

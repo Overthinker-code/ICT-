@@ -75,6 +75,7 @@
 !server/experiment-input.mjs
 !server/scene-invariant-relations.mjs
 !server/scene-invariant-rates.mjs
+!server/scene-invariant-extent.mjs
 !server/scene-invariants.mjs
 !server/scene-patch.mjs
 !server/stage-system.mjs
@@ -186,3 +187,5 @@
 !labs/index-scan.mjs
 !labs/merge-model.mjs
 !labs/heap-model.mjs
+
+!server/scene-solution.mjs

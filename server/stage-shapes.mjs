@@ -2,6 +2,7 @@
 // renderer. The editor sees the author's dimensions, never generated IDs.
 export const shapesGuide =
   "矩形与半平面求交用 {type:clip,x,y,w,h,halfplanes:[[a,b,c],...],fill?}，左下角 x,y，正宽高 w,h，自动保留矩形轮廓。每行保留 ax+by≤c，法向量非零，1–8 行取交，允许交集退化为线、点或空集。" +
+  "也可将任一行写成 {nearer:[A,B]} 保留离点A不远于点B的区域（垂直平分线、对折原区域、最近站点），或 {leftOf:[A,B]} 保留有向线段AB的左侧。A、B 填已声明点名，交换顺序改变保留侧。用 shape 与 region 测交集面积，无需猜交点。" +
   "可变顶点数折线区域用 {type:contour,param:局部索引名,count:顶点数,x,y,fill?}，count 为 3–128 整数常量或离散表达式。x、y 依索引 0 至 count−1 生成各顶点，沿周界直线闭合，不得自交或重复首点。fill 控制不透明度。" +
   "area 按周界给 vertices:[[x,y],点名,…]（3–12个坐标对或已有点名，不重复起点），也可给 points 点名数组；rect 给左下角 x,y 和宽高 w,h（可随控件减到零，不能为负），不传 at。解析曲线用 {type:curve,param:局部变量名,min,max,x,y}，局部变量与其他变量不同名，只在 x,y 表达式内有效，不能用折线代替曲边。x 严格单调时可选 baseY，自动沿曲线和水平基线填色，勿另画多边形代替曲边。坐标、尺寸均可用表达式。";
 export const regionGuide =
@@ -27,6 +28,12 @@ function offset(a, b) {
 
 // Share equal expressions, not points that happen to coincide at t=0.
 // Never make an undeclared symbol valid by allocating that name internally.
+function xyPair(v) {
+  if (!v || typeof v !== "object" || Array.isArray(v)) return v;
+  if (Object.keys(v).length === 2 && Object.hasOwn(v, "x") && Object.hasOwn(v, "y")) return [v.x, v.y];
+  if (Object.keys(v).length === 1 && Object.hasOwn(v, "id") && typeof v.id === "string") return v.id;
+  throw Error("坐标请用 [x,y]；要附加名称、拖动或定位约束时须在 points 中声明，再引用点名。");
+}
 function vertexPool(input) {
   const names = new Set(input.points.map((p) => p.id));
   const reserved = new Set(JSON.stringify(input).match(/[A-Za-z]\w*/g));
@@ -40,7 +47,8 @@ function vertexPool(input) {
     }
   }
   let next = 0;
-  return (v) => {
+  return (item) => {
+    const v = xyPair(item);
     if (typeof v === "string" && names.has(v)) return v;
     if (!Array.isArray(v) || v.length !== 2) throw Error("vertices 每项需为 [x,y] 或已定义的点名。");
     const x = scalar(v[0]),
@@ -113,12 +121,33 @@ function directHandles(input, start) {
   }
 }
 
+// Compile directed geometric predicates to implicit inequalities. The same
+// frame evaluator, boundary replay and area audit then apply to both syntaxes.
+// Subtract squared distances before evaluation, avoiding division by slopes.
+function halfplane(row, point) {
+  if (!row || typeof row !== "object" || Array.isArray(row)) return row;
+  const fields = Object.keys(row);
+  const k = fields[0];
+  const names = row[k];
+  if (fields.length !== 1 || !["nearer", "leftOf"].includes(k) ||
+      !Array.isArray(names) || names.length !== 2 || names[0] === names[1] ||
+      !names.every(id => typeof id === "string" && /^[A-Za-z]\w{0,25}$/.test(id) && point(id)))
+    throw Error("半平面须给出系数 [a,b,c] 或用 nearer、leftOf 指定两个不同的已有点。");
+  const [a,b] = names;
+  const dx = "(" + b + "_x-" + a + "_x)";
+  const dy = "(" + b + "_y-" + a + "_y)";
+  if (k === "leftOf") return [dy, "-" + dx, dy + "*" + a + "_x-" + dx + "*" + a + "_y"];
+  return [dx, dy, "(" + dx + "*(" + a + "_x+" + b + "_x)+" + dy + "*(" + a + "_y+" + b + "_y))/2"];
+}
+
 export function compileShapes(input) {
   if (input.readings.some((r) => Object.hasOwn(r, "fractionOf") && !Object.hasOwn(r, "region")))
     throw Error("fractionOf 须与 region 一起给出，不能直接指定公式或顶点。");
   const endpoints = ["from", "to", "at"];
+  const inline = (v) => v != null && typeof v === "object";
   const compact = (o) =>
-    endpoints.some((k) => Array.isArray(o[k])) ||
+    endpoints.some((k) => inline(o[k])) ||
+    (o.type === "area" && Array.isArray(o.points) && o.points.some(inline)) ||
     o.type === "rect" ||
     o.vertices !== undefined ||
     o.dx != null ||
@@ -151,10 +180,18 @@ export function compileShapes(input) {
   input.objects = input.objects.concat(windows).map((o, index) => {
     if ((o.type === "block" || o.type === "tank") && (o.x != null || o.y != null))
       throw Error("block/tank 的 at 是中心点，不能混用左下角 x,y。按左下角定位请用 rect 并移除 at。");
+    if (o.type === "clip" && Array.isArray(o.halfplanes))
+      o = { ...o, halfplanes: o.halfplanes.map(row => halfplane(row, sourcePoint)) };
     if (!compact(o)) return o;
-    if (endpoints.some((k) => Array.isArray(o[k]))) {
+    // Some generators use the point-name field for a mixed list of
+    // references and coordinate pairs. Resolve only exact, lossless forms.
+    if (o.type === "area" && o.vertices == null && Array.isArray(o.points) && o.points.some(inline)) {
+      const { points, ...rest } = o;
+      o = { ...rest, vertices: points };
+    }
+    if (endpoints.some((k) => inline(o[k]))) {
       o = { ...o };
-      for (const k of endpoints) if (Array.isArray(o[k])) o[k] = vertex(o[k]);
+      for (const k of endpoints) if (inline(o[k])) o[k] = vertex(o[k]);
       if (!compact(o)) return o;
     }
     if (o.dx != null || o.dy != null) {

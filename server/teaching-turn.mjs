@@ -1,3 +1,4 @@
+import { canSolveApart, solveApart } from "./scene-solution.mjs";
 import { reconcileNarration } from "./narration-repair.mjs";
 import { isProgramKind } from "./scene-kinds.mjs";
 import { randomUUID } from "node:crypto";
@@ -763,13 +764,28 @@ export async function writeAnswer(context, entry, { signal, emit, checkpoint }, 
           ...(lookup ? [literatureTool] : []),
         ],
       });
+      let solution;
+      const scheduleSolution = canSolveApart({ question:q, effort, freeGraph, focus }) &&
+        !evidence.refs.length && !evidence.images.length && !lookup && !user.instructions &&
+        !evidence.scoped && !context.origin && !plannedCall;
+      const withSolution = async (observations, options) => {
+        if (scheduleSolution && !solution && options.planCanvas && !observations.length) {
+          solution = solveApart({makeTurn:createTurn,question:q,sessionId:id,signal,emit});
+          lessons.push(solution.usage);
+        }
+        const hint = options.planCanvas && solution?.reconstructionHint(observations);
+        if (hint) return next(observations, { ...options, reconstructionHint:hint });
+        const derived = await solution?.forAnswer(observations, options);
+        if (derived) return next(observations, { ...options, derived });
+        return next(observations, options);
+      };
       let reviewCount=0;
       const turn = photoSpringReview && !photoSpring ? {
         text: "原图有几处数据仍需确认：" + photoSpringReview.labels.join("、")
           + "。请补一张清晰的局部图，或把这些数值写出来，我再继续建模和推导。",
         results: [], trace: [],
       } : await runTurn({
-        next,
+        next:withSolution,
         emit,
         signal,
         reading: !!evidence.overview,
@@ -1075,7 +1091,7 @@ export async function writeAnswer(context, entry, { signal, emit, checkpoint }, 
       }).catch(error => {
         currentLesson?.abort();
         throw error;
-      });
+      }).finally(() => solution?.close());
       const planningUsage = usage;
       ({ text, closingText, results, usage, finish } = turn);
       const singleView = results.filter(r => r.html && r.verified);

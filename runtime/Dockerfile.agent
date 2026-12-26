@@ -12,7 +12,7 @@ COPY labs/workshop.mjs labs/joints.mjs labs/workshop-motion.mjs labs/models.mjs 
 COPY server/stage-helix.mjs server/
 COPY labs/stage-order.mjs labs/stage-clipping.mjs labs/stage-curve.mjs labs/stage-overlap.mjs labs/
 COPY server/stage-query.mjs server/stage-shapes.mjs server/stage-symbols.mjs server/stage-geometry-report.mjs server/scene-bindings.mjs server/
-COPY server/scene-patch.mjs server/stage-system.mjs server/scene-invariants.mjs server/scene-invariant-relations.mjs server/scene-invariant-rates.mjs server/narration-check.mjs server/narration-direction.mjs server/narration-repair.mjs server/experiment-input.mjs server/
+COPY server/scene-solution.mjs server/scene-invariant-extent.mjs server/scene-patch.mjs server/stage-system.mjs server/scene-invariants.mjs server/scene-invariant-relations.mjs server/scene-invariant-rates.mjs server/narration-check.mjs server/narration-direction.mjs server/narration-repair.mjs server/experiment-input.mjs server/
 COPY server/scene-review.mjs server/scene-relations.mjs server/scene-variation.mjs server/construction-menu.mjs server/stage-events.mjs server/stage-witness.mjs server/
 COPY server/trace-step-evidence.mjs server/
 COPY server/trace-topo.mjs server/trace-topo-audit.mjs server/

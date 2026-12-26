@@ -18,6 +18,9 @@ const chineseUnits = new Map(
     千米: "km",
     平方米: "m2",
     平方厘米: "cm2",
+    平方毫米: "mm2",
+    立方厘米: "cm3",
+    立方毫米: "mm3",
     立方米: "m3",
     升: "L",
     毫升: "mL",
@@ -46,17 +49,32 @@ const chineseUnits = new Map(
     安培: "A",
     度: "°",
     弧度: "rad",
+    弧度每秒: "rad/s",
+    度每秒: "°/s",
+    千瓦时: "kWh",
+    瓦时: "Wh",
+    千瓦: "kW",
+    瓦: "W",
   }),
 );
 // An incompatible dimension is actionable only for two known, explicit units.
-const bases = "m m2 m3 kg s Hz Pa N J W A V F C Ω m/s m/s2 rad".split(" ");
+const bases = "m m2 m3 kg s Hz Pa N J W A V F C Ω m/s m/s2 rad rad/s".split(" ");
 const dimension = (u) => bases.find((b) => scale(u, b) !== undefined);
+const energy = { Wh: 3600, kWh: 3600000 };
 const canonical = (u) => chineseUnits.get(u) ?? measurementUnit(u);
 function scale(from, to) {
   const a = canonical(from),
     b = canonical(to);
   if (a === "°" && b === "rad") return Math.PI / 180;
   if (a === "rad" && b === "°") return 180 / Math.PI;
+  if (a === "°/s" && b === "rad/s") return Math.PI / 180;
+  if (a === "rad/s" && b === "°/s") return 180 / Math.PI;
+  if (Object.hasOwn(energy, a) || Object.hasOwn(energy, b)) {
+    const source = energy[a] ?? unitScale(a, "J");
+    const target = energy[b] ?? unitScale(b, "J");
+    if (Number.isFinite(source) && Number.isFinite(target)) return source / target;
+    return;
+  }
   const intervals = { ns: 1e-9, μs: 1e-6, ms: 1e-3, s: 1, min: 60, h: 3600 };
   if (Object.hasOwn(intervals, a) && Object.hasOwn(intervals, b)) return intervals[a] / intervals[b];
   if (a === "km/h" && b === a) return 1;
@@ -84,6 +102,7 @@ function normalize(s) {
     .replace(/\\(?:dfrac|tfrac)/g, "\\frac")
     .replace(/\\sqrt(\d)/g, "sqrt{$1}")
     .replace(/\\frac\{([cm]*m)\}\{s(\^2)?\}/g, "$1/s$2")
+    .replace(/\\mathrm\s+([A-Za-z])\b/g, "$1")
     .replace(/\\(?:mathrm|text|boxed|mathbf|operatorname)\{([^{}]+)\}/g, "$1")
     .replace(/\\boxed\{([^{}]+)\}/g, "$1")
     .replace(/\$|\\[(),;!% ]|\*\*|\\(?:left|right|quad|qquad)\b/g, (m) => (m === "\\%" ? "%" : ""))
@@ -95,6 +114,7 @@ function normalize(s) {
     .replace(/(m)\s*\*\s*s\^-([12])/g, (_, m, p) => m + (p === "2" ? "/s^2" : "/s"))
     .replace(/_\{(\w+)\}/g, "_$1")
     .replace(/\^?\\circ/g, "°")
+    .replace(/\\(frac|sin|cos|tan)(?=\d)/g, "$1")
     .replace(/\\([a-zA-Z]+)\b/g, "$1")
     .replace(/[ \t]/g, "");
 }
@@ -135,10 +155,24 @@ function quantity(s) {
 // only complete, bounded expressions; never execute pasted formula text.
 const compile = scalarCompiler({}, 1e14);
 function arithmetic(s) {
-  if (s.length > 120 || !/^[\d+\-*/^.(){}a-zπ]+$/.test(s) || !/\d/.test(s)) return;
+  if (s.length > 120 || !/^[\d+\-*/^.(){}a-zπ°]+$/.test(s) || !/\d/.test(s)) return;
+  if (/tan(?!\(?[+-]?\d+(?:\.\d+)?°)/.test(s)) return;
   let expr = s.replace(/π/g, "pi");
-  // Resolve only balanced TeX terms. An implicit argument is admissible
-  // after a trig function only when enclosed and expressed in radians.
+  // Degree marks scope a single numeric argument. Bare angles, misplaced
+  // parentheses, inverse functions and tangent poles must remain unbound.
+  if (expr.includes("°")) {
+    if (/arc|asin|acos|atan/.test(expr)) return;
+    expr = expr.replace(
+      /(sin|cos|tan)(?:\(([+-]?\d+(?:\.\d+)?)°\)|([+-]?\d+(?:\.\d+)?)°)/g,
+      (term, fn, grouped, bare) => {
+        const x = Number(grouped ?? bare);
+        if (Math.abs(x) > 1e5 || (fn === "tan" && Math.abs(x % 180) === 90)) return term;
+        return fn + "((" + x + ")*pi/180)";
+      },
+    );
+    if (expr.includes("°")) return;
+  }
+  // Resolve only balanced TeX terms. Radian trig inputs require explicit π.
   for (let depth = 0; depth < 4; depth++) {
     const next = expr
       .replace(
@@ -150,8 +184,8 @@ function arithmetic(s) {
     expr = next;
   }
   // Juxtaposition after an ungrouped divisor (1/2π, 6/2(1+2)) is ambiguous.
-  if (/\/\d+(?:\.\d+)?(?=π|pi|sin|cos|sqrt|\()/.test(s)) return;
-  for (const call of expr.matchAll(/(?:sin|cos)\(/g)) {
+  if (/\/\d+(?:\.\d+)?(?=π|pi|sin|cos|tan|sqrt|\()/.test(s)) return;
+  for (const call of expr.matchAll(/(?:sin|cos|tan)\(/g)) {
     let end = call.index + 4,
       depth = 1;
     while (depth && end < expr.length) {
@@ -161,8 +195,8 @@ function arithmetic(s) {
     }
     if (depth || !expr.slice(call.index + 4, end).includes("pi")) return;
   }
-  expr = expr.replace(/(\d|\)|pi)(?=pi|sin|cos|sqrt|\()/g, "$1*");
-  if (!/[+*/^]|\d-|sqrt|pi/.test(expr) || /[a-z]/.test(expr.replace(/sqrt|pi|sin|cos/g, ""))) return;
+  expr = expr.replace(/(\d|\)|pi)(?=pi|sin|cos|tan|sqrt|\()/g, "$1*");
+  if (!/[+*/^]|\d-|sqrt|pi/.test(expr) || /[a-z]/.test(expr.replace(/sqrt|pi|sin|cos|tan/g, ""))) return;
   try {
     const n = compile(expr)({});
     if (Number.isFinite(n) && Math.abs(n) < 1e13) return n;
@@ -253,6 +287,38 @@ function geometry(shot, unit) {
   return result;
 }
 
+// A reading may be independent of an omitted control. Trace the complete
+// expression graph first; agreement at two frames is not independent proof.
+// Non-scalar geometry, rates, cyclic or unknown bindings remain unverified.
+function timeIndependent({ stage, controls, driver }, field, set) {
+  // A configuration can determine an outcome independent of playback
+  // position. Never fill in a missing physical parameter or angle.
+  const missing = controls.filter((a) => !Object.hasOwn(set, a.key));
+  if (missing.length !== 1 || missing[0].key !== driver || !scale(missing[0].unit, "s")) return false;
+  const values = new Map((stage.values ?? []).map((item) => [item.key, item.expr]));
+  const state = new Map();
+  let reliesOnInput = false;
+  function known(id) {
+    if (id === "pi") return true;
+    if (Object.hasOwn(set, id)) {
+      reliesOnInput = true;
+      return true;
+    }
+    if (!values.has(id) || state.has(id)) return state.get(id) === true;
+    state.set(id, false);
+    const valid = expression(values.get(id));
+    state.set(id, valid);
+    return valid;
+  }
+  function expression(expr) {
+    if (Number.isFinite(expr)) return true;
+    if (typeof expr !== "string" || !expr.length || expr.length > 220) return false;
+    const symbols = expr.match(/[A-Za-z][A-Za-z_0-9]*/g) ?? [];
+    return symbols.every(known);
+  }
+  return !field.rateOf && expression(field.expr) && reliesOnInput;
+}
+
 function sceneReplay(v) {
   const frames = new Map();
   let model;
@@ -263,7 +329,7 @@ function sceneReplay(v) {
     let names;
     try {
       model ??= stageCompiler({ ...v.stage, driver: v.driver, controls: v.controls });
-      const shot = model.frame(set);
+      const shot = model.frame({ ...model.defaults, ...set });
       const read = stageReadings(model.input, shot.measurements);
       names = labels(
         v.stage.readings.map((r) => ({ ...r, value: read[r.key] })),
@@ -328,9 +394,11 @@ function setting(controls, assignments, initial) {
   for (const c of controls) {
     if (initial && Object.hasOwn(set, c.key) && set[c.key] !== c.value) return;
     if (initial) set[c.key] = c.value;
-    if (!Object.hasOwn(set, c.key)) return;
   }
-  return Object.fromEntries(controls.map((c) => [c.key, set[c.key]]));
+  if (Object.keys(set).length)
+    return Object.fromEntries(
+      controls.filter((c) => Object.hasOwn(set, c.key)).map((c) => [c.key, set[c.key]]),
+    );
 }
 
 // Preserve physical line indices so a bounded local repair can re-check
@@ -352,7 +420,26 @@ function* sentenceLines(text) {
     }
     if (fence || !raw.trim()) continue;
     const row = stripCanvasCues(raw).replace(/^\s*(?:[-*+#]+|\d{1,2}[.)、])\s+/u, "");
-    for (const sentence of normalize(row).split(/[。;!]|(?<=\?)/)) yield { line, sentence };
+    // A complete numeric chain nested in a prose clause has its own
+    // boundaries. Keep trailing units, questions and negations in scope.
+    const separated = row.replace(
+      /(?:\\\(([^\n$]{1,130}?)\\\)|(?<!\$)\$([^\n$]{1,130})\$)(?=[ \t]*[\u4e00-\u9fff])/gu,
+      (raw, parens, dollars) => {
+        const value = normalize(parens ?? dollars);
+        if (!/^[a-zA-Z]\w*=/.test(value) || /[,<>≤≥]/.test(value)) return raw;
+        const claim = parseClause(value);
+        if (!claim || !dimension(claim.q.unit) || arithmetic(claim.expr) === undefined) return raw;
+        return "," + raw + ",";
+      },
+    );
+    for (const part of normalize(separated).split(/[。;!]|(?<=\?)/)) {
+      // A separate comment on the interpretation of an actual measurement
+      // need not negate a numeric equality in the preceding clause.
+      const interpretation = /[?错误]|反例|假设|不对|不成立/.test(part)
+        ? [part]
+        : part.split(/[,:](?=(?:这|该|此)(?:不是|并非|不表示|不意味着))/);
+      for (const sentence of interpretation) yield { line, sentence };
+    }
   }
 }
 
@@ -376,6 +463,11 @@ export function checkNarration(text, verified, { arithmeticOnly = false } = {}) 
     result.witnesses.push(witness);
     if (conflict && result.conflicts.length < 3) result.conflicts.push(witness);
   }
+  // A single letter declared as a variable elsewhere in the derivation
+  // is not an explicit unit (e.g. 5h with a depth h, or 2m with mass m).
+  const variables = new Set(
+    Array.from(text.matchAll(/(?<![A-Za-z0-9])([A-Za-z])\s*(?:[=≈<>≤≥]|\\(?:le|ge)\b)/g), (m) => m[1]),
+  );
   const replay = arithmeticOnly ? undefined : sceneReplay(verified);
 
   const controls = labels(arithmeticOnly ? [] : verified.controls);
@@ -389,7 +481,13 @@ export function checkNarration(text, verified, { arithmeticOnly = false } = {}) 
       ? 1e-9 * Math.abs(expected)
       : (claim.approximate && source !== "算术复算" ? 0.006 : 0.001) * Math.abs(expected);
     // A fixed absolute epsilon would accept a tenfold error at SI scales.
-    if (!incompatible && difference <= Math.max(claim.q.rounding, tolerance)) return;
+    // Do not let an equality to an exact integer hide an error as large
+    // as half a unit. Approximate and displayed measurements may round.
+    const exactInteger = source === "算术复算" && !claim.approximate && claim.q.rounding === 0.500001;
+    const allowed = exactInteger
+      ? 1e-12 * Math.max(Math.abs(expected), Math.abs(claim.q.value), /sin|cos|tan/.test(field) ? 1 : 0)
+      : Math.max(claim.q.rounding, tolerance);
+    if (!incompatible && difference <= allowed) return;
     result.conflicts.push({
       line: claim.line,
       claim: claim.s,
@@ -467,35 +565,74 @@ export function checkNarration(text, verified, { arithmeticOnly = false } = {}) 
       c.line = line;
       c.control = lookup(controls, c);
     }
+    // Rebind an explicit angular assignment within this one assertion.
+    // This catches a correct-looking inverse angle attached to the wrong
+    // projection even when the canvas and narration share the same error.
+    for (const c of claims) {
+      const trig = /^(sin|cos)(?:\(([a-zA-Z]+)\)|([a-zA-Z]+))$/.exec(c.trimmed);
+      if (!trig || c.q.unit || result.conflicts.length >= 3) continue;
+      const name = trig[2] ?? trig[3];
+      if (!/^(?:theta|alpha|beta|gamma|phi|[a-zA-Z])$/.test(name)) continue;
+      const angles = claims.filter((x) => x.trimmed === name);
+      if (angles.length !== 1 || canonical(angles[0].q.unit) !== "°") continue;
+      const { value, rounding } = angles[0].q;
+      if (Math.abs(value) > 1e5) continue;
+      const expected = Math[trig[1]]((value * Math.PI) / 180);
+      const claim = { ...c, q: { ...c.q, rounding: c.q.rounding + (rounding * Math.PI) / 180 } };
+      add(claim, c.trimmed, expected, "", { [name]: value }, "算术复算");
+    }
     const initial = /^(?:画布)?(?:初始|默认|开场|初态)/.test(sentence);
     const set = !arithmeticOnly && setting(verified.controls, claims, initial);
     const fields = set && !verified.evidence?.unchecked && replay(set);
     for (const c of claims) {
       if (result.conflicts.length >= 3) break;
-      const computed = arithmetic(c.expr);
+      // The percent marker on an explicit x100% determines the scale;
+      // an unmarked ratio is treated separately below.
+      const percent = c.q.unit === "%" && /\*100%$/.test(c.expr);
+      const computed = arithmetic(percent ? c.expr.slice(0, -1) : c.expr);
+      // If a previously rounded intermediate value is used again, the last
+      // printed digit alone is not enough to call a contradiction.
+      const arithmeticClaim =
+        computed !== undefined && (c.s.match(/≈/g) ?? []).length > 1 && /\d+\.\d+/.test(c.expr)
+          ? { ...c, q: { ...c.q, rounding: c.q.rounding + Math.abs(computed) * 0.001 } }
+          : c;
       // A dimension written once after an entire closed numeric chain
       // applies to its computed result. Do not infer implicit unit changes
       // in prose, percentages or equalities that name another unit.
       if (
         computed !== undefined &&
-        (!c.q.unit || (dimension(c.q.unit) && c.s.split(/[=≈]/).length >= 3 && !/[°%]/.test(c.expr)))
+        (!c.q.unit || (dimension(c.q.unit) && c.s.split(/[=≈]/).length >= 3 && !/%/.test(c.expr)))
       )
-        add(c, c.expr, computed, c.q.unit, {}, "算术复算");
+        add(arithmeticClaim, c.expr, computed, c.q.unit, {}, "算术复算");
+      if (computed !== undefined && percent) add(arithmeticClaim, c.expr, computed, "%", {}, "算术复算");
       if (
         computed !== undefined &&
         c.q.unit === "%" &&
+        !percent &&
         Math.abs(computed) <= 1 &&
         Math.abs(c.q.value) > 1 &&
         Math.abs(c.q.value) <= 100 &&
         /frac|\//.test(c.expr)
       )
-        add(c, c.expr, 100 * computed, "%", {}, "算术复算");
-      const left = c.q.unit && quantity(c.expr);
-      if (left?.unit && left.unit !== c.q.unit)
-        add(c, c.expr, left.value * scale(left.unit, c.q.unit), c.q.unit, {}, "算术复算");
+        add(arithmeticClaim, c.expr, 100 * computed, "%", {}, "算术复算");
+      const left = c.q.unit && /[=≈][^=≈]+$/.test(c.s) && !/(?<!小)时$/.test(c.expr) && quantity(c.expr);
+      if (
+        left?.unit &&
+        !variables.has(left.unit) &&
+        !variables.has(c.q.unit) &&
+        dimension(left.unit) &&
+        dimension(c.q.unit)
+      ) {
+        const factor = scale(left.unit, c.q.unit);
+        if (factor != null) add(c, c.expr, left.value * factor, c.q.unit, {}, "算术复算");
+        else if (dimension(left.unit) !== dimension(c.q.unit))
+          add(c, c.expr, left.value, left.unit, {}, "算术复算", true);
+      }
       if (c.control || !fields || result.conflicts.length >= 3) continue;
       const field = lookup(fields, c);
       if (!field) continue;
+      if (Object.keys(set).length < verified.controls.length && !timeIndependent(verified, field, set))
+        continue;
       const factor = scale(field.unit, c.q.unit);
       const source = field.geometry ? "图形测量" : "画布读数";
       if (factor != null) add(c, field.label, field.value * factor, c.q.unit, set, source);

@@ -161,11 +161,15 @@ export async function runTurn({
           // The first max-effort attempt has exhausted its budget. Reuse the
           // evidence without replaying a second reasoning loop or building again.
           emit?.({type:"phase",phase:"recovering"});
-          emit?.({ type: "model-step", step: step + 1, final: true });
+          // A replacement owns the same visible paragraph as the draft.
+          // Changing the display step would orphan the cut text in replay.
+          const replaceFragment = !!response.text?.trim();
+          emit?.({ type: "model-step", step: replaceFragment ? step : step + 1, final: true });
           const started=performance.now();
           let concise;
           try {
             concise = await next(observations, {
+              ...(replaceFragment && { replaceFragment: true }),
               final: true,
               canvasAnswer: false,
               synthesize: true,
@@ -176,8 +180,10 @@ export async function runTurn({
             });
             metering(concise);
             if (!concise.calls.length && concise.text?.trim() &&
-                (!["length","reasoning-deadline"].includes(concise.finish) || !response.text?.trim()))
+                (!["length","reasoning-deadline"].includes(concise.finish) || !replaceFragment)) {
+              if (replaceFragment) emit?.({ type:"answer", text:concise.text });
               return finishView(concise);
+            }
           } catch {
             signal.throwIfAborted();
           } finally {
@@ -197,7 +203,7 @@ export async function runTurn({
       if (cutAfterGraph || ((["length","reasoning-deadline"].includes(response.finish) || badPlan && !retryPlan)
           && !response.text?.trim() && !fallbackText)) {
         emit?.({ type:"phase",phase:"recovering" });
-        emit?.({ type:"model-step", step:step + 1, final:true });
+        emit?.({ type:"model-step", step:cutAfterGraph ? step : step + 1, final:true });
         const started = performance.now();
         let recovered;
         try {

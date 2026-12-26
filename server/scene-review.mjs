@@ -6,6 +6,7 @@ import {
   alignExperiment,
   compareLaws,
   measurementUnit as norm,
+  unitScale,
   measuredQueries,
   vectorFrames,
 } from "./scene-bindings.mjs";
@@ -26,6 +27,7 @@ const reviewGuide =
   rules +
   [
     "独立核对模型是否满足原题。把题目中的已知条件、要验证的猜想和展示要求分开。疑问句里待判断的关系允许为假，图形展示反例恰能回答问题。冲突依据只引用已知条件或明确的展示要求。先核对实际需要的测量对象、能调的量、边界状态和对照操作。再核对图中连接、初值、方向、公式、单位和可达范围。核对图的实际几何与每个读数的定义。contacts 为线段与圆的实测关系；若题设要求相切却进入圆内，应指出冲突。割线和半径允许穿入。initialXY 是初始坐标，changedXY 只列相对初始变化的点。检查初始、末态和中间状态。hypothesis 仅为备选解释，若有冲突以原话为准。sharedEdges 是全程共用两个端点的线段，核对不同标注所表示的实体在所有状态下是否确实重合。注意区别恒定读数与当前读数、极值与发生时刻。只核对原题中明确的事实。不要要求图中直接写出推导和答案。",
+    "initialSet 是打开画布时的控件值，initial 仅对应此状态。题中‘当…时’‘调到…’是求值条件，允许初值不同。requestedFrames 是程序按提问中的数值回放的条件样本，其余控件保留初值。nearestDial 表示相邻滑杆刻度，读数按 set 计算。连续量可取近似刻度，不能因步长不能精确命中或未列某帧就判错。只有题设明确要求的操作不能覆盖、指定初态不符或该状态下图和读数不符时才报相应冲突。",
     "measured 是由实际作图参数独立回放的读数。核对原题指定的状态下单位、物理正方向、极限情况是否相符，特别检查图中是否缺少需移动的对象、对象间的连接和指定读数。vectors 为实际回放的箭头分量，不以标签代替方向。方向按数学坐标，x 向右、y 向上，箭头从 from 指向 to。attention 有数值时优先复核其符号与数量级。只判题设与建模的一致性，不要心算极值。",
     "geometry 是实际画出的形状，i 为 objects 从0起序号，box=[左,下,右,上]，corners 是顶点数，area 是面积，overlaps 是交叠，ends 中 gap 是端点到最近边界的距离。按这帧实测几何和 readings 核对题目要求的形状、数量、相接关系和面积比例，不能因公式正确而忽略画错图。若只有示意尺度不同不报错。",
     "motion.tiny 给出实体在驱动范围内极小的位置变化，relativeToSpan 为位移相对主体尺寸。若题意要求明显运动，按原题从头核对面积、体积、力的单位和量级。motion.ratios 为两层嵌套区域的实测百分比和显示值，只有原题用面积表示比例时才核对。无关的百分比、刻意放大缩小和真实微小运动不报错。",
@@ -242,6 +244,126 @@ export function coincidentStrokes(objects) {
     .map(([edge, labels]) => ({ edge, labels: [...labels] }));
 }
 
+// Only numeric literals and a single ratio with an optional π factor.
+// Never evaluate question text or pass it to the expression compiler.
+const settingNumber =
+  /(?<![\w./+*^−-])([+-]?)(?=[\d.π]|pi\b)((?:\d{1,12}(?:\.\d{1,12})?|\.\d{1,12})(?:[eE][+-]?\d{1,2})?)?(?:\s*[*×]?\s*(π|pi\b))?(?:\s*\/\s*(\d{1,12}))?(?![\d._])/gi;
+const units = new Map(
+  Object.entries({
+    秒: "s",
+    毫秒: "ms",
+    分钟: "min",
+    小时: "h",
+    厘米: "cm",
+    毫米: "mm",
+    米: "m",
+    千米: "km",
+    牛: "N",
+    牛顿: "N",
+    千克: "kg",
+    克: "g",
+    度: "°",
+    弧度: "rad",
+    升: "L",
+    毫升: "mL",
+  }),
+);
+const clock = new Map([
+  ["s", 1],
+  ["ms", 0.001],
+  ["min", 60],
+  ["h", 3600],
+]);
+function convertedSetting(raw, from, control) {
+  const to = units.get(control.unit) ?? norm(control.unit);
+  if (!from) return raw;
+  from = units.get(from) ?? norm(from);
+  if (clock.has(from) && clock.has(to)) return (raw * clock.get(from)) / clock.get(to);
+  if (from === "°" && to === "rad") return (raw * Math.PI) / 180;
+  if (from === "rad" && to === "°") return (raw * 180) / Math.PI;
+  if (from === "%" && !to && control.min === 0 && control.max === 1) return raw / 100;
+  return raw * unitScale(from, to);
+}
+export function requestedFrames(question, verified) {
+  if (!verified?.stage?.points || !question || question.length > 2200) return;
+  const candidates = [];
+  const { controls, driver, stage } = verified;
+  const source = question.normalize("NFKC").replace(/[−–]/g, "-").replace(/⁄/g, "/");
+  for (const token of source.matchAll(settingNumber)) {
+    const [full, sign, n, pi, den] = token;
+    if (!n && !pi) continue;
+    const raw = ((sign === "-" ? -1 : 1) * Number(n || 1) * (pi ? Math.PI : 1)) / Number(den ?? 1);
+    if (!Number.isFinite(raw)) continue;
+    const left = source.slice(Math.max(0, token.index - 32), token.index).trimEnd();
+    const tail = source.slice(token.index + full.length).trimStart();
+    const unit =
+      tail.match(
+        /^(?:毫秒|分钟|小时|秒|毫米|厘米|千米|米|牛顿?|千克|克|弧度|度|毫?升|[%°]|[a-zA-ZΩμ]+(?:\/[a-zA-Z]+)?)/u,
+      )?.[0] ?? "";
+    const right = tail.slice(unit.length).trimStart();
+    if (/^(?:[×*/^=+−-]|每|\d|\()/.test(right) || /[×*/^+-]\s*$/.test(left)) continue;
+    const prefix = left.replace(/\s*(?:等于|改成|改为|调到|调至|设为|取|是|为|=|:)?\s*$/, "");
+    const named = controls.filter(
+      (c) =>
+        (c.label && prefix.endsWith(c.label)) ||
+        (prefix.endsWith(c.key) && !/[A-Za-z0-9_]$/.test(prefix.slice(0, -c.key.length))),
+    );
+    if (!named.length && !(unit && /^(?:时|处|后|和|、|或|之间|分别)/.test(right))) continue;
+    const matching = (named.length ? named : controls)
+      .map((c) => [c, convertedSetting(raw, unit, c)])
+      .filter(([, x]) => Number.isFinite(x));
+    if (matching.length !== 1) continue;
+    const [[c, x]] = matching;
+    if (x < c.min || x > c.max) continue;
+    const dial = onGrid(c, x);
+    const offGrid = !!c.step && Math.abs(dial - x) > 1e-7 * c.step;
+    if (offGrid && c.discrete) continue;
+    const namedLength = [c.key, c.label]
+      .filter((name) => name && prefix.endsWith(name))
+      .reduce((len, name) => Math.max(name.length, len), 0);
+    const boundStart = token.index - (Math.min(32, token.index) - prefix.length) - namedLength;
+    const last = candidates.at(-1);
+    // Combine adjacent, explicitly named assignments only. Two alternative
+    // values of one variable or separate clauses must remain distinct.
+    const joined =
+      namedLength &&
+      last?.named &&
+      !Object.hasOwn(last.values, c.key) &&
+      /^\s*(?:,|、|且|和|与|同时|and)\s*$/i.test(source.slice(last.end, boundStart));
+    if (!joined && candidates.length === 5) break;
+    const row = joined ? last : { values: {}, nearestDial: {} };
+    if (!joined) candidates.push(row);
+    row.values[c.key] = x;
+    row.named = !!namedLength;
+    row.end = source.length - tail.length + unit.length;
+    if (offGrid) row.nearestDial[c.key] = dial;
+  }
+  if (!candidates.length) return;
+  let model;
+  try {
+    model = stageCompiler({ ...stage, controls, driver });
+  } catch {
+    return;
+  }
+  const frames = [];
+  for (const { values, nearestDial } of candidates) {
+    const set = { ...model.defaults, ...values };
+    if (frames.some((f) => controls.every((c) => f.set[c.key] === set[c.key]))) continue;
+    try {
+      const { measurements } = model.frame(set);
+      const read = Object.fromEntries(
+        Object.entries(measurements)
+          .filter(([, v]) => Number.isFinite(v))
+          .map(([k, v]) => [k, +v.toPrecision(9)]),
+      );
+      frames.push({ set, read, ...(Object.keys(nearestDial).length && { nearestDial }) });
+    } catch {
+      /* Singular settings do not supply evidence. */
+    }
+  }
+  return frames.length ? frames : undefined;
+}
+
 async function readOnly({
   makeTurn,
   sessionId,
@@ -254,28 +376,37 @@ async function readOnly({
   laws,
 }) {
   try {
-    const input = verified
-      ? JSON.stringify({
-          question,
-          attention,
-          geometry: geometryWitnesses(verified),
-          measured: measurements,
-          vectors: vectorFrames(verified),
-          laws,
-          hypothesis: plan?.spec,
-          sharedEdges: coincidentStrokes(verified.stage.objects),
-          controls: verified.controls,
-          points: verified.stage.points,
-          objects: verified.stage.objects,
-          expressions: verified.stage.values,
-          readings: verified.stage.readings,
-          initial: verified.values,
-          initialXY: verified.evidence.initial?.xy,
-          contacts: verified.evidence.initial?.contacts,
-          observations: verified.evidence.observations,
-          samples: verified.evidence.samples,
-        })
-      : question;
+    const packet = verified && {
+      question,
+      attention,
+      geometry: geometryWitnesses(verified),
+      measured: measurements,
+      vectors: vectorFrames(verified),
+      laws,
+      hypothesis: plan?.spec,
+      sharedEdges: coincidentStrokes(verified.stage.objects),
+      controls: verified.controls,
+      points: verified.stage.points,
+      objects: verified.stage.objects,
+      expressions: verified.stage.values,
+      readings: verified.stage.readings,
+      initialSet: Object.fromEntries(verified.controls.map(({ key, value }) => [key, value])),
+      initial: verified.values,
+      requestedFrames: requestedFrames(question, verified),
+      initialXY: verified.evidence.initial?.xy,
+      contacts: verified.evidence.initial?.contacts,
+      observations: verified.evidence.observations,
+      samples: verified.evidence.samples,
+    };
+    let input = packet ? JSON.stringify(packet) : question;
+    if (input.length > 18000 && packet?.requestedFrames) {
+      delete packet.samples;
+      input = JSON.stringify(packet);
+      while (input.length > 18000 && packet.requestedFrames.length) {
+        packet.requestedFrames.pop();
+        input = JSON.stringify(packet);
+      }
+    }
     if (input.length > 18000) return {};
     const review = makeTurn({
       sessionId,

@@ -132,3 +132,93 @@ test("无单一可识别转向时保持沉默，半径变化、多轮、反转�
   invisible.stage.objects = invisible.stage.objects.filter((o) => o.at !== "P");
   skip(invisible);
 });
+
+test("angular speed accompanied by an explicit direction can contradict relative rotation", () => {
+  const v = roller();
+  const formula = "$$\\omega=\\frac{a}{b}=2.5\\ \\text{rad/s}\\quad(\\text{顺时针}).$$";
+  const found = directionClaims(formula, v);
+  assert.equal(found[0]?.conflict, true);
+  assert.equal(directionClaims(formula.replace("顺", "逆"), v)[0]?.conflict, false);
+  for (const prefix of ["若", "可能", "从背面看", "扭矩", "另一个轮子"])
+    assert.deepEqual(directionClaims(prefix + formula, v), []);
+});
+
+import { inspectInvariants } from "./scene-invariants.mjs";
+import { reconcileNarration } from "./narration-repair.mjs";
+
+test("an independent contact solution allows one local rederivation including downstream positions", async () => {
+  const question = "底板以 3 m/s 向右运动，顶板每秒向左移动 1 米。与二者均无滑动。黑点在 π/4 秒时位于哪里？";
+  const v = roller("", {
+    controls: [{ key: "t", label: "时间", unit: "s", min: 0, max: 2, step: 0.01, value: 0 }],
+    points: [
+      { id: "C", x: "t", y: 0 },
+      { id: "P", center: "C", radius: 1, angle: "2*t" },
+      { id: "N", x: 5, y: 1 },
+      { id: "M", x: -5, y: 1 },
+      { id: "J", x: -5, y: -1 },
+      { id: "K", x: 5, y: -1 },
+    ],
+    objects: [
+      { type: "circle", at: "C", r: 1, label: "滚子" },
+      { type: "point", at: "P", label: "黑点" },
+      { type: "line", from: "M", to: "N", label: "顶板" },
+      { type: "line", from: "J", to: "K", label: "底板" },
+    ],
+  });
+  const proof = inspectInvariants(v, question);
+  assert.ok(proof.contact, JSON.stringify(proof));
+  v.evidence = { contactMotion: proof.reference, unchecked: proof.unchecked, unresolved: true };
+  const text = "先看侧视图。\nω=-2 rad/s（顺时针）。\n黑点在圆心下方。\n[看图](#canvas-a)回到初始时刻。";
+  const answer = {
+    start: 1,
+    end: 2,
+    omega: 2,
+    centerVelocity: [1, 0],
+    positions: [[0, 1]],
+    explain: "接触处无滑动，相加消去转动分量。",
+    observe: "移动时间滑块，比较标记与圆心的位置。",
+  };
+  let calls = 0;
+  const run = (patch = {}, finish = "stop", args = {}) =>
+    reconcileNarration({
+      text,
+      question,
+      verified: v,
+      signal: new AbortController().signal,
+      makeTurn:
+        ({ tools }) =>
+        async () => {
+          calls++;
+          assert.deepEqual(tools, []);
+          return { text: JSON.stringify({ ...answer, ...patch }), finish, usage: { output: 100 } };
+        },
+      ...args,
+    });
+  const result = await run();
+  assert.equal(calls, 1);
+  assert.equal(result.stats.finish, "corrected", JSON.stringify(result));
+  assert.match(result.text, /^先看侧视图。/);
+  assert.match(result.text, /2 rad\/s（逆时针）/);
+  assert.match(result.text, /位于 \(0, 1\) m/);
+  assert.match(result.text, /\[看图\]\(#canvas-a\)回到初始时刻。$/);
+  for (const patch of [
+    { omega: -2 },
+    { positions: [[0, -1]] },
+    { positions: [] },
+    { centerVelocity: [-1, 0] },
+    { end: 3 },
+    { observe: "滚子顺时针旋转。" },
+  ]) {
+    calls = 0;
+    const failed = await run(patch);
+    assert.equal(calls, 1);
+    assert.equal(failed.text, text);
+    assert.equal(failed.notice, proof.reference);
+  }
+  assert.equal((await run({}, "length")).text, text);
+  calls = 0;
+  await run({}, "stop", { text: "滚子逆时针旋转。" });
+  await run({}, "stop", { question: "无滑动。" });
+  await run({}, "stop", { verified: { ...v, evidence: {} } });
+  assert.equal(calls, 0);
+});

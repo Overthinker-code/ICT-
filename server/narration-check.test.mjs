@@ -365,3 +365,104 @@ test("two labelled assignments on either side of an inequality retain their own 
   assert.ok(checkNarration(claim, v).checked > 0);
   assert.ok(checkNarration(claim.replace("24cm", "20cm"), v).conflicts.length > 0);
 });
+
+test("explicit degree and percent operations use the declared scale; ambiguous inputs remain unverified", () => {
+  const calc = (s) => checkNarration(s, undefined, { arithmeticOnly: true });
+  for (const s of ["y=sin(30°)=0.5", "cos90°=0", "p=0.4×100%=40%", "sin45°≈0.7071"]) {
+    assert.equal(calc(s).checked, 1, s);
+    assert.deepEqual(calc(s).conflicts, [], s);
+  }
+  for (const s of ["tan90°=3", "tan(-90°)=1", "sin30=0.2", "sin(10°+20)=0", "sin(35)°=1"]) {
+    assert.equal(calc(s).checked, 0, s);
+  }
+  const area = calc("A=\\frac12\\cdot20\\cdot4\\cdot\\sin30^\\circ=25.00\\,\\text{cm}^2");
+  assert.equal(area.conflicts[0]?.expected, 20);
+  assert.equal(calc("7/2=3").conflicts[0]?.expected, 3.5);
+  assert.equal(calc("sin(30°)=0").conflicts[0]?.expected, 0.5);
+  assert.deepEqual(calc("d≈1.004/2≈0.50m").conflicts, []);
+  assert.deepEqual(calc("d≈1.0300/2.03≈0.51m").conflicts, []);
+  assert.equal(calc("d≈1.03/2.04≈0.32m").conflicts.length, 1);
+});
+
+test("angle equations are independently rebound only in the same unambiguous sentence", () => {
+  const calc = (s) => checkNarration(s, null, { arithmeticOnly: true });
+  const wrong = calc("\\cos\\beta=0.5,\\quad\\beta=30^\\circ");
+  assert.deepEqual(wrong.conflicts[0].set, { beta: 30 });
+  assert.equal(wrong.conflicts[0].expected, 0.8660254);
+  for (const s of ["sinα=0.5,α=30°", "cos(beta)=0.5,beta=60°"]) {
+    assert.equal(calc(s).checked, 1, s);
+    assert.equal(calc(s).conflicts.length, 0, s);
+  }
+  for (const s of ["sinα=0.5,α=30°,α=60°", "sinα=0.5,β=60°", "sinα=0.5。α=60°", "sinα=0.5,α=30"]) {
+    assert.equal(calc(s).checked, 0, s);
+  }
+});
+
+test("unit equalities respect dimensions, exact integer signs and condition boundaries", () => {
+  const calc = (s) => checkNarration(s, undefined, { arithmeticOnly: true });
+  for (const s of ["180°/s≈3.14159rad/s", "2kWh=7200kJ", "0.25小时=15分钟", "3cm²=300平方毫米"]) {
+    assert.equal(calc(s).checked, 1, s);
+    assert.equal(calc(s).conflicts.length, 0, s);
+  }
+  assert.equal(calc("18W=18kWh").conflicts[0]?.issue, "量纲不一致");
+  assert.equal(calc("3m=2m").conflicts[0]?.expected, 3);
+  assert.deepEqual(calc("高度在时间=2s时为3m").conflicts, []);
+});
+
+test("a known configuration can bind an output without playback time only via a closed dependency graph", () => {
+  const v = plate({
+    driver: "t",
+    controls: [
+      { key: "k", label: "系数", min: 0, max: 2, value: 1, step: 0.1 },
+      { key: "t", label: "时刻", min: 0, max: 5, value: 0, step: 0.1, unit: "s" },
+    ],
+    values: [
+      { key: "w", expr: "k+2" },
+      { key: "rate", expr: "w/2" },
+      { key: "pos", expr: "rate*t" },
+    ],
+    points: [
+      { id: "O", x: 0, y: 0 },
+      { id: "P", x: "pos", y: 0 },
+    ],
+    objects: [
+      { type: "line", from: "O", to: "P" },
+      { type: "point", at: "P" },
+    ],
+    readings: [
+      { key: "speed", label: "速率", expr: "rate", unit: "m/s" },
+      { key: "displacement", label: "位移", expr: "pos", unit: "m" },
+    ],
+  });
+  const result = checkNarration("系数=0.8 时，速率=2m/s，位移=3m。", v);
+  assert.equal(result.checked, 1);
+  assert.equal(result.conflicts[0]?.expected, 1.4);
+  assert.deepEqual(result.conflicts[0]?.set, { k: 0.8 });
+  assert.equal(checkNarration("时刻=2s，速率=1m/s。", v).checked, 0);
+});
+
+test("a declared scalar cannot be assumed to be a measurement unit in a product", () => {
+  const read = (text) => checkNarration(text, null, { arithmeticOnly: true });
+  assert.equal(read("水深 h=0.4 m。\n检查边界：5h=2m。").checked, 0);
+  assert.equal(read("质量 m=2 kg。\n2m=4 kg。").checked, 0);
+  assert.equal(read("5h=2m。").conflicts.length, 1);
+  assert.equal(read("5h=300 min。").checked, 1);
+});
+
+test("带显式单位的行内数值等式可独立核验，避免把反例、问题当断言或丢掉后置单位", () => {
+  const arithmetic = (text) => checkNarration(text, null, { arithmeticOnly: true });
+  const formula = String.raw`\(t=\pi/3\approx0.333\ \mathrm s\)`;
+  const bad = arithmetic("请观察在" + formula + "这一帧的方向。");
+  assert.equal(bad.conflicts.length, 1);
+  assert.equal(arithmetic("当 " + formula + " 时读数是 2，这不是最终状态。").conflicts.length, 1);
+  assert.equal(arithmetic("当 " + formula + " 时读数是 2：这是错误的。").conflicts.length, 0);
+  assert.ok(Math.abs(bad.conflicts[0].expected - Math.PI / 3) < 1e-6);
+  assert.equal(arithmetic("校核 $d=5/2=4.5\\,\\mathrm{cm}$之前的位移。").conflicts.length, 1);
+  for (const line of [
+    "在" + formula + "这一帧吗？",
+    "误以为" + formula + "时应停下。",
+    "当" + formula.replace("0.333", "1.047") + "时读取。",
+    "当 $t=2/3=0.667$秒时。",
+  ])
+    assert.equal(arithmetic(line).conflicts.length, 0);
+});

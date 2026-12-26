@@ -249,6 +249,8 @@ async function runRepair(edit, rebuild = { tool_calls: [wire("fresh", corrected(
     async (_, init) => {
       const body = JSON.parse(init.body);
       bodies.push(body);
+      if (bodies.length === 2 && edit instanceof Error) throw edit;
+      if (bodies.length === 3 && rebuild instanceof Error) throw rebuild;
       if (bodies.length === 2 && edit instanceof Response) return edit;
       const { finish = "stop", ...message } = !body.tools
         ? { content: "长度为 5 cm。" }
@@ -283,7 +285,7 @@ async function runRepair(edit, rebuild = { tool_calls: [wire("fresh", corrected(
   });
   assert.equal(bodies.length, 4);
   // Never estimate usage from a stream that ended without reporting it.
-  const requests = edit instanceof Response ? 3 : 4;
+  const requests = 4 - Number(edit instanceof Response || edit instanceof Error) - Number(rebuild instanceof Error);
   assert.deepEqual(result.usage, { input: 11 * requests, output: 7 * requests, requests });
   assert.ok(!bodies[1].tools[0].function.parameters.properties.controls);
   assert.ok(bodies[2].tools[0].function.parameters.properties.controls);
@@ -354,4 +356,16 @@ test("差量和重建先后损坏时按原题收束，不再重试、展示临�
     assert.deepEqual(published, []);
     assert.match(result.text, /未生成互动画布/);
   }
+});
+
+test("连接丢失只消耗当前修复机会，重建再次断开时保留独立正文", async () => {
+  const reset = new TypeError("fetch failed", { cause: { code: "ECONNRESET" } });
+  const repaired = await runRepair(reset);
+  assert.deepEqual(repaired.built, ["original", "fresh"]);
+  const lost = await runRepair(reset, new TypeError("fetch failed"));
+  assert.deepEqual(lost.built, ["original"]);
+  assert.deepEqual(lost.published, []);
+  assert.match(lost.result.text, /未生成互动画布/);
+  await assert.rejects(runRepair(new TypeError("fetch failed", { cause: { code: "ERR_INVALID_URL" } })), /fetch failed/);
+  await assert.rejects(runRepair(new DOMException("已取消", "AbortError")), /已取消/);
 });

@@ -354,3 +354,18 @@ test("整转默认避开共线，保留题给初角与分离角区，回放不�
   assert.throws(() => compileLinkage({ ...split, initial: 0 }), /不在可装配角区/);
   assert.throws(() => compileLinkage({ ...split, initial: NaN }), /初角/);
 });
+
+test("图像平面的线段允许改变长度，原物的刚性约束仍独立生效",()=>{
+  const spec={
+    title:"成像平面",unit:"m",
+    controls:[{key:"x",label:"位置",unit:"m",min:0,max:3,step:0.1,value:1}],
+    points:[{id:"A",x:0,y:0},{id:"B",x:"x",y:4},{id:"C",x:-2,y:0},{id:"D",x:-2,y:4}],
+    objects:[{type:"line",from:"A",to:"B",label:"杆的投影"},{type:"rod",from:"C",to:"D",label:"实物定长杆"}],
+    readings:[{key:"w",label:"水平距离",unit:"m",expr:"x"}]
+  };
+  const q="比较真实的杆和投影。";
+  const result=stageLab(spec,undefined,q);
+  assert.deepEqual(result.input.linkage.edges.map(e=>e.from),["C"]);
+  spec.points[3].y="4+x";
+  assert.throws(()=>stageLab(spec,undefined,q),/刚性杆/);
+});

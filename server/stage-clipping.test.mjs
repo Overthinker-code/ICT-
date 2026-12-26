@@ -141,3 +141,32 @@ test("拒绝非法法线、系数、宽高和错误测量，覆盖非初值和�
   forged.readings = [{ key: "S", label: "面积", unit: "cm²", expr: "select(t<0,1,min(t,4)*2)" }];
   assert.throws(() => stageLab(forged), /空集面积/);
 });
+
+test("点对定义的半平面穿过窗口角点，竖直时无斜率奇点，编辑保留原始几何关系",()=>{
+  const args=scene([{nearer:["A","B"]}]);
+  args.points=[{id:"A",x:0,y:0},{id:"B",x:"t",y:2}];
+  const {input}=stageLab(args);
+  const model=stageCompiler(input);
+  assert.deepEqual(authoredShapes(input).objects[0].halfplanes,[{nearer:["A","B"]}]);
+  // Area is the integral of clamp(1+t²/4−tx/2,0,2) dx over [0,4].
+  for(let t=-1;t<=7;t+=.125){
+    const {measurements}=model.frame({t});
+    const n=1024;
+    let sum=0;
+    for(let i=0;i<n;i++)sum+=Math.min(2,Math.max(0,1+t*t/4-t*(i+.5)*2/n))*4/n;
+    assert.ok(Math.abs(sum-measurements.S)<.00003);
+  }
+});
+
+test("有向边与等距分区可组合，顺序反转得到互补区域",()=>{
+  const areas=[];
+  for(const pair of [["A","B"],["B","A"]]){
+    const args=scene([{leftOf:pair},{nearer:["A","C"]}]);
+    args.points=[{id:"A",x:0,y:0},{id:"B",x:4,y:"t"},{id:"C",x:4,y:0}];
+    const {input}=stageLab(args);
+    areas.push(stageCompiler(input).frame({t:2}).measurements.S);
+  }
+  near(areas[0],3);near(areas[1],1);
+  for(const v of [{nearer:["X","X"]},{nearer:["A","bad()"]},{unknown:true}])
+    assert.throws(()=>stageLab(scene([v])),/半平面/);
+});

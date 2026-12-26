@@ -416,6 +416,8 @@ export function spatialIntent(q) {
   return motion.test(q) && observe.test(q);
 }
 
+const traceRepresentations = new Set(["trace:arrange", "trace:series", "trace:cycle", "trace:grid"]);
+
 export function sceneAffinity(query, { editing = false, priorQuery = "" } = {}) {
   if (!query || query.length > 2200 || stop.test(query)) return null;
   const q = query
@@ -478,6 +480,14 @@ export function sceneAffinity(query, { editing = false, priorQuery = "" } = {}) 
   }
   if (hits.has("discrete:mixture") && /搅匀|混匀|调匀|浓度|溶液|混合液|solution/i.test(q))
     hits.delete("discrete:parts");
+  // A queue, a list of samples or a repeating sequence can all be the
+  // representation of a more specific process. If exactly one trace solver
+  // supplies the transitions, keep that solver rather than discarding every
+  // candidate and rebuilding its data as Cartesian geometry.
+  if (hits.size > 1 && [...hits].every((candidate) => candidate.startsWith("trace:"))) {
+    const algorithms = [...hits].filter((candidate) => !traceRepresentations.has(candidate));
+    if (algorithms.length === 1) for (const name of traceRepresentations) hits.delete(name);
+  }
   if (hits.size === 1) {
     const [protocol, kind] = hits.values().next().value.split(":");
     return { method: "compose_scene", protocol, ...(kind && { kind }) };
@@ -550,7 +560,7 @@ export function stagePrompt(focus) {
   if(focus.kind==="binary")return "用 compose_scene 的 trace，kind=binary。items 保持原顺序和重复值，order 为升序 asc 或降序 desc。target 是第一个目标，多个目标时 targets 按原顺序给全部目标（含第一个）。op=lower 是升序首个 ≥ 或降序首个 ≤，upper 是升序首个 > 或降序首个 <，equal 是相等即停。interval=halfOpen 为左闭右开，closed 为闭区间。base 是下标起点。";
   if(focus.kind==="knapsack")return "用 compose_scene 的 trace，kind=knapsack。capacity 为整数容量，unit 是重量单位，items 按原顺序传 [名称,重量,价值] 三元组。只传原始物品，不给结果或表格。程序对照一维正序和逆序，独立检查首次分歧。";
   if(focus.kind==="border")return "用 compose_scene 的 trace，kind=border。shape 是 [小方格行数,小方格列数]，横向是列数，竖向是行数。thickness 为从外往内着色的圈数，默认 1，不填已算出的格数。";
-  if(focus.kind==="roundrobin")return "只交 title 与 trace，kind=roundrobin。trace.jobs 每项按原队列写 [名称,运行时长] 或 [名称,运行时长,到达时间]，原题先报到达时间时交换两列。quantum 是完整时间片长度，unit 给出时间单位。由调度器逐步出队。";
+  if(focus.kind==="roundrobin")return "只交 title 与 trace，kind=roundrobin。trace.jobs 每项按原顺序写 {name:名称,duration:所需总运行时长,arrival:到达时刻}。未指定到达时刻可省 arrival。quantum 是初始时间片长度，unit 给出时间单位。由调度器逐步出队。";
   if(focus.kind==="dijkstra")return "用 compose_scene 的 trace，kind=dijkstra。把原图所有边按原顺序录成三元组 [起点,终点,数值权重]，指定起点 source、终点 target 和有向与否。不要编写最短路或距离序列。";
   if (focus.kind === "lcs") return "使用 trace 的 lcs，a、b 按题目顺序原样传入，不传递推表或结果。";
   return (
@@ -661,7 +671,10 @@ export function focusedDefinitions(focus, definitions, functions) {
       kind:{type:"string",enum:[focus.kind]},
       ...(binary?{items:{type:"array",items:num,maxItems:64},target:num,targets:{type:"array",items:num,minItems:1,maxItems:5},
         order:{type:"string",enum:["asc","desc"]},op:{type:"string",enum:["lower","upper","equal"]},base:{type:"integer",enum:[0,1]},interval:{type:"string",enum:["halfOpen","closed"]}}:
-        {jobs:{type:"array",items:{type:"array",items:{},minItems:2,maxItems:3}},quantum:num,unit:{type:"string"}})
+        {jobs:{type:"array",minItems:1,maxItems:10,items:{type:"object",required:["name","duration"],
+          additionalProperties:false,properties:{name:{type:"string"},duration:{type:"number",description:"运行总时长，正数"},
+            arrival:{type:"number",minimum:0,description:"到达时刻，可为 0"}}}},
+          quantum:num,unit:{type:"string"}})
     }};
   }
   if(protocol==="slider")properties.slider={...properties.slider,required:["length"],properties:{

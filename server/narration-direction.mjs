@@ -1,7 +1,8 @@
+import { inspectInvariants } from "./scene-invariants.mjs";
 import { stageCompiler } from "../labs/stage-model.mjs";
 import { stripCanvasCues } from "../shared/canvas-lesson.mjs";
 
-const rim = /黑点|标记|记号|笔尖|标志点|轮缘点|圆周点/;
+const rim = /贴纸|黑点|标记|记号|笔尖|标志点|轮缘点|圆周点/;
 const carrier = /滚子|滚筒|转筒|卷筒|轮子|车轮|齿轮|滑轮|转轮|滚轮|圆轮|转盘|圆盘|轮毂|转子|圆柱/;
 const turning = /[顺逆]时针/;
 
@@ -105,6 +106,9 @@ function rotation(v) {
     field: (noun || (disk.type === "gear" ? "齿轮" : "轮体")) + "转向",
     expected: sign > 0 ? "逆时针" : "顺时针",
     marked: marks.size > 0,
+    center: disk.at,
+    marker: marks.size === 1 ? [...marks][0] : undefined,
+    model,
   };
 }
 
@@ -113,6 +117,7 @@ function rotation(v) {
 function assertion(raw, marked) {
   const s = raw
     .normalize("NFKC")
+    .replace(/\\(?:quad|qquad|\s)/g, "")
     .replace(/[\s*_]/g, "")
     .replace(/^(?:[-+#]+|\d{1,2}[.)、])/, "")
     .replace(/\$|\\[()]/g, "")
@@ -128,6 +133,15 @@ function assertion(raw, marked) {
     )
   )
     return;
+  // A direction attached to an explicitly evaluated angular speed is
+  // an observation. Do not treat an axis convention or a velocity vector
+  // as the spin of the animated body.
+  const evaluated = s.replace(/\\(?:text|mathrm)\{([^{}]+)\}/g, "$1").replace(/\\[,;!]/g, "");
+  const angular =
+    /^(?:\\?omega|ω|角速度)(?:=[^,=]{1,80}){0,2}[=≈][+-]?\d+(?:\.\d+)?(?:rad\/s|°\/s|弧度每秒)\(([顺逆]时针)\)\.?$/.exec(
+      evaluated,
+    );
+  if (angular) return angular[1];
   const directions = s.match(/[顺逆]时针/g);
   if (directions.length !== 1) return;
   const parts = s.split(",");
@@ -191,5 +205,102 @@ export function directionClaims(text, verified) {
     return result;
   } catch {
     return [];
+  }
+}
+
+// A direction correction invalidates dependent positions as well. Compute
+// those from the initial geometry and the signed contact solution, then
+// compare them to actual intermediate frames, not to the stage's labels.
+const close = (a, b) => Number.isFinite(a) && Math.abs(a - b) <= 1e-7 * Math.max(1, Math.abs(b));
+const samePair = (a, b) => Array.isArray(a) && a.length === 2 && a.every((x, i) => close(x, b[i]));
+const pair = (values) =>
+  "(" + values.map((x) => (Math.abs(x) < 1e-10 ? 0 : +x.toPrecision(7))).join(", ") + ")";
+
+export function contactReview(text, v, question) {
+  if (!v?.evidence?.contactMotion || !turning.test(text)) return;
+  try {
+    const fresh = inspectInvariants(v, question);
+    if (!fresh.contact || fresh.failed || fresh.reference !== v.evidence.contactMotion) return;
+    const { omega, radius, centerVelocity, supports } = fresh.contact;
+    // Only unmask this independently rechecked constraint. Do not trust
+    // any other field of a disputed scene for numeric edits.
+    const replay = { ...v, evidence: { contactMotion: fresh.reference, unchecked: true } };
+    const conflicts = directionClaims(text, replay).filter((c) => c.conflict);
+    if (!conflicts.length) return;
+    const spin = rotation(replay),
+      axis = v.controls[0],
+      unit = v.stage.unit;
+    const result = { conflicts };
+    if (
+      !omega ||
+      (omega > 0 ? "逆时针" : "顺时针") !== spin.expected ||
+      !/^(?:mm|cm|m|km)$/.test(unit) ||
+      !/^(?:s|秒)$/.test(axis.unit) ||
+      axis.min !== 0
+    )
+      return result;
+    const givens = { radius, unit, supports };
+    const positions = [];
+    if (rim.test(question + text)) {
+      if (!spin.marker) return result;
+      const relative = (t) => {
+        const ps = spin.model.frame({ [axis.key]: t }).points;
+        return [ps[spin.marker].x - ps[spin.center].x, ps[spin.marker].y - ps[spin.center].y];
+      };
+      const [x, y] = (givens.initial = relative(0));
+      givens.times = [];
+      const times = question
+        .normalize("NFKC")
+        .replace(/\s+/g, "")
+        .matchAll(/(?<![\d./−-])(\d+(?:\.\d+)?)?(π|pi)?(?:\/(\d+))?(?:秒|s(?![a-z]))/gi);
+      for (const [, n, pi, d] of times) {
+        if (!n && !pi) continue;
+        const t = (+(n ?? 1) * (pi ? Math.PI : 1)) / +(d ?? 1);
+        if (t !== 0 && !givens.times.includes(t)) givens.times.push(t);
+      }
+      if (!givens.times.length || givens.times.length > 5) return result;
+      for (const t of [...givens.times, axis.max * 0.31, axis.max * 0.67]) {
+        const a = t * omega;
+        const p = [x * Math.cos(a) - y * Math.sin(a), x * Math.sin(a) + y * Math.cos(a)];
+        if (t > axis.max || !samePair(relative(t), p)) return result;
+        if (positions.length < givens.times.length) positions.push(p);
+      }
+    }
+    if (supports.length === 1) givens.centerVelocity = centerVelocity;
+    const relations = supports.map(
+      ({ tangent, velocity }) => "V + " + radius + " ω · " + pair(tangent) + " = " + pair(velocity),
+    );
+    const proof = [
+      "取向右、向上为坐标正向，逆时针为正。接触点的速度等于轮心速度 V 加上转动速度。沿各接触点的逆时针单位切向量列式（速度单位 " +
+        unit +
+        "/s）",
+      ...relations,
+      "轮心速度 V = " + pair(centerVelocity) + " " + unit + "/s。",
+      "ω = " + +omega.toPrecision(8) + " rad/s（" + spin.expected + "）。",
+    ];
+    if (positions.length) {
+      proof.push(
+        "标记相对轮心的初始坐标为 " + pair(givens.initial) + " " + unit + "。将这个向量旋转 ωt 后得到",
+      );
+      positions.forEach((p, i) =>
+        proof.push(
+          "t ≈ " + +givens.times[i].toPrecision(7) + " s，标记相对轮心位于 " + pair(p) + " " + unit + "。",
+        ),
+      );
+    }
+    return {
+      ...result,
+      givens,
+      replay,
+      proof: proof.join("\n\n"),
+      accept: (answer) =>
+        close(answer?.omega, omega) &&
+        samePair(answer.centerVelocity, centerVelocity) &&
+        (!positions.length ||
+          (answer.positions?.length === positions.length &&
+            positions.every((p, i) => samePair(answer.positions[i], p)))),
+    };
+  } catch {
+    return;
   }
 }

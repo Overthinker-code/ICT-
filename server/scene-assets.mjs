@@ -143,6 +143,10 @@ export function assetsFor(kind, input) {
     bundle: true,
     write: false,
     target: "es2022",
+    // The renderer is embedded in a UTF-8 document. Keep Chinese labels
+    // in their original encoding instead of six-byte Unicode escapes.
+    charset: "utf8",
+
     minify: true,
   });
   const assets = Object.freeze({
