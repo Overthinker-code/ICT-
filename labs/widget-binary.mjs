@@ -1,4 +1,5 @@
-import { binarySearch, clamp } from "./models.mjs";
+import { searchHistory } from "./search-history.mjs";
+import { binarySearch, binaryReading, clamp } from "./models.mjs";
 import { element } from "./lab-dom.mjs";
 
 export const drawBinary = lab => {
@@ -53,6 +54,7 @@ export const drawBinary = lab => {
   const caption=element("p",undefined,"binary-caption");
   lab.stage.dataset.panel="binary";
   lab.stage.append(head,row,caption);
+  const history=searchHistory(lab.stage,input,step=>{stop();move(step);});
 
   function onKey(event){
     if(prediction||event.altKey||event.ctrlKey||event.metaKey||!["ArrowLeft","ArrowRight"].includes(event.key))return;
@@ -70,6 +72,7 @@ export const drawBinary = lab => {
       const steps=trace();
       const i=clamp(step,0,steps.length-1);
       const {low,high,mid,found,text,best}=steps[i];
+      history(steps,i,target);
       const nextStep=steps[i+1];
       const candidate=nextStep??steps[i];
       const guessing=prediction&&nextStep?.mid!==undefined;
@@ -106,7 +109,7 @@ export const drawBinary = lab => {
       play.hidden=prediction;
       next.hidden=guessing;
       next.disabled=i===steps.length-1;
-      return { comparisons:i-Number(i>0&&mid===undefined),candidates:count };
+      return binaryReading(steps,i);
     }
   };
 };

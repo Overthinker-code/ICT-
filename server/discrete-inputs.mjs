@@ -5,9 +5,11 @@ const numberWord = value => /^\d+$/.test(value) ? Number(value) :
 export function binaryInputs(text,previous=null) {
   if (/降序|逆序|无序|未排序|没有排序|没排序|没排好|不排序|旋转|插入|边界证明|复杂度|大于等于|小于等于|第一个大于|第一个小于|所有下标|给我写|比较.*?线性|哈希|代码|python|javascript|java\b|c\+\+|pseudocode|complexity|\b(?:code|descending|unsorted|rotated|lower_bound|upper_bound)\b/i.test(text)) return null;
   const q=text.normalize("NFKC").replaceAll("−","-");
-  const bracket=q.match(/\[\s*[+-]?\d+(?:\s*[,、]\s*[+-]?\d+)*\s*\]/);
+  const bracket=q.match(/\[\s*[+-]?\d+(?:(?:\s*[,、]\s*|\s+)[+-]?\d+)*\s*\]/);
   if (!bracket && /[[\]【】]/.test(q)) return null;
-  const raw=bracket ?? q.match(/(?<![\d.])[+-]?\d+(?:\s*[,、]\s*[+-]?\d+)+(?![\d.])/);
+  const raw=bracket ?? q.match(/(?<![\d.])[+-]?\d+(?:\s*[,、]\s*[+-]?\d+)+(?![\d.])/)
+    ?? (/数组|列表|序列|有序|升序|sorted|array/i.test(q)
+      ? q.match(/(?<![\d.])[+-]?\d+(?:\s+[+-]?\d+){1,23}(?![\d.])/) : null);
   const prior=raw?null:previous;
   if (!raw && !prior && /上面|刚才|原来|之前|这组|上述|同一(?:数组|列表)|同样(?:的)?(?:数组|列表)|还是(?:这个|那组)|same (?:list|array)/i.test(q)) return null;
   const items=raw ? raw[0].match(/[+-]?\d+/g).map(Number) : prior?.items ?? [2,5,8,12,19,27,36,50];
@@ -15,7 +17,7 @@ export function binaryInputs(text,previous=null) {
   const rest=raw?q.replace(raw[0]," "):q;
   const english=/in English|用英语|英文解说/i.test(q) || !/\p{Script=Han}/u.test(q);
   const first=/第一个|首次|最左|first(?:\s+occurrence)?\s+(?:of\s+)?[+-]?\d|leftmost/i.test(rest);
-  const last=/最后一个|最后一次出现|最右|last(?:\s+occurrence)?\s+(?:of\s+)?[+-]?\d|rightmost/i.test(rest);
+  const last=/最后一个|最后(?:一次)?(?:出现)?的(?=\s*[+-]?\d)|最后一次出现|最右|last(?:\s+occurrence)?\s+(?:of\s+)?[+-]?\d|rightmost/i.test(rest);
   if (first && last) return null;
   const baseMatch=rest.match(/从\s*([01零一])\s*(?:开始|计|起)|([01])[- ]based|([01零一])\s*(?:起始|起算|基下标|基索引)/i);
   const explicitBase=baseMatch?.slice(1).find(Boolean);
@@ -23,7 +25,7 @@ export function binaryInputs(text,previous=null) {
   const any=/任意|随便|普通二分|找到(?:一个|就停)|any (?:match|occurrence)/i.test(rest);
   const mode=first?"first":last?"last":any?"any":prior?.mode??"any";
   const question=baseMatch?rest.replace(baseMatch[0]," "):rest;
-  const cue=question.match(/(?:寻找|找|目标(?:值)?(?:是|为)?|第一个|最后一个|最左|最右|find|search(?:\s+for)?|target(?:\s+is)?|occurrence\s+of|leftmost|rightmost)\s*[:=]?\s*([+-]?\d+)(?!\d|\.\d)/i);
+  const cue=question.match(/(?:寻找|查|找|搜|最后(?:一次)?(?:出现)?的|目标(?:值)?(?:是|为)?|第一个|最后一个|最[左右](?:侧|边)?(?:出现)?(?:的)?|find|search(?:\s+for)?|target(?:\s+is)?|occurrence\s+of|leftmost|rightmost)\s*[:=]?\s*([+-]?\d+)(?!\d|\.\d)/i);
   if (/\d|[\[\]]/.test(cue?question.replace(cue[0],""):question)) return null;
   const target=cue ? Number(cue[1]) : items[Math.floor(items.length*.68)];
   if (!Number.isSafeInteger(target) || Math.abs(target)>10000 || (!cue && (first || last || prior))) return null;

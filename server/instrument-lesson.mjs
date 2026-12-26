@@ -1,5 +1,5 @@
 import { independentExplanation, presentationMode, shortAnswerRequested } from "./subject-tools.mjs";
-import { instruments, instrumentSteps } from "../shared/instrument-scenes.mjs";
+import { instruments, instrumentSteps, slitSweep } from "../shared/instrument-scenes.mjs";
 import { models, readLight, opticalFields } from "../physics-mcp/models.mjs";
 import { isLight, lightDefaults } from "../physics-mcp/studio/light.mjs";
 
@@ -50,6 +50,8 @@ function opticalInputs(text,kind,previous) {
     if(prediction)rest=rest.replace(prediction[0],"求条纹间距");
   }
   read("wavelength",/(\d+(?:\.\d+)?)(?:nm|纳米)/i);
+  const other=kind==="double_slit"&&rest.match(/(\d+(?:\.\d+)?)(?:nm|纳米)/i);
+  if(other&&entered.wavelength!==undefined)rest=rest.replace(other[0]," ");
   read("slitWidth",/(?:缝宽度?|缝的宽度|a)(?:=|是|为)?(\d+(?:\.\d+)?)(?:mm|毫米)/i);
   if(entered.slitWidth===undefined)read("slitWidth",/(?:缝宽度?|缝的宽度|a)(?:=|是|为)?(\d+(?:\.\d+)?)(?:μm|um|微米)/i,.001);
   read("separation",/(?:缝距|缝间距|双缝间隔|双缝隔|两缝隔|缝的间距|两缝相距|双缝距离|双缝相距|d)(?:=|是|为)?(\d+(?:\.\d+)?)(?:mm|毫米)/i);
@@ -76,6 +78,12 @@ function opticalInputs(text,kind,previous) {
       rest=rest.replace(match[0]," ");
     }
     if(/(?:光强|光照强度|通量).{0,12}倍/.test(rest))return;
+    // This instrument indicates collection, not calibrated current. Only
+    // accept qualitative meter questions with a known energy balance.
+    if(/电流表/.test(rest)&&entered.frequency!=null&&entered.work!=null&&
+       !/多大|多少|读数为|求.*电流|测量范围|量程|灵敏度|内阻|安培|增至|几倍|接法|接线/.test(rest)){
+      rest=rest.replace(/电流表(?:指针|示数)?(?=.{0,6}(?:变化|变大|变小|偏转|转动|为零|归零|有无|有没有|是否有|会动))/,"");
+    }
   }
   read("reverse",/(?:反向电压|反压|反向偏压|反向电势差)(?:大小)?(?:为|=|是)?(\d+(?:\.\d+)?)(?:V|伏)/i);
   if(kind==="photoelectric"&&entered.wavelength!==undefined){
@@ -83,6 +91,8 @@ function opticalInputs(text,kind,previous) {
     entered.frequency=2997.92458/entered.wavelength;
     delete entered.wavelength;
   }
+  const halfGap=kind==="double_slit"&&/缝(?:间)?距减半/.test(rest);
+  if(halfGap)rest=rest.replace(/缝(?:间)?距减半/,"");
   // Unparsed values, unknowns and symbolic constraints stay with the model.
   if (/\d|[+\-−=<>]|求证|从图|严谨证明|严格推导|相位差|光程差为|材料未知|题给|第二步只|分别求|不确定度|最大速度|电子速度|频率之比|证明|动量|求出射角|电流大小|最大波长|增至|改成|增大到|下降到|翻倍|几倍|减半|各是|各为|有没有错误|选项|电流表|求普朗克|题设|根据图/.test(rest))return;
   const allowed=kind==="duality"?Object.keys(opticalFields):kind==="photoelectric"?["work","frequency","reverse","fluxFactor"]:["separation","wavelength","distance","slitWidth"];
@@ -121,7 +131,12 @@ function opticalInputs(text,kind,previous) {
     params.marked=Number(mark&&!shutter);
     if(compare&&side===2)params.nextSlit=2;
   }
-  return {parameters:{...params,panel,duality},example:incomplete || !!duality || !!params.slitWidth&&!entered.slitWidth&&!reuse};
+  const parameters={...params,panel,duality};
+  const compareFringes=slitSweep({type:kind,parameters,source:{originalText:text}});
+  if(other&&!compareFringes?.some(s=>s.key==="colour"))return;
+  if(halfGap&&!compareFringes?.some(s=>s.key==="gap"&&s.separation===parameters.separation/2))return;
+  if(compareFringes)parameters.wavelength=compareFringes[0].wavelength;
+  return {parameters,compareFringes,example:incomplete || !!duality || !!params.slitWidth&&!entered.slitWidth&&!reuse};
 }
 
 // Read the ordered media on either side of one flat interface. Air and
@@ -151,12 +166,12 @@ function boundaryInputs(text){
 export function instrumentPlan(q,prior) {
   const kind=instrumentIntent(q,prior);
   if(!kind||q.length>240 || /我自己做|别演示|不必演示|别搭建|不要搭建|只看(?:公式|答案|结果|数据)|对不对|判断正误|用英文|分别画|解释图片|测试题|真题|选择题|不使用示例|禁止.{0,5}示例|只给.{0,4}公式|只用表格|(?:不要|不讲|不想看).{0,6}(?:光电|双缝|干涉|波粒)/.test(q))return;
-  let parameters,example=true;
+  let parameters,example=true,compareFringes;
   const type=kind==="duality"?"double_slit":kind;
   if(isLight(type)){
     const inputs=opticalInputs(q,kind,prior);
     if(!inputs)return;
-    ({parameters,example}=inputs);
+    ({parameters,example,compareFringes}=inputs);
   }else if(type==="refraction"&&/[\d√]/.test(q)){
     parameters=boundaryInputs(q);
     if(!parameters)return;
@@ -175,10 +190,39 @@ export function instrumentPlan(q,prior) {
     }[type];
     if(!parameters)return;
   }
-  return {args:{type,parameters,output:"canvas",...(example&&{source:{scaleNote:"未指定的量采用可调演示值。"}})},instrument:true,linkedPlot:true};
+  const source={...(example&&{scaleNote:"未指定的量采用可调演示值。"}),...(compareFringes&&{originalText:q})};
+  return {args:{type,parameters,output:"canvas",...(Object.keys(source).length&&{source})},instrument:true,linkedPlot:true};
 }
 
 const f=n=>String(+n.toPrecision(5));
+
+function compareSpacing(q,sweep){
+  const stages=sweep.map(entry=>{
+    const spacing=readLight({...q,...entry}).spacing;
+    return {...entry,spacing};
+  });
+  const [first]=stages;
+  const parts={
+    slits:"双缝到屏的距离为 "+f(q.distance)+" m，两缝相距 "+f(first.separation)+" mm。"+
+      "中央亮纹处光程差为零，旁边第一条亮纹处恰好相差一个波长。近轴下 $\\Delta y=\\lambda L/d$。"+
+      "用 "+first.wavelength+" nm "+first.label+"照射，拖动白色探针，从中央移到相邻亮纹，读出的距离约为 "+f(first.spacing)+" mm。",
+  };
+  for(let i=1;i<stages.length;i++){
+    const now=stages[i],prev=stages[i-1];
+    const [long,short]=now.wavelength>prev.wavelength?[now,prev]:[prev,now];
+    const name=s=>s.label==="单色光"?s.wavelength+" nm 单色光":s.label;
+    if(now.key==="colour"){
+      parts.colour="保持缝距和屏距不变，换用 "+now.wavelength+" nm "+now.label+"，条纹间距约为 "+f(now.spacing)+" mm。"+
+        name(long)+"的波长更长，要走到离中央更远的位置，光程差才够一个波长。因此"+name(long)+"的条纹间距比"+name(short)+"更大。";
+    }else{
+      const wider=now.separation>prev.separation;
+      parts.gap="保持 "+now.wavelength+" nm 的波长和屏距不变，把缝距从 "+f(prev.separation)+" mm "+(wider?"增大":"减小")+"到 "+
+        f(now.separation)+" mm，条纹间距从 "+f(prev.spacing)+" mm "+(wider?"减小":"增大")+"到 "+f(now.spacing)+" mm。"+
+        "缝距越大，沿屏幕移动相同距离时光程差变化越快，明暗条纹就越密。";
+    }
+  }
+  return parts;
+}
 
 // The generic planner may select a real instrument by capability. It cannot
 // send executable content or replace problem data with guessed parameters.
@@ -211,7 +255,7 @@ export function instrumentBody(scene) {
   let parts={};
   if(q){
     const limit=f(r.threshold/1e14);
-    const energy=r.energy===null?"光子能量低于逸出功，金属没有光电子逸出，此时谈不上遏止电压。":
+    const energy=r.energy===null?"光子能量低于逸出功，金属没有光电子逸出。即使把光照调亮，电流表仍为零，此时谈不上遏止电压。":
       "逸出后，电子的最大初动能为 $K_{\\max}=h\\nu-W_0\\approx "+f(r.energy)+"\\,\\mathrm{eV}$。"+(r.energy===0?"恰在阈值上，电子没有剩余动能。":"");
     parts={
       slits:"在左侧放置波长 "+f(q.wavelength)+" nm 的单色光源。光通过相距 "+f(q.separation)+" mm 的两条狭缝，到达 "+f(q.distance)+" m 外的屏。两束相干光在同一点相遇，光程差为整数个波长时相长，相差半个奇数波长时相消。近轴下 $\\delta\\approx dy/L$，所以相邻亮纹相距 $\\Delta y=\\lambda L/d\\approx "+f(r.spacing)+"\\,\\mathrm{mm}$。拖动缝距，看看条纹会向哪边移动。",
@@ -255,5 +299,7 @@ export function instrumentBody(scene) {
       offset:"向外拉，体积增加而压强下降，外部载荷把活塞推回。向内推，压强增大，气体把活塞向外顶。两种情况下合力都指向平衡位置。",
       compare:"准静态绝热模型中 $p=p_0(1+Sx/V_0)^{-\\gamma}$，小位移时 $F\\approx-\\gamma p_0 S^2 x/V_0$。位移 "+p.displacement+" cm 时，净力约 "+f(end.force)+" N，线性近似值 "+f(end.linear)+" N。拖得越远，近似误差越明显。"};
   }
+  const sweep=slitSweep(scene);
+  if(sweep)parts=compareSpacing(q,sweep);
   return steps.map(([key],i)=>(!i&&scene.source?.scaleNote?"以下用可调的示例条件演示。":"")+parts[key]).join("\n\n");
 }

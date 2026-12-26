@@ -1,3 +1,5 @@
+import { heapTrace } from "../labs/heap-model.mjs";
+import { mergeTrace } from "../labs/merge-model.mjs";
 import { triangleReadings } from "../labs/triangle-pair.mjs";
 import { fourierReadings } from "../labs/fourier-square.mjs";
 // A measurement can arrive between two animation frames. Recompute derived
@@ -47,11 +49,15 @@ import { discreteModel } from "../labs/discrete-model.mjs";
 import { affineModel } from "../labs/affine-model.mjs";
 import { traceModel } from "../labs/trace-model.mjs";
 import { stageCompiler, stageReadings } from "../labs/stage-model.mjs";
-import { marketCeiling } from "../labs/models.mjs";
+import { binarySearch, binaryReading, beatReading, marketCeiling } from "../labs/models.mjs";
 const solvers={
   ceiling:(s,i)=>marketCeiling(s.cap,i.supply,i.intercept,i.demand,i.offset),
   discreteScene:(s,input)=>discreteModel(input.source).frame(s).read,
   affineScene:(s,input)=>affineModel(input.source).frame(s).read,
+  binary:(s,input)=>binaryReading(binarySearch(input.items,s.target,input),s.step),
+  beat:s=>beatReading(s),
+  heapSort:(s,input)=>heapTrace(input).frames[s.step].read,
+  mergeSort:(s,input)=>mergeTrace(input).frames[s.step].read,
   traceScene:(s,input)=>traceModel(input.source).frame(s).read,
   dynamicScene:(s,input)=>stageReadings(input,stageCompiler(input).frame(s).measurements),
   progression:sequenceReading,
@@ -75,7 +81,7 @@ const solvers={
   lamps:circuitReadings,strings:stringModes,bounces:bounceAt,river:crossing,pricing:sales,
   machines:(s,input)=>machineReading(input,s),
   journey:(s,input)=>input.profile?parcelAt(s):{},
-  neutralization:(s,input)=>ions(s.addedVolume,input.acid),
+  neutralization:(s,input)=>ions(s.addedVolume,input.acid,input),
   condensation:s=>({margin:s.surfaceTemp-s.dewPoint}),
   tides:s=>({level:tideLevel(s.progress*Math.PI/50,s.sunPhase,s.solarTide),hours:s.progress/100*(24+50/60)}),
   seasons:s=>{

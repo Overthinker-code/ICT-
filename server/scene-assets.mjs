@@ -81,6 +81,8 @@ const renderers = {
   signal: ["widget-signal", "drawSignal"],
   sky: ["experiments", "atmosphere"],
   slice: ["slice", "slice"],
+  heapSort: ["heap-view", "heapSort"],
+  mergeSort: ["merge-view", "mergeSort"],
   sorting: ["sorting", "sorting"],
   sound: ["sound", "sound"],
   statistics: ["statistics", "statistics"],
@@ -108,7 +110,7 @@ const stageWidgets = {
   common: ["stage", "mechanicalScene"],
 };
 const styles = {
-  network: "architecture", transformer: "architecture", workshop: "workshop",
+  heapSort: "heap", mergeSort: "merge", network: "architecture", transformer: "architecture", workshop: "workshop",
   dynamicScene: "stage", discreteScene: "discrete", affineScene: "affine", traceScene: "trace",
 };
 const labs = new URL("../labs/", import.meta.url);

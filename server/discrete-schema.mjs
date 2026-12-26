@@ -178,11 +178,14 @@ const names = {
     schema: { unit: text, values: { type: "array", minItems: 2, maxItems: 8, items: text } },
   },
   index: {
-    hint: "查询路径由页边界算出。题中只给出根时省略 pages，下层自动构成标明为示例的三阶树。题设明确为子树最小或最大值的键在叶层一定存在，其余值只根据示例页说明命中。",
-    keys: ["separators", "queries"],
+    hint: "点查传 queries，范围扫描改传 range 和 bounds，二选一。要求拖动区间端点时再加 adjustable:true。查询路径由页边界算出。题中只给出根时省略 pages，下层自动构成标明为示例的三阶树。题设明确为子树最小或最大值的键在叶层一定存在，其余值只根据示例页说明命中。",
+    keys: ["separators"],
     schema: {
       separators: ints("根上分隔键，严格升序", 2),
       queries: ints("所有原始查询键，按问题顺序", 6),
+      range: { ...ints("单段扫描的整数下界、上界", 2), minItems:2 },
+      adjustable: {type:"boolean",description:"用可拖动上下界代替固定区间的逐页步进"},
+      bounds: { type:"string", enum:["[]","[)","(]","()"], description:"端点开闭，默认闭区间" },
       rule: {
         type: "string",
         enum: ["right", "left"],

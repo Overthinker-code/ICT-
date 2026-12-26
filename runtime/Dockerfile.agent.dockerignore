@@ -155,3 +155,9 @@
 **/.env*
 **/.data
 **/.DS_Store
+
+!server/merge-audit.mjs
+!server/heap-audit.mjs
+!labs/index-scan.mjs
+!labs/merge-model.mjs
+!labs/heap-model.mjs

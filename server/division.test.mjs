@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { divisionCounts } from "../labs/division.mjs";
+import { trackedIndex } from "../labs/division-art.mjs";
 import { divisionLesson } from "./division.mjs";
 import { conceptLab, conceptLesson } from "./concept-lab.mjs";
 
@@ -155,4 +156,96 @@ test("中期、后期核对染色体与染色单体时同时回答两个计数",
   }
   assert.match(conceptLab("2n=6 后期有丝分裂尚未分胞，两极各12条染色体吗？").steps[0][2],/两极各有 6 条染色体/);
   assert.match(conceptLab("2n=6 的减数第二次分裂中期染色单体数是多少？").opening,/3 条染色体.*6 条染色单体/);
+});
+
+test("比较分裂时区分产物个数与起始核型，并保留两次后期的独立计数",()=>{
+  for (const q of [
+    "2n=8，减数和有丝分裂，为什么一个得到4个子细胞，另一个得到2个？",
+    "有丝分裂与减数分裂都复制1次，怎么最后形成2个或4个子细胞？2n=8",
+  ]) {
+    const lesson=conceptLab(q);
+    assert.equal(lesson?.input.diploid,8,q);
+    assert.equal(lesson.steps.length,6);
+    assert.match(lesson.opening,/同源染色体/);
+  }
+  const lesson=conceptLab("二倍体2n=10，减数第一次分裂后期与第二次分裂后期的区别呢？");
+  assert.equal(lesson?.defaults.step,4);
+  assert.match(lesson.opening,/10 条染色体.*4C.*10 条染色体.*2C/);
+  assert.equal(lesson.input.phases[8].anchor,4);
+  assert.equal(divisionLesson("比较有丝和减数分裂，起始4个细胞能形成多少子细胞？"),null);
+});
+
+test("姐妹分开后保留所选成员，减Ⅰ结束时只跟踪同对成员，倒退可找回原选择",()=>{
+  const before=Array.from({length:8},(_,i)=>({
+    homologue:String(i>>1),color:i%2?"orange":"teal",lineage:(i>>1)+":"+i%2,
+  }));
+  const daughter=[before[0],before[3],before[4],before[7]];
+  for(const marker of before){
+    const next=trackedIndex(marker,daughter);
+    assert.equal(daughter[next].homologue,marker.homologue);
+    assert.equal(before[trackedIndex(marker,before)],marker);
+  }
+  const sister={...daughter[1],lineage:daughter[1].lineage+":sister"};
+  assert.equal(trackedIndex(sister,[...daughter,sister]),4);
+  assert.equal(trackedIndex(sister,before),3);
+});
+
+test("学生给出的猜测和先后顺序不会改变题设核型",()=>{
+  for(const [query,diploid,step] of [
+    ["我猜有丝分裂前期会有18条染色体。原来2n=6，帮我核对。",6,2],
+    ["2n=14，DNA刚复制完是不是就有28条染色体了？画有丝分裂。",14,1],
+    ["一个体细胞有五对同源染色体，有丝分裂前期是不是有20条染色体？",10,2],
+    ["假设 2n=16，有丝分裂前期会有32条染色体吗？和后期放一起核对。",16,4],
+  ]){
+    const lab=conceptLab(query);
+    assert.equal(lab?.input.diploid,diploid,query);
+    assert.equal(lab.defaults.step,step,query);
+    assert.match(lab.opening,new RegExp(diploid+" 条染色体"));
+  }
+  for(const q of ["2n=6 有丝分裂时染色体共有8条，画这个细胞。","有丝分裂前期会有20条染色体吗？","2n=6或2n=8 有丝分裂"])
+    assert.equal(divisionLesson(q),null,q);
+});
+
+test("同源对的中文数词与减数分裂阶段互不串读",()=>{
+  for(const [query,diploid] of [
+    ["五对同源染色体，减一和减二后期谁分开？",10],
+    ["含十一对同源染色体的精原细胞，减1后期和减2后期怎么区分？",22],
+    ["同源染色体一共有二十三对，减数分裂Ⅰ后期和Ⅱ后期的条数分别是多少？",46],
+    ["有三对同源，第二次分裂后期、第一次分裂后期在减数分裂中各发生什么？",6],
+  ]){
+    const lab=conceptLab(query);
+    assert.equal(lab?.input.diploid,diploid,query);
+    assert.equal(lab.defaults.step,4);
+    assert.match(lab.opening,/着丝粒未分裂.*4C.*着丝粒分裂.*2C/);
+  }
+  assert.equal(divisionLesson("六十一对同源染色体的减数分裂"),null);
+  const plate=conceptLab("植物细胞质分裂时的细胞板在什么位置？");
+  assert.equal(plate.input.cell,"plant");
+  assert.equal(plate.defaults.step,5);
+  assert.match(plate.opening,/植物.*两个新核.*细胞板.*四周/);
+});
+
+test("两个中期独立对照，左侧保持有丝中期直至右侧完成减Ⅰ",async()=>{
+  const {verifyConcept}=await import("./experiment-probes.mjs");
+  const {verifyExperiment}=await import("./experiment-verification.mjs");
+  for(const [query,diploid,point] of [
+    ["减二中期和有丝分裂中期看起来一样，亲本有三对同源染色体如何辨认？",6,3],
+    ["有丝分裂中期跟减数第二次分裂中期，亲本2n=8，能并排数一数？",8,3],
+    ["2n=10，比较有丝中期和减数第一次分裂中期的排列",10,1],
+    ["人体有丝分裂与减数分裂Ⅱ中期如何判断？",46,3],
+  ]){
+    const lab=conceptLab(query);
+    assert.equal(lab?.input.compare,"metaphase",query);
+    assert.equal(lab.defaults.step,point);
+    assert.equal(lab.input.diploid,diploid);
+    assert.equal(lab.steps[0][0],"focus");
+    assert.match(lab.opening,/父源.*母源/);
+    const {mitosis,meiosis}=divisionCounts(diploid,3,lab.input.compare);
+    assert.deepEqual([mitosis.phase,mitosis.chromosomes,mitosis.dna,mitosis.cells],["有丝中期",diploid,4,1]);
+    assert.deepEqual([meiosis.phase,meiosis.chromosomes,meiosis.dna,meiosis.cells],["减Ⅱ中期",diploid/2,2,2]);
+    assert.ok(mitosis.joined&&meiosis.joined);
+    assert.ok(verifyConcept(lab).ok);
+    const parameters={step:3};
+    assert.equal(verifyExperiment({...lab,parameters,measurements:divisionCounts(diploid,3)}).ok,false);
+  }
 });

@@ -19,7 +19,7 @@ export function binaryFrame({massA,massB,separation,inclination,phase,resolution
   const projected=Math.abs(cos)<1e-12?0:sin*cos;
   const velocityA=speedA*projected,velocityB=-speedB*projected;
   const shiftA=rest*velocityA/speedOfLight,shiftB=rest*velocityB/speedOfLight;
-  return {radiusA,radiusB,speedA,speedB,velocityA,velocityB,shiftA,shiftB,period,
+  return {radiusA,radiusB,speedA,speedB,speedRatio:speedA/speedB,velocityA,velocityB,shiftA,shiftB,period,
     threshold:rest/resolution, projectedMass:total*sin**3, splitting:Math.abs(shiftA-shiftB),elapsed:period*phase/360};
 }
 
@@ -34,6 +34,7 @@ function draw(c,w,h,s){
   const {cx,cy,R,x0,x1,y0,scale}=layout(w,h);
   const m=binaryFrame(s),a=s.phase*rad,peak=Math.max(m.speedA,m.speedB);
   const xMid=(x0+x1)/2,span=x1-x0;
+  const mist=document.documentElement.dataset.look==="mist";
   const line=(x,y,u,v,color,width=1)=>{
     c.beginPath();c.moveTo(x,y);c.lineTo(u,v);c.strokeStyle=color;c.lineWidth=width;c.stroke();
   };
@@ -53,11 +54,15 @@ function draw(c,w,h,s){
   c.fillStyle=bg;c.fillRect(0,0,w,h);
   for(let j=1;j<100;j++)dot((j*j*67.3)%w,(j*43.3)%h,j%4===0?1:.6,"#aacbee50");
   label("轨道俯视",15,21,white,"left",14,cx-10);
+  if(mist)label("间距 "+fmt(s.separation)+" AU",2*cx-4,21,muted,"right",12,2*cx-92);
   label("视向速度  /  km·s⁻¹",x0,21,white,"left",14,span);
   label("远离  +",x0,44,muted);
   label("靠近  −",x0,h-134,muted);
   label("量程 ±"+fmt(peak)+" km/s",x1,44,muted,"right",11,span-45);
-  const base=Math.max(m.radiusA,m.radiusB);
+  // Keep a readable inner orbit at small separations. Both orbits share
+  // exactly the same scale, including while the distance slider moves.
+  const spanFactor=mist ? .72+.28*Math.sqrt(s.separation/5) : 1;
+  const base=Math.max(m.radiusA,m.radiusB)/spanFactor;
   const stars=[
     {id:"A",tone:blue,sign:1,r:m.radiusA/base*R,v:m.velocityA,speed:m.speedA,shift:m.shiftA},
     {id:"B",tone:gold,sign:-1,r:m.radiusB/base*R,v:m.velocityB,speed:m.speedB,shift:m.shiftB}
@@ -86,7 +91,7 @@ function draw(c,w,h,s){
     label(f.id,f.x+f.sign*Math.cos(a)*15,f.y+f.sign*Math.sin(a)*15,f.tone,"center",12);
   }
   line(cx-4,cy,cx+4,cy,white,1.6);line(cx,cy-4,cx,cy+4,white,1.6);
-  label("＋ 质心   ·   "+fmt(s.phase)+"°",cx,h-116,muted,"center",12,cx*2-9);
+  label("＋ 质心   ·   "+(mist?Math.round(s.phase):fmt(s.phase))+"°",cx,h-116,muted,"center",12,cx*2-9);
   const x=x0+span*s.phase/360;
   for(let i=0;i<=4;i++){
     const u=x0+i*span/4;

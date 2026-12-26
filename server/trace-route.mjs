@@ -74,12 +74,12 @@ function endpoint(q, type, nodes) {
       ? [
           "(?:从|自|源点|起点|源顶点|source|from)\\s*(?:为|是|设为|[:=])?\\s*(" +
             name +
-            ")(?=\\s*(?:出发|开始|到|至|为起点|,|。|\\bto\\b|$))",
+            ")(?=\\s*(?:出发|开始|到|至|去|前往|为起点|,|。|\\bto\\b|$))",
           "(" + name + ")\\s*(?:为|作)(?:源点|起点)",
         ]
       : [
           "(?:终点|目标点|目标节点|终点节点|target)\\s*(?:为|是|[:=])?\\s*(" + name + ")(?=\\s|[,。]|$)",
-          "(?:从|from)\\s*" + name + "\\s*(?:到|至|to)\\s*(" + name + ")",
+          "(?:从|from)\\s*" + name + "\\s*(?:到|至|去|前往|to)\\s*(" + name + ")",
           "(" + name + ")\\s*(?:的)?(?:暂定距离|最终距离|为终点|作终点)",
         ];
   for (const p of patterns) {
@@ -308,7 +308,7 @@ function detail(f) {
     return leading + "所有可达点已经取出，目标仍不可达。";
   return leading + (focus ? routeEvent(focus) : "没有出边。");
 }
-export function composeRoute(title, raw, question = "") {
+export function routePlan(title, raw) {
   const model = routeModel(raw);
   const { controls, source, quantities, total } = model;
   const defaults = Object.fromEntries(controls.map((c) => [c.key, c.value])),
@@ -342,7 +342,7 @@ export function composeRoute(title, raw, question = "") {
   };
   evidence.answer = routeAnswer({ evidence });
   const opening = evidence.answer;
-  const result = buildConceptArtifact({
+  const lab = {
     kind: "traceScene",
     title,
     input: { source, controls, landmarks },
@@ -350,7 +350,13 @@ export function composeRoute(title, raw, question = "") {
     quantities,
     steps,
     opening,
-  });
+  };
+  return { lab, evidence, initial, last };
+}
+export function composeRoute(title, raw, question = "") {
+  const { lab, evidence, initial, last } = routePlan(title, raw);
+  const { steps, quantities, input: { source, controls, landmarks } } = lab;
+  const result = buildConceptArtifact(lab);
   result.lessonTargets = steps.map(([key, label, guidance], i) => ({
     id: "v" + (i + 1),
     label,

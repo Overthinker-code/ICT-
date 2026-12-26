@@ -12,7 +12,7 @@ import { workshopIntent } from "./workshop.mjs";
 // Both callers already ask independentExplanation to resolve translation intent.
 // A second match on an example can wrongly suppress an architecture lesson.
 export const unrelatedTask =
-  /写(?:[一两\d]|篇|个|出|作)|文案|续写|诗歌|编程|写代码|给.{0,3}句答案|(?:用|只需|就用|只要)[一二两三四五六七八九\d]+句|不想(?:看|做|要)(?:图|画布|可视化)|\b(?:write a|no diagrams?|without a graph|text only)\b/i;
+  /写(?:[一两\d]|篇|个|出|作)|文案|续写|错别字|校对题(?:名|目)|只答(?:有|无|是|否)|诗歌|编程|写代码|给.{0,3}句答案|(?:用|只需|就用|只要)[一二两三四五六七八九\d]+句|不想(?:看|做|要)(?:图|画布|可视化)|\b(?:write a|no diagrams?|without a graph|text only)\b/i;
 
 export const explicitTable =
   /(?:对照|对比|比较)(?:一览)?表|(?:列|用|做|整理成)(?:一张|个)?表(?:格)?(?:来)?(?:对照|对比|区分|比较)/;

@@ -55,7 +55,7 @@ const stages = {
     "daughter",
   ],
 };
-export function division({ step }, m, { diploid, mode, phases }) {
+export function division({ step }, m, { diploid, mode, phases, compare }) {
   if (
     !Number.isInteger(diploid) ||
     diploid % 2 ||
@@ -79,9 +79,14 @@ export function division({ step }, m, { diploid, mode, phases }) {
     anchor = (mode === "mitosis" ? [0, 1, 1, 1, 2, 2, 3] : [0, 1, 1, 1, 2, 3, 3, 3, 4, 5])[step];
     if (phases[step].anchor !== anchor) fail("anchor", "分裂阶段与计数时点不一致。");
   }
+  if (compare !== undefined && (mode || compare !== "metaphase"))
+    fail("phase", "分裂对照模式不符合阶段设置。");
   for (const key of mode ? [mode] : ["mitosis", "meiosis"]) {
     const state = m[key],
       reduction = key === "meiosis";
+    // In the aligned view the mitotic cell waits at metaphase until
+    // the right-hand cell has completed meiosis I.
+    if (compare === "metaphase") anchor = reduction ? step : [0, 1, 1, 1, 2, 3][step];
     const cells = anchor < 3 ? 1 : reduction && anchor === 5 ? 4 : 2;
     const dna = anchor === 0 ? 2 : 4;
     const separated = anchor >= (reduction ? 4 : 2);

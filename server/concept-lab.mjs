@@ -27,6 +27,7 @@ import { lookupLesson } from "./lookup.mjs";
 import { largeAngleLesson } from "./large-angle.mjs";
 import { gasLesson } from "./gas.mjs";
 import { eclipsesLesson } from "./eclipses.mjs";
+import { algorithmLesson } from "./algorithm-lesson.mjs";
 import { sortingLesson } from "./sorting.mjs";
 import { dissectionLesson } from "./dissection.mjs";
 import { diffusionLesson } from "./diffusion.mjs";
@@ -114,13 +115,14 @@ function breezeObservations(question) {
 function eligibleQuestion(question) {
   let q = presentationIntent(question.normalize("NFKC"));
   if (!q || q.length>450 || shortAnswerRequested(q) || /高考|证明题|只要结论|只用文字/.test(q))return null;
+  if (/(?:转(?:换)?(?:为|成)?|换成|改成|写成|变成)(?:繁体|简体|拼音|大写|小写)|(?:繁体|简体)字怎么写/.test(q)) return null;
   if (unrelatedTask.test(q) || !independentExplanation(q) || presentationMode(q)==="text") return null;
   return q;
 }
 
 export function instrumentModel(question, previous) {
   const q=eligibleQuestion(question);
-  return q && (rodAssemblyLesson(q) ?? binaryStarLesson(q, previous) ?? telescopeLesson(q, previous) ?? solarRoofLesson(q, previous));
+  return q && (algorithmLesson(q, previous) ?? rodAssemblyLesson(q) ?? binaryStarLesson(q, previous) ?? telescopeLesson(q, previous) ?? solarRoofLesson(q, previous));
 }
 
 export function conceptLab(question, previous, model=instrumentModel(question,previous)) {
@@ -268,7 +270,7 @@ export function conceptLab(question, previous, model=instrumentModel(question,pr
       [["day","白天：比较陆地和海面",observations?differenceLabel(observations.day)+"。对照图里的近地面风向。":"陆地上方暖空气上升，高空补偿气流由陆返海。"],
        ["night","夜间：重新比较温差",observations?differenceLabel(observations.night)+"。切换时保留题给的两组读数。":"海面相对较暖，抬升的一端换到了海侧。"]],{observations});
   }
-  if ((/拍频|声波.*叠加/.test(q) || /音叉|两种声音|两个音/.test(q) && /忽强忽弱|一强一弱|时强时弱|音量.{0,8}(?:起伏|变化)|频率.{0,10}(?:接近|叠加)/.test(q)) && !/相位|振幅比|三列|三个频率/.test(q)) {
+  if ((/拍频|声波.*叠加/.test(q) || /音叉|两种声音|两个音|扬声器|声源|蜂鸣器|喇叭/.test(q) && /忽强忽弱|叠加(?:波形|波|起来|后)|强弱|强音|包络|一强一弱|时强时弱|音量.{0,8}(?:起伏|变化)|频率.{0,10}(?:接近|叠加)/.test(q)) && !/相位|振幅比|三列|三个频率/.test(q)) {
     const frequencies=beatInput(q);
     if(!frequencies)return null;
     const [f1,f2]=frequencies;

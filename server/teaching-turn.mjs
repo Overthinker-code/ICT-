@@ -133,7 +133,7 @@ const preparedGuides=new Set([
   "solarRoof","telescope","binaryStar","hydrogen","journey","lamps","linkage","liquid","machines","neutralization",
   "opticalBench","pivot","pricing","projection","cartPendulum","curveArea","trianglePair","fourierSquare","progression","routeMotion","referenceFrames","river","rollingRace",
   "sampling","seasons","slice","sorting","sound","statistics","stoma","strings",
-  "tides","unet","windowLab",
+  "tides","unet","windowLab","traceScene","discreteScene","heapSort","mergeSort","division","leaf","beat",
 ]);
 
 export async function writeAnswer(context, entry, { signal, emit, checkpoint }, continued, discovery, knownLab, calculus) {
@@ -445,6 +445,8 @@ export async function writeAnswer(context, entry, { signal, emit, checkpoint }, 
         const heading=lab.kind==="transformer"?"把原理连起来":"再想一步";
         const contrast=prediction(lab,lab.defaults);
         const more=await liveFigure({solved:{title:lab.title,explanation:text,heading,
+          ...(result.verification?.checked && preparedGuides.has(lab.kind)
+            ? {checkedLesson:result.verification.scope}:{}),
           ...(contrast && {verifiedTrial:{operation:contrast.prompt,observation:contrast.result}}),
           controls:Object.fromEntries(result.parameterKeys.flatMap(key=>{
             const field=result.quantities[key];

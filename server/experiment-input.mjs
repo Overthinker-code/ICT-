@@ -49,8 +49,14 @@ export function pendulumInput(question) {
 }
 export function beatInput(question) {
   const text=parsedText(question).replace(/拍频(?:到底)?(?:是|为)\s*[\d.]+\s*(?:Hz|赫兹)?\s*还是\s*[\d.]+\s*(?:Hz|赫兹)?/i,"拍频");
-  const frequencies=pair(text,{khz:1000,hz:1,千赫兹:1000,千赫:1000,赫兹:1,赫:1},[440,444],true);
-  return frequencies && frequencies.every(n=>Number.isInteger(n)&&n>=1&&n<=2000) ? frequencies : null;
+  // An observed beat rate is not another sound source. Only accept it
+  // when both measured frequencies are known and confirm the observation.
+  const observation=text.match(/(?:每秒(?:钟)?|一秒(?:钟)?内?)[^\d，。!?]{0,10}?(\d+(?:\.\d+)?)\s*次(?=\s*(?:强弱|强音|起伏|拍|响|增强|变化|[，。,.?!]|$))/);
+  const source=observation?text.replace(observation[0],""):text;
+  const frequencies=pair(source,{khz:1000,hz:1,千赫兹:1000,千赫:1000,赫兹:1,赫:1},observation?null:[440,444],true);
+  if(!frequencies?.every(n=>Number.isInteger(n)&&n>=1&&n<=2000))return null;
+  if(observation&&Math.abs(frequencies[0]-frequencies[1])!==Number(observation[1]))return null;
+  return frequencies;
 }
 export function brakingInput(question) {
   let text=parsedText(question).replaceAll(" ","").replaceAll("最初1秒","").replaceAll("前1秒","");

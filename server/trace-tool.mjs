@@ -179,40 +179,12 @@ export function composeTrace(title, source, question = "", previous) {
   const process = resolveSteps(source, question);
   if (process) return composeSteps(title, process, question);
   const model = traceModel(source);
+  const lab = traceLesson(title, model);
+  const { defaults, steps, input: { landmarks } } = lab;
   const { total, controls, quantities, lenses } = model;
-  const landmarks = traceLandmarks(model);
   const isTable = source.kind === "paths" || source.kind === "lcs";
-  const defaults = Object.fromEntries(controls.map((c) => [c.key, c.value]));
   const at = (cursor) => model.frame({ ...defaults, cursor });
-  const steps = landmarks.map((cursor, i) => {
-    const f = at(cursor);
-    if (isTable) {
-      const name = cursor === total ? "完整结果" : "第 " + f.row + " 行第 " + f.column + " 列";
-      return ["stop" + i, name, detail(source, cursor, f)];
-    }
-    const label =
-      source.kind === "arrange" && source.target
-        ? cursor === 1
-          ? "起点"
-          : "交换 " + (cursor - 1) + " 次"
-        : source.kind === "cycle"
-          ? "时刻 " + f.read.tick
-          : source.kind === "grid"
-            ? "编号 " + f.read.number
-            : "第 " + cursor + (source.kind === "scan" ? " 格" : " 步");
-    return ["stop" + i, label, detail(source, cursor, f)];
-  });
   const initial = at(defaults.cursor);
-  const opening = detail(source, defaults.cursor, initial);
-  const lab = {
-    kind: "traceScene",
-    title,
-    input: { source, controls, landmarks },
-    defaults,
-    quantities,
-    steps,
-    opening,
-  };
   const result = buildConceptArtifact(lab);
   result.lessonTargets = steps.map(([key, label, guidance], i) => ({
     id: "v" + (i + 1),
@@ -316,4 +288,43 @@ export function updateTrace(prior, change, question = "") {
     if (!newBoard) source.at = Math.min(current.cursor ?? prior.defaults?.cursor ?? 1, total);
   }
   return source;
+}
+
+// Explicitly parsed tasks and model-authored inputs share the same timeline.
+export function traceLesson(title, model) {
+  const { source } = model;
+  const { total, controls, quantities, lenses } = model;
+  const landmarks = traceLandmarks(model);
+  const isTable = source.kind === "paths" || source.kind === "lcs";
+  const defaults = Object.fromEntries(controls.map((c) => [c.key, c.value]));
+  const at = (cursor) => model.frame({ ...defaults, cursor });
+  const steps = landmarks.map((cursor, i) => {
+    const f = at(cursor);
+    if (isTable) {
+      const name = cursor === total ? "完整结果" : "第 " + f.row + " 行第 " + f.column + " 列";
+      return ["stop" + i, name, detail(source, cursor, f)];
+    }
+    const label =
+      source.kind === "arrange" && source.target
+        ? cursor === 1
+          ? "起点"
+          : "交换 " + (cursor - 1) + " 次"
+        : source.kind === "cycle"
+          ? "时刻 " + f.read.tick
+          : source.kind === "grid"
+            ? "编号 " + f.read.number
+            : "第 " + cursor + (source.kind === "scan" ? " 格" : " 步");
+    return ["stop" + i, label, detail(source, cursor, f)];
+  });
+  const initial = at(defaults.cursor);
+  const opening = detail(source, defaults.cursor, initial);
+  return {
+    kind: "traceScene",
+    title,
+    input: { source, controls, landmarks },
+    defaults,
+    quantities,
+    steps,
+    opening,
+  };
 }

@@ -23,8 +23,9 @@ export function visualGoal(q, previous) {
     (subtopic.test(q) || /偷看未来|未来词|下一词|预测下一个词|遮住后面/.test(q) ||
       /继续|刚[才刚]|上面|这里|这个|这张|图里|其中|再讲|展开|^那/.test(q) &&
       /这层|这一层|这两条|箭头|这个头|这一步|注意力|多头|维度|生成下一个|解码|屏蔽|未来词|预测下一个|下一词|这个模块|Q\s*[,、/]\s*K/i.test(q));
+  const maskDemo=/解码器|decoder/i.test(q) && /自注意力|self[ -]attention/i.test(q) && /掩码|遮罩|遮挡|屏蔽|未来|因果|mask/i.test(q);
   const scoreExperiment=/温度|分数|得分|权重.{0,6}(?:调|计算|分布)|点积\s*[=:为]?\s*-?\d|[dD]_?k?\s*=|[零一二两三四五六七八九十\d]+(?:个)?(?:注意力)?头|\d+\s*[- ]head|heads?\b|头数|[「“"]|给我演示\s*Attention$/i.test(q);
-  if (scoreExperiment && !system && !revisit) return null;
+  if (scoreExperiment && !system && !revisit && !maskDemo) return null;
   if (/(?:求|算出|算一下|计算出|帮我算).{0,20}(?:矩阵|向量|维度|参数量|头数|复杂度|输出)|(?:Q|K|V|d_k|d_model|点积)\s*[=:为]\s*[\d\[-]/i.test(q))return null;
   if (compare.test(q) && !/示意图|结构图|数据流|架构图|连线/.test(q) &&
       ((system && /RNN|LSTM|CNN|卷积网络/i.test(q)) || gpt&&bert))return "compare";
@@ -34,7 +35,7 @@ export function visualGoal(q, previous) {
   }
 
   if ((system && (hasTransformer || detail.test(q) || subtopic.test(q) || /^(?:GPT|BERT)$/i.test(q.trim()))) || revisit ||
-      (!other && attention.test(q) && !scoreExperiment && (subtopic.test(q) || /缩放|点积|机制|矩阵|原理|计算过程|如何计算|讲解|讲讲|为什么|直观|是什么|什么是/i.test(q)))) {
+      (!other && attention.test(q) && (!scoreExperiment || maskDemo) && (subtopic.test(q) || /缩放|点积|机制|矩阵|原理|计算过程|如何计算|讲解|讲讲|为什么|直观|是什么|什么是/i.test(q)))) {
     if (!system && !revisit && /注意力(?:不集中|训练|分散|管理)|心理学|比较单头|头数|给我.{0,8}模拟/.test(q))return null;
     return "transformer";
   }

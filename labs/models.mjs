@@ -32,6 +32,17 @@ export function binarySearch(items, target, { mode="any", base=0, english=false 
   return steps;
 }
 
+export function binaryReading(steps,i) {
+  if(!Number.isInteger(i)||!steps[i])throw RangeError("二分查找步骤越界。");
+  const {mid,found}=steps[i], next=steps[i+1]??steps[i];
+  return {comparisons:i-Number(i>0&&mid===undefined),candidates:found?1:Math.max(0,next.high-next.low+1)};
+}
+
+export function beatReading({f1,f2}) {
+  const frequency=Math.abs(f1-f2);
+  return {frequency,interval:frequency?1/frequency:null};
+}
+
 export function attention(scores, values, temperature) {
   const maximum = Math.max(...scores);
   const weights = scores.map(score => Math.exp((score - maximum) / temperature));

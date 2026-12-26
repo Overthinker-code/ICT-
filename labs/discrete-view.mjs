@@ -1,3 +1,4 @@
+import { indexView } from "./index-path.mjs";
 import { neat } from "./discrete-model.mjs";
 import {
   el,
@@ -327,7 +328,7 @@ export const views = {
   draws: drawDraws,
   parts: drawParts,
   marks: drawMarks,
-  index: drawPages,
+  index: indexView(drawPages),
   merge: drawMerge,
   portion: drawPortion,
   dial: drawDial,

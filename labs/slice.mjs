@@ -367,8 +367,8 @@ export function slice(lab){
     else lab.set({tilt:clamp(s.tilt+change,0,90)});
   };
   return {stop,cues:{
-    plane:()=>({stage:0,...(input.topologyTour?{position:lab.scene.defaults.position}:{})}),
-    polygon:()=>({stage:1,...(input.topologyTour?{position:50}:{})}),
+    plane:()=>({stage:0,...(input.areaComparison?{position:input.areaComparison[0]}:input.topologyTour?{position:lab.scene.defaults.position}:{})}),
+    polygon:()=>({stage:1,...(input.areaComparison?{position:input.areaComparison[1]}:input.topologyTour?{position:50}:{})}),
     area:()=>({stage:2,...(input.diagonalFamily?{position:50}: {})}),
   },chapter:state=>state.stage,
   reset(){

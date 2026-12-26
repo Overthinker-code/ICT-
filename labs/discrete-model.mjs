@@ -1,3 +1,4 @@
+import { indexScan } from "./index-scan.mjs";
 import { switchPlan } from "./switch-sequence.mjs";
 import { mixturePlan } from "./mixture-model.mjs";
 import { drawsPlan } from "./draws-model.mjs";
@@ -58,7 +59,7 @@ function makePages(separators, right) {
 }
 function index(source) {
   check(
-    fields(source, ["kind", "separators", "queries", "rule", "pages", "initial"]),
+    fields(source, ["kind", "separators", "queries", "rule", "pages", "initial", "range", "bounds", "adjustable"]),
     "索引树只需根分隔键、边界约定、示例页与查询值。",
   );
   const { rule = "right", separators } = source;
@@ -69,11 +70,6 @@ function index(source) {
     "三阶教学树根上需要一至两个严格递增的整数分隔键。",
   );
   const right = rule === "right";
-  const queries = source.queries ?? [separators[0], separators[0] - 1];
-  check(
-    Array.isArray(queries) && int(queries.length, 1, 6) && queries.every(key),
-    "请列出 1 到 6 个整数查询值。",
-  );
   const pages = source.pages ?? makePages(separators, right);
   check(
     Array.isArray(pages) &&
@@ -95,11 +91,8 @@ function index(source) {
     "叶页边界和题给根分隔键不符。",
   );
   const nodes = pages.map(boundaries);
-  const min = Math.min(...flat, ...queries) - 1,
-    max = Math.max(...flat, ...queries) + 1;
-  const initial = source.initial ?? queries[0];
   const choose = (q, keys) => keys.filter((v) => q > v || (right && q === v)).length;
-  const frame = ({ query }) => {
+  const locate = (query) => {
     const branch = choose(query, separators);
     const inner = choose(query, nodes[branch]);
     const leaf = pages[branch][inner];
@@ -115,6 +108,19 @@ function index(source) {
       read: { route: branch + 1, leaf: position + 1, hits: Number(found), pages: 3 },
     };
   };
+  const tree = { separators, pages, nodes, right, example: source.pages === undefined };
+  check(source.adjustable === undefined || (source.range !== undefined && typeof source.adjustable==="boolean"), "仅范围扫描支持调节上下界。");
+  if (source.range !== undefined) return indexScan(tree, source, locate, plan);
+  check(source.bounds === undefined, "仅范围扫描需要开闭约定。");
+  const queries = source.queries ?? [separators[0], separators[0] - 1];
+  check(
+    Array.isArray(queries) && int(queries.length, 1, 6) && queries.every(key),
+    "请列出 1 到 6 个整数查询值。",
+  );
+  const min = Math.min(...flat, ...queries) - 1,
+    max = Math.max(...flat, ...queries) + 1;
+  const initial = source.initial ?? queries[0];
+  const frame = ({query}) => locate(query);
   const keys = [...new Set([initial, ...queries, ...separators])].slice(0, 7);
   const steps = keys.map((query) => ({ label: "查询 " + query, set: { query } }));
   return plan(
@@ -127,7 +133,7 @@ function index(source) {
     },
     steps,
     frame,
-    { separators, pages, nodes, right, queries, example: source.pages === undefined },
+    { ...tree, queries },
   );
 }
 

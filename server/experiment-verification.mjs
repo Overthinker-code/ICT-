@@ -1,3 +1,5 @@
+import { checkHeap } from "./heap-audit.mjs";
+import { checkMerge } from "./merge-audit.mjs";
 // Keep independent reference checks separate from the rendering solvers.
 // Rules identify what was checked; a skipped model is never a verified result.
 import { binaryCheck, telescopeCheck, roofCheck } from "./observatory-checks.mjs";
@@ -850,14 +852,50 @@ function verifyModel(kind, p, m, input, section, signedRegions) {
     case "calculus":
       return calculus(p, m, input, signedRegions);
     case "neutralization": {
-      const v = p.addedVolume;
-      if (!finite(v) || v < 0 || v > 50 || typeof input.acid !== "boolean")
+      const v = p.addedVolume, volume=input.volume??25, c=input.concentration??.1;
+      if (!Number.isInteger(volume)||volume<5||volume>100||!finite(c)||c<.001||c>.2||
+          !finite(v) || v < 0 || v > volume*2 || typeof input.acid !== "boolean")
         fail("volume", "请核对滴加体积和酸碱顺序。");
-      const surplus = (input.acid ? 1 : -1) * 0.1 * (v - 25);
+      const surplus = (input.acid ? 1 : -1) * c * (v - volume);
       same("过量离子", m.excess, Math.abs(surplus));
-      same("酸碱平衡", (10 ** -m.pH - 10 ** (m.pH - 14)) * (25 + v), surplus);
+      same("酸碱平衡", (10 ** -m.pH - 10 ** (m.pH - 14)) * (volume + v), surplus);
       return result("强酸强碱 · 25 ℃ 等浓度理想稀溶液", "电荷守恒", "水的离子积");
     }
+    case "binary": {
+      const {items,mode="any"}=input;
+      if(!Array.isArray(items)||!items.length||items.length>24||
+         items.some((x,i)=>!Number.isSafeInteger(x)||(i>0&&items[i-1]>x))||
+         !Number.isSafeInteger(p.target)||Math.abs(p.target)>10000||
+         !Number.isInteger(p.step)||p.step<0||!["first","last","any"].includes(mode))
+        fail("binary","请核对查找范围和排序顺序。");
+      // Half-open bounds are independent of the renderer’s inclusive bounds.
+      let start=0, end=items.length, comparisons=0, found=false;
+      while(start<end&&comparisons<p.step) {
+        const center=start+Math.floor((end-start-1)/2), value=items[center];
+        comparisons++;
+        if(value===p.target && mode==="any"){found=true;break;}
+        if(value<p.target||(mode==="last"&&value===p.target))start=center+1;
+        else end=center;
+      }
+      if(p.step>comparisons){
+        if(found||p.step!==comparisons+1)fail("step","查找已结束。");
+        found=items.includes(p.target);
+      }
+      same("比较次数",m.comparisons,comparisons);
+      same("保留的候选项数",m.candidates,found?1:end-start);
+      return result("二分查找","有序前提","半开区间复核","空区间与重复值边界");
+    }
+    case "beat": {
+      if(![p.f1,p.f2].every(v=>Number.isInteger(v)&&v>=1&&v<=2000)||![0,1].includes(p.detail))
+        fail("beat","频率与视图超出可调范围。");
+      const gap=Math.abs(p.f1-p.f2);
+      same("单位时间内的强音数",m.frequency,gap);
+      if(gap) same("两次强音间的相位差周期数",m.interval*gap,1);
+      else absent("同频时的强音间隔",m.interval);
+      return result("两列等幅正弦波","差频与包络周期","同频边界");
+    }
+    case "heapSort": return checkHeap(input,p,m);
+    case "mergeSort": return checkMerge(input,p,m);
     case "sorting":
       return sorting(input, m);
     case "opticalBench":

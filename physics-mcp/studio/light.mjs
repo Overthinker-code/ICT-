@@ -1,4 +1,5 @@
 import { opticalFields, readLight, slitIntensity } from "../models.mjs";
+import { slitSweep } from "../../shared/instrument-scenes.mjs";
 
 export const isLight = type => type==="double_slit" || type==="photoelectric";
 
@@ -96,7 +97,7 @@ export function electronPath(energy,reverse,t) {
   return {x:Math.max(0,Math.min(1,v*t-reverse*t*t/4)),back:reverse*t>2*v};
 }
 
-function mountLight(initial,bounds) {
+function mountLight(initial,bounds,sweep) {
   const $=id=>document.getElementById(id), canvas=$("bench"),g=canvas.getContext("2d");
   const clamp=(x,a,b)=>Math.max(a,Math.min(x,b)), tau=2*Math.PI;
   const fmt=(x,n=3)=>Number.isFinite(x)?(x!==0 && Math.abs(x)<.001?x.toExponential(2):String(+x.toFixed(n))):"—";
@@ -122,7 +123,11 @@ function mountLight(initial,bounds) {
   let stripKey="",tableKey="",viewWidth=640;
   const photo=()=>p.panel===2;
   // Calibrated screen scale remains fixed for nearby values.
-  const extent=()=>detectorWindow(p,r.spacing,center).half;
+  // Keep a common ruler across wavelength / separation comparisons.
+  // Independently zooming each pattern can invert the apparent change.
+  const sweepSpacing=sweep?.map(s=>readLight({...initial,...s}).spacing);
+  const windowSpacing=()=>sweepSpacing&&!p.slitWidth?Math.max(...sweepSpacing):r.spacing;
+  const extent=()=>detectorWindow(p,windowSpacing(),center).half;
   const top=()=>center+extent(),bottom=()=>center-extent();
   const screenY=()=>146-94*(p.probe-center)/extent();
   const compact=()=>viewWidth<485;
@@ -286,7 +291,7 @@ function mountLight(initial,bounds) {
   }
   function refresh(send=true) {
     r=readLight(p);
-    if(!photo()){center=detectorWindow(p,r.spacing,center).center;sampleDetector();}
+    if(!photo()){center=detectorWindow(p,windowSpacing(),center).center;sampleDetector();}
     controls();readout();draw();
     if(send)report();
   }
@@ -829,8 +834,14 @@ function mountLight(initial,bounds) {
     if(d?.type==="learning:pause-demo")pause();
     if(d?.type==="learning:cue"){
       const key=d.actions?.find(a=>a.kind==="plot")?.key;
-      const rule={slits:[0,"separation"],hits:[1,"hits"],single:[1,"slitWidth"],marker:[1,"marked"],eject:[2,"frequency"],flux:[2,"brightness"],stop:[2,"reverse"]}[key];
+      const stage=sweep?.find(s=>s.key===key);
+      const rule=stage?[0,key==="gap"?"separation":"wavelength"]:{slits:[0,"separation"],hits:[1,"hits"],single:[1,"slitWidth"],marker:[1,"marked"],eject:[2,"frequency"],flux:[2,"brightness"],stop:[2,"reverse"]}[key];
       if(Array.isArray(rule)){
+        if(stage){
+          p.wavelength=stage.wavelength;p.separation=stage.separation;
+          p.distance=initial.distance;p.slitWidth=0;p.probe=readLight(p).spacing;
+          p.hits=0;savedCounts.fill(0);center=0;
+        }
         if(initial.fluxFactor && (key==="eject"||key==="flux")){
           p.brightness=key==="flux"?100:initial.brightness;
         }
@@ -940,6 +951,6 @@ ${hitSampler}
 ${electronPath}
 ${detectorWindow}
 ${slitHandle}
-(${mountLight})(${JSON.stringify(initial)},${JSON.stringify(opticalFields)});
+(${mountLight})(${JSON.stringify(initial)},${JSON.stringify(opticalFields)},${JSON.stringify(slitSweep(scene)??null)});
 </script></html>`;
 }

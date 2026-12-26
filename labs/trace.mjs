@@ -1,3 +1,4 @@
+import { cacheCompare } from "./cache-compare.mjs";
 import { dpScene } from "./trace-dp-view.mjs";
 import { routeScene } from "./trace-route-view.mjs";
 import { isStepTrace } from "./trace-steps-model.mjs";
@@ -284,7 +285,10 @@ export function traceScene(lab) {
     scene.input.landmarks.map((stop, i) => ["stop" + i, () => ({ cursor: stop })]),
   );
   let stamp, lastFrame;
-  return {
+  const compare=source.kind==="cache" ? cacheCompare(panel,model,go) : null;
+  // Theme changes do not change the experiment cursor or selected policy.
+  if (compare) window.addEventListener("huiyu:repaint",()=>{stamp=undefined;widget.render();});
+  const widget = {
     cues,
     stop: play,
     reset() {
@@ -307,17 +311,19 @@ export function traceScene(lab) {
           : "第 " + cursor + " / " + total + " 步";
       if (back) back.disabled = cursor === 1;
       if (next) next.disabled = cursor === total;
-      panel.replaceChildren();
+      const dual=compare && document.documentElement.dataset.look==="mist";
+      if (!dual) panel.replaceChildren();
       const special = { normalize: distribution, series: observations }[source.kind];
-      lab.status.textContent = special
+      lab.status.textContent = dual ? compare(cursor,view) : special
         ? special(panel, frame, source, cursor, view, go)
         : frame.rows
           ? tiles(panel, frame, source, cursor, view, go)
           : sequence(panel, frame, source, cursor, view, go, total);
-      if (focused) panel.querySelector('[data-focus="' + focused + '"]')?.focus({ preventScroll: true });
+      if (focused && !panel.contains(document.activeElement)) panel.querySelector('[data-focus="' + focused + '"]')?.focus({ preventScroll: true });
       lastFrame = frame;
       stamp = key;
       return frame.read;
     },
   };
+  return widget;
 }

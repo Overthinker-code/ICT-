@@ -1,9 +1,10 @@
+import { checkIndexInput } from "./index-input.mjs";
 import { discreteModel, explainFrame } from "../labs/discrete-model.mjs";
 import { memoryDetail } from "../labs/memory-trace.mjs";
 import { buildConceptArtifact } from "./concept-artifact.mjs";
 import { checkMixtureBasis, changeMixtureUnit } from "./mixture-audit.mjs";
 export const discreteGuide =
-  "可交互的离散结构。输入只给原始条件。数组只能填原数据，不传推演的状态。均匀抽补 {kind:mixture,volume:初始液量,percent:初始百分数,unit:L或g,capacity?:上限,events:[{out:先取出量,add:补入量,percent?:补液百分数,repeat?:次数}]}。按阈值切换、保持或比较用 {kind:switches,samples:原始采样序列,rules:[{label,start:0或1,on:{op:ge或gt或le或lt,at:阈值},off?:同格式}]}。双端/循环队列 {kind:deque,capacity,events:[[push,值],[shift],[pop],[unshift,值]]}。并查集 {kind:forest,count,events:[[union,编号,编号],[compress,编号],[find,编号]]}。二叉堆 {kind:heap,items,order:min或max,events:[[insert,值],[remove]]}。两种对象随机取两次用 {kind:draws,names:[类A,类B],bins:[{label,counts:[A数,B数],weight?:来源权重}],replace:是否放回,target:AA/BB/mixed/same/someA/someB}。分数和比例用 {kind:parts,total:原量,cuts:[{whole:占原量分数}或{rest:占余量分数}或{amount:本次数量}]}，固定等长分段用 piece 代替 cuts，按权重配色带用 {kind:parts,weights:[{name,weight}]}。分数写字符串 p/q。数轴大小比较 {kind:marks,values:[数值或分数]}。三级 B+ 树点查 {kind:index,separators:根分隔键数组,queries:查询数组,rule:right或left}，二叉加权合并 {kind:merge,weights:正权重数组,labels:标签数组}，两组样本数与比例对照 {kind:portion,groups:[{label:组名,count:符合数,total:总数},…]}，等分盘按步推进 {kind:dial,divisions:等分数,advance:步幅,until:总步数,unit:输入步单位}。";
+  "可交互的离散结构。输入只给原始条件。数组只能填原数据，不传推演的状态。均匀抽补 {kind:mixture,volume:初始液量,percent:初始百分数,unit:L或g,capacity?:上限,events:[{out:先取出量,add:补入量,percent?:补液百分数,repeat?:次数}]}。按阈值切换、保持或比较用 {kind:switches,samples:原始采样序列,rules:[{label,start:0或1,on:{op:ge或gt或le或lt,at:阈值},off?:同格式}]}。双端/循环队列 {kind:deque,capacity,events:[[push,值],[shift],[pop],[unshift,值]]}。并查集 {kind:forest,count,events:[[union,编号,编号],[compress,编号],[find,编号]]}。二叉堆 {kind:heap,items,order:min或max,events:[[insert,值],[remove]]}。两种对象随机取两次用 {kind:draws,names:[类A,类B],bins:[{label,counts:[A数,B数],weight?:来源权重}],replace:是否放回,target:AA/BB/mixed/same/someA/someB}。分数和比例用 {kind:parts,total:原量,cuts:[{whole:占原量分数}或{rest:占余量分数}或{amount:本次数量}]}，固定等长分段用 piece 代替 cuts，按权重配色带用 {kind:parts,weights:[{name,weight}]}。分数写字符串 p/q。数轴大小比较 {kind:marks,values:[数值或分数]}。三级 B+ 树 {kind:index,separators:根分隔键数组,queries:点查键数组,rule:right或left}，范围扫描把 queries 替换为 range:[下界,上界],bounds:开闭字符串（默认[]），可拖动上下界用 adjustable:true，二叉加权合并 {kind:merge,weights:正权重数组,labels:标签数组}，两组样本数与比例对照 {kind:portion,groups:[{label:组名,count:符合数,total:总数},…]}，等分盘按步推进 {kind:dial,divisions:等分数,advance:步幅,until:总步数,unit:输入步单位}。";
 const types = {
   mixture: ["均匀混合与浓度", "每次按抽出前浓度扣减溶质，再加补液所含溶质，除以新的液量。百分数按 0–100 表示。"],
   switches: [
@@ -144,6 +145,12 @@ function evidence(model, source) {
         merges: model.nodes.slice(model.leaves.length).map((n) => [...n.children.map((c) => c.w), n.w]),
       };
     case "index":
+      if (model.scan) return {
+        ...base, inner:model.nodes, pages:model.pages, example:model.example,
+        law:"按下界定位一次，从起始页沿叶链读到首个大于等于上界的键或链尾，匹配按开闭端点判断。三层模型每读一页计一次访问。",
+        rule:model.right?"等于分隔键进右孩子":"等于分隔键进左孩子",
+        interval:model.scan.interval, final:model.scan.final,
+      };
       return {
         ...base,
         inner: model.nodes,
@@ -167,16 +174,27 @@ function evidence(model, source) {
       return { ...base, step: model.angle * model.advance, period: model.period };
   }
 }
-export function composeDiscrete(title, source, question = "") {
-  const model = discreteModel(source);
+export function discreteLesson(title, source, question = "", model = discreteModel(source)) {
   if (source.kind === "mixture") checkMixtureBasis(source, question);
+  if (source.kind === "index") checkIndexInput(question, source);
   const { controls, defaults, quantities } = model;
   const landmarks = model.steps.map((x) => x.set);
   const detail = (frame) => model.resumeAt !== undefined
     ? memoryDetail(model, frame) : explainFrame(source.kind, model, frame);
-  const steps = model.steps.map(({ label, set }, i) => ["stop" + i, label, detail(model.frame(set))]);
-  const opening = (model.example ? "下层页按根的区间补成一个示例。" : "") + detail(model.initial);
-  const lab = {
+  const steps = model.steps.map(({ label, set }, i) => {
+    // Keep replay landmarks stable, but account for every page between two stops.
+    const explanations=[];
+    if (model.scan && i>0 && Number.isInteger(set.cursor)) {
+      for (let cursor=landmarks[i-1].cursor+1; cursor<set.cursor; cursor++)
+        explanations.push(detail(model.frame({cursor})));
+    }
+    explanations.push(detail(model.frame(set)));
+    return ["stop" + i, label, explanations.join("")];
+  });
+  const intro = model.scan ? "扫描 " + model.scan.interval + "。只需从根下降一次，随后沿有序叶链读取，直到达到上界或链尾。"
+    : source.kind === "index" ? "分隔键负责选路，是否命中要到叶页确认。" : "";
+  const opening = intro + (model.example ? "下层页按根的区间补成一个示例。" : "") + detail(model.initial);
+  return {
     kind: "discreteScene",
     title,
     input: { source, controls, landmarks },
@@ -185,6 +203,12 @@ export function composeDiscrete(title, source, question = "") {
     steps,
     opening,
   };
+}
+export function composeDiscrete(title, source, question = "") {
+  const model = discreteModel(source);
+  const lab = discreteLesson(title, source, question, model);
+  const { controls, quantities } = model;
+  const { steps, input: { landmarks } } = lab;
   const product = buildConceptArtifact(lab);
   product.lessonTargets = steps.map(([key, label, guidance], i) => ({
     id: "v" + (i + 1),
@@ -192,7 +216,7 @@ export function composeDiscrete(title, source, question = "") {
     action: { kind: "plot", key },
     detail: { guidance },
   }));
-  product.displaySummary = types[source.kind][0] + " · 已复算 " + product.verification.samples + " 组状态";
+  product.displaySummary = (model.scan ? "沿叶链范围扫描" : types[source.kind][0]) + " · 已复算 " + product.verification.samples + " 组状态";
   product.verified = {
     type: lab.kind,
     stage: { source, landmarks },
@@ -221,6 +245,23 @@ export function updateDiscrete(prior, change) {
   )
     throw Error("请沿用同一种结构，只给需要改变的原始条件。");
   const next = { ...source, ...patch };
+  if (source.kind === "index") {
+    if (Object.hasOwn(patch,"queries") && !Object.hasOwn(patch,"range")) {
+      delete next.range;
+      delete next.adjustable;
+      if (!Object.hasOwn(patch,"bounds")) delete next.bounds;
+    }
+    if (Object.hasOwn(patch,"range") && !Object.hasOwn(patch,"queries")) delete next.queries;
+    if (source.adjustable && next.range && !Object.hasOwn(patch,"range") &&
+        Number.isSafeInteger(prior.state?.lower) && Number.isSafeInteger(prior.state?.upper))
+      next.range=[prior.state.lower,prior.state.upper];
+    if (source.range || next.range) {
+      // A scan cursor is a page visit, never a query key. A changed range or
+      // tree can alter the sequence of visits, so replay from its root.
+      if (!Object.hasOwn(patch,"initial")) delete next.initial;
+      return next;
+    }
+  }
   if (Object.hasOwn(patch, "append")) {
     const list = source.kind === "switches" ? "samples" : "events";
     if (

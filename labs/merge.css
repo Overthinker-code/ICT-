@@ -1,0 +1,164 @@
+.stage[data-panel="merge"] {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 10px;
+  padding: 16px;
+  container-type: inline-size;
+  background: #f6faf9;
+  color: #193e43;
+  font-variant-numeric: tabular-nums;
+}
+[data-panel="merge"] .tr-heading,
+.mg-active {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+[data-panel="merge"] .tr-heading span,
+.mg-tip,
+.mg-number {
+  color: #526d74;
+  font-size: 12px;
+}
+.mg-tree {
+  position: relative;
+  height: calc(var(--rows) * 46px);
+}
+.mg-tree svg {
+  width: 100%;
+  height: 100%;
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+.mg-tree path {
+  fill: none;
+  stroke: #c4d7db;
+  stroke-width: 1.45;
+  vector-effect: non-scaling-stroke;
+}
+.mg-tree .current {
+  stroke: #078a79;
+  stroke-width: 2.3;
+}
+[data-panel="merge"] button.mg-node,
+[data-panel="merge"] button.mg-chip {
+  position: absolute;
+  min-width: 0;
+  min-height: 0;
+  margin: 0;
+  padding: 0;
+  white-space: pre;
+  overflow: hidden;
+  transform: translate(-50%, -50%);
+  box-shadow: none;
+  display: block;
+  font-weight: 650;
+  text-align: center;
+}
+[data-panel="merge"] button.mg-node {
+  height: 30px;
+  line-height: 28px;
+  background: #fff;
+  border-radius: 8px;
+  border: 1px solid #d9e5e9;
+  color: #486172;
+}
+[data-panel="merge"] button.mg-node[data-state="ready"] {
+  background: #e5f4ef;
+  color: #086456;
+  border-color: #bededa;
+}
+[data-panel="merge"] button.mg-node[data-state="active"] {
+  border-color: #0c7165;
+  background: #126f65;
+  color: white;
+}
+[data-panel="merge"] button.mg-node:hover {
+  border-color: #007766;
+}
+[data-panel="merge"] .mg-node.trail {
+  box-shadow: 0 0 0 2px #c1761b;
+}
+.mg-active {
+  border-top: 1px solid #d7e3e5;
+  padding-top: 12px;
+}
+.mg-caption {
+  font-weight: 650;
+  font-size: 14px;
+}
+.mg-track {
+  position: relative;
+  height: 126px;
+}
+.mg-inlet,
+.mg-tray {
+  position: absolute;
+  inset: 0 0 auto;
+  height: 52px;
+  border-radius: 12px;
+  background: linear-gradient(90deg, #e0edff var(--cut), #fcecd8 var(--cut));
+}
+.mg-tray {
+  top: auto;
+  bottom: 0;
+  color: #4e7076;
+  text-align: center;
+  line-height: 52px;
+  font-size: 12px;
+  background: #e2f2ee;
+}
+.mg-divider {
+  position: absolute;
+  top: 0;
+  height: 52px;
+  width: 2px;
+  background: #fff;
+}
+[data-panel="merge"] button.mg-chip {
+  height: 40px;
+  top: 26px;
+  border-radius: 9px;
+  color: #245691;
+  background: #fcfdff;
+  border: 1px solid #91b5dc;
+}
+[data-panel="merge"] button.mg-chip[data-side="right"] {
+  color: #985516;
+  border-color: #e2b77f;
+}
+[data-panel="merge"] button.mg-chip[data-side="out"] {
+  top: 100px;
+  color: #066153;
+  border-color: #7abbaa;
+}
+[data-panel="merge"] button.mg-chip.fresh {
+  background: #096b5e;
+  color: white;
+  z-index: 1;
+}
+[data-panel="merge"] button.mg-chip[aria-pressed="true"] {
+  outline: 2px solid #bd7722;
+  outline-offset: 1px;
+}
+[data-panel="merge"] button.mg-chip[hidden] {
+  display: none;
+}
+[data-look="mist"] .stage[data-panel="merge"] {
+  background: linear-gradient(155deg, #f7fbff, #f4faf8 72%);
+  border-color: #d4e4e7;
+}
+[data-look="mist"] [data-panel="merge"] button.mg-chip {
+  box-shadow: 0 3px 7px #294e6813;
+}
+@media (prefers-reduced-motion: no-preference) {
+  [data-panel="merge"]:not([data-still]) .mg-node {
+    transition:
+      background-color 0.2s,
+      border-color 0.2s;
+  }
+}

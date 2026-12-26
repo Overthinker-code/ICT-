@@ -195,7 +195,11 @@ export async function explainFigure({context,lab,steps=[],solved,signal,emit,mak
   // Diagram annotations are a separate, short rendering pass. The substantive
   // explanation uses the learner-selected reasoning effort.
   const instrument=solved?.server==="physics" && Object.hasOwn(instruments,solved?.scene?.type);
-  const lessonGuide=isGuide?teaching:solved.inspection?verifyRow:solved.variant?
+  const checked=solved?.checkedLesson;
+  if(checked)data.checked_scope=checked;
+  const lessonGuide=checked?
+    "上方讲解已经呈现，given 包含本题的计算结果、讲解和操作。先找出原问仍未解释清楚的地方，直接用图上的证据补足，指出能验证它的一步操作。如果已经回答完整，就用相邻两个状态讲清一个易错点。严格区分起始状态与最终读数。不要另设条件、杜撰控件、重复表格和标题。一般用三至五句话，需要证明或详细推导时才展开。跟随用户语言，行内数学用 $...$。":
+    isGuide?teaching:solved.inspection?verifyRow:solved.variant?
     "你是绘语的老师。结合材料里实际展示的词元，挑一个具体位置，沿图追踪它如何读取上下文、如何影响输出，回答这一次的问题。只讨论当前架构，严格区分教学示例和真实模型的权重，别编造注意力数值。用户问整体时，把模块的输入、输出和下一步串起来；若特别问某一层，就说清这一层的计算。给出一个在本图可验证的观察。通常用一两段，不重复提纲；明确要求推导时充分展开。只输出正文，行内数学用 $...$。":
     solved.heading?deepen:instrument ?
     deepen+" 根据学习者原话和前面的实验，补足本次疑问。优先解释一组能亲手操作的对照，点明保持什么不变、哪个观测能排除哪个误解。若对方要求详解或推导，可以分段展开。只用已提供的控件和数据。不得把光子的探测概率解释为已知的过缝路径。":readout;
@@ -207,7 +211,9 @@ export async function explainFigure({context,lab,steps=[],solved,signal,emit,mak
   if (verifiedScene && solved.scene.type === "double_slit" && solved.scene.parameters.slitWidth) {
     data.comparison = "等强双缝，探针位于中心，固定每条开放狭缝的入射通量。未标记双开、路径完全可分辨的双开、只开一缝的中心强度比为 4:2:1。按相同总探测数归一化后的屏幕分布不能用于比较绝对强度。";
   }
-  const query=verifiedScene
+  const query=checked
+    ? "学生原问："+context.q+"\n结合已显示的结果给出补充说明，直接接着讲。"
+    : verifiedScene
     ? "学生原问："+context.q+"\n已在画布和正文中给出求解与操作步骤，见 given。只补充原问中最值得辨析的一个因果关系，用实际可观察的现象验证。不要重算或重复操作步骤。用三到五句完整说明。若有 comparison，只解释为什么要固定其中的条件，用一句话指出改变条件后的误判。"
     : solved?.operation
     ? "回答学生原问："+context.q+"\n画布已用当次设置复算，结果和引导已显示，详见 checked_operation。结合这个操作给出更深入的因果解释。预测不符时点出关键误区，调参还未达标时只给方向、不要直接公布目标设置，达标时说明依据和适用范围。不要猜测学生掌握程度或未发生的操作，不复述已经显示的文字。"

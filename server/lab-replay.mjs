@@ -45,6 +45,9 @@ const kinds = new Set([
   "workshop",
   ...programKinds,
   "sorting",
+  "beat",
+  "binary",
+  "heapSort","mergeSort",
   "solarRoof",
   "telescope",
   "binaryStar",
@@ -188,9 +191,9 @@ export function contrasts(kind, p, input) {
     ];
   if (kind === "neutralization")
     return [
-      ["中和前", { addedVolume: 20 }],
-      ["恰好中和", { addedVolume: 25 }],
-      ["中和后", { addedVolume: 30 }],
+      ["中和前", { addedVolume: (input.volume??25)-1 }],
+      ["恰好中和", { addedVolume: (input.volume??25) }],
+      ["中和后", { addedVolume: (input.volume??25)+1 }],
     ];
   return [];
 }

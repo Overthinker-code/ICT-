@@ -169,8 +169,10 @@ export function mountLab(maker) {
       cancelAnimationFrame(frame);frame=previous=carry=0;play.textContent=label;
       if(playing)render(true);
     }
+    // Render continuous motion once per display frame. Only publish slower
+    // readouts to the host. Discrete steps run on their own accumulated clock.
     function tick(now){
-      if(previous&&now-previous>=30){
+      if(previous && now>previous){
         const increment=Math.min(.1,(now-previous)/1000)*(typeof speed==="function"?speed():speed)*Number(rate.value)+carry;
         const value=state[key]+signed*(discrete?Math.floor(increment):increment);
         carry=discrete?increment%1:0;

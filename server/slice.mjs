@@ -1,4 +1,4 @@
-import { diagonalSlice, sliceReadings } from "../labs/slice.mjs";
+import { diagonalSlice, sliceReadings, sliceModel } from "../labs/slice.mjs";
 import { chineseNumber } from "./experiment-input.mjs";
 export { sliceReadings };
 
@@ -65,6 +65,35 @@ function parseParameters(text,shape,prior){
   return {params,modelUnit,angle,explicitLengths:lengths.length,hasAny:lengths.length>0||Object.keys(angle).length>0};
 }
 
+// Each distinct support level is a possible change in the intersected
+// edges. Choose two interior, slider-reproducible positions on one side
+// of the centre, and recompute both sections before asserting a contrast.
+function compareArea(defaults,unitArea){
+  const {levels,n}=sliceModel(defaults);
+  const bounds=[...levels.filter(v=>v<50),50];
+  const fmt=v=>Number(v.toPrecision(5));
+  if(n.filter(v=>v!==0).length===1){
+    const middle=sliceReadings({...defaults,position:50});
+    return {text:"平面平行于一个面。在盒内沿法向平移，各截面都是全等的矩形，边数为 4，面积也始终是 "+fmt(middle.area)+unitArea+"。"};
+  }
+  for(let i=bounds.length-1;i>0;i--){
+    const lo=bounds[i-1],hi=bounds[i];
+    const here=defaults.position;
+    const to=hi===50?50:Math.round((lo+.8*(hi-lo))*10)/10;
+    const from=here>lo&&here<to-.1?here:Math.round((lo+.3*(hi-lo))*10)/10;
+    if(!(lo<from&&from<to&&to<=hi))continue;
+    const [first,last]=[from,to].map(position=>sliceReadings({...defaults,position}));
+    if(first.vertices<3||first.vertices!==last.vertices||!(fmt(first.area)<fmt(last.area)))continue;
+    return {
+      positions:[from,to],
+      text:"面积变大，边数不一定增加。固定方向，只把位置从 "+from+"% 移到 "+to+
+        "%，截面积从 "+fmt(first.area)+" 增至 "+fmt(last.area)+unitArea+
+        "，两次截面都有 "+first.vertices+" 条边。",
+    };
+  }
+  return {text:"截面积可以连续变化。只要切面仍穿过同一组棱，边数就保持不变。"};
+}
+
 export function sliceLesson(query,previous){
   if(typeof query!=="string"||query.length>330)return null;
   // A translation along the body diagonal fixes the normal. Other plane
@@ -103,7 +132,8 @@ export function sliceLesson(query,previous){
     (!cube&&!box||/这[个只]|仍|继续|原来|刚才|之前|改|换|调(?:为|到|成)/.test(q));
   const shape=cube?"cube":box?"box":follow?old.input.shape:null;
   if(!shape || (centerCut && !cube))return null;
-  if(!follow&&(!/切|截/.test(q)||!present.test(q)))return null;
+  const compare=/面积/.test(q)&&/边数|顶点数|几条边|边越多|边的数量|边会|多边形的边/.test(q);
+  if(!follow&&(!/切|截/.test(q)||!present.test(q)&&!compare))return null;
   if(/正[五六]边形|等腰三角形/.test(q)&&/证明|必然|恒|求证|所有|恰好|当且仅当/.test(q))return null;
   const prior=follow&&old.input.shape===shape?old:undefined;
   const read=parseParameters(q,shape,prior);
@@ -129,6 +159,17 @@ export function sliceLesson(query,previous){
   const fullySpecified=read.explicitLengths===(shape==="cube"?1:3);
   const setup=(fullySpecified?"按题设，":prior?"沿用上次的":"用来演示的")+word+size+"。";
   const cubeTour=topologyTour&&shape==="cube";
+  if(compare&&!centerCut&&!asksForTour){
+    const {text,positions}=compareArea(defaults,unitArea);
+    return {kind:"slice",input:{shape,unit:u,...(positions&&{areaComparison:positions})},
+      title:word+"截面 · 面积与边数",defaults,quantities:quantities(u),
+      opening:setup+text,
+      steps:[
+        ["plane","固定方向，沿法向平移","保持倾角和方位角不变。"+(positions?"把位置调到 "+positions[0]+"%，在立体图上找出切到的棱。":"沿着位置条移动绿色切面。")+"每个交点对应正视图中的一个顶点。"],
+        ["polygon","观察边数何时改变",(positions?"移动到 "+positions[1]+"%，对照两次正视图。":"")+"平面经过盒体顶点时，原来的交点可能合并或分开，边数才可能改变。位置轨上的刻度标出了这些临界位置。"],
+        ["area","固定边数，比较面积","相交的棱没换，交点仍能沿棱滑动。把截面分成三角形，底和高都可能改变。边数只记录边界有几段，算面积还要看每一块三角形的尺寸。"],
+      ]};
+  }
   return {kind:"slice",input:{shape,unit:u,topologyTour},title:word+"的平面截面",defaults,quantities:quantities(u),
     opening:setup+(centerCut?
       "截面是正六边形。空间图里的六个交点恰好落在六条棱的中点，沿体对角线看，右图显示它的真实形状。"+initial:

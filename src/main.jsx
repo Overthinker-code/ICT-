@@ -1945,7 +1945,7 @@ function App() {
                                 <ArrowUpRight size={14} />
                               </button>
                             ))}
-                          {shownGuide && (shownGuide !== open || ["binary","recursion","signal","sorting","journey","workshop"].includes(m.artifacts?.find(a => a.id === shownGuide)?.tool)) &&
+                          {shownGuide && (shownGuide !== open || ["binary","recursion","signal","heapSort","mergeSort","sorting","journey","workshop"].includes(m.artifacts?.find(a => a.id === shownGuide)?.tool)) &&
                             <LessonLinks key={shownGuide} lesson={guides.get(shownGuide)}
                             select={index => openLesson(shownGuide, index)} />}
                           {m.exercises?.map((a) => (

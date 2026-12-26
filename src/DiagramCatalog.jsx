@@ -116,7 +116,7 @@ const aliases = new Map(Object.entries({
   cellMap:"cell", diceLesson:"dice", interference:"wave",
   double_slit:"light", stress_optics:"polarized", incline_forces:"incline", point_charges:"charges",
   spring_oscillator:"spring", apparent_depth:"frame", polynomial_monotonicity:"monotonic",
-  dissection:"triangle", sorting:"sort", monty:"histogram", hydrogen:"star", strings:"string", sample_statistics:"statistics",
+  dissection:"triangle", sorting:"sort", mergeSort:"sort", heapSort:"sort", monty:"histogram", hydrogen:"star", strings:"string", sample_statistics:"statistics",
 }));
 export function figureExample({tool,title,sceneType,question}) {
   const kind=sceneType || tool;

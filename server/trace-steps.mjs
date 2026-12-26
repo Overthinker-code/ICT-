@@ -302,7 +302,7 @@ export function updateSteps(prior, patch, question = "") {
   return resolveSteps(out, question);
 }
 
-export function composeSteps(title, raw, question = "") {
+function prepareSteps(title, raw) {
   const model = stepsModel(raw);
   const { source, controls, quantities, total, final } = model;
   const binary = source.kind === "binary",
@@ -326,7 +326,7 @@ export function composeSteps(title, raw, question = "") {
     return ["stop" + i, (model.runs ? f.read.target + " · " : "") + label, explain(f)];
   });
   const presentation = stepPresentation(model, defaults.cursor);
-  const { opening, evidence } = presentation;
+  const { opening } = presentation;
   const lab = {
     kind: "traceScene",
     title,
@@ -336,6 +336,20 @@ export function composeSteps(title, raw, question = "") {
     steps,
     opening,
   };
+  return {lab, model, presentation};
+}
+
+export function searchLesson(title, source) {
+  return prepareSteps(title, source).lab;
+}
+
+export function composeSteps(title, raw, question = "") {
+  const {lab, model, presentation} = prepareSteps(title, raw);
+  const {source, total, final} = model;
+  const binary=source.kind==="binary";
+  const {landmarks}=lab.input;
+  const {steps}=lab;
+  const {evidence}=presentation;
   const result = buildConceptArtifact(lab);
   result.lessonTargets = steps.map(([key, label, guidance], i) => ({
     id: "v" + (i + 1),

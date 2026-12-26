@@ -1,3 +1,4 @@
+import { sortMotion } from "./sort-motion.mjs";
 // Positions carry original indices, so equal values remain distinct throughout
 // every comparison, shift and swap. Both the lesson and the view use this trace.
 export const sortNames = { insertion: "插入排序", bubble: "冒泡排序", selection: "选择排序" };
@@ -288,6 +289,8 @@ export function sorting(lab) {
   const legend = make("div", stage, "sort-keys");
   make("span", legend, null, algorithm === "insertion" ? "有序段" : "已就位");
   make("span", legend, null, "本步操作");
+  const motion = sortMotion({stage, board, legend, frames, values, labels, elements, make, trace,
+    jump:step=>{stop();lab.set({step});}});
   const help = make("div", stage, "sort-help");
   const previous = lab.button("上一步", () => move(-1));
   const next = lab.button("下一步", () => move(1));
@@ -369,6 +372,7 @@ export function sorting(lab) {
           );
         }
       });
+      motion(cursor,tracked,vertical);
       if (tracked >= 0) {
         svg.append(elements[tracked].path);
         help.textContent =

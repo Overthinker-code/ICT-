@@ -26,7 +26,8 @@ const captions = {
   marks: (m, f) => ["从小到大 · 同一刻度", "选中 " + m.ordered[f.cursor].labels.join(" = ")],
   index: (model, f) => [
     model.example ? "三级索引 · 下层为示例" : "三级索引 · 叶键升序",
-    "第 " + f.read.route + " 支  →  第 " + f.read.leaf + " 页",
+    model.scan ? "已读 " + f.read.pages + " 页 · 命中 " + f.read.hits + " 条"
+      : "第 " + f.read.route + " 支  →  第 " + f.read.leaf + " 页",
   ],
   merge: (model, f) => [
     "优先队列 · 同权先入先取",
@@ -59,24 +60,35 @@ export function discreteScene(lab) {
   const play =
     key === "cursor" ? animate("播放", key, max, kind === "mixture" ? Math.min(36, Math.max(1.1, max / 20)) : 1.1,
       { min, from: model.resumeAt ?? min, once: true, discrete: true }) : () => {};
+  const adjustable = model.scan?.adjustable;
   const go = (value) => {
     play();
-    set({ [key]: Math.min(max, Math.max(min, Math.round(value))) });
+    if (adjustable) {
+      const nearer=value<=(state.lower+state.upper)/2?"lower":"upper";
+      set({[nearer]:value});
+    } else set({ [key]: Math.min(max, Math.max(min, Math.round(value))) });
   };
-  const changes = steps.map((s) => button(s.label, () => go(s.set[key]), false, row));
+  const changes = steps.map((s) => button(s.label, () => adjustable ? set(s.set) : go(s.set[key]), false, row));
   if (model.resumeAt !== undefined) button("回看原操作", () => go(0), false, row);
   if (kind === "portion") block(row, "hint").textContent = "点击绿色条带改变第二组";
-  if (kind === "index") block(row, "hint").textContent = "点击叶页中的键试查";
+  if (kind === "index") block(row, "hint").textContent = adjustable ? "点叶键移动较近的端点" : model.scan ? "点选扫描路径中的叶页跳转" : "点击叶页中的键试查";
   const back = button("上一步", () => go(state[key] - 1)),
     next = button("下一步", () => go(state[key] + 1));
-  if (kind === "draws") {
-    row.hidden = true;
-    row.style.display = "none";
+  if (kind === "draws" || adjustable) {
+    if (adjustable) {
+      const {min,max}=controls[0];
+      control("lower",controls[0].label,min,max,1,"",v=>({upper:Math.max(v,state.upper)}));
+      control("upper",controls[1].label,min,max,1,"",v=>({lower:Math.min(v,state.lower)}));
+    } else {
+      row.hidden = true;
+      row.style.display = "none";
+    }
     back.hidden = next.hidden = true;
     back.style.display = next.style.display = "none";
   } else control(key, label, min, max, 1, unit);
+  const matches=s=>s.set[key]===state[key] && (!adjustable || s.set.upper===state.upper);
   const cues = Object.fromEntries(steps.map(({ set }, i) => ["stop" + i, () => ({ ...set })]));
-  let prev, frame;
+  let prev, prevUpper, frame;
   if (kind === "mixture") {
     let small = diagram.clientWidth < 540;
     const landmarks = () => {
@@ -157,24 +169,26 @@ export function discreteScene(lab) {
       set(scene.defaults);
     },
     chapter() {
-      const k = steps.findIndex((s) => s.set[key] === state[key]);
+      const k = steps.findIndex(matches);
       return k < 0 ? undefined : k;
     },
     render() {
-      if (frame && state[key] === prev) return frame.read;
+      if (frame && state[key] === prev && state.upper===prevUpper) return frame.read;
       frame = model.frame(state);
       prev = state[key];
+      prevUpper=state.upper;
       const focus = diagram.contains(document.activeElement) ? document.activeElement.dataset.target : null;
       [title.textContent, tag.textContent] = captions[kind](model, frame);
       diagram.replaceChildren();
-      views[kind](diagram, model, frame, go);
+      const visible=adjustable?{...model,scan:{...model.scan,interval:frame.interval,last:frame.cursor}}:model;
+      views[kind](diagram, visible, frame, go);
       if (focus != null)
         Array.from(diagram.querySelectorAll("[data-target]"))
           .find((e) => e.dataset.target === focus)
           ?.focus({ preventScroll: true });
       back.disabled = prev <= min;
       next.disabled = prev >= max;
-      changes.forEach((item, i) => item.setAttribute("aria-pressed", String(steps[i].set[key] === prev)));
+      changes.forEach((item, i) => item.setAttribute("aria-pressed", String(matches(steps[i]))));
       lab.status.textContent = model.resumeAt !== undefined
         ? memoryDetail(model, frame)
         : explainFrame(kind, model, frame);

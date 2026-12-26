@@ -1,3 +1,5 @@
+import { heapTrace } from "../labs/heap-model.mjs";
+import { mergeTrace } from "../labs/merge-model.mjs";
 // Exercise the same solvers as a drag on the canvas; verify their outputs
 // independently before serialising the interactive scene.
 import { statisticsReadings } from "../labs/statistics.mjs";
@@ -10,7 +12,7 @@ import { auditStage } from "./stage-audit.mjs";
 import { extraLive, extraControls } from "./extra-probes.mjs";
 import { triangleReadings } from "../labs/triangle-pair.mjs";
 import { fourierReadings } from "../labs/fourier-square.mjs";
-import { marketCeiling } from "../labs/models.mjs";
+import { binarySearch, binaryReading, beatReading, marketCeiling } from "../labs/models.mjs";
 import { curveAreaReadings } from "../labs/curve-area.mjs";
 import { circuitReadings } from "../labs/lamps.mjs";
 import { sequenceReading } from "../labs/progression.mjs";
@@ -72,7 +74,11 @@ export function liveConcept(kind, input, p) {
     case "linkage":
       return { measurements: liveLinkage(input, p) };
     case "neutralization":
-      return { measurements: ions(p.addedVolume, input.acid) };
+      return { measurements: ions(p.addedVolume, input.acid,input) };
+    case "binary": return {measurements:binaryReading(binarySearch(input.items,p.target,input),p.step)};
+    case "beat": return {measurements:beatReading(p)};
+    case "heapSort": return {measurements:heapTrace(input).frames[p.step].read};
+    case "mergeSort": return {measurements:mergeTrace(input).frames[p.step].read};
     case "sorting": {
       const trace = sortingTrace(input),
         step = Math.round(p.step);
@@ -91,7 +97,7 @@ export function liveConcept(kind, input, p) {
       return { measurements: opticalBenchReadings(p) };
     case "division": {
       const anchor = input.mode ? input.phases[p.step].anchor : p.step;
-      return { measurements: divisionCounts(input.diploid, anchor) };
+      return { measurements: divisionCounts(input.diploid, anchor, input.compare) };
     }
     case "transformer":
       return { measurements: { rows: attentionExample(p.mode, p.head, p.mask, p.scale) } };
@@ -156,8 +162,10 @@ function controls(kind, p, input) {
       ];
       return [...new Set(angles)].map((angle) => ({ ...p, angle }));
     }
-    case "neutralization":
-      return [...new Set([p.addedVolume, 0, 24.99, 25, 25.01, 50])].map((addedVolume) => ({ addedVolume }));
+    case "neutralization": {
+      const v=input.volume??25;
+      return [...new Set([p.addedVolume, 0, v-.01, v, v+.01, 2*v])].map((addedVolume) => ({ addedVolume }));
+    }
     case "opticalBench": {
       const keys =
         input.mode === "pair"
@@ -179,6 +187,10 @@ function controls(kind, p, input) {
               states.push({ ...p, mode, head, scale, mask, panel: 1 });
       return states;
     }
+    case "binary": return binarySearch(input.items,p.target,input).map((_,step)=>({...p,step}));
+    case "beat": return [p,{...p,f2:p.f1},{...p,f1:p.f2,f2:p.f1}];
+    case "heapSort": return heapTrace(input).frames.map((_,step)=>({step}));
+    case "mergeSort": return mergeTrace(input).frames.map((_,step)=>({step}));
     case "sorting":
     case "workshop":
       return [p];

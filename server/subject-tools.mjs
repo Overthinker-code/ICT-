@@ -137,7 +137,7 @@ export function presentationIntent(query) {
 }
 // “模型怎么生成一句话” describes the object of study, not a length limit.
 export function shortAnswerRequested(query) {
-  return /(?:用|限|不超过|控制在|只需|只要|只说|最多|请|^)[一两二三123]句|[一两二三123]句话?(?:就行|就好|即可|足够|之内|以内|概括|介绍|解释|说明|讲清|说清|回答)/.test(query);
+  return /(?:仅|只)(?:需|要|用)?(?:答|回答|输出)(?:有或没有|是或否|对或错|有无|对错|是否|是非)|(?:用|限|不超过|控制在|只需|只要|只说|最多|请|^)[一两二三123]句|[一两二三123]句话?(?:就行|就好|即可|足够|之内|以内|概括|介绍|解释|说明|讲清|说清|回答)/.test(query);
 }
 // Parameter changes with a requested numerical readout need a solver.
 // A process diagram can describe the mechanism but cannot run this trial.

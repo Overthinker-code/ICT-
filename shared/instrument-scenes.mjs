@@ -44,10 +44,51 @@ export const instruments={
     ["period","一个完整周期","比较质点和波峰各自走过的距离。"],
   ]},
 };
+// Keep each controlled change identical in the lesson and in the optical
+// bench. Named colours without a specified wavelength use reference values.
+export function slitSweep(scene){
+  const p=scene?.parameters;
+  if(scene?.type!=="double_slit"||!p||p.panel!==0||p.duality||p.marked||p.blocked||p.slitWidth)return;
+  const raw=scene.source?.originalText;
+  if(typeof raw!=="string"||![p.wavelength,p.distance,p.separation].every(v=>Number.isFinite(v)&&v>0))return;
+  const text=raw.normalize("NFKC").replace(/\s/g,"");
+  if(!text||/遮|挡|路径|单光子|一颗|衍射|单缝|白光|混合|同时照|叠加|紫外|红外/.test(text))return;
+  const colors={红:650,橙:610,黄:580,绿:530,蓝:470,紫:410};
+  const named=[...new Set(Array.from(text.matchAll(/([红橙黄绿蓝紫])(?=光|色光|[、和与及,红橙黄绿蓝紫])/g),m=>m[1]))];
+  const explicit=Array.from(text.matchAll(/(\d+(?:\.\d+)?)(?:nm|纳米)/gi),m=>Number(m[1]));
+  const values=explicit.length?explicit:named.map(c=>colors[c]);
+  if(named.length>2||values.length>2||values.some(v=>v<380||v>780)||named.length&&explicit.length)return;
+  const d=p.separation;
+  const gap=/缝(?:间)?距(?:离)?|两缝间隔/.test(text);
+  const less=gap&&/缝(?:间)?距.{0,8}(?:减小|缩小|变小|减半|变窄)|缩小.{0,5}缝距/.test(text);
+  const more=gap&&/缝(?:间)?距.{0,8}(?:增大|加大|变大|加倍|变宽)|(?:增大|拉大).{0,5}缝距/.test(text);
+  if(less&&more||values.length<2&&!less&&!more)return;
+  const label=i=>named[i]?named[i]+"光":"单色光";
+  const first=values[0]??p.wavelength;
+  const stages=[{key:"slits",wavelength:first,separation:d,label:label(0)}];
+  if(values.length===2&&values[0]!==values[1]){
+    stages.push({key:"colour",wavelength:values[1],separation:d,label:label(1)});
+  }
+  const changed=less?d/2:d*2;
+  if((more||less)&&changed>=.01&&changed<=10){
+    stages.push({...stages.at(-1),key:"gap",separation:changed});
+  }
+  // The instrument labels angles outside |y/L| <= 0.05 as extrapolated.
+  // Do not teach a precise first-order spacing outside that window.
+  if(stages.some(s=>s.wavelength*.001/s.separation>50))return;
+  return stages.length>1?stages:undefined;
+}
+
 export function instrumentSteps(scene){
   if(!Object.hasOwn(instruments,scene?.type))return;
   if(scene.type==="double_slit" || scene.type==="photoelectric"){
     const p=scene.parameters??{};
+    const sweep=slitSweep(scene);
+    if(sweep)return sweep.map(({key,wavelength,label,separation})=>[
+      key,key==="slits"?"从中央量到相邻亮纹":key==="colour"?"换用 "+wavelength+" nm "+label:
+        separation>p.separation?"增大缝距":"减小缝距",
+      "波长 "+wavelength+" nm，缝距 "+separation+" mm。读出第一条亮纹到中央的距离。",
+    ]);
     if(scene.type==="double_slit"&&(p.slitWidth>0||p.blocked)&&p.panel!==2){
       const single=["single","遮住一条缝","比较单缝的宽亮带与双缝细条纹，再找单缝衍射第一暗纹。"];
       const stages=p.blocked?[single,wave[1],wave[2]]:p.marked?[wave[2],wave[1],single]:

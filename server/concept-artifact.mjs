@@ -119,7 +119,7 @@ export function buildConceptArtifact(lab) {
   const quantities=kind==="discreteScene" && input.source?.kind==="mixture"
     ? mixtureQuantities(input.source.unit) : lab.quantities;
   const data=JSON.stringify({kind,title,defaults,quantities,input}).replaceAll("<","\\u003c");
-  const main= ["binary","recursion","signal","sorting","journey","workshop"].includes(kind)||isProgramKind(kind) ? "<main data-interactive-timeline>" : "<main>";
+  const main= ["binary","recursion","signal","heapSort","mergeSort","sorting","journey","workshop"].includes(kind)||isProgramKind(kind) ? "<main data-interactive-timeline>" : "<main>";
   return {
     server:"visual",tool:kind,title,topic:title,defaults,quantities:{...observedParameters(lab),...quantities},preferenceKeys:[],
     parameterKeys:Object.keys(defaults),measurementKeys:Object.keys(quantities),summary:lab.opening,

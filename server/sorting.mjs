@@ -1,8 +1,9 @@
+import { withoutRepeatedReferences } from "./sequence-input.mjs";
 import { sortNames, sortingTrace } from "../labs/sorting.mjs";
 
 const methods = [
-  ["insertion", /(?:直接)?插入排序|\binsertion sort\b/i],
-  ["bubble", /冒泡排序|\bbubble sort\b/i],
+  ["insertion", /(?:直接)?插入排序|插排(?=法|时|过程|算法|排序|演示|可视化|把|这|[\s，,：:\[])(?=.*(?:数组|暂存|序列|排序|逐格|同值|[0-9]\s*[,、]))|直接插入法|插入排序法|\binsertion sort\b/i],
+  ["bubble", /(?:冒泡|气泡)排序|冒泡法|\bbubble sort\b/i],
   ["selection", /(?:简单|直接)?选择排序|\bselection sort\b/i],
 ];
 const number = /[+-]?(?:\d+(?:\.\d+)?|\.\d+)/g;
@@ -52,7 +53,13 @@ export function sortingLesson(query, previous) {
 
   const matches = [...q.matchAll(list)];
   if (matches.length > 1) return null;
-  const body = q.replace(list, "#");
+  const count = q.match(/(?:这|那|共|有)([一二两三四五六七八九十]|\d+)\s*个(?:数|元素|整数)/);
+  if (count && matches.length) {
+    const expected = Number(count[1]) || "一二三四五六七八九十".indexOf(count[1].replace("两","二")) + 1;
+    if (matches[0][0].match(number).length !== expected) return null;
+    q = q.replace(count[0],"");
+  }
+  const body = withoutRepeatedReferences(q.replace(list, "#"), matches[0]?.[0].match(number).map(Number));
   if (
     /\d|[.+-]#|#[.+-]|[一二三四五六七八九零十 两]\s*[、,]\s*[一二三四五六七八九零十]|[a-z]\s*[,、]|[,、]\s*[a-z]\b/i.test(
       body,

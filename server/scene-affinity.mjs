@@ -108,7 +108,7 @@ const contracts = [
     /(?:[-+]?\d+(?:[./]\d+)?)[、，,\s和与至]{1,4}[-+]?\d/,
     /小数|分数|排|大小|比|标出|标到|放在|指出|谁大|谁小|compare|order|mark/i,
   ],
-  ["discrete:index", /B\s*(?:\+|plus)\s*(?:树|tree)/i, /查找|查询|搜索|检索|路由|路径|search|lookup/i, /\d/],
+  ["discrete:index", /B\s*(?:\+|plus)\s*(?:树|tree)/i, /查找|查询|搜索|检索|路由|路径|扫描|链扫|点查|between|range|search|lookup|scan/i, /\d/],
   [
     "discrete:merge",
     /哈夫曼|赫夫曼|霍夫曼|最优合并|Huffman|optimal merge/i,
@@ -357,7 +357,7 @@ const incompatible = {
   "discrete:marks": /函数|解集|不等|实根|坐标系|直线方程|场强|电荷|运动|轨迹|斜率|区间端点|绝对值|幂|对数|温度变化/,
   "discrete:parts": /纵轴|纵坐标|截断|柱[形状]图|条形图|饼图|均匀混合|抽出|补水|换水|倒掉|合做|工程队|补充|又加|增加|翻倍|概率|随机|利率|浓度|水箱|等比数列|切成.{0,9}(?:三角形|圆形|方形)|轨迹|分段函数|细胞|血|遗传/,
   "discrete:index":
-    /插入|删除|分裂|重平衡|区间查询|范围查询|范围搜索|四阶|四层|insert|delete|range (?:scan|search)/i,
+    /插入|删除|分裂|重平衡|反向|倒序|降序|重复键|非唯一|[一二四五六七八九十0-24-9]\s*(?:阶|层)|insert|delete|duplicate|reverse|descending|split/i,
   "discrete:merge": /三叉|多叉|自适应|三元|动态编码|adaptive|ternary/i,
   "discrete:portion": /三组|三批|三个地区|置信|检验|复合增长|标准差|回归|合计|概率|贝叶斯/,
   "discrete:dial": /速度|速比|接触|传动比|凸轮|停歇角|加速|齿轮组|rpm|velocity/i,
