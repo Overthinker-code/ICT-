@@ -68,8 +68,14 @@ export function arrange(captions, obstacles, view, cache = new Map()) {
         let rank = ring * 12 + i + (old && old.direction !== i ? 19 : 0);
         const len = Math.hypot(lead.x - a.x, lead.y - a.y);
         rank += Math.max(0, radius + 5 - len) * 28 + len * 0.1;
+        // Collision costs only increase. Long trails and linkages can have
+        // hundreds of small exclusions; skip losing positions early.
+        if (rank >= cost) continue;
         for (const other of placed) rank += overlap(box, other.box, 3) * 45;
-        for (const other of obstacles) rank += overlap(box, other, 1) * (0.6 * (other.weight ?? 1));
+        for (const other of obstacles) {
+          if (rank >= cost) break;
+          rank += overlap(box, other, 1) * (0.6 * (other.weight ?? 1));
+        }
         if (rank < cost) {
           best = { ...item, box, lead, len, direction: i };
           cost = rank;

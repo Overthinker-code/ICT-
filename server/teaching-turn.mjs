@@ -446,7 +446,7 @@ export async function writeAnswer(context, entry, { signal, emit, checkpoint }, 
         const contrast=prediction(lab,lab.defaults);
         const more=await liveFigure({solved:{title:lab.title,explanation:text,heading,
           ...(result.verification?.checked && preparedGuides.has(lab.kind)
-            ? {checkedLesson:result.verification.scope}:{}),
+            ? {checkedLesson:result.verification.scope,observedSteps:lesson.steps}:{}),
           ...(contrast && {verifiedTrial:{operation:contrast.prompt,observation:contrast.result}}),
           controls:Object.fromEntries(result.parameterKeys.flatMap(key=>{
             const field=result.quantities[key];

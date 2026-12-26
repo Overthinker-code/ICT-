@@ -9,8 +9,12 @@ const measured = new Set([
   "graph_vision",
   "graph_readings",
   "stage_check",
+  "scene_review",
+  "scene_spec",
   "visual_plan",
   "architecture-plan",
+  "figure-narration",
+  "figure-guide",
 ]);
 const metric = (ms) => Number.isFinite(ms) && ms >= 0 && ms <= 86400000;
 
@@ -33,12 +37,22 @@ export async function recordInvocation(channel, send) {
 }
 
 export function observeLesson(created) {
+  const steps=[];
   const invocations = {},
     phases = {},
     elapsed = {};
   function observe(event) {
     if (event.type === "turn-timing" && measured.has(event.stage) && metric(event.duration)) {
       phases[event.stage] = (phases[event.stage] ?? 0) + Math.round(event.duration);
+    }
+    if(event.type==="turn-timing" && ["model","figure-guide","figure-narration","scene_review"].includes(event.stage)
+       && metric(event.duration) && steps.length<16) {
+      const step={stage:event.stage,duration:Math.round(event.duration)};
+      for(const key of ["calls","firstReasoningMs","firstTextMs","attempts","outputTokens","menuSize","probes"])
+        if(metric(event[key]))step[key]=Math.round(event[key]);
+      if(["length","stop","tool_calls","reasoning-deadline","invalid-tool","failed","timeout","consistent","unavailable","conflict"].includes(event.finish))
+        step.finish=event.finish;
+      steps.push(step);
     }
     const ms = event.at - created;
     if (!metric(ms)) return;
@@ -52,6 +66,7 @@ export function observeLesson(created) {
       if (!Object.keys(invocations).length && elapsed.canvas == null && !Object.keys(phases).length) return;
       return {
         phases: { ...phases },
+        ...(steps.length && {steps:structuredClone(steps)}),
         invocations: structuredClone(invocations),
         ...elapsed,
         ...(metric(at - created) && { total: at - created }),

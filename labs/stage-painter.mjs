@@ -1,3 +1,4 @@
+import { alignedLabels, stageFinish } from "./stage-finish.mjs";
 import { paintLevels } from "./stage-levels-painter.mjs";
 import { paintIntersections } from "./stage-intersections.mjs";
 import { paintSurface } from "./stage-surface.mjs";
@@ -57,6 +58,7 @@ export function paintStage(ctx, view, shot, { input, paths, cache, measure, sele
   const { screen, scale, width: w, height: h } = view;
   const rail = input.chain?.rail && railMotion(input.chain);
   const sliderColor = rail && !shot.vars.reachable ? "#ab4867" : "#0c7770";
+  const footings = new Map();
   const annotations = [],
     objects = [{ x: w - (input.balance ? 96 : input.slider ? 246 : 166), y: 0, w: input.balance ? 96 : input.slider ? 246 : 166, h: 43, weight: 70 }],
     holes = [];
@@ -103,6 +105,8 @@ export function paintStage(ctx, view, shot, { input, paths, cache, measure, sele
       ctx.stroke();
     }
   }
+  const finish = ctx.canvas?.ownerDocument?.documentElement.dataset.look === "mist"
+    ? stageFinish(ctx, { dot, segment, line }) : null;
   function arrow(a, b, color, size = 9, solid = true) {
     const dx = b.x - a.x,
       dy = b.y - a.y,
@@ -154,8 +158,11 @@ export function paintStage(ctx, view, shot, { input, paths, cache, measure, sele
   function drawRail(a, b, along) {
     // The centreline is the exact locus of the slider pin. The tinted
     // pieces are intersections with the annulus, including isolated points.
-    segment(a, b, "#7f989d", 11);
-    segment(a, b, "#e8f1f2", 9);
+    if (finish) finish.bead(a, b, "#496679", "#dce9ef", 14, along);
+    else {
+      segment(a, b, "#7f989d", 11);
+      segment(a, b, "#e8f1f2", 9);
+    }
     segment(a, b, "#cc7b87", 3.2);
     for (const [from, to] of rail.ranges)
       segment(along(from / rail.length), along(to / rail.length), "#258b7d", 3.3);
@@ -178,7 +185,10 @@ export function paintStage(ctx, view, shot, { input, paths, cache, measure, sele
     ctx.save();
     ctx.translate(p.x, p.y);
     ctx.rotate(Math.atan2(-rail.v, rail.u));
-    box({ x:-19, y:-10, w:38, h:20 }, 4, "#f9ffff", sliderColor, 1.8);
+    const coat = finish?.linear({x:0,y:-10}, {x:0,y:10}, [
+      [0,"#e1eef4"], [.27,"#fff"], [.68,"#f0fcff"], [1,"#acc5d2"],
+    ]);
+    box({ x:-19, y:-10, w:38, h:20 }, 4, coat ?? "#f9ffff", sliderColor, 1.8);
     for (const side of [-1, 1]) {
       const x = side * 13;
       segment({x:x-3,y:0}, {x:x+3,y:0}, sliderColor, 1.6);
@@ -208,8 +218,12 @@ export function paintStage(ctx, view, shot, { input, paths, cache, measure, sele
       return;
     }
     if (rail && o.type === "track") return drawRail(a, b, along);
-    if (rail && o.type === "guide" && o.refs.includes("K")) {
+    if ((rail || (finish && input.chain)) && o.type === "guide" && o.refs.includes("K")) {
       segment(a, b, "#4c74adbe", 2, [6, 5]);
+      if (finish && !rail && o.refs[1] === "K") {
+        dot(b, 5, "#fff", "#4c74ad", 2);
+        objects.push(rect(b, 12, 12));
+      }
       avoidLine(a, b, 4);
       return;
     }
@@ -226,7 +240,10 @@ export function paintStage(ctx, view, shot, { input, paths, cache, measure, sele
       const pitch = (2 * Math.PI * o.r * scale) / count;
       const tooth = o.r * scale * Math.min(0.19, 1.65 / count);
       const base = tooth * 2.4;
-      const shape = [along(0, -base), along(0, -tooth)];
+      // The rolling protocol orders the rack along the positive pitch tangent.
+      // Its screen-space left normal points away from the wheel: the backing
+      // lies at +base, the tips point toward the wheel at negative offsets.
+      const shape = [along(0, base), along(0, tooth)];
       // Both wheel and rack use the same physical pitch. In an enlarged
       // view, bound work to the teeth that can intersect the viewport.
       const pixel = ((w / 2 - a.x) * u + (h / 2 - a.y) * v) / len;
@@ -241,26 +258,35 @@ export function paintStage(ctx, view, shot, { input, paths, cache, measure, sele
             [0.65, 0.9],
             [0.8, -1],
           ])
-            shape.push(along(((k + q) * pitch) / len, tooth * height));
+            shape.push(along(((k + q) * pitch) / len, -tooth * height));
         }
-      shape.push(along(1, -tooth), along(1, -base));
-      poly(shape, tint, c, 1.45);
+      shape.push(along(1, tooth), along(1, base));
+      const coat = finish?.linear(along(.5,-tooth), along(.5,base), [
+        [0,"#fff"], [.58,tint], [.67,"#fff"], [1,c+"9d"],
+      ]);
+      poly(shape, coat ?? tint, c, 1.45);
       segment(a, b, c + "80", 1, [4, 4]);
-      avoidLine(along(0, -tooth), along(1, -tooth), Math.max(6, base));
+      avoidLine(along(0, tooth), along(1, tooth), Math.max(6, base));
     } else if (o.type === "rod") {
       // At the inner limit both rods lie on the very same line. Vary their
       // widths so both outlines remain visible without offsetting the pins.
       const nested = rail ? shot.vars.reach === rail.inner : input.span && shot.vars.reach === input.span.lower;
       const width = nested ? (o.refs[0] === (rail ? "O" : "A") ? 16 : 7) : 11;
-      segment(a, b, c, width);
-      segment(a, b, tint, width - 4);
-      segment(along(0.03, 1.3), along(0.97, 1.3), "#ffffffb8", 1.6);
+      if (finish) finish.bead(a, b, c, tint, nested ? width : 14, along);
+      else {
+        segment(a, b, c, width);
+        segment(a, b, tint, width - 4);
+        segment(along(0.03, 1.3), along(0.97, 1.3), "#ffffffb8", 1.6);
+      }
       holes.push([a, c], [b, c]);
     } else if (o.type === "rope") segment(a, b, c, 2.7);
     else if (o.type === "spring") {
       const k = 18,
         amp = Math.min(8, len * 0.17);
-      line(
+      if (finish) {
+        finish.coil(a, b, c, tint, along, len, amp);
+        if (o.label && Math.abs(a.x - b.x) < .5) footings.set(o.index, a.y > b.y ? a : b);
+      } else line(
         [
           a,
           along(0.14),
@@ -272,19 +298,25 @@ export function paintStage(ctx, view, shot, { input, paths, cache, measure, sele
         2.1,
       );
     } else if (o.type === "arrow" || o.type === "ray") {
-      if (o.type === "ray") segment(a, b, c + "21", 7);
+      if (o.type === "ray") {
+        if (finish) finish.ray(a, b, c, along);
+        else segment(a, b, c + "21", 7);
+      }
       segment(a, b, c, o.type === "arrow" ? 2.8 : 1.9);
       arrow(a, rail ? along(Math.max(0, 1 - 18 / len)) : o.type === "arrow" ? b : along(0.61), c);
     } else if (o.type === "band") segment(a, b, c + "45", 12);
     else segment(a, b, c, 2);
-    if (o.type !== "guide" && o.type !== "band") avoidLine(a, b, o.type === "rod" ? 11 : 6);
-    label(o.index, o.label, center, c, o.type === "spring" ? 9 : 4);
+    const spring = o.type === "spring", rod = o.type === "rod";
+    const clearance = finish ? (rod ? 17 : spring ? 22 : 6) : (rod ? 11 : 6);
+    if (o.type !== "guide" && o.type !== "band") avoidLine(a, b, clearance);
+    label(o.index, o.label, center, c, spring || (finish && rod) ? 9 : 4);
   }
   function rotating(o, p, r, c, tint) {
     ctx.save();
     ctx.translate(p.x, p.y);
     ctx.rotate(-(o.angle ?? 0));
     const z = { x: 0, y: 0 };
+    const metal = finish?.roller(r, c, tint, o.angle ?? 0);
     if (o.type === "gear") {
       const count = o.teeth ?? 16;
       const dr = Math.min(0.19, 1.65 / count);
@@ -300,19 +332,20 @@ export function paintStage(ctx, view, shot, { input, paths, cache, measure, sele
           const a = (2 * Math.PI * (k + q)) / count;
           outline.push({ x: r * f * Math.cos(a), y: r * f * Math.sin(a) });
         }
-      poly(outline, tint, c, 1.55);
+      poly(outline, metal ?? tint, c, 1.55);
       ctx.setLineDash([4, 4]);
       dot(z, r, null, c + "96", 0.9);
       ctx.setLineDash([]);
       if (r > 20) dot(z, r * 0.73, "#ffffffa9", c + "64");
     } else {
-      dot(z, r, tint + "88", c, 2.5);
+      dot(z, r, metal ?? tint + "88", c, 2.5);
       for (let i = 0; i < 6; i++) {
         const a = (i * Math.PI) / 3;
         segment(z, { x: Math.cos(a) * r * 0.91, y: Math.sin(a) * r * 0.91 }, c + "90", 1.5);
       }
     }
     segment(z, { x: r * 0.86, y: 0 }, c, 2.5);
+    finish?.hub(z, r, c, tint);
     dot({ x: r * 0.86, y: 0 }, Math.min(r * 0.13, 4.6), c, "white", 1.5);
     ctx.restore();
     if (input.rigging?.kind === "pulley" && input.rigging.wheel === o.index) {
@@ -342,10 +375,19 @@ export function paintStage(ctx, view, shot, { input, paths, cache, measure, sele
       if (liquid) {
         const y = H / 2 - liquid;
         const layer = ctx.createLinearGradient(0, y, 0, H / 2);
-        layer.addColorStop(0, c + "44");
-        layer.addColorStop(1, c + "91");
+        const alpha = value => Math.round(value).toString(16).padStart(2,"0");
+        const shade = Math.min(1,Math.max(0,o.shade ?? 0));
+        layer.addColorStop(0,c+(o.shade==null?"44":alpha(20+143*shade)));
+        layer.addColorStop(1,c+(o.shade==null?"91":alpha(52+178*shade)));
         ctx.fillStyle = layer;
         ctx.fillRect(-W / 2, y, W, liquid);
+        if(finish && W>24 && liquid>3) {
+          const gloss=ctx.createLinearGradient(-W/2,0,W/2,0);
+          for(const [offset,opacity] of [[0,"03"],[.09,"59"],[.23,"0c"],[.76,"03"],[.93,"2d"],[1,"00"]])
+            gloss.addColorStop(offset,"#ffffff"+opacity);
+          ctx.fillStyle=gloss;
+          ctx.fillRect(-W/2,y,W,liquid);
+        }
         segment({ x: -W / 2, y }, { x: W / 2, y }, c, 2);
       }
       line(
@@ -365,7 +407,9 @@ export function paintStage(ctx, view, shot, { input, paths, cache, measure, sele
     } else if (o.type === "lens") {
       ctx.beginPath();
       ctx.ellipse(0, 0, W / 2, H / 2, 0, 0, 2 * Math.PI);
-      ctx.fillStyle = tint + "ad";
+      ctx.fillStyle = finish?.linear({x:-W/2,y:0}, {x:W/2,y:0}, [
+        [0,c+"72"], [.19,"#fffffff4"], [.6,tint+"65"], [1,c+"8e"],
+      ]) ?? tint + "ad";
       ctx.fill();
       ctx.strokeStyle = c;
       ctx.lineWidth = 1.7;
@@ -571,12 +615,14 @@ export function paintStage(ctx, view, shot, { input, paths, cache, measure, sele
   ctx.save();
   ctx.lineJoin = "round";
   ctx.lineCap = "round";
-  ctx.fillStyle = "#fbfdfd";
+  ctx.fillStyle = finish?.linear({x:0,y:0}, {x:w*.48,y:h}, [
+    [0,"#eff6fb"], [.5,"#fcfeff"], [1,"#eaf3f8"],
+  ]) ?? "#fbfdfd";
   ctx.fillRect(0, 0, w, h);
   const unit = niceScale(scale),
     grid = (scale * unit) / 2;
   const origin = screen({ x: 0, y: 0 });
-  ctx.fillStyle = "#c7d9d7";
+  ctx.fillStyle = finish ? "#4c708e35" : "#c7d9d7";
   for (let x = ((origin.x % grid) + grid) % grid; x < w; x += grid)
     for (let y = ((origin.y % grid) + grid) % grid; y < h; y += grid) {
       ctx.fillRect(x - 0.7, y - 0.7, 1.4, 1.4);
@@ -688,6 +734,13 @@ export function paintStage(ctx, view, shot, { input, paths, cache, measure, sele
     }
     const P = screen(shot.points.P),
       B = screen(shot.points.J);
+    const missing = rail ? !shot.vars.reachable : shot.measurements.residual > 1e-8;
+    if (finish && !missing) {
+      // The two assembly branches span opposite sides of the same chord.
+      // Highlight the active triangle without closing a missing constraint.
+      const shade = finish.linear(o, P, [[0,"#3274c217"],[1,"#138f811b"]]);
+      poly([o, B, P], shade, "transparent");
+    }
     const angle = Math.atan2(B.y - o.y, B.x - o.x);
     if (Math.abs(angle) > 0.08) {
       segment(o, shift(o, Math.min(a * scale * 0.85, 57), 0), "#7d8c9280", 1, [3, 3]);
@@ -697,7 +750,6 @@ export function paintStage(ctx, view, shot, { input, paths, cache, measure, sele
       ctx.lineWidth = 1.6;
       ctx.stroke();
     }
-    const missing = rail ? !shot.vars.reachable : shot.measurements.residual > 1e-8;
     if (missing) dot(P, 8, null, "#ca576888", 1.45);
     const h1 = rail ? "可达半径" : missing ? "超出可达范围" : "可达区域";
     const s =
@@ -752,6 +804,28 @@ export function paintStage(ctx, view, shot, { input, paths, cache, measure, sele
   }
   if (input.transmission) drawTransmission(input.transmission);
   const visible = input.transmission ? [] : shot.objects.slice();
+  // Canvas clipping is independent of the area solver. Use the same moving
+  // objects for both boundaries so the highlight follows camera and handles.
+  for (const r of input.readings ?? []) {
+    if (!r.overlap) continue;
+    const pair=r.overlap.map(name=>visible.find(o=>input.objects[o.index].shape===name));
+    if (pair.some(o=>!o)) continue;
+    ctx.save();
+    for(const shape of pair) {
+      const [p,...rest]=shape.nodes.map(screen);
+      ctx.beginPath();
+      if(shape.type==="circle") ctx.arc(p.x,p.y,shape.r*scale,0,2*Math.PI);
+      else {
+        ctx.moveTo(p.x,p.y);
+        for(const q of rest)ctx.lineTo(q.x,q.y);
+        ctx.closePath();
+      }
+      ctx.clip();
+    }
+    ctx.fillStyle="#0c998f55";
+    ctx.fillRect(0,0,view.width,view.height);
+    ctx.restore();
+  }
   for (const o of visible.sort((a, b) => (ranks[a.type] ?? 0) - (ranks[b.type] ?? 0))) {
     const nodes = o.nodes.map(screen),
       p = nodes[0];
@@ -785,18 +859,28 @@ export function paintStage(ctx, view, shot, { input, paths, cache, measure, sele
       const grad = ctx.createRadialGradient(p.x - r * 0.28, p.y - r * 0.34, r * 0.05, p.x, p.y, r);
       grad.addColorStop(0, "#fff");
       grad.addColorStop(0.24, tint);
-      grad.addColorStop(1, c);
+      if (finish) {
+        grad.addColorStop(.78, c);
+        grad.addColorStop(.94, ink);
+        grad.addColorStop(1, tint);
+      } else grad.addColorStop(1, c);
       dot(p, r, grad, c, 1.25);
     } else if (o.type === "source") {
-      dot(p, 14, c + "29");
+      if (finish) dot(p, 25, finish.radial(p, 25, [[0,c+"8a"],[1,c+"00"]]));
+      else dot(p, 14, c + "29");
       dot(p, 8, tint, c, 2);
       dot(p, 4, c);
       r = 13;
     } else if (o.type === "pin") {
-      poly([shift(p, 0, -3), shift(p, 10, 13), shift(p, -10, 13)], tint, c, 1.7);
-      segment(shift(p, -13, 13), shift(p, 13, 13), ink, 1.7);
+      if (finish) {
+        poly([shift(p, 0, -6), shift(p, 14, 15), shift(p, -14, 15)], tint, c, 1.7);
+        box({x:p.x-17, y:p.y+13, w:34, h:4}, 1.5, ink);
+      } else {
+        poly([shift(p, 0, -3), shift(p, 10, 13), shift(p, -10, 13)], tint, c, 1.7);
+        segment(shift(p, -13, 13), shift(p, 13, 13), ink, 1.7);
+      }
       holes.push([p, c]);
-      r = 11;
+      r = finish ? 17 : 11;
     } else if (rail && o.refs[0] === "T") {
       drawSlider(p);
       r = 18;
@@ -936,8 +1020,11 @@ export function paintStage(ctx, view, shot, { input, paths, cache, measure, sele
     }
   }
   for (const [p, c] of holes) {
-    dot(p, 5.7, "white", c, 1.8);
-    dot(p, 2.2, ink);
+    if (finish) finish.bearing(p, c);
+    else {
+      dot(p, 5.7, "white", c, 1.8);
+      dot(p, 2.2, ink);
+    }
   }
   for (const { id, drag } of input.points)
     if (drag) {
@@ -972,24 +1059,31 @@ export function paintStage(ctx, view, shot, { input, paths, cache, measure, sele
     dot(p,5,"#32699b","white",1.8);
     label("middle","中点 M",p,"#32699b",7,4);
   }
-  const labels = arrange(
-    annotations.sort((a, b) => b.priority - a.priority),
+  const row = alignedLabels(annotations, footings, objects, view);
+  const pending = row.length ? annotations.filter(t => !footings.has(t.id)) : annotations;
+  for (const { box } of row) objects.push({ ...box, weight:70 });
+  const labels = row.concat(arrange(
+    pending.sort((a, b) => b.priority - a.priority),
     objects,
     view,
     cache,
-  );
+  ));
   for (const item of labels) {
     const { anchor: p, box: b, lead, c, s, len, radius } = item;
     if (len > radius + 12) {
       const f = radius / len;
       segment(shift(p, (lead.x - p.x) * f, (lead.y - p.y) * f), lead, c + "9c", 1.05);
     }
-    box(b, 5, "#fffffff0", c + "2b");
+    if (finish) {
+      box({ ...b, y:b.y+1.3 }, 5, "#0c344018");
+      box(b, 5, "#fffffff7", c + "35");
+      finish.label(b, c);
+    } else box(b, 5, "#fffffff0", c + "2b");
     ctx.font = "600 " + (w < 470 ? 12 : 13) + "px" + font;
     ctx.fillStyle = c;
     ctx.textAlign = "center";
     ctx.textBaseline = "middle";
-    ctx.fillText(s, b.x + b.w / 2, b.y + b.h / 2 + 1, b.w - 9);
+    ctx.fillText(s, b.x + b.w / 2 + (finish ? 1 : 0), b.y + b.h / 2 + 1, b.w - 9);
   }
   ctx.restore();
   return labels;

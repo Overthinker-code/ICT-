@@ -147,6 +147,37 @@ const readout = "你是绘语的老师。学习者已经收到随题设算出的
 const deepen = "你是绘语的老师。用户已经看到图和图解讲稿。现在直接回答其中最值得深入的一个难点，用一个具体的例子、推导或反事实说明为什么。优先处理用户追问。紧扣这次图中的对象、数值与单位，明确哪些是示例。优先给出一项学生可以复现实验的对照，解释改变一项条件为什么能检验结论。初始设置只说明开始时的条件，学生可能已经拖动或切换步骤。用“按初始设置”或“若调到”引出数值，不声称知道当前屏幕读数。控制项限于讲稿明确提供的操作。不可另设题目、凭空换参、声称已测量，或把新例子说成当前读数。不要重复图里的步骤，别加客套话。正文通常三至五句；用户要求详解时可逐段推导，覆盖每一问。必要时用 $...$ 数学公式。只输出给学生读的正文。";
 const verifyRow = "你是绘语的老师。上方已展示程序根据本次矩阵重新算出的得分、权重、选中列贡献和行输出。回答本轮的具体疑问，只对照所附原讲解段落与当前读数，说明依据并给出一个可验证的操作。没有原段落时只说能从面板核实的内容。不要编造原文或为找错而找错。标明教学数据，位置从 1 起，若有起始符它也占一个位置。当前设置、行或示例与原文不同本身不代表原文有误。仅在结论确实冲突时引用原话并纠正。无需重算已有数据。通常三到五句，不写标题。";
 
+// The solver already wrote the opening and each visible step. Keep the
+// student's original request as context, not a second instruction to build
+// the same scene. Only renderer-owned observations are passed to the tutor.
+function checkedContinuation(solved, question, material) {
+  material.checked_scope=solved.checkedLesson;
+  const steps=solved.observedSteps;
+  if(steps?.length){
+    const first=material.given.indexOf("**"+steps[0].title+"**\n");
+    if(first>=0){
+      material.given=material.given.slice(0,first).trim();
+      material.observations=steps.map(({title,text})=>[title,text]);
+    }
+  }
+  const guide="你正在接着图解授课。学生已看到 given 中的结论和图上步骤。直接用图中已有的事实解释原因，区分初始设置和观察结果。只写给学生的正文，跟随提问语言，行内数学用 $...$。";
+  if(/详细|完整|推导|证明|逐[步问项条行]|每一|分别|深入|展开讲|列式|举例|推演|derive|proof|prove|detail|step.by.step|in.depth/i.test(question) ||
+      /[?？][^?？]+[?？]/.test(question)){
+    return {
+      lessonGuide:guide+"按原问要求的深度展开，逐一讲清所问的依据和中间推导。已给出的结果可直接引用。",
+      query:question
+    };
+  }
+  material.student_question=question;
+  const focus=solved.verifiedTrial
+    ? "结合 checked_comparison，解释那一步操作为什么会得到所列现象。"
+    : "用图中与学生疑问直接相关的一处变化，讲清它背后的规律。";
+  return {
+    lessonGuide:guide+"上文已按题设完成计算和演示。沿用原条件和数值，不重算、不重述步骤、不另设例题。",
+    query:focus+"接着上文写两三句，点出学生在图上能看出这一点的地方。"
+  };
+}
+
 // One real completion, shared by live teaching scenes and verified numeric labs.
 // Never publish the raw reasoning payload, planning JSON or incomplete cue IDs.
 export async function explainFigure({context,lab,steps=[],solved,signal,emit,makeTurn=createTurn}){
@@ -195,10 +226,8 @@ export async function explainFigure({context,lab,steps=[],solved,signal,emit,mak
   // Diagram annotations are a separate, short rendering pass. The substantive
   // explanation uses the learner-selected reasoning effort.
   const instrument=solved?.server==="physics" && Object.hasOwn(instruments,solved?.scene?.type);
-  const checked=solved?.checkedLesson;
-  if(checked)data.checked_scope=checked;
-  const lessonGuide=checked?
-    "上方讲解已经呈现，given 包含本题的计算结果、讲解和操作。先找出原问仍未解释清楚的地方，直接用图上的证据补足，指出能验证它的一步操作。如果已经回答完整，就用相邻两个状态讲清一个易错点。严格区分起始状态与最终读数。不要另设条件、杜撰控件、重复表格和标题。一般用三至五句话，需要证明或详细推导时才展开。跟随用户语言，行内数学用 $...$。":
+  const continuation=solved?.checkedLesson && checkedContinuation(solved,context.q,data);
+  const lessonGuide=continuation ? continuation.lessonGuide :
     isGuide?teaching:solved.inspection?verifyRow:solved.variant?
     "你是绘语的老师。结合材料里实际展示的词元，挑一个具体位置，沿图追踪它如何读取上下文、如何影响输出，回答这一次的问题。只讨论当前架构，严格区分教学示例和真实模型的权重，别编造注意力数值。用户问整体时，把模块的输入、输出和下一步串起来；若特别问某一层，就说清这一层的计算。给出一个在本图可验证的观察。通常用一两段，不重复提纲；明确要求推导时充分展开。只输出正文，行内数学用 $...$。":
     solved.heading?deepen:instrument ?
@@ -211,8 +240,8 @@ export async function explainFigure({context,lab,steps=[],solved,signal,emit,mak
   if (verifiedScene && solved.scene.type === "double_slit" && solved.scene.parameters.slitWidth) {
     data.comparison = "等强双缝，探针位于中心，固定每条开放狭缝的入射通量。未标记双开、路径完全可分辨的双开、只开一缝的中心强度比为 4:2:1。按相同总探测数归一化后的屏幕分布不能用于比较绝对强度。";
   }
-  const query=checked
-    ? "学生原问："+context.q+"\n结合已显示的结果给出补充说明，直接接着讲。"
+  const query=continuation
+    ? continuation.query
     : verifiedScene
     ? "学生原问："+context.q+"\n已在画布和正文中给出求解与操作步骤，见 given。只补充原问中最值得辨析的一个因果关系，用实际可观察的现象验证。不要重算或重复操作步骤。用三到五句完整说明。若有 comparison，只解释为什么要固定其中的条件，用一句话指出改变条件后的误判。"
     : solved?.operation

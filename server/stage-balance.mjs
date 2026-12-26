@@ -1,13 +1,11 @@
 // A bounded stock with piecewise-constant input and output rates. Compile
 // to the shared scene language once. The verifier below integrates independently.
-const round = (x) => Number(x.toPrecision(12));
 const text = (s, defaultValue) =>
   typeof s === "string" && s.trim() && s.length <= 12 ? s.trim() : defaultValue;
 const require = (yes, message) => {
   if (!yes) throw Error(message);
 };
 const finite = (x, limit = 1e8) => Number.isFinite(x) && x >= 0 && x <= limit;
-const rateName = (key) => (key === "in" ? "流入" : "流出");
 const quantity = (x) => Number(x.toPrecision(6));
 
 function spans(schedule) {
@@ -20,7 +18,7 @@ function spans(schedule) {
     const hit = net > 0 ? (schedule.capacity - level) / net : net < 0 ? -level / net : Infinity;
     const boundary = at + hit;
     if (hit > 0 && boundary <= (stop ?? Infinity) && Number.isFinite(boundary))
-      events.push({ time: round(boundary), kind: net > 0 ? "满载" : "放空" });
+      events.push({ time: boundary, kind: net > 0 ? "满载" : "放空" });
     if (stop !== undefined) {
       level = Math.max(0, Math.min(schedule.capacity, start + (stop - at) * net));
       events.push({ time: stop, kind: "切换流量" });
@@ -57,7 +55,7 @@ export function normalizeBalance(raw) {
   };
   const { pieces } = spans(schedule);
   const last = pieces.at(-1);
-  const end = raw.until ?? round(last.boundary);
+  const end = raw.until ?? last.boundary;
   require(finite(end) && end > 0 && end > last.at, "最后一段不会在有限时间触及边界，请给出观察终点 until。");
   return { ...schedule, until: end };
 }
@@ -74,11 +72,46 @@ export function balanceAt(schedule, time) {
     const q = total + duration * flow;
     const spill = Math.max(q - schedule.capacity, 0),
       lack = Math.max(-q, 0);
-    total = q - spill + lack;
+    total = Math.min(schedule.capacity, Math.max(q, 0));
     excess += spill;
     deficit += lack;
   }
   return { total, excess, deficit, flow };
+}
+
+// flow remains the requested net rate for saved experiments. At an empty
+// reservoir new inflow can still pass straight through, but no more than that.
+// A full reservoir may discharge normally while the surplus spills separately.
+function instantaneous(schedule, time) {
+  const { rates } = schedule;
+  const i = rates.findLastIndex(r => r.at <= time);
+  const { in: incoming, out: demand, at } = rates[i];
+  const start = balanceAt(schedule, at).total;
+  const net = incoming - demand;
+  const dry = net < 0 && time >= at + start / -net;
+  const full = net > 0 && time >= at + (schedule.capacity - start) / net;
+  const discharge = dry ? incoming : demand;
+  return { incoming, demand, discharge, spill: full ? net : 0 };
+}
+
+function flowCaption(name, amount, unit) {
+  const label = name + " " + quantity(amount);
+  return label.length + unit.length <= 22 ? label + unit : label;
+}
+
+function flowUnits({ unit, timeUnit }) {
+  return unit && timeUnit ? unit + "/" + timeUnit : "";
+}
+
+function boundaryNote(schedule, time) {
+  const { demand, discharge, spill } = instantaneous(schedule, time);
+  const units = flowUnits(schedule);
+  if (demand > discharge)
+    return "已放空，流出需求 " + quantity(demand) + units + "，实际流出 " + quantity(discharge) + units +
+      "，缺口 " + quantity(demand-discharge) + units + "。";
+  if (spill)
+    return "已满，实际流出 " + quantity(discharge) + units + "，另有 " + quantity(spill) + units + " 溢出。";
+  return "";
 }
 
 export function verifyBalance(info, frame) {
@@ -92,6 +125,22 @@ export function verifyBalance(info, frame) {
   for (const k of Object.keys(v)) check(frame.vars[k], v[k], k);
   const tank = frame.objects.find((o) => o.type === "tank");
   check(tank.fill * current.capacity, v.total, current.label);
+  // Older saved scenes have no separate demand channel.
+  if (frame.points.Demand) {
+    const { incoming, demand, discharge, spill } = instantaneous(current, frame.vars.elapsed);
+    const units = flowUnits(current);
+    for (const [from, to, label, value] of [
+      ["I", "T", "流入", incoming], ["O", "E", "实际流出", discharge],
+      ["Demand", "Requested", "流出需求", demand], ["Rim", "Overflow", "溢出", spill],
+    ]) {
+      const shown = frame.objects.filter(o => o.refs[0] === from && o.refs[1] === to);
+      const visible = from !== "Rim" || spill > 0;
+      const type = value > 0 && from !== "Demand" ? "arrow" : "guide";
+      require(shown.length === Number(visible) && (!visible ||
+        (shown[0].type === type && shown[0].label === flowCaption(label, value, units))),
+        label + " 的图示与当前存量和收支不符。");
+    }
+  }
   if (previous) check(frame.vars.prior, balanceAt(previous, frame.vars.elapsed).total, "原条件");
 }
 
@@ -120,9 +169,13 @@ export function compileBalance(raw, prior) {
         { key: key + i, expr: "clamp(" + full + ",0," + as.capacity + ")" },
       );
       if (collect) {
-        lost += "+max(" + full + "-" + as.capacity + ",0)";
+        lost += "+max(" + full + "-stockLimit,0)";
         lack += "+max(-" + full + ",0)";
-        flow = "select(elapsed-" + at + "," + net + "," + flow + ")";
+        // Factor each switch separately. Six decimal switch times and
+        // rates can exceed the scalar expression budget if nested.
+        const currentRate = "netAt" + i;
+        values.push({key: currentRate, expr: i ? "select(elapsed-" + at + "," + net + "," + flow + ")" : net});
+        flow = currentRate;
       }
       stock = key + i;
     }
@@ -130,16 +183,17 @@ export function compileBalance(raw, prior) {
     if (collect)
       values.push({ key: "flow", expr: flow }, { key: "excess", expr: lost }, { key: "deficit", expr: lack });
   }
+  values.push({key:"stockLimit",expr:capacity});
   curve(current, "total", true);
   if (previous) curve(previous, "prior", false);
   const point = (id, x, y) => points.push({ id, x, y });
   point("S", 0, 2);
-  point("F", 1.55, "4*total/" + capacity);
+  point("F", -1.55, "4*total/" + capacity);
   point("I", -3.3, 5.2);
   point("T", -1, 5.2);
   point("D", -1, "4*total/" + capacity);
-  point("O", 1.6, 0.25);
-  point("E", 3.3, 0.25);
+  point("O", 1.6, 0);
+  point("E", 3.3, 0);
   objects.push(
     {
       type: "tank",
@@ -148,30 +202,43 @@ export function compileBalance(raw, prior) {
       h: 4,
       fill: "total/" + capacity,
       tone: "blue",
-      label: label + "上限 " + capacity + unit,
+      label: flowCaption((label + "上限 " + quantity(capacity)).length <= 22 ? label + "上限" : "上限", capacity, unit),
     },
     { type: "point", at: "F", tone: "blue" },
   );
-  const units = unit && timeUnit ? unit + "/" + timeUnit : "";
+  point("Demand", 1.8, 1.25);
+  point("Requested", 3.3, 1.25);
+  point("Rim", 1.6, 4);
+  point("Overflow", 3.3, 4);
+  const units = flowUnits(current);
+  function channel(from, to, name, amount, tone, show) {
+    const active = amount > 0 && from !== "Demand";
+    objects.push({
+      type:active ? "arrow" : "guide", from, to,
+      label:flowCaption(name, amount, units), tone:active ? tone : "mist", show,
+    });
+  }
   for (const [i, period] of rates.entries()) {
-    const show =
-      "step(elapsed-" + period.at + ")" + (rates[i + 1] ? "*(1-step(elapsed-" + rates[i + 1].at + "))" : "");
-    if (period.in > 0) objects.push({ type: "arrow", from: "T", to: "D", tone: "jade", show });
-    for (const key of ["in", "out"]) {
-      const inlet = key === "in";
-      objects.push({
-        type: period[key] > 0 ? "arrow" : "guide",
-        from: inlet ? "I" : "O",
-        to: inlet ? "T" : "E",
-        label: rateName(key) + " " + quantity(period[key]) + units,
-        tone: period[key] > 0 ? (inlet ? "jade" : "amber") : "mist",
-        show,
-      });
+    const { at, stop, net, boundary } = pieces[i];
+    const show = "step(elapsed-" + at + ")" + (stop != null ? "*(1-step(elapsed-" + stop + "))" : "");
+    if (period.in > 0) objects.push({ type:"arrow", from:"T", to:"D", tone:"jade", show });
+    channel("I", "T", "流入", period.in, "jade", show);
+    channel("Demand", "Requested", "流出需求", period.out, "mist", show);
+    // At the switch itself only the new interval is active. Keep exact
+    // event times here and in the keyframes, rounding just the visible text.
+    const reachesLimit = boundary <= until && (stop == null || boundary < stop);
+    const after = reachesLimit ? "step(elapsed-" + boundary + ")" : null;
+    if (net < 0 && after) {
+      channel("O", "E", "实际流出", period.out, "amber", show + "*(1-" + after + ")");
+      channel("O", "E", "实际流出", period.in, "amber", show + "*" + after);
+    } else {
+      channel("O", "E", "实际流出", period.out, "amber", show);
+      if (net > 0 && after) channel("Rim", "Overflow", "溢出", net, "rose", show + "*" + after);
     }
   }
   readings.push(
     { key: "total", expr: "total", label, unit },
-    { key: "flow", expr: "flow", label: "进出速率差", unit: units },
+    { key: "flow", expr: "flow", label: "流入 − 流出需求", unit: units },
     { key: "room", expr: capacity + "-total", label: "剩余容量", unit },
   );
   const knots = [until, ...events.map((s) => s.time).filter((t) => t <= until)];
@@ -190,9 +257,23 @@ export function compileBalance(raw, prior) {
     [until, "结束"],
   ]);
   if (previous && previous.until <= until) ticks.set(previous.until, "原方案终点");
-  for (const { time, kind } of events) if (time > 0 && time <= until) ticks.set(time, kind);
-  const stops = [...ticks]
-    .sort(([a], [b]) => a - b)
+  for (const { time, kind } of events) {
+    if (time <= 0 || time > until) continue;
+    // A rate change exactly when the tank reaches a limit should not
+    // erase the only cue for the empty or full state.
+    if (kind === "切换流量" && ["满载", "放空"].includes(ticks.get(time))) continue;
+    ticks.set(time, kind);
+  }
+  const ordered = [...ticks].sort(([a], [b]) => a - b);
+  // Fit the five-stop player without dropping an entire kind of boundary.
+  const selected = new Set([0, until]);
+  for (const kind of ["满载", "放空", "原方案终点", "切换流量"]) {
+    const cue = ordered.find(([, label]) => label === kind);
+    if (cue && selected.size < 5) selected.add(cue[0]);
+  }
+  for (const [time] of ordered) if (selected.size < 5) selected.add(time);
+  const stops = ordered
+    .filter(([time]) => selected.has(time))
     .map(([t, kind]) => ({
       title: kind + " · " + quantity(t) + timeUnit,
       set: { elapsed: t },
@@ -202,13 +283,23 @@ export function compileBalance(raw, prior) {
         quantity(balanceAt(current, t).total) +
         unit +
         (previous ? "，原条件下为 " + quantity(balanceAt(previous, t).total) + unit : "") +
-        "。",
+        "。" + boundaryNote(current, t),
     }));
-  if (stops.length > 5) stops.splice(3, stops.length - 5);
   // The point on the liquid level drives the clock only if the level
   // actually varies. A closed or already full container is not draggable.
   if (pieces.some((p) => (p.net > 0 && p.start < capacity) || (p.net < 0 && p.start > 0)))
     points.find((p) => p.id === "F").drag = "elapsed";
+  else {
+    // A level stuck at a boundary is not an invertible time handle. Let
+    // users scrub elapsed time directly as cumulative losses grow.
+    point("Start", -1.6, -.65);
+    point("End", 1.6, -.65);
+    points.push({id:"Cursor", x:"-1.6+3.2*elapsed/" + until, y:-.65, drag:"elapsed"});
+    objects.push(
+      {type:"line", from:"Start", to:"End", tone:"mist"},
+      {type:"point", at:"Cursor", tone:"blue", label:"时间", readout:"elapsed"},
+    );
+  }
   return {
     driver: "elapsed",
     controls: [{ key: "elapsed", min: 0, max: until, value: 0, label: "时间", unit: timeUnit }],

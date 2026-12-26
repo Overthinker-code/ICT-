@@ -161,3 +161,30 @@
 .profile-axis strong {
   color: #184744;
 }
+
+:root[data-look=mist] .stage-tools button,
+:root[data-look=mist] .stage-stops button {
+  color: #30566c;
+  border-color: #c7dbe3;
+  box-shadow: 0 1px 3px #173a5310;
+  background: #ffffffed;
+}
+:root[data-look=mist] :is(.stage-tools,.stage-stops) button:is(:hover,[aria-pressed="true"]) {
+  border-color: #76a8b6;
+  background: #dcf1f4;
+  color: #075963;
+}
+:root[data-look=mist] .drag-marker:is(:hover,:focus-visible) {
+  box-shadow: 0 0 0 2px #fff, 0 0 0 4px #0685777a, 0 0 0 9px #06857718;
+}
+:root[data-look=mist] canvas.ruler ~ .drag-marker {
+  cursor: crosshair;
+}
+@media (prefers-reduced-motion:no-preference) {
+  :root[data-look=mist] .drag-marker {
+    transition: box-shadow 120ms ease-out;
+  }
+  :root[data-look=mist] :is(.stage-tools,.stage-stops,.stage-branches) button {
+    transition: border-color 150ms ease, color 150ms ease, background-color 150ms ease;
+  }
+}

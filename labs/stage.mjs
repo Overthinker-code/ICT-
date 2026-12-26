@@ -1,3 +1,4 @@
+import { cameraBlend } from "./stage-finish.mjs";
 import { layersScene } from "./stage-layers.mjs";
 import { accumulationScene } from "./stage-accumulation.mjs";
 import { imagingScene } from "./stage-imaging.mjs";
@@ -109,7 +110,7 @@ function railRegion(input, overview) {
     bottom: Math.min(bounds.bottom, y - r), top: Math.max(bounds.top, y + r),
   };
 }
-function armRegion(input, shot) {
+function armRegion(input, shot, tight) {
   const {
     lengths: [a, b],
     origin: [x, y],
@@ -120,6 +121,9 @@ function armRegion(input, shot) {
   const span = a + b;
   const near = targets.filter(([u, v]) => Math.hypot(u - x, v - y) <= span * 1.5);
   const r = Math.max(a * 0.75, span * 0.29);
+  // Keep the inner reach limit in view without reserving a full link's
+  // width behind an arm whose targets all lie on one side.
+  const pad = tight ? Math.min(r, Math.max(span * .15, Math.abs(a - b) * 1.1)) : r;
   const pts = [
     shot.points.T,
     shot.points.J,
@@ -129,8 +133,8 @@ function armRegion(input, shot) {
   const xs = [...near.map((p) => p[0]), ...pts.map((p) => p.x)],
     ys = [...near.map((p) => p[1]), ...pts.map((p) => p.y)];
   return {
-    left: Math.min(x - r, ...xs),
-    right: Math.max(x + r, ...xs),
+    left: Math.min(x - pad, ...xs),
+    right: Math.max(x + pad, ...xs),
     bottom: Math.min(y - r * 0.5, ...ys),
     top: Math.max(y + r, ...ys),
   };
@@ -272,6 +276,39 @@ export function mechanicalScene(lab) {
   const s = input.slider;
   const compareMid = s && s.offset !== null && Math.abs(2*s.offset-s.source.length)>1e-8*s.source.length &&
     button("对照中点",()=>{midpoint=!midpoint;cache.clear();set({})},false,tools);
+  const host = stage.ownerDocument?.defaultView;
+  const mist = () => stage.ownerDocument?.documentElement.dataset.look === "mist";
+  let transition, animation;
+  function stopTransition() {
+    if (animation != null) host.cancelAnimationFrame(animation);
+    transition = animation = undefined;
+  }
+  function changeView() {
+    stopTransition();
+    if (view && host?.requestAnimationFrame && mist() && !host.matchMedia("(prefers-reduced-motion: reduce)").matches)
+      transition = { start: view, time: host.performance.now() };
+    set({});
+  }
+  function frameView(target) {
+    if (!transition) return target;
+    const {start, time} = transition;
+    const elapsed = host.performance.now() - time;
+    if (elapsed >= 220 || drag || target.width !== start.width || target.height !== start.height) {
+      stopTransition();
+      return target;
+    }
+    animation ??= host.requestAnimationFrame(() => {
+      animation = undefined;
+      if (stage.isConnected && shot) draw(state);
+      else stopTransition();
+    });
+    return cameraBlend(start, target, elapsed/220);
+  }
+  host?.addEventListener("huiyu:repaint", () => {
+    stopTransition();
+    cache.clear();
+    if (shot) draw(state);
+  });
   let overview = false;
   const regionButton =
     input.chain || input.assembly
@@ -283,7 +320,7 @@ export function mechanicalScene(lab) {
             zoom = 1;
             focus = undefined;
             cache.clear();
-            set({});
+            changeView();
           },
           false,
           tools,
@@ -295,7 +332,7 @@ export function mechanicalScene(lab) {
       stop();
       zoom = zoom === 1 ? 1.8 : 1;
       focus = shot?.points[selected ?? movable[0]?.id];
-      set({});
+      changeView();
     },
     false,
     tools,
@@ -315,7 +352,7 @@ export function mechanicalScene(lab) {
     const region = input.field || input.levels || input.intersections ? input.bounds : rail ? railRegion(input, overview) : overview
       ? input.bounds
       : input.chain
-        ? armRegion(input, shot)
+        ? armRegion(input, shot, mist())
         : normal || input.assembly
           ? input.primary
           : input.bounds;
@@ -323,7 +360,7 @@ export function mechanicalScene(lab) {
     if (drag) drag.frame = frame;
     // A slider, unlike a point marker, extends up to 20 px beyond either
     // end of a vertical or oblique rail. Keep it clear of the controls.
-    view = camera(frame, width, height, focus, zoom, rail ? Math.min(height * .23, 66) : undefined);
+    view = frameView(camera(frame, width, height, focus, zoom, rail ? Math.min(height * .23, 66) : undefined));
     const labels = paintStage(ctx, view, shot, {
       input,
       cache,
@@ -518,7 +555,7 @@ export function mechanicalScene(lab) {
     if (!P) {
       if (zoom > 1) {
         focus = view.world(pos(e));
-        set({});
+        changeView();
       }
       return;
     }
@@ -548,6 +585,7 @@ export function mechanicalScene(lab) {
     stop,
     cues,
     reset() {
+      stopTransition();
       measure = [];
       ruler = false;
       midpoint = false;
