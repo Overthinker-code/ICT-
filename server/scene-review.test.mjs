@@ -4,6 +4,7 @@ import {
   experimentPlan,
   replayPlan,
   reviewConstruction,
+  reviewLevel,
   planConstruction,
   parseReview,
 } from "./scene-review.mjs";
@@ -221,4 +222,26 @@ test("一次误差不足以重建，连续反例返回实测值和独立推算�
   const law={field:"speed",checked:4,disagree:1,example:{set:{t:2},actual:1,independent:-1}};
   assert.equal(conflictingLaw([law]),undefined);
   assert.match(conflictingLaw([{...law,disagree:3}]),/speed.*3 个.*"t":2.*图中为 1.*推算为 -1/);
+});
+
+test("反例可以回答猜想，疑问本身不是装置必须满足的限制",()=>{
+  const q="两物体位置可以调节。是否相距最远？";
+  const v=composeStage(shape).verified;
+  const verdict = quote=>parseReview(JSON.stringify({
+    status:"conflict",field:"result",reason:"未达到最大值",quote
+  }),q,v).status;
+  assert.equal(verdict("是否相距最远？"),"unavailable");
+  assert.equal(verdict("两物体位置可以调节"),"conflict");
+});
+
+test("复算与重复推理分开记账，模型和公式意见一致不足以启用已验证快答",()=>{
+  const same={status:"consistent",lawChecks:60,tested:6,lawMismatches:0};
+  assert.equal(reviewLevel({status:"consistent"}),"semantic-only");
+  assert.equal(reviewLevel(same),"model-agreement");
+  const scoped={...same,constraintChecks:12};
+  assert.equal(reviewLevel(scoped),"sampled");
+  for(const gap of [{discrepancy:"坐标方向未定"},{lawMismatches:1},{unchecked:"有遮挡"}])
+    assert.equal(reviewLevel({...scoped,...gap}),"unverified");
+  assert.equal(reviewLevel({...scoped,constraintFailures:1}),"conflict");
+  assert.equal(reviewLevel({...scoped,status:"unavailable"}),"unavailable");
 });

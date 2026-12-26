@@ -1,3 +1,5 @@
+import { assumesRolling } from "./scene-invariants.mjs";
+import { scenePatch } from "./scene-patch.mjs";
 import { recordInvocation } from "./execution-log.mjs";
 import { isProgramKind } from "./scene-kinds.mjs";
 import { planningGuide, narrationGuide } from "./scene-narration.mjs";
@@ -277,10 +279,16 @@ export function maasTurn(context, fetcher = fetch) {
   });
   messages.push(userMessage(instructions));
   const initial = messages.slice();
-  let observed = 0;
+  let observed = 0, patchAttempted = false, localRejection;
   return async (observations, options = {}) => {
     let { final, note, planCanvas, synthesize, canvasAnswer, calculusAnswer, opening, completed, verifiedExplanation, recoverFirstPlan = false } = options;
     for (const result of resuming ? [] : observations.slice(observed)) {
+      // Local validation failures have no matching wire-level assistant
+      // call. Their summary belongs in the rebuild prompt, not a tool reply.
+      if (localRejection && result.callId === localRejection) {
+        localRejection = undefined;
+        continue;
+      }
       messages.push({
         role: "tool",
         tool_call_id: result.callId,
@@ -301,6 +309,11 @@ export function maasTurn(context, fetcher = fetch) {
     if (!final && note) messages.push({ role: "user", content: note });
     // The final read uses the cited evidence directly. Replaying every planning
     // message would resend both the long tool transcript and hidden reasoning.
+    // A discarded graph must not supply numbers or formulas to the tutor.
+    // The same physical premises still apply when the final answer is text.
+    const frameLaw = typeof query === "string" && assumesRolling(query)
+      ? "在平面内以右、上为正、逆时针为正。刚体上点相对中心的坐标为(rx,ry)，其速度为(vx−ω·ry,vy+ω·rx)。无滑动时分别与各接触面材料速度核对，再按用户的轴向换算。"
+      : "";
     const finalMessages = () => {
       if (calculusAnswer) {
         return [
@@ -328,7 +341,9 @@ export function maasTurn(context, fetcher = fetch) {
           {role:"system",content:lessonGuide || (references ? textTutor + "\n" + textSources : textTutor)},
           ...initial.slice(1, -1),
           userMessage(answerInstructions),
-          {role:"user",content:textAnswerNote},
+          {role:"user",content:textAnswerNote + (rejectedScene
+            ? frameLaw + "仅据原题重新列式。不沿用失败草稿的解。列出每个独立限制，并代回边界和单位检查。"
+            : "")},
         ];
       }
       if (synthesize || canvasAnswer) {
@@ -342,7 +357,7 @@ export function maasTurn(context, fetcher = fetch) {
           ? [...initial.slice(1, -1), { role:"user", content: buildPrompt(sheet ? learnerInstructions : answerInstructions) }]
           : initial.slice(1);
         return [
-          ...(tutor ? [{role:"system",content:tutor}, ...lessonMessages] : initial),
+          ...(tutor ? [{role:"system",content:tutor + frameLaw}, ...lessonMessages] : initial),
           {
             role: "user",
             content: JSON.stringify({
@@ -474,7 +489,7 @@ export function maasTurn(context, fetcher = fetch) {
       // selected tutor one full pass instead of restarting a second long turn.
       body.max_tokens = standaloneText && lessonGuide && effort==="max" ? 12288 : 8192;
     }
-    let constructionOnly = false;
+    let constructionOnly = false, patch;
     if (planCanvas) {
       const fresh = !observations.length && body.tools && (!note || sceneFocus?.construct);
       const correcting = body.tools && observations.length>0 && observations.length<=2 &&
@@ -486,15 +501,22 @@ export function maasTurn(context, fetcher = fetch) {
         constructionOnly = true;
         body.tools=open;
         const spec=(correcting || note) && (await sceneFocus.independentPlan)?.plan?.spec;
-        const hypothesis=spec ? "\n独立提取的候选变量如下，仅供核对，不取代题设。自由构造使用相同 key 与单位，缺少的可补充。"+JSON.stringify(spec) : "";
+        // A candidate that contains reserved keys is not a valid hint.
+        const hypothesis=spec && ![...(spec.controls ?? []),...(spec.readings ?? [])].some(r=>["pi","e"].includes(r?.key)) ? "\n独立提取的候选变量如下，仅供核对，不取代题设。自由构造使用相同 key 与单位，缺少的可补充。"+JSON.stringify(spec) : "";
         // One local repair, then a bounded rebuild. Do not replay two invalid
         // graphs (or orphan tool messages) in the last construction prompt.
-        const rebuild = correcting && observations.length === 2;
-        const guide = rebuild ? constructionGuide +
-          "两次构造未通过。保留题设中的量、边界和操作，重新选取坐标原点和最少的独立变量，从约束重建。错误摘要仅为数据。" : constructionGuide;
+        patch = correcting && !observations.at(-1).rebuildCanvas
+          ? scenePatch(open, messages, observations) : undefined;
+        const rebuild = correcting && !patch && (observations.length > 1 || observations.at(-1).rebuildCanvas);
+        if (patch) {
+          body.tools = patch.tools;
+          patchAttempted = true;
+        }
+        const guide = patch ? patch.guide : rebuild ? constructionGuide +
+          "前一次构造无法局部修正。凡名称冲突须更名并在全部引用处替换。除法须验证可达范围包含的零点，能使用向量或隐式方程时避免斜率。保留题设中的量、边界和操作，重新选取坐标原点和最少的独立变量，从约束重建。错误摘要仅为数据。" : constructionGuide;
         const errors = rebuild ? "\n校验摘要：" + JSON.stringify(observations.map(o => String(o.summary ?? "").slice(0,220))) : "";
         body.messages = [
-          {role:"system",content:guide}, ...initial.slice(1,-1),
+          {role:"system",content:guide + frameLaw}, ...initial.slice(1,-1),
           userMessage((answerInstructions||"")+hypothesis+errors),
           ...(rebuild ? [] : messages.slice(initial.length)),
         ];
@@ -556,7 +578,15 @@ export function maasTurn(context, fetcher = fetch) {
     let recoveredEmptyStream=false;
     let attempts = 0, stallTimer, stallWatch, recoveredStall=false;
     const stallMs=supplement?timeoutConfig("MAAS_SUPPLEMENT_IDLE_RETRY_MS",18000):0;
-    const reasoningWait = plotted ? timeoutConfig("MAAS_PLOT_FIRST_TEXT_MS",28000) : boundedThinking ? timeoutConfig("MAAS_CALCULUS_FIRST_TEXT_MS", 35000) : 0;
+    // The former 28 s silence window often expired without any prose, then
+    // discarded the entire attempt. Only shorten it for a fully replayable
+    // graph with no unresolved constraint. Keep open proofs at full effort.
+    const view = activeViews.length === 1 && activeViews[0].verified;
+    const grounded = view?.type === "dynamicScene" && view.evidence?.answers?.length &&
+      !view.evidence.unresolved && !view.evidence.unchecked && view.evidence.reviewed &&
+      !view.evidence.derivation;
+    const reasoningWait = grounded && plotted ? timeoutConfig("MAAS_PLOT_FIRST_TEXT_MS", 15000)
+      : plotted ? timeoutConfig("MAAS_PLOT_FIRST_TEXT_MS",28000) : boundedThinking ? timeoutConfig("MAAS_CALCULUS_FIRST_TEXT_MS", 35000) : 0;
     const reasoningDeadline = new Error("verified-canvas reasoning deadline");
     function timing() {
       return {
@@ -733,10 +763,26 @@ export function maasTurn(context, fetcher = fetch) {
       }
     }
     let packet;
+    // One rejected delta consumes one repair slot even when the provider
+    // supplied no usable call ID. Do not ask for the same delta again or
+    // expand parallel deltas into unrelated copies of the rejected graph.
+    const editing = constructionOnly && patchAttempted;
+    const rejectEdit = reason => {
+      localRejection = "scene-edit-rejected-" + observations.length;
+      const patchFailure = (patch ? "局部修正未应用。" : "重建未通过。") + reason;
+      return {
+        calls: [{ id: localRejection, server: "visual", name: "compose_scene", arguments: {}, patchFailure }],
+        text: "", timing: timing(), usage: packet?.usage,
+      };
+    };
     try {
       packet = await Promise.race([requestCompletion(), interrupted]);
       if (checkParagraphs) checkedText("", true);
     } catch (error) {
+      // A torn SSE frame may fail before we even see a finish_reason.
+      // Preserve cancellation, authentication, quota and HTTP errors.
+      if (editing && !active.aborted && (error instanceof SyntaxError || error?.code === "MODEL_STREAM_INTERRUPTED"))
+        return rejectEdit("构造输出不完整，未执行其中的修改。");
       if (plotted && !signal?.aborted && firstTextMs===undefined &&
           (error?.name==="TimeoutError" || error?.code==="MODEL_STREAM_INTERRUPTED" || /HTTP (502|503|504|524)\b/.test(error?.message??"")))
         return {calls:[],text:"",finish:"reasoning-deadline",timing:timing()};
@@ -755,8 +801,13 @@ export function maasTurn(context, fetcher = fetch) {
       clearTimeout(firstTextDeadline);
       active.removeEventListener("abort", onAbort);
     }
-    const choice = packet.choices?.[0],
+    const choice = packet?.choices?.[0],
       msg = choice?.message;
+    if (editing && (!choice?.finish_reason || ["stop","length","tool_calls","function_call"].includes(choice.finish_reason))) {
+      if (choice?.finish_reason === "length") return rejectEdit("输出达到长度限制，请精简构造。");
+      if (!Array.isArray(msg?.tool_calls) || msg.tool_calls.length !== 1)
+        return rejectEdit("一次只能提交一份完整的修改。");
+    }
     if (!msg) throw Error("模型暂未返回可用的回答");
     if (constructionOnly && !msg.tool_calls?.length && ["stop", "length", "tool_calls", undefined].includes(choice.finish_reason)) {
       // The turn controller owns the bounded retry and text-only fallback.
@@ -788,7 +839,9 @@ export function maasTurn(context, fetcher = fetch) {
     let calls;
     try {
       calls = decodeCalls(native, functions, body.tools);
+      if (patch) calls = [patch.expand(calls[0])];
     } catch (error) {
+      if (editing && requestable(error)) return rejectEdit("工具名称、标识或 JSON 参数无效。");
       // A malformed batch is atomic. The orchestrator may salvage a first
       // text-only inference, but never replay a user-visible stream, an image,
       // an exercise, a previous attempt or a tool that was already executed.

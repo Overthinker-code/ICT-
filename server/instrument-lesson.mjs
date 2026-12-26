@@ -25,9 +25,12 @@ export function instrumentIntent(text,previous) {
   if (/凸透镜|凹透镜|棱镜|主虹|副虹|双虹|望远镜|显微镜|彩虹|偏振相机|平面镜/.test(q))return;
   if (/全反射|光.{0,6}折射|折射角|折射线|斯涅尔|折射率|折射定律|^折射[？?]?$/.test(q))return "refraction";
   if (/偏振|马吕斯|检偏器/.test(q))return "polarization";
-  if (/注射器|针筒/.test(q) && /活塞|回弹|顶回|弹回/.test(q) && /空气|气体|封闭|堵住|封住/.test(q) &&
+  // A pressure-equilibrium keyword alone is not evidence for a sealed
+  // gaseous working medium. Keep incompressible systems in open construction.
+  const compressible = !/液压|不可压缩|忽略.{0,12}压缩|液体|油管|油缸|水缸|水管/.test(q);
+  if (compressible && /注射器|针筒/.test(q) && /活塞|回弹|顶回|弹回/.test(q) && /空气|气体|封闭|堵住|封住/.test(q) &&
       !/漏气|抽水|液体|针头|通气|放气|开口|开放|未堵|没堵|不堵|不封|等温|缓慢|打针|药物|抽气泵|液压/.test(q))return "piston";
-  if (/活塞.{0,10}(?:回复力|简谐)|绝热活塞|活塞.{0,8}平衡/.test(q))return "piston";
+  if (compressible && /活塞.{0,10}(?:回复力|简谐)|绝热活塞|活塞.{0,8}平衡/.test(q))return "piston";
   if (/打气筒|压缩气体|压缩空气/.test(q) && /快|急|迅速/.test(q) && /慢|缓慢|缓缓/.test(q) && /热|温度|升温|发烫/.test(q))return "gas";
   if (/绝热.{0,14}(?:压缩|膨胀|气体|等温)|等温.{0,12}绝热|气体.{0,12}绝热/.test(q))return "gas";
   if (/简谐横波|一列横波|横波.{0,12}(?:质点|传播)|简谐行波|行波.{0,10}传播|绳.{0,24}(?:波峰|横波|波形)|波峰.{0,17}绳/.test(q)&&!/叠加|驻波|干涉|反射|波包|脉冲|边界/.test(q))return "wave";
@@ -302,4 +305,30 @@ export function instrumentBody(scene) {
   const sweep=slitSweep(scene);
   if(sweep)parts=compareSpacing(q,sweep);
   return steps.map(([key],i)=>(!i&&scene.source?.scaleNote?"以下用可调的示例条件演示。":"")+parts[key]).join("\n\n");
+}
+
+// A tool that cannot even represent a dimension explicitly supplied in the
+// question is not a complete model. Check the published schema, not the topic
+// name. This is a routing hint for fresh, quantitative construction requests,
+// never permission to override a user's pinned tool, source or old experiment.
+const physicalFamilies = [
+  /^(?:[cnμµumk]?m|[毫厘千微纳]?米)$/,
+  /^(?:[kμmun]?s|秒|毫秒|min|分钟|h|小时)$/,
+  /^(?:[cmk]?m\/s|km\/h|米\/秒|千米\/小时)$/,
+  /^(?:[μmk]?N|牛顿)$/,
+  /^(?:kg|[μm]?g|千克|克)$/,
+  /^(?:[kM]?Pa|帕|千帕)$/,
+  /^(?:[mk]?J|焦耳)$/,
+];
+export function lacksPhysicalDimension(type, question) {
+  if (!Object.hasOwn(models,type) || typeof question !== "string" || question.length>2200) return false;
+  const {fields,metrics}=models[type];
+  const declared=Object.values({...fields,...metrics}).map(v=>String(v.unit??"").normalize("NFKC").replace(/\s/g,""));
+  const quantities=question.normalize("NFKC").matchAll(/(?:^|[^\d.eE×^])\d+(?:\.\d+)?\s*([a-zA-Zμµ]+(?:\s*\/\s*[a-zA-Z]+)?|[毫厘千微纳]?米\/秒|千米\/小时|[毫厘千微纳]?米|毫秒|分钟|小时|秒|牛顿|千克|克|千帕|帕|焦耳)(?![a-zA-Z0-9²³^·]|\s*\/)/gu);
+  for(const [,raw] of quantities){
+    const u=raw.replace(/\s/g,"");
+    const dimension=physicalFamilies.find(re=>re.test(u));
+    if(dimension&&!declared.some(v=>dimension.test(v)))return true;
+  }
+  return false;
 }

@@ -348,7 +348,7 @@ export function inspectOutlines(verified, requirements, question) {
 
 // The builder may assert a length using an unrelated scalar. Test the two
 // drawn endpoints directly, holding all secondary adjustments constant.
-export function changingRod(verified) {
+export function changingRod(verified, rigid = () => true) {
   if (!verified?.stage?.objects?.some((o) => o.type === "rod")) return;
   try {
     const model = stageCompiler({
@@ -369,7 +369,7 @@ export function changingRod(verified) {
         type,
         nodes: [p, q],
       } of shot.objects) {
-        if (type !== "rod") continue;
+        if (type !== "rod" || !rigid(verified.stage.objects[index])) continue;
         const length = norm(delta(p, q));
         const jitter =
           16 * Number.EPSILON * Math.max(Math.abs(p.x), Math.abs(p.y), Math.abs(q.x), Math.abs(q.y));

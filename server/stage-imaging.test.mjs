@@ -91,3 +91,11 @@ test("拒收矛盾的焦距、屏外清晰点和伪造测量，区分凹透镜�
   for (const extra of ["前面还有一片凹透镜", "考虑厚透镜", "还要看色散", "不用画图"])
     assert.notEqual(sceneAffinity(q + extra)?.protocol, "imaging");
 });
+
+test("仅把固定物屏共轭或调镜位置作为光具座场景，不替用户捏造光屏位置",()=>{
+ for(const q of ["凸透镜焦距10厘米，让我调物距，光屏应放在哪儿？","焦距为18 cm的会聚透镜，移动物体时在屏上清晰成像。"]) {
+   assert.notEqual(sceneAffinity(q)?.protocol,"imaging");
+ }
+ for(const q of ["光源和光屏相距60厘米，焦距12厘米的凸透镜有几处可成像？","平移会聚透镜，焦距9cm，找屏上两个清晰的位置。"])
+   assert.equal(sceneAffinity(q)?.protocol,"imaging",q);
+});

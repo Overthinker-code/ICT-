@@ -16,10 +16,22 @@ const coreGuide = [
 
 export function narrationGuide(verified, guide = coreGuide) {
   if (!verified?.verification?.checked) return "";
+  if (verified.type === "dynamicScene")
+    guide += "先不看图中公式，按原题从定义推导并核对一个极限情形，再对照画面。图只证明模型怎样运算，不保证模型假设正确。若冲突请解释差异，不能改对为错。引用读数时写清状态、读数全名和单位，如‘当控件名=数值及单位时，读数名=数值及单位’。每个符号只对应一个物理量和一种单位。";
+  if (verified.type === "dynamicScene" && verified.evidence?.reviewLevel)
+    guide += "先解决用户实际问的每一项。只写完成推导和复验所需的内容。reviewLevel 中 sampled 只对应已检查的局部约束，模型之间意见一致不保证题设建模正确。勿附加未经核实的延伸结论或泛泛的免责声明。";
+  if (verified.type === "dynamicScene" && verified.evidence?.contactMotion)
+    guide += "contactMotion 由接触面材料速度、轮心位移和半径独立求得。用向右向上为正的坐标，把角速度代回每个接触点。逆时针为正，负值为顺时针。区分支撑的几何边界与表面材料的运动。";
+  if (verified.type === "dynamicScene" && verified.evidence?.variation)
+    guide += "variation 为驱动量递增时的实测对 [输入,读数]。reversal 说明读数有增有减；pace 描述等量输入的变化幅度，faster 表示增幅或减幅变大，slower 表示变小。样本可反驳整体趋势，不能证明连续域极值。只解释题目问到的变化，避免额外推测。";
+  if (verified.type === "dynamicScene" && verified.evidence?.relative)
+    guide += "relative 来自关键帧的可见连接，dx、dy 和 direction 指 to 相对 from 的位移和方向，长度采用图中坐标单位。joints 中的 degrees 是两条连接在中间点的实测夹角，接近 0 或 180 度表示共线。先作坐标差再描述相对位置，勿把绝对坐标误当距离。";
+  if (verified.type === "dynamicScene" && verified.evidence?.unchecked)
+    guide += "unchecked 是无法直接测量的条件，必须从原题独立验算，不能声称画面已验证了这一条件。";
   if (verified.type === "dynamicScene" && verified.evidence?.unresolved)
     guide += "独立校验仍有差异，unresolved 仅为线索。必须从题意独立推导；分清画布值与正确答案，若不符要具体解释差异，不得为错误画面编造解释。";
   if (verified.type === "dynamicScene" && verified.evidence?.answers?.length)
-    guide += "evidence.answers 是在实际画布上按题意复算的结果。at 给出指定输入的读数，min/max 给出极值和一个对应输入，不能据此声称唯一，above/below 给出严格高于或低于 threshold 的区间，leftClosed/rightClosed 表示端点是否取到。只回答用户问到的项，先按 read 核对量和单位。polynomialAscending 是由画布表达式展开的驱动变量多项式系数（从常数项起升幂排列），推导时与它逐项核对。给出推导时逐项代回核验，勿另猜区间或补造数据。近似值保留合适有效位数。若模型与原题冲突，明确指出差异。";
+    guide += "evidence.answers 是在实际画布上按题意复算的结果。at 给出指定输入的读数，min/max 给出极值和一个对应输入，不能据此声称唯一，above/below 给出严格高于或低于 threshold 的区间，leftClosed/rightClosed 表示端点是否取到。discrete 的 runs 是穷举指定刻度所得连续合格段，first/last 为首末合格档，before/after 为相邻不合格档，atLeast 与 atMost 含等号。问首次达到门限时，必须将第一段 first 和 before 一并代回，不用连续近似或心算代替。只回答用户问到的项，先按 read 核对量和单位。sampledOnly 表示数值扫描，只能报告找到的候选结果，未采到不能推出不存在。polynomialAscending 是由画布表达式展开的驱动变量多项式系数（从常数项起升幂排列），推导时与它逐项核对。给出推导时逐项代回核验，勿另猜区间或补造数据。近似值保留合适有效位数。若模型与原题冲突，明确指出差异。";
   if (verified.type === "solid_section" && verified.verification.polygon)
     return guide+"按截面边界顺序使用 polygon.vertices。判断正多边形要同时核对边长平方 sideSquared 与相邻有向边的转角余弦 turnCos，不能仅凭共圆。举相邻向量算一次，再交代其余边。每个棱内交点属于一条不同的棱。若问移动截面，sweep.offsets 是平面常数经过各顶点的临界值，at 为恰好经过时的交点数，between 为相邻临界值间的交点数，分清临界点和开区间。";
   if (verified.type === "discreteScene") {
@@ -71,8 +83,8 @@ export function narrationGuide(verified, guide = coreGuide) {
     return guide + [
       "按原题逐问说明。先写题设关系和适用区间，用一个已实测的状态把关系代进去核对，再解释能看到的变化。",
       "观测中 set、read 一一对应。initial.xy 为初始坐标，changedXY 只列相对初始移动的点；结合坐标区分位置、方向和变化率，别把标注当运动。",
-      "samples 来自候选取值，只引用与题目所问变量、单位相符的数据。优先答指定状态；不另编数值举例。交叠只计公共区域。event 是数值定位，不能代替推导。",
-      "回答完用户的问题就结束。比较大小时直接引相同条件下的两项实测值。每个等式只写已核准的形式。不重复换算，不猜颜色或按钮作用；若操作范围不够，明确哪些结论依靠推导。",
+      "samples 来自候选取值，只引用与题目所问变量、单位相符的数据。求最小达标档时只列出达标档与相邻反例，直接使用系统的穷举结果，不列未经测量的数表。保留足够有效数字，不能把估算写成实测。交叠只计公共区域。event 是数值定位，不能代替推导。",
+      "把每个化简后的公式代回两个不同的已知状态，数值不吻合就重新推导。按初值、端点和实测极值核对单调性。核对方向时先做坐标差，涉及平行、垂直、共线或切向必须按分量计算，不能只看示意图。仅解释题目要求，不附加无关猜测。比较大小时直接引相同条件下的两项实测值。每个等式只写已核准的形式。不重复换算，不猜颜色或按钮作用；若操作范围不够，明确哪些结论依靠推导。",
     ].join("");
   if (verified.type === "dynamicScene")
     return (

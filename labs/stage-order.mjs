@@ -54,6 +54,8 @@ export function orderConstruction(values, points) {
     const parents = [
       row.center,
       ...list(row.foot),
+      ...list(row.cross),
+      ...list(row.secant),
       ...list(row.between),
       ...list(row.meet),
       ...list(row.bounce),

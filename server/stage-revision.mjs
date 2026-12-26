@@ -134,7 +134,7 @@ function mergeRows(old, patches, field) {
     // A changed construction replaces the old alternative, retaining
     // unrelated properties (e.g. a draggable handle) on the same point.
     const merged = { ...old[i] };
-    if (field === "id" && ["center", "meet", "between", "foot", "reach", "x", "y"].some((k) => k in patch)) {
+    if (field === "id" && ["center", "meet", "between", "foot", "cross", "secant", "reach", "x", "y"].some((k) => k in patch)) {
       const xy = ("x" in patch || "y" in patch) && "x" in merged;
       if (!xy)
         for (const k of [
@@ -146,6 +146,8 @@ function mergeRows(old, patches, field) {
           "radii",
           "between",
           "foot",
+          "cross",
+          "secant",
           "ratio",
           "reach",
           "x",

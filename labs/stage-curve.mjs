@@ -50,10 +50,8 @@ function tessellate(point, { min, max }, fill) {
   return Object.freeze(nodes);
 }
 
-export function compileCurve(item, { compile, names, math, limit, globals }) {
+function coordinates(item, { names, math, limit, globals }) {
   const { param } = item;
-  const lower = compile(item.min),
-    upper = compile(item.max);
   const operands = [];
   const local = scalarCompiler(
     { ...names, [param]: true },
@@ -64,8 +62,17 @@ export function compileCurve(item, { compile, names, math, limit, globals }) {
   const x = local(item.x),
     y = local(item.y);
   const symbols = new Set([item.x, item.y].flatMap(identifiers));
-  if (!symbols.has(param)) throw Error("曲线坐标 x 或 y 需要引用局部变量 " + param + "。");
+  if (!symbols.has(param)) throw Error((item.type === "contour" ? "轮廓" : "曲线") + "坐标 x 或 y 需要引用局部变量 " + param + "。");
   const keys = [...symbols].filter((key) => Object.hasOwn(names, key));
+  return { x, y, keys, operands };
+}
+
+export function compileCurve(item, context) {
+  const { param } = item;
+  const { compile, names } = context;
+  const lower = compile(item.min),
+    upper = compile(item.max);
+  const { x, y, keys, operands } = coordinates(item, context);
   function range(vars) {
     const min = lower(vars),
       max = upper(vars);
@@ -107,6 +114,60 @@ export function compileCurve(item, { compile, names, math, limit, globals }) {
         }
       : null;
   return { param, operands, range, sample, fixed, abscissa };
+}
+
+// A contour samples ONLY its integer indices. A fractional index is neither
+// a point on the outline nor part of its expression domain. Use the actual
+// chords for topology and measurements, including the closing edge.
+function contourArea(nodes) {
+  const n = nodes.length, first = nodes[0];
+  const cross = (a,b,p) => (b.x-a.x)*(p.y-a.y) - (b.y-a.y)*(p.x-a.x);
+  const span = nodes.reduce((m,p) => Math.max(m, Math.abs(p.x-first.x), Math.abs(p.y-first.y)), 0);
+  const eps = span * 64 * Number.EPSILON, tol = span * eps;
+  const side = d => d > tol ? 1 : d < -tol ? -1 : 0;
+  let twice = 0;
+  for (let i = 0; i < n; i++) {
+    const a = nodes[i], b = nodes[(i+1)%n], next = nodes[(i+2)%n];
+    if (Math.hypot(b.x-a.x,b.y-a.y) <= eps)
+      throw Error("轮廓第 " + i + " 号顶点与下一点重合，无需重复首点。");
+    if (!side(cross(a,b,next)) && (b.x-a.x)*(next.x-b.x) + (b.y-a.y)*(next.y-b.y) < 0)
+      throw Error("轮廓相邻边反向重叠，请检查第 " + ((i+1)%n) + " 号顶点。");
+    twice += cross(first,a,b);
+    for (let j = i + 2; j < n; j++) {
+      if (!i && j === n-1) continue;
+      const c = nodes[j], d = nodes[(j+1)%n];
+      if (Math.max(a.x,b.x)+eps < Math.min(c.x,d.x) || Math.max(c.x,d.x)+eps < Math.min(a.x,b.x) ||
+          Math.max(a.y,b.y)+eps < Math.min(c.y,d.y) || Math.max(c.y,d.y)+eps < Math.min(a.y,b.y)) continue;
+      if (side(cross(a,b,c))*side(cross(a,b,d)) <= 0 && side(cross(c,d,a))*side(cross(c,d,b)) <= 0)
+        throw Error("轮廓自交或相触，请检查从 " + i + " 和 " + j + " 号顶点出发的边。");
+    }
+  }
+  if (!(Math.abs(twice) > n * tol)) throw Error("轮廓面积退化，请检查尺寸与顶点顺序。");
+  return Math.abs(twice)/2;
+}
+
+export function compileContour(item, context) {
+  const count = context.compile(item.count);
+  const { x, y, keys } = coordinates(item, context);
+  let previous, path;
+  return vars => {
+    const n = count(vars);
+    if (!Number.isInteger(n) || n < 3 || n > 128)
+      throw Error("轮廓 count 必须为 3–128 的整数，控制顶点数请用离散刻度。");
+    const signature = [n, ...keys.map(key => vars[key])];
+    if (previous && signature.every((v,i) => Object.is(v,previous[i]))) return path;
+    const state = Object.create(vars);
+    const nodes = Array.from({ length: n }, (_,i) => {
+      state[item.param] = i;
+      const p = { x: x(state), y: y(state) };
+      if (!finite(p.x) || !finite(p.y))
+        throw Error("轮廓坐标未定义或越界，请检查 " + item.param + "=" + i + "。");
+      return Object.freeze(p);
+    });
+    path = Object.freeze({ nodes: Object.freeze(nodes), area: contourArea(nodes) });
+    previous = signature;
+    return path;
+  };
 }
 
 // Split the displayed polyline, not a second approximation of the function.

@@ -24,7 +24,8 @@ const q = (v, threshold = 0) =>
     })),
   );
 
-import { composeStage } from "./stage-tool.mjs";
+import { composeStage, stageLab } from "./stage-tool.mjs";
+import { stageCompiler } from "../labs/stage-model.mjs";
 const cars = {
   title: "最近距离",
   unit: "m",
@@ -174,7 +175,7 @@ test("奇点、高频或超过扫描预算不声称空集，独立点读数仍�
   }
 });
 
-test("拒绝单位错配、未核实图形、离散轴、未知读数和越界位置，限制查询个数", () => {
+test("拒绝单位错配、未核实图形、离散轴的不可达设置、未知读数和越界位置，限制查询个数", () => {
   const plan = scene("t");
   const point = { read: "q", op: "at", value: 0 };
   assert.deepEqual(
@@ -198,7 +199,8 @@ test("拒绝单位错配、未核实图形、离散轴、未知读数和越界�
   assert.deepEqual(queryStage({ ...plan, verification: { checked: true, ok: false } }, [point]), []);
   assert.deepEqual(queryStage(null, [point]), []);
   Object.assign(plan.controls[0], { discrete: true, step: 0.25 });
-  assert.deepEqual(queryStage(plan, [point]), []);
+  assert.deepEqual(queryStage(plan, [{ ...point, value:0.1 }]), []);
+  assert.equal(queryStage(plan,[point])[0].value, 0);
 });
 
 test("分点坐标和倒序中间量逐项展开，读取其它读数且固定参数", () => {
@@ -274,4 +276,76 @@ test("切点和相邻穿越根各自独立", () => {
   const [above, below] = q(scene("(t-.3)^2*(t-.30000002)"));
   assert.deepEqual(above.intervals, [range(0.30000002, 1, false, true)]);
   assert.deepEqual(below.intervals, [range(0, 0.3, true), range(0.3, 0.30000002)]);
+});
+
+test("显式读数和其它读数的转折点参与同一轮极值与窄区间搜索", () => {
+  const target = Math.SQRT2 / 3;
+  const v = scene("max(0,1-10000*abs(t-sqrt(2)/3))");
+  const queries = [
+    { read: "q", op: "max" },
+    { read: "q", op: "above", value: 0.5 },
+    { read: "q", op: "at", value: target },
+  ];
+  const [peak, above, probe] = queryStage(v, queries);
+  assert.equal(peak.value, 1);
+  assert.equal(peak.at, probe.at);
+  assert.equal(peak.value, probe.value);
+  assert.equal(above.sampledOnly, true);
+  assert.equal(above.intervals.length, 1);
+  close(above.intervals[0].from, target - 0.00005, 1e-13);
+  close(above.intervals[0].to, target + 0.00005, 1e-13);
+  assert.deepEqual(queryStage(v, [...queries].reverse()), [probe, above, peak]);
+
+  const w = scene("max(0,1-10000*abs(t-.137*3.1))");
+  w.stage.readings.push({ key: "other", label: "高度", expr: "-(t-.137*3.1)^2" });
+  const [best, other] = queryStage(w, [queries[0], { read: "other", op: "max" }]);
+  close(best.at, other.at);
+  close(best.value, 1);
+});
+
+test("两个网格都跨过的分数时刻也可定位，未知跳跃边界不得声称没有事件", () => {
+  const queries = [{ read: "q", op: "max" }, { read: "q", op: "above", value: 0.5 }];
+  const [peak, above] = queryStage(scene("max(0,1-10000*abs(t-1/3))"), queries);
+  close(peak.at, 1 / 3);
+  assert.equal(above.intervals.length, 1);
+  const [top, window] = queryStage(scene("select(abs(t-1/3)<.0001,1,0)"), queries);
+  assert.equal(top.value, 1);
+  if (window) assert.ok(window.intervals.some(r => r.from < top.at && r.to > top.at));
+});
+
+test("查询回放保留原约束，拒绝失效的中间帧及跨越它的全域结论", () => {
+  const { stage, controls, driver } = scene("t");
+  const chart = {
+    ...stage, controls, driver,
+    checks: [{ left: "select(abs(t-.317)<.0001,1,0)", right: 0, label: "区间限制" }],
+  };
+  const { verified } = composeStage(chart);
+  assert.deepEqual(verified.stage.checks, chart.checks);
+  assert.throws(() => stageCompiler(stageLab(chart).input).frame({ t: 0.317 }), /区间限制/);
+  const rows = queryStage(verified, [
+    { read: "q", op: "at", value: 0.317 },
+    { read: "q", op: "max" },
+    { read: "q", op: "above", value: 0 },
+    { read: "q", op: "at", value: 0.1 },
+  ]);
+  assert.deepEqual(rows.map(r => [r.op, r.at, r.value]), [["at", 0.1, 0.1]]);
+  assert.deepEqual(queryStage(verified, [{ read: "q", op: "max" }]), []);
+});
+
+test("离散全程枚举，区分首次达标与严格超过，保留前后反例及多个可行段", () => {
+  const v = scene("(t-2)^2",0,4,0.5);
+  Object.assign(v.controls[0],{discrete:true,step:0.5});
+  const [a,b,c,d,e] = queryStage(v,["atLeast","above","atMost","max","at"].map(op=>({
+    read:"q",op,...(op!=="max" && {value:1})
+  })));
+  assert.equal(a.enumerated,9);
+  assert.deepEqual(a.runs.map(r=>[r.first.at,r.last.at]),[[0,1],[3,4]]);
+  assert.deepEqual(a.runs[1].before,{at:2.5,value:0.25});
+  assert.deepEqual(b.runs.map(r=>[r.first.at,r.last.at]),[[0,0.5],[3.5,4]]);
+  assert.equal(c.runs[0].last.at,3);
+  assert.equal(d.value,4);
+  assert.equal(e.value,1);
+  assert.equal(queryStage(v,[{op:"at",read:"q",value:0.3}]).length,0);
+  v.controls[0].step=0.001;
+  assert.deepEqual(queryStage(v,[{op:"min",read:"q"}]),[]);
 });

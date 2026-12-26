@@ -836,7 +836,7 @@ export function paintStage(ctx, view, shot, { input, paths, cache, measure, sele
   for (const r of input.readings ?? []) {
     if (!r.overlap) continue;
     const pair=r.overlap.map(name=>visible.find(o=>input.objects[o.index].shape===name));
-    if (pair.some(o=>!o)) continue;
+    if (pair.some(o=>!o || (o.type !== "circle" && o.nodes.length < 3))) continue;
     ctx.save();
     for(const shape of pair) {
       const [p,...rest]=shape.nodes.map(screen);
@@ -853,7 +853,10 @@ export function paintStage(ctx, view, shot, { input, paths, cache, measure, sele
     ctx.fillRect(0,0,view.width,view.height);
     ctx.restore();
   }
-  for (const o of visible.sort((a, b) => (ranks[a.type] ?? 0) - (ranks[b.type] ?? 0))) {
+  // The automatic clipping window is appended after authored objects to
+  // preserve their indices. Paint it underneath the measured boundary.
+  const rank = o => o.type === "area" && input.objects?.[o.index]?.type === "clip" ? -4.5 : ranks[o.type] ?? 0;
+  for (const o of visible.sort((a, b) => rank(a) - rank(b))) {
     const nodes = o.nodes.map(screen),
       p = nodes[0];
     if (input.balance?.previous && o.type === "guide" && o.tone === "rose") continue;
@@ -898,7 +901,24 @@ export function paintStage(ctx, view, shot, { input, paths, cache, measure, sele
       // A transparent region retains its measured boundary and hit target.
       const alpha = o.fill == null ? "25" :
         Math.round(255 * Math.min(1, Math.max(0, o.fill))).toString(16).padStart(2, "0");
-      poly(nodes, c + alpha, c + "b5", 1.4);
+      if (["contour","clip"].includes(input.objects?.[o.index]?.type)) {
+        ctx.save();
+        ctx.lineJoin = "round";
+        poly(nodes, c + alpha, c, 1.8);
+        // Show where adjacent chords meet. Fade out markers before they
+        // merge into a thick band on dense outlines or zoomed-out views.
+        const gaps = nodes.map((a,i) => {
+          const b = nodes[(i+1)%nodes.length];
+          return Math.hypot(b.x-a.x,b.y-a.y);
+        });
+        for (const [i,p] of nodes.entries()) {
+          const gap = Math.min(gaps.at(i-1),gaps[i]);
+          if (gap <= 16) continue;
+          ctx.globalAlpha = Math.min(1, (gap-16)/20);
+          dot(p, 2.8, "#fff", c, 1.6);
+        }
+        ctx.restore();
+      } else poly(nodes, c + alpha, c + "b5", 1.4);
       const q = nodes.reduce((sum, n) => shift(sum, n.x / nodes.length, n.y / nodes.length), { x: 0, y: 0 });
       label(o.index, o.label, q, c, 0);
       continue;

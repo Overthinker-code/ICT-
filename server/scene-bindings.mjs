@@ -33,6 +33,15 @@ const scales = [
   { "mm/s": -3, "cm/s": -2, "m/s": 0 },
   { "mm/s2": -3, "cm/s2": -2, "m/s2": 0 },
 ];
+// Return the multiplier converting a value in 'from' into 'to'.
+// Mismatched unfamiliar or incompatible unit pairs must never default to 1.
+export function unitScale(from, to) {
+  from = measurementUnit(from);
+  to = measurementUnit(to);
+  if (from === to) return 1;
+  const family = scales.find((g) => Object.hasOwn(g, from) && Object.hasOwn(g, to));
+  if (family) return 10 ** (family[from] - family[to]);
+}
 const identifier = (row, field) => base(row.key) === base(field.key) || field.expr === row.key;
 const sameName = (row, field) =>
   row.name?.trim().normalize("NFKC") === field.label?.trim().normalize("NFKC") && !!row.name?.trim();
@@ -48,8 +57,8 @@ function binding(row, field) {
     [row.unit, field.unit].some((u) => /\s/.test(String(u).trim()))
   )
     return;
-  const family = scales.find((g) => Object.hasOwn(g, from) && Object.hasOwn(g, to));
-  if (family) return { key: field.key, unit: field.unit, scale: 10 ** (family[from] - family[to]) };
+  const scale = unitScale(from, to);
+  if (scale) return { key: field.key, unit: field.unit, scale };
 }
 
 function join(rows, fields) {
@@ -130,7 +139,7 @@ export function measuredQueries(verified, explicit, plan) {
     ...fallback,
   ]) {
     if (
-      !["at", "above", "below", "min", "max"].includes(t?.op) ||
+      !["at", "above", "below", "min", "atLeast", "atMost", "max"].includes(t?.op) ||
       typeof t.read !== "string" ||
       t.read.length > 48
     )
@@ -148,7 +157,7 @@ export function measuredQueries(verified, explicit, plan) {
 // Supply measured directions at the ends of travel as well as at the opening.
 export function vectorFrames(v) {
   if (!v.stage.objects.some((o) => o.type === "arrow")) return;
-  const model = stageCompiler({ ...v.stage, controls: v.controls, driver: v.driver, checks: [] });
+  const model = stageCompiler({ ...v.stage, controls: v.controls, driver: v.driver });
   const c = model.driver;
   const rows = [];
   for (const at of new Set([c.value, c.min, c.max])) {
@@ -176,7 +185,6 @@ export function compareLaws(plan, verified) {
     ...verified.stage,
     controls: verified.controls,
     driver: verified.driver,
-    checks: [],
   });
   const variables = {
     ...plan.constants,

@@ -1,4 +1,5 @@
-import { bindStageSymbols } from "./stage-symbols.mjs";
+import { compileSystem, systemGuide } from "./stage-system.mjs";
+import { bindStageSymbols, bindControlNames } from "./stage-symbols.mjs";
 import { compileShapes, shapesGuide, regionGuide } from "./stage-shapes.mjs";
 import { focusDraws } from "./draws-audit.mjs";
 import { bindHandles } from "./stage-handles.mjs";
@@ -30,7 +31,7 @@ import { compileMotion, motionGuide } from "./stage-motion.mjs";
 import { compileChain } from "./stage-chain.mjs";
 import { compileRayPath, hingedMirrors } from "./stage-optics.mjs";
 import { compileLinkage, linkageGuide, prepareLinkage } from "./stage-linkage.mjs";
-import { compileBalance } from "./stage-balance.mjs";
+import { balanceGuide, compileBalance } from "./stage-balance.mjs";
 import { clockModel } from "./stage-clock.mjs";
 import { locateEvents, includeEvents, eventsGuide } from "./stage-events.mjs";
 import { scanStage } from "./stage-audit.mjs";
@@ -81,18 +82,15 @@ export const stageTool = {
           "两杆定长逆解只传 title、unit 和 chain:{lengths:[杆长1,杆长2],origin:[基点x,基点y],names:[固定点名,铰点名,目标点名]}，names 可省。自由拖动给 targets:[[x,y],…]。滑块沿直线必须给 rail:[[起点x,起点y],[终点x,终点y]]，限段内一维运动，targets 可省或给轨上目标。自动显示镜像装配、共线与不可达。闭合四杆用 linkage。",
       },
       rolling: { type: "object", description: rollingGuide },
-      balance: {
-        type: "object",
-        description:
-          "有容量上限的连续流入、流出、蓄积与排空，优先仅填 title 及 balance:{capacity,initial,label,unit,timeUnit,rates:[{at:0,in:数,out:数},{at:下一段开始时刻,in:数,out:数}],until?:观察终点}；默认自动计算满或空的时刻。此时省略所有其他属性。",
-      },
+      balance: {type:"object",description:balanceGuide},
       controls: rows(
         "1–8 个 {key,label,unit,min,max,value,step?,discrete?}。min<max，value 必须是问题初值，离散量 discrete:true 需步长。时间轴须覆盖所有要比较的事件，行程到达后用 min(时间,到达时刻) 截止，给出同单位到达时刻读数。",
       ),
       driver: { type: "string", description: "播放时实际驱动物体变化的控件 key" },
+      system: {type:"object",description:systemGuide},
       values: rows("可选，依次命名中间量 {key,expr}。"),
       points: rows(
-        "锚点 {id,x,y,drag?}。x,y 取数或表达式。也可将 x,y 换成 {center:点名,radius,angle} 或 {between:[点名,点名],ratio} 、{foot:[源点,直线端点,直线端点]} 求垂足，或两圆交点 {meet:[点名,点名],radii:[杆长,杆长],side:1或-1}。drag 填改变这个点位置的控件 key。",
+        "锚点 {id,x,y,drag?}。x,y 取数或表达式。也可将 x,y 换成 {center:点名,radius,angle} 或 {between:[点名,点名],ratio}、{foot:[源点,A,B]} 求垂足、{cross:[A,B,C,D]} 取直线 AB 与 CD 交点、{secant:[A,B,圆心点名],radius,side:1或-1} 取直线与圆交点（从垂足沿 A 到 B 为正，允许相切），或两圆交点 {meet:[点名,点名],radii:[杆长,杆长],side:1或-1}。A 等均填点名。drag 填改变这个点位置的控件 key。",
       ),
       objects: rows(
         "每项 {type,label?,tone?,readout?}。直线段与圆相切时，在线段上声明 tangentTo:[圆心点名,...]，切点须在线段上。标注动态量时 label 只给名称，readout 给控件或读数的 key，点坐标给 @xy。不要把初值写死在标签中。加以下定位与尺寸字段。tone 可选 jade blue amber rose ink mist。point pin ball source 用 at:点名；circle wheel gear 用 at,r,angle?,teeth?；block tank lens 用 at 为中心,w,h,angle?。tank 用 fill 表达液位占高，用 shade 表达颜色深浅，二者独立，均在0–1。体积不变时 fill 固定，浓度、温度等用 shade 表达。block、area、rect 的 fill 只表示填充不透明度。图片淡入淡出用 block,texture:'landscape',fill 逐帧联动；line guide rod rope spring arrow ray track dimension band 用 from,to，填点名或 [x,y]。arrow 推荐 {from:点名,dx,dy} 按向量画，或用独立终点 to。直滑道和杆的端点距离须等于标称长度。时间轴须覆盖目标事件，到达终点后位置和速度按同一阶段处理；rack 为齿条，需 from,to,r,teeth，后两项取自配对齿轮；" + shapesGuide + "trail 用 at 示运动轨迹。show? 表达式>0才显示。",
@@ -126,7 +124,7 @@ function rowList(value, key, keys) {
 }
 const numeric = (x) => (typeof x === "string" && x.trim() && Number.isFinite(+x) ? +x : x);
 const series = (args, k, fields) => rowList(args[k], k, fields.split(" "));
-const objectFields = "type shape tangentTo from to at points vertices x y dx dy param min max baseY w h r angle teeth fill shade show label tone readout texture";
+const objectFields = "type shape tangentTo from to at points vertices x y dx dy param count halfplanes min max baseY w h r angle teeth fill shade show label tone readout texture";
 const readingFields = "key label unit expr distance area region fractionOf overlap rateOf";
 const toneNames = ["jade", "blue", "amber", "rose", "ink", "mist"];
 
@@ -160,7 +158,7 @@ const specializations = {
   motion: compileMotion,
   linkage: compileLinkage,
   chain: compileChain,
-  balance: (args, unit, previous) => compileBalance(args, previous?.input?.balance?.current),
+  balance: (args, unit, previous, question) => compileBalance(args, previous?.input?.balance?.current, question),
 };
 const protocolFields = [
   "layers",
@@ -199,7 +197,7 @@ function resolveProtocol(raw, previous, question) {
   if(type==="projections")return compileProjections(alignProjections(raw.projections,question),spatialUnit(raw.unit));
   if(type==="accumulation")return compileAccumulation(alignWindow(raw.accumulation,question));
   if (type && Object.hasOwn(specializations, type))
-    return specializations[type](raw[type], type==="trends"? text(raw.unit,12):spatialUnit(raw.unit), previous);
+    return specializations[type](raw[type], type==="trends"? text(raw.unit,12):spatialUnit(raw.unit), previous, question);
   return raw.optics?.angles ? hingedMirrors(raw.optics) : compileRolling(raw, question);
 }
 function describeProtocol(input) {
@@ -230,7 +228,10 @@ function describeProtocol(input) {
         : "拖动目标，虚线显示另一种装配。内外圈之间可达，基点处等长链的转向不唯一。",
     };
   const type = protocolFields.find((k) => input[k]);
-  return type ? { [type]: input[type], stops } : { points, objects, values, readings, stops, unit };
+  return type ? { [type]: input[type], stops } : {
+    points, objects, values, readings, stops, unit,
+    ...(input.checks?.length && { checks: input.checks }),
+  };
 }
 export function stageLab(args, previous, question = "") {
   if (!args || typeof args !== "object" || JSON.stringify(args).length > 26000)
@@ -241,17 +242,20 @@ export function stageLab(args, previous, question = "") {
   args = resolveProtocol(raw, previous, question);
   if (raw.slider) checkAnchor(question,raw.slider,spatialUnit(raw.unit));
   const protocol = args !== raw ? protocolFields.find((k) => args[k]) : null;
+  if (!protocol && !args.rolling && !args.optics) args = bindControlNames(args);
+  const objects = series(args, "objects", objectFields);
+  const counts = new Set(objects.filter(o => o.type === "contour").map(o => o.count));
   const controls = series(args, "controls", "key label unit min max step value discrete").map((c) => ({
     ...c,
     label: text(c.label, 20, c.key),
     unit: text(c.unit, 14),
     discrete:
       c.discrete === true ||
-      (c.discrete == null && numeric(c.min) === 0 && numeric(c.max) === 1 && numeric(c.step) === 1),
+      (c.discrete == null && (counts.has(c.key) || numeric(c.min) === 0 && numeric(c.max) === 1 && numeric(c.step) === 1)),
     min: numeric(c.min),
     max: numeric(c.max),
     value: numeric(c.value),
-    step: numeric(c.step),
+    step: numeric(c.step) ?? (counts.has(c.key) && c.discrete !== false ? 1 : undefined),
   }));
   const input = {
     ...(protocol ? { [protocol]: args[protocol] } : {}),
@@ -259,8 +263,8 @@ export function stageLab(args, previous, question = "") {
     driver: args.driver ?? controls[0]?.key,
     controls,
     values: series(args, "values", "key expr"),
-    points: series(args, "points", "id x y foot between ratio center radius angle meet radii side drag dragY"),
-    objects: series(args, "objects", objectFields).map(
+    points: series(args, "points", "id x y foot cross secant between ratio center radius angle meet radii side drag dragY"),
+    objects: objects.map(
       (o) => ({ ...o, label: text(o.label, 22), tone: toneNames.includes(o.tone) ? o.tone : undefined }),
     ),
     readings: series(args, "readings", readingFields).map((r) => ({
@@ -296,12 +300,13 @@ export function stageLab(args, previous, question = "") {
       },
       controls: series(raw, "controls", "key label unit min max step value discrete"),
       values: series(raw, "values", "key expr"),
-      points: series(raw, "points", "id x y foot between ratio center radius angle meet radii side drag dragY"),
+      points: series(raw, "points", "id x y foot cross secant between ratio center radius angle meet radii side drag dragY"),
       objects: series(raw, "objects", objectFields),
       readings: series(raw, "readings", readingFields),
       checks: series(raw, "checks", "label left right op"),
     };
   }
+  if (args.system != null) compileSystem(input, args.system);
   const aliases = bindStageSymbols(input);
   if (!protocol && !args.optics) {
     const stops = prepareRigging(input, series(args, "stops", "title set note"), previous, question, !!prescribedRig?.spec?.springBed);
@@ -421,7 +426,7 @@ export function composeStage(args, previous, question = "") {
   // narration as the closed solvers. A free drawing or a self-reported
   // algebraic identity alone is not such a witness.
   const measured = verification.checked && (input.events?.length>0 ||
-    input.readings.some(r=>r.rateOf || r.overlap || r.area) || input.points.some(p=>p.foot) && input.readings.some(r=>r.distance));
+    input.readings.some(r=>r.rateOf || r.overlap || r.area || r.region) || input.points.some(p=>p.foot) && input.readings.some(r=>r.distance));
   const needsReasoning = requiresDerivation(question);
   const visible = stageReadings(input, initial);
   const values = Object.fromEntries(

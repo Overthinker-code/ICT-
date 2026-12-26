@@ -1,3 +1,5 @@
+import { relationFrames } from "./scene-relations.mjs";
+import { inspectInvariants, rigidMember } from "./scene-invariants.mjs";
 // The first call sees just the problem. Only the observable names, units and
 // geometry go to the builder. Its predictions are held back until replay.
 import {
@@ -15,15 +17,15 @@ const planGuide =
   [
     "提取可交互实验的约束。用极短的数学语言说明物体怎么连接、边界和终止状态、矢量方向，列出题目要对比的不同工况和对应操作。不要解题过程。",
     '格式 {"geometry":"几何结构、运动关系与操作，160字以内","controls":[{"key":"变量英文名","name":"含义","unit":"单位"}],"readings":[{"key":"不同的英文名","name":"测量对象","unit":"单位","corners":3}],"tests":[{"set":{"变量英文名":数值},"read":"读数英文名","want":预期数值}]}。',
-    "不要为了演示而把题给常数设成可调。controls 只列题目要变化的量或进度，readings 列出明确询问和需实时显示的 1–5 个数值，单位一致。corners 仅当题目求顶点明确的多边形面积时填该多边形的顶点数，别计周围辅助图形。其余省略该字段。",
+    "变量名和读数 key 不用 e 或 pi，以免与数学常量混淆。不要为了演示而把题给常数设成可调。controls 只列题目要变化的量或进度，readings 列出明确询问和需实时显示的 1–5 个数值，单位一致。corners 仅当题目求顶点明确的多边形面积时填该多边形的顶点数，别计周围辅助图形。其余省略该字段。",
     "每个可确定的读数在对应项加 law，填只含控件 key、数值和 +-*/^、pi、ln、sin、cos、sqrt、abs 的短算式。按读数单位代入数值。用到的命名常量需在顶层 constants 中用键值对列出数值，禁止引用其它读数。优先对用户明确提问的结果给出 law，区分变化的正方向、执行者和受作用者。若无法明确表达则省略。",
     '题中明确要求展示一组有指定形状的实体或填色区域时，另列 outlines:[{"quote":"逐字摘录含形状的连续题干","shape":"square 或 rectangle 或 triangle 或 circle","count":最少同时可见个数}]。只列明示的平面轮廓，不猜测示意符号、曲线、轨迹和立体投影。',
-    "可另交 queries:[{read:读数key,op:above或below或min或max或at,value:数值}]。只问超限范围时填门限，极值不填 value，at 填操作量。tests 优先选原题指定的非零状态与边界；检查物理符号约定和数量级，set 逐一指定所有控件。没有把握的测试不要填，禁止编造数值。",
+    "可另交 queries:[{read:读数key,op:above或below或atLeast或atMost或min或max或at,value:数值}]。只问超限范围时填门限，离散量达到下限用 atLeast、不超过上限用 atMost，按读数单位传入门限（百分数用0到100的数值），极值不填 value，at 填操作量。tests 优先选原题指定的非零状态与边界；检查物理符号约定和数量级，set 逐一指定所有控件。没有把握的测试不要填，禁止编造数值。",
   ].join("");
 const reviewGuide =
   rules +
   [
-    "独立核对模型是否满足原题。先核对实际需要的测量对象、能调的量、边界状态和对照操作。再核对图中连接、初值、方向、公式、单位和可达范围。核对图的实际几何与每个读数的定义。contacts 为线段与圆的实测关系；若题设要求相切却进入圆内，应指出冲突。割线和半径允许穿入。initialXY 是初始坐标，changedXY 只列相对初始变化的点。检查初始、末态和中间状态。hypothesis 仅为备选解释，若有冲突以原话为准。sharedEdges 是全程共用两个端点的线段，核对不同标注所表示的实体在所有状态下是否确实重合。注意区别恒定读数与当前读数、极值与发生时刻。只核对原题中明确的事实。不要要求图中直接写出推导和答案。",
+    "独立核对模型是否满足原题。把题目中的已知条件、要验证的猜想和展示要求分开。疑问句里待判断的关系允许为假，图形展示反例恰能回答问题。冲突依据只引用已知条件或明确的展示要求。先核对实际需要的测量对象、能调的量、边界状态和对照操作。再核对图中连接、初值、方向、公式、单位和可达范围。核对图的实际几何与每个读数的定义。contacts 为线段与圆的实测关系；若题设要求相切却进入圆内，应指出冲突。割线和半径允许穿入。initialXY 是初始坐标，changedXY 只列相对初始变化的点。检查初始、末态和中间状态。hypothesis 仅为备选解释，若有冲突以原话为准。sharedEdges 是全程共用两个端点的线段，核对不同标注所表示的实体在所有状态下是否确实重合。注意区别恒定读数与当前读数、极值与发生时刻。只核对原题中明确的事实。不要要求图中直接写出推导和答案。",
     "measured 是由实际作图参数独立回放的读数。核对原题指定的状态下单位、物理正方向、极限情况是否相符，特别检查图中是否缺少需移动的对象、对象间的连接和指定读数。vectors 为实际回放的箭头分量，不以标签代替方向。方向按数学坐标，x 向右、y 向上，箭头从 from 指向 to。attention 有数值时优先复核其符号与数量级。只判题设与建模的一致性，不要心算极值。",
     "geometry 是实际画出的形状，i 为 objects 从0起序号，box=[左,下,右,上]，corners 是顶点数，area 是面积，overlaps 是交叠，ends 中 gap 是端点到最近边界的距离。按这帧实测几何和 readings 核对题目要求的形状、数量、相接关系和面积比例，不能因公式正确而忽略画错图。若只有示意尺度不同不报错。",
     "motion.tiny 给出实体在驱动范围内极小的位置变化，relativeToSpan 为位移相对主体尺寸。若题意要求明显运动，按原题从头核对面积、体积、力的单位和量级。motion.ratios 为两层嵌套区域的实测百分比和显示值，只有原题用面积表示比例时才核对。无关的百分比、刻意放大缩小和真实微小运动不报错。",
@@ -101,7 +103,7 @@ export function experimentPlan(text, question = "") {
         .slice(0, 6)
         .filter(
           (t) =>
-            readings.some((r) => r.key === t?.read) && ["at", "above", "below", "min", "max"].includes(t.op),
+            readings.some((r) => r.key === t?.read) && ["at", "above", "below", "atLeast", "atMost", "min", "max"].includes(t.op),
         )
         .map(({ read, op, value }) => ({ read, op, ...(Number.isFinite(value) && { value }) }))
     : [];
@@ -150,7 +152,7 @@ export function replayPlan(plan, v) {
     !controls.every((c) => v.controls.some((x) => x.key === c.key && norm(x.unit) === norm(c.unit)))
   )
     return { tested: 0 };
-  const compiled = stageCompiler({ ...v.stage, controls: v.controls, driver: v.driver, checks: [] });
+  const compiled = stageCompiler({ ...v.stage, controls: v.controls, driver: v.driver });
   // Report distinct reachable frames, not the number of predicted quantities.
   // Reuse the measurements, but still check a second claim at the same setting.
   const frames = new Map();
@@ -187,6 +189,13 @@ export function parseReview(text, question, verified) {
   const data = json(text);
   if (data?.status === "ok" && literal(data.requested, 240) && literal(data.shown, 240))
     return { status: "consistent" };
+  // A learner's conjecture is allowed to be false. Require a declarative
+  // premise or explicit visual requirement before rejecting its counterexample.
+  if (data?.status === "conflict" && literal(data.quote) &&
+      /[？?]|是否|是不是|能否|能不能|多少|怎么求|如何求|对不对/.test(data.quote) &&
+      !/画出|绘制|拖动|标出|显示|展示|改变|调节|需要|必须|演示|动画|让.*看|要求/.test(data.quote) &&
+      !/[。；;，,](?!.*[？?]).*\d/.test(data.quote))
+    return {status:"unavailable"};
   const ids = [
     ...verified.controls.map((c) => c.key),
     ...verified.stage.points.map((p) => p.id),
@@ -317,6 +326,18 @@ export function conflictingLaw(laws) {
   );
 }
 
+// A second model can generate precisely the same wrong law. Distinguish
+// agreement, physical evidence and conflicting evidence in both scheduling
+// and telemetry. Even an independent sample only validates its own domain.
+export function reviewLevel(verdict) {
+  if (verdict.constraintFailures || verdict.status === "conflict") return "conflict";
+  if (verdict.unchecked || verdict.discrepancy || verdict.lawMismatches) return "unverified";
+  if (verdict.status !== "consistent") return verdict.status;
+  if (verdict.constraintChecks > 0) return "sampled";
+  if (verdict.lawChecks > 0 || verdict.tested > 0) return "model-agreement";
+  return "semantic-only";
+}
+
 export async function reviewConstruction(options) {
   const { question, verified, plan } = options;
   let replay;
@@ -337,18 +358,36 @@ export async function reviewConstruction(options) {
   }
   const lawChecks = laws.reduce((total, r) => total + r.checked, 0);
   const lawMismatches = laws.reduce((total, r) => total + r.disagree, 0);
+  // Agreement between two formulae is never a certificate of correctness.
+  // Reconstruct the kinematics from sampled positions before asking the
+  // semantic reviewer. A concrete counterexample cannot be voted away.
+  const invariant = inspectInvariants(verified, question);
+  const physical = { constraintChecks: invariant.checked, constraintFailures: invariant.failed,
+    ...(invariant.reference && { reference: invariant.reference }),
+    ...(invariant.evidence && { constraints: invariant.evidence }) };
+  if (invariant.failed) return {
+    tested: replay.tested, measurements, lawChecks, lawMismatches, supportedReads: [],
+    ...physical, status: "conflict", issue: invariant.issue,
+  };
   const outline = inspectOutlines(verified, plan?.outlines, question);
-  const rod = changingRod(verified);
+  const rod = changingRod(verified, (part) => rigidMember(part, question));
   const motion = sweepEvidence(verified);
+  let relative = [];
+  try { relative = relationFrames(verified, measurements); } catch { /* optional drawing evidence */ }
   const attention =
-    outline || rod || motion ? { numeric: replay.attention, outline, rod, motion } : replay.attention;
+    outline || rod || motion || invariant.unchecked
+      ? { numeric: replay.attention, outline, rod, motion, unchecked: invariant.unchecked } : replay.attention;
   const result = await readOnly({ ...options, laws, measurements, attention });
+  const review = parseReview(result.text, question, verified);
   return {
     tested: replay.tested,
     measurements,
     lawChecks,
     lawMismatches,
-    supportedReads: motion
+    ...physical,
+    ...(relative.length && { relative }),
+    ...(invariant.unchecked && { unchecked: invariant.unchecked }),
+    supportedReads: motion || invariant.unchecked
       ? []
       : laws.filter((row) => row.checked >= 2 && !row.disagree).map((row) => row.field),
     discrepancy:
@@ -377,7 +416,10 @@ export async function reviewConstruction(options) {
           " 个，采样帧最多识别 " +
           outline.observed +
           " 个。请按实际边界复查并补全顶点，勿用重叠副本充数。"),
-    ...parseReview(result.text, question, verified),
+    ...review,
+    // A reviewer's affirmative answer cannot fill a missing measurement.
+    ...(invariant.unchecked && review.status !== "conflict"
+      && {status:"unverified"}),
     usage: result.usage,
   };
 }

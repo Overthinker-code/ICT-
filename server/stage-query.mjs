@@ -1,6 +1,6 @@
 // Read the graph the learner can manipulate. A query names a measurement,
 // never an expression, a tool, an alternate model or a replacement formula.
-import { stageCompiler, stageReadings } from "../labs/stage-model.mjs";
+import { onGrid, stageCompiler, stageReadings } from "../labs/stage-model.mjs";
 import { orderConstruction, orderReadings } from "../labs/stage-order.mjs";
 import { polynomialTools } from "../math-mcp/domains/polynomial.mjs";
 
@@ -16,10 +16,11 @@ function requireResolved(ok) {
 }
 
 function settings(model, row) {
-  if (!row || typeof row.read !== "string" || !["at", "max", "min", "above", "below"].includes(row.op))
+  if (!row || typeof row.read !== "string" || !["at", "max", "min", "above", "below", "atLeast", "atMost"].includes(row.op))
     return;
   const field = model.readings.find((r) => r.key === row.read);
   const c = model.driver;
+  if (!c.discrete && ["atLeast","atMost"].includes(row.op)) return;
   if (!field || (row.unit !== undefined && row.unit !== ((row.op === "at" ? c : field).unit ?? ""))) return;
   if (row.op === "min" || row.op === "max") {
     if (row.value != null) return;
@@ -46,19 +47,36 @@ function grid(c, n) {
 // Tiny on/off windows can lie between both grids. Use authored numeric
 // constants and preset positions as additional *probes*, never as roots.
 // Every probe is evaluated by the same compiler as an ordinary frame.
-function probes(model) {
+function probes(model, observed, critical) {
   const c = model.driver;
-  const hints = new Set([c.value]);
+  // Direct observations (even of another reading on the same frame) and
+  // certification samples take precedence over optional literal hints.
+  const hints = new Set([c.value, ...observed]);
+  for (const turns of critical.values()) for (const x of turns) hints.add(x);
+  const budget = hints.size + 36;
   function consider(n) {
-    if (hints.size < 36 && Number.isFinite(n) && n > c.min && n < c.max) hints.add(n);
+    if (hints.size < budget && Number.isFinite(n) && n > c.min && n < c.max) hints.add(n);
   }
   for (const k of model.controls) consider(k.value);
   for (const s of (model.input.stops ?? []).slice(0, 8)) consider(s.set?.[c.key]);
-  for (const r of [...model.readings, ...(model.input.values ?? [])]) {
-    if (typeof r.expr !== "string") continue;
-    for (const token of r.expr.match(/[A-Za-z]\w*|(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?/g) ?? []) {
-      consider(Number(token));
-      consider(-Number(token));
+  const expressions = [
+    ...model.readings.map(r => r.expr),
+    ...(model.input.values ?? []).map(r => r.expr),
+    ...(model.input.checks ?? []).flatMap(r => [r.left, r.right]),
+  ];
+  for (const expr of expressions) {
+    if (typeof expr !== "string") continue;
+    const tokens = expr.match(/[A-Za-z]\w*|(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?|[^\s]/g) ?? [];
+    for (let i = 0; i < tokens.length; i++) {
+      const n = Number(tokens[i]);
+      if (!Number.isFinite(n)) continue;
+      consider(n);
+      consider(-n);
+      if (tokens[i + 1] === "/") {
+        const ratio = n / Number(tokens[i + 2]);
+        consider(ratio);
+        consider(-ratio);
+      }
     }
   }
   const mesh = new Set([...grid(c, 160), ...hints]);
@@ -167,7 +185,9 @@ function ranges({ knots, checks, y, critical }, op, threshold) {
       requireResolved(candidates.length === 1);
       return { x: candidates[0], closed: inside(candidates[0]) };
     }
-    requireResolved(equals(x));
+    // A steep continuous crossing may lie between adjacent doubles: neither
+    // endpoint can evaluate to the target even after bisection converges.
+    requireResolved(equals(x) || (near(a, b) && change <= variation));
     // Float rounding creates an artificial plateau around a tangent root.
     // Only coalesce it when algebra independently places the turn here.
     const tangent = turns.filter((t) => Math.abs(x - t) < span * 1e-7 && y(t) === threshold);
@@ -300,8 +320,80 @@ function certify(model, measure, tasks) {
   return critical;
 }
 
-// Invalid or unresolved queries are absent. A resolved empty set is an
-// explicit intervals:[] result. Nothing here mutates verified or the lesson.
+// Enumerate only reachable settings. Never interpolate between integers or
+// report an optimum from a truncated search. A predecessor is a counterexample
+// to any earlier threshold claim when the qualifying run is the first one.
+function discreteQueries(c, tasks, queries, measure) {
+  const ticks = Math.round((c.max - c.min) / c.step);
+  const out = [];
+  for (const [i, task] of tasks.entries()) {
+    if (!task) continue;
+    try {
+      const { read, op } = task;
+      const threshold = queries[i].value;
+      const info = { ...task, discrete: true, step: c.step };
+      if (op === "at") {
+        const at = onGrid(c, threshold);
+        if (near(at, threshold)) out.push({ ...info, at, value: measure(at, read) });
+        continue;
+      }
+      if (ticks < 1 || ticks > 1024) continue;
+      const xs = Array.from({ length:ticks+1 }, (_,k) => onGrid(c, c.min + k*c.step));
+      if (!xs.every((x,k) => !k || x > xs[k-1]) || !near(xs.at(-1), c.max)) continue;
+      const rows = xs.map(at => ({ at, value: measure(at, read) }));
+      const summary = { ...info, enumerated:rows.length };
+      if (op === "min" || op === "max") {
+        const sign = op === "min" ? -1 : 1;
+        const best = rows.reduce((a,b) => sign*(a.value-b.value) >= 0 ? a : b);
+        out.push({ ...summary, ...best });
+        continue;
+      }
+      const direction = op === "above" || op === "atLeast" ? 1 : -1;
+      const inclusive = op === "atLeast" || op === "atMost";
+      const matches = ({value}) => {
+        const d = direction * (value - threshold);
+        const noise = 16 * EPS * Math.max(Math.abs(value), Math.abs(threshold));
+        return Math.abs(d) <= noise ? inclusive : d > 0;
+      };
+      const runs = [];
+      for (let k=0; k<rows.length; k++) {
+        if (!matches(rows[k])) continue;
+        const start = k;
+        while (k+1 < rows.length && matches(rows[k+1])) k++;
+        runs.push({
+          first: rows[start], last: rows[k],
+          ...(start && { before: rows[start-1] }), ...(k<ticks && { after: rows[k+1] }),
+        });
+      }
+      if (runs.length <= MAX_INTERVALS) out.push({ ...summary, threshold, runs });
+    } catch {
+      // An undefined tick breaks the completeness guarantee for this reading.
+    }
+  }
+  return out;
+}
+
+// Later searches can expose a missed peak or a failed constraint in an
+// earlier scan. Do not return conflicting evidence from the same graph.
+function agreesWithFrames(result, frames) {
+  if (result.op === "at") return true;
+  for (const [x, frame] of frames) {
+    const y = frame?.[result.read];
+    if (!Number.isFinite(y)) return false;
+    if (result.op === "max" || result.op === "min") {
+      if (near(y, result.value)) continue;
+      if (result.op === "max" ? y > result.value : y < result.value) return false;
+    } else {
+      if (near(y, result.threshold) || result.intervals.some(r => near(x, r.from) || near(x, r.to))) continue;
+      const covered = result.intervals.some(r => x > r.from && x < r.to);
+      if (covered !== (result.op === "above" ? y > result.threshold : y < result.threshold)) return false;
+    }
+  }
+  return true;
+}
+
+// Invalid or unresolved queries are absent. Sampling alone cannot certify
+// the absence of a short-lived event between two probes.
 export function queryStage(verified, queries) {
   if (
     !Array.isArray(queries) ||
@@ -316,28 +408,30 @@ export function queryStage(verified, queries) {
       ...verified.stage,
       controls: verified.controls,
       driver: verified.driver,
-      checks: [],
     });
   } catch {
     return [];
   }
   const c = model.driver;
-  if (c.discrete) return [];
+
   const frames = new Map(),
     profiles = new Map(),
     results = [];
   function measure(x, read) {
     if (!frames.has(x)) {
       requireResolved(frames.size < MAX_FRAMES);
-      const raw = model.frame({ ...model.defaults, [c.key]: x }).measurements;
+      // Keep a failed replay as a counterexample for all full-domain claims.
+      frames.set(x, null);
+      const raw = model.probeState({ ...model.defaults, [c.key]: x }).measurements;
       frames.set(x, stageReadings(model.input, raw));
     }
-    const value = frames.get(x)[read];
+    const value = frames.get(x)?.[read];
     requireResolved(Number.isFinite(value));
     return value;
   }
   // Reserve direct probes even if another question exhausts its scan budget.
   const tasks = queries.slice(0, MAX_QUERIES).map((row) => settings(model, row));
+  if (c.discrete) return discreteQueries(c, tasks, queries, measure);
   let critical = new Map();
   try {
     critical = certify(model, measure, tasks);
@@ -358,7 +452,7 @@ export function queryStage(verified, queries) {
     if (!task || task.op === "at") continue;
     const { read, op } = task;
     try {
-      mesh ??= probes(model);
+      mesh ??= probes(model, frames.keys(), critical);
       if (!profiles.has(read))
         profiles.set(
           read,
@@ -367,10 +461,10 @@ export function queryStage(verified, queries) {
       const sampled = profiles.get(read);
       const answer =
         op === "min" || op === "max" ? extremum(sampled, op) : ranges(sampled, op, queries[i].value);
-      results[i] = { ...task, ...answer };
+      results[i] = { ...task, ...answer, ...(!task.polynomialAscending && { sampledOnly: true }) };
     } catch {
       /* no numerical evidence for this query */
     }
   }
-  return results.filter(Boolean);
+  return results.filter(row => row && agreesWithFrames(row, frames));
 }

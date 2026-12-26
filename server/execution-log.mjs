@@ -10,6 +10,7 @@ const measured = new Set([
   "graph_readings",
   "stage_check",
   "scene_review",
+  "narration_check",
   "scene_spec",
   "visual_plan",
   "architecture-plan",
@@ -45,12 +46,12 @@ export function observeLesson(created) {
     if (event.type === "turn-timing" && measured.has(event.stage) && metric(event.duration)) {
       phases[event.stage] = (phases[event.stage] ?? 0) + Math.round(event.duration);
     }
-    if(event.type==="turn-timing" && ["model","figure-guide","figure-narration","scene_review"].includes(event.stage)
+    if(event.type==="turn-timing" && ["model","figure-guide","figure-narration","scene_review","narration_check"].includes(event.stage)
        && metric(event.duration) && steps.length<16) {
       const step={stage:event.stage,duration:Math.round(event.duration)};
-      for(const key of ["calls","firstReasoningMs","firstTextMs","attempts","outputTokens","menuSize","probes","lawChecks","lawMismatches","measurements"])
+      for(const key of ["calls","firstReasoningMs","firstTextMs","attempts","outputTokens","menuSize","probes","lawChecks","lawMismatches","measurements","constraintChecks","constraintFailures","patchCount","claims","conflicts","rechecked","remaining"])
         if(metric(event[key]))step[key]=Math.round(event[key]);
-      if(["length","stop","tool_calls","reasoning-deadline","invalid-tool","failed","timeout","consistent","unavailable","conflict"].includes(event.finish))
+      if(["length","stop","tool_calls","reasoning-deadline","invalid-tool","failed","timeout","consistent","semantic-only","model-agreement","sampled","disputed","unavailable","conflict","corrected","unverified"].includes(event.finish))
         step.finish=event.finish;
       steps.push(step);
     }

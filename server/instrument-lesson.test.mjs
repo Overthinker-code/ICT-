@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import katex from "katex";
 import { Script } from "node:vm";
 import { conceptLab, diagramCandidate } from "./concept-lab.mjs";
-import { instrumentPlan, instrumentBody, instrumentIntent, suggestedInstrument } from "./instrument-lesson.mjs";
+import { instrumentPlan, instrumentBody, instrumentIntent, suggestedInstrument, lacksPhysicalDimension } from "./instrument-lesson.mjs";
 import { instrumentSteps, lightObservation } from "../shared/instrument-scenes.mjs";
 import { compareReadings } from "../shared/lab-comparison.mjs";
 import { lessonTargets } from "../shared/canvas-lesson.mjs";
@@ -143,4 +143,19 @@ test("双缝条纹间距预测不能覆盖题给的缝距",()=>{
     assert.equal(r.measurements.spacing,2);
   }
   assert.equal(instrumentPlan("双缝隔0.5毫米，屏在2米外，亮纹间有几毫米？"),undefined);
+});
+
+test("a shared state variable does not imply the same working medium",()=>{
+  for (const q of ["密闭油管中的活塞两端处于平衡，调节面积观察压力。","两只液压缸活塞各受平衡力，会怎样运动？"])
+    assert.notEqual(instrumentIntent(q),"piston");
+  assert.equal(instrumentIntent("封闭空气中绝热活塞的回复力"),"piston");
+});
+
+test("只有能表达全部显式物理量的专用工具才优先保留",()=>{
+  for(const query of ["入射角 60°，两种介质折射率分别为1和1.7","温差 30 K","5 m/s²","100 cm³","取3.2×10^8 m/s²"])
+    assert.equal(lacksPhysicalDimension("refraction",query),false,query);
+  for(const query of ["两相邻面距离 22 毫米","h=3.5cm","再施加 12 N 外力","横移100μm","历时20 ms"])
+    assert.equal(lacksPhysicalDimension("refraction",query),true,query);
+  assert.equal(lacksPhysicalDimension("photoelectric","波长480 nm"),false);
+  assert.equal(lacksPhysicalDimension("no-such-tool","质量20g"),false);
 });

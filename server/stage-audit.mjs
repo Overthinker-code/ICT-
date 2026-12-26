@@ -29,7 +29,52 @@ import { checkEvents } from "./stage-events.mjs";
 import { auditRates, checkCurrentRates, strokeContacts, inspectAreas, measuredRegions } from "./stage-witness.mjs";
 
 function auditModel(input) {
-  return { ...stageCompiler(input), bindings: stageBindings(input), regions: measuredRegions(input) };
+  const model = stageCompiler(input);
+  const contours = new Map();
+  for (const [i, o] of input.objects.entries()) {
+    if (o.type !== "contour" && o.type !== "clip") continue;
+    const areas = input.readings.filter(r =>
+      (r.region != null && r.region === o.shape) ||
+      (o.readout === r.key && !r.fractionOf && !r.overlap &&
+        (/(?:面积|area)$/i.test(r.label) || /(?:\^2|²|2)$/i.test(r.unit))),
+    );
+    contours.set(i, areas);
+  }
+  return { ...model, contours, bindings: stageBindings(input), regions: measuredRegions(input) };
+}
+
+// Check signed triangle area directly, without using the construction's
+// projection/determinant parameter. Include coordinate round-off for a small
+// construction translated far from zero.
+function checkIncidence(id, P, A, B) {
+  const x = B.x - A.x, y = B.y - A.y;
+  const span = Math.hypot(x, y);
+  const residual = Math.abs((P.x - A.x) * y - (P.y - A.y) * x) / span;
+  const noise = 8 * Number.EPSILON * Math.max(Math.abs(P.x), Math.abs(P.y), Math.abs(A.x), Math.abs(A.y));
+  if (residual > noise || !Number.isFinite(residual))
+    same(id + " 交点与直线共线", residual, 0, Math.hypot(P.x - A.x, P.y - A.y));
+}
+
+// Independent from the ordered clipper: enumerate pairwise intersections
+// of supporting lines, then retain only feasible candidates. The rectangle
+// bounds the result, so these include every extreme point, even for a
+// segment or isolated point. A coincident line needs no artificial vertex.
+function checkClip({ box:[x,y,w,h], planes }, nodes) {
+  const lines = [[-1,0,-x],[1,0,x+w],[0,-1,-y],[0,1,y+h], ...planes];
+  const noise = 512 * Number.EPSILON * Math.max(Math.abs(x),Math.abs(y),w,h);
+  const inside = p => lines.every(([a,b,c]) => a*p.x+b*p.y-c <= noise*Math.hypot(a,b));
+  if (!nodes.every(inside)) fail("area","裁剪顶点超出矩形或半平面约束。");
+  for (let i = 0; i < lines.length; i++) {
+    const [a,b,c] = lines[i];
+    for (let j = i+1; j < lines.length; j++) {
+      const [d,e,f] = lines[j], det = a*e-b*d;
+      const scale = Math.hypot(a,b)*Math.hypot(d,e);
+      if (Math.abs(det) <= 64 * Number.EPSILON * scale) continue;
+      const p = { x:(c*e-b*f)/det, y:(a*f-c*d)/det };
+      if (inside(p) && !nodes.some(q => Math.hypot(q.x-p.x,q.y-p.y) <= 4*noise*scale/Math.abs(det)))
+        fail("area","裁剪结果缺少满足全部约束的边界交点。");
+    }
+  }
 }
 
 // Back-substitute constraints in Cartesian coordinates independently of how
@@ -51,6 +96,18 @@ function inspectGeometry(model, { vars: s, points, objects }) {
       const scale=(u*u+v*v)+Math.hypot(u,v)*Math.hypot(S.x-P.x,S.y-P.y);
       same(g.id+" 垂足与基线共线",dx*v-dy*u,0,scale);
       same(g.id+" 投影方向正交",(S.x-P.x)*u+(S.y-P.y)*v,0,scale);
+    } else if (g.kind === "cross") {
+      checkIncidence(g.id, P, origin, B);
+      checkIncidence(g.id, P, points[g.c], points[g.d]);
+    } else if (g.kind === "secant") {
+      const A = points[g.a], x = B.x - A.x, y = B.y - A.y, r = g.radius(s);
+      checkIncidence(g.id, P, A, B);
+      const noise = 8 * Number.EPSILON * Math.max(Math.abs(origin.x), Math.abs(origin.y));
+      if (Math.abs(distance - r) > noise) same(g.id + " 交点到圆心距离", distance, r);
+      // Along the directed chord the radius has a signed projection. Merely
+      // testing its length cannot distinguish the two roots.
+      if ((dx * x + dy * y) * g.side(s) < -(1e-9 * r + noise) * Math.hypot(x, y))
+        fail("branch", g.id + " 的线圆交点分支与指定方向不一致。");
     } else if (g.kind === "between") {
       const x = B.x - origin.x,
         y = B.y - origin.y,
@@ -66,6 +123,21 @@ function inspectGeometry(model, { vars: s, points, objects }) {
     }
   }
   inspectAreas(model.regions,points,s,objects);
+  for (const [index, sample] of model.clips) {
+    const nodes = objects.find(o => o.index === index)?.nodes ?? [];
+    checkClip(sample(s),nodes);
+    if (!nodes.length) for (const r of model.contours.get(index))
+      same(r.label + " 空集面积", s[r.key], 0);
+  }
+  // Bind the independent edge-integral witness to this frame's real vertices.
+  // They are indexed locally; inventing global point names would leak indices
+  // across contours and invalidate a replay when the vertex count changes.
+  if (model.contours.size) for (const { index, nodes } of objects) {
+    const areas = model.contours.get(index);
+    if (!areas?.length) continue;
+    const area = Array.from(nodes.keys());
+    inspectAreas(areas.map(r => ({ ...r, area })), nodes, s);
+  }
   for (const r of model.readings) {
     if (!r.distance) continue;
     const [a, b] = r.distance.map((id) => points[id]);
@@ -164,11 +236,56 @@ export function checkStageFrame(input, p, m) {
     "控件范围",
     "读数复算",
     ...checkCurrentRates(model, p, shot.measurements),
-    ...(model.geometric.length ? ["几何约束回代"] : []),
+    ...geometryChecks(model),
     ...(model.regions.length?["区域边界与面积复算"]:[]),
     ...model.bindings.rules,
     ...model.checks.map((c) => c.label),
   );
+}
+
+function geometryChecks(model) {
+  if (!model.geometric.length) return [];
+  const rules = ["几何约束回代"];
+  if (model.geometric.some(g => g.kind === "cross")) rules.push("交点与两直线共线");
+  if (model.geometric.some(g => g.kind === "secant")) rules.push("线圆交点、半径与分支方向");
+  return rules;
+}
+
+// Two sampled frames can both have finite intersections but lie on opposite
+// sides of a pole. Probe the sign change, not just its endpoints. A stepped
+// choice can switch directions discontinuously, so only reject a real failure
+// of the solver and never interpolate across discrete settings.
+function crossingProbe(model) {
+  const crosses = model.geometric.filter(g => g.kind === "cross");
+  if (!crosses.length) return;
+  const discrete = model.controls.filter(c => c.discrete);
+  const prior = new Map();
+  let budget = 192;
+  function sign(points, g) {
+    const A = points[g.a], B = points[g.b], C = points[g.c], D = points[g.d];
+    return Math.sign((B.x - A.x) * (D.y - C.y) - (B.y - A.y) * (D.x - C.x));
+  }
+  return (state, points) => {
+    if (!budget) return;
+    const key = discrete.map(c => state[c.key]).join(",");
+    const before = prior.get(key);
+    const signs = crosses.map(g => sign(points, g));
+    prior.set(key, { state, signs });
+    if (!before) return;
+    for (const [i, g] of crosses.entries()) {
+      if (signs[i] === before.signs[i]) continue;
+      let a = before.state, b = state;
+      for (let k = 0; k < 48 && budget; k++, budget--) {
+        const m = Object.fromEntries(model.controls.map(({ key }) => [key, (a[key] + b[key]) / 2]));
+        try {
+          if (sign(model.probe(m), g) === signs[i]) b = m;
+          else a = m;
+        } catch (err) {
+          fail("geometry", err.message + " 对应参数 " + JSON.stringify(m) + "。");
+        }
+      }
+    }
+  };
 }
 
 function framing() {
@@ -246,6 +363,10 @@ function samples(model, presets) {
   }
   for (const pre of presets) put({ ...defaults, ...pre.set });
   for (const c of controls) {
+    if (c.discrete && c.step >= 1 && c.min >= 3 && c.max <= 128 &&
+        model.input.objects.some(o => o.type === "contour" && o.count === c.key)) {
+      for (let value = c.min; value <= c.max; value += c.step) put({ ...defaults, [c.key]: value });
+    }
     for (const value of axisSamples(c, controls.length)) put({ ...defaults, [c.key]: value });
   }
   for (let i = 1; i < 128; i++)
@@ -297,6 +418,7 @@ function curveDomainCheck(curve, controls) {
 // bodies look stationary. Replays still verify every incoming frame.
 export function scanStage(input, defaults) {
   const model = auditModel(input);
+  const probeCrossing = crossingProbe(model);
   if (defaults) for (const c of model.controls) same(c.key, defaults[c.key], c.value);
   const controls = model.controls.filter((c) => !c.discrete).map((c) => [c.key, c]);
   let domainChecks = auditOperands(model.operands, controls, model.defaults);
@@ -326,6 +448,7 @@ export function scanStage(input, defaults) {
     animated = false;
   for (const p of samples(model, input.stops ?? [])) {
     const shot = inspectFrame(model, p);
+    probeCrossing?.(p, shot.points);
     for (const inspect of curveChecks) domainChecks += inspect(shot.vars);
     for (const o of shot.objects) {
       if (!o.label || (o.type !== "dimension" && o.type !== "line") || liveSpans.has(o.index)) continue;
@@ -440,9 +563,12 @@ export function scanStage(input, defaults) {
     ...(input.rolling ? ["节线接触与无滑动传动"] : []),
     ...(input.balance ? ["分段收支与容量回代"] : []),
     ...(model.curves.length ? ["曲线区间及连续性采样"] : []),
+    ...(model.contours.size > model.clips.size ? ["轮廓顶点数、边界退化与自交检查"] : []),
+    ...(model.clips.size ? ["裁剪边界交点枚举与半平面约束回代"] : []),
+    ...([...model.contours.values()].some(areas => areas.length) ? ["轮廓面积逐边复算"] : []),
     ...(input.objects.some(o => o.baseY != null) ? ["填色曲线横坐标单调性与基线范围"] : []),
     ...(domainChecks ? ["表达式定义域"] : []),
-    ...(model.geometric.length ? ["几何约束回代"] : []),
+    ...geometryChecks(model),
     ...(model.regions.length?["区域边界与面积复算"]:[]),
     ...checkEvents(input,model),
     ...auditRates(model),

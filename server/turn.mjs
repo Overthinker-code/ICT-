@@ -172,7 +172,7 @@ export async function runTurn({
               opening,
               note: (calculus
                 ? "基于已经核验的画布，直接写清学习者提出的概念、关键公式与对应操作。保留多问的必要结论。控制在约600字以内，以实际画布和工具读数为准。"
-                : "画布已经生成。用中文逐问给出结论和关键公式，再用一句话说明如何操作画布。以已取得的题设和工具测量为准。") + cueNote,
+                : "按原问题逐项推导并代回核对量纲、方向和临界条件。实际读数只代表画布当前模型，若与原题冲突要指出。用具体输入和读数说明如何复验。") + cueNote,
             });
             metering(concise);
             if (!concise.calls.length && concise.text?.trim() &&
@@ -327,7 +327,9 @@ export async function runTurn({
         const n=(failureCounts.get(signature)||0)+1;
         failureCounts.set(signature,n);
         invalidStages++;
-        if(n>=2)rejectedRepeat=true;
+        // A scoped patch cannot change the topology or control ranges.
+        // A repeated symptom after a real edit still warrants one clean build.
+        if(n>=2 && !call.patchCount)rejectedRepeat=true;
       }
       if (result.error && result.stopCanvas === true && call.server === "visual") stopCanvas = true;
       repairable ||= result.repairCanvas === true || result.failure === "invalid-input";
@@ -349,6 +351,7 @@ export async function runTurn({
         server: call.server,
         tool: call.name,
         summary: result.summary,
+        ...(result.rebuildCanvas && {rebuildCanvas:true}),
         has_view: !!result.html,
         ...((requestCanvas || finishCanvas || (focusedCalculus && result.scene?.type === "calculus")) && result.html && result.artifactId && result.lessonTargets?.length && {
           canvasCues: result.lessonTargets.map(({ id, label }) => ({

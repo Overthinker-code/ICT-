@@ -266,8 +266,8 @@ const contracts = [
   [
     "balance",
     /容量|上限|注满|装满|灌满|水池|水箱|capacity|tank/i,
-    /流入|入水|进水|注入|注水|排水|流出|流走|放水|inflow|outflow|filling|drain/i,
-    /每|分钟|小时|秒|速率|\/[hms]|rate|per /i,
+    /流入|入水|进水|注入|注水|排水|流出|流走|放水|流量|流速|入库|出库|充电|放电|存入|排出|补给|inflow|outflow|filling|drain|discharge/i,
+    /每|分钟|小时|秒|速率|功率|流量|\/[hms]|rate|per /i,
     /\d/,
   ],
   ["profile", /凸轮|从动杆|推杆|cam\b/i, /转角|升程|位移|匀速|抬升|angle|lift/i, /\d/],
@@ -400,6 +400,12 @@ export function quantitativeView(q) {
   const operation = /(?:拖|调|拨|滑|拉|平移|挪动|改变|移动|拖拽)\s*(?:[A-Za-zα-ω]|.{1,10}(?:到|从|变|大小|位置|高度|角度))|(?:从|在|让|把).{0,32}\d.{0,8}(?:到|至|~|～|—).{0,15}(?:拖|调|变|滑|移|选)/i;
   const feedback = /实时|联动|观察|看[到看出]|想看|测量|显示|读[取出数]|图上|一起变|同步/;
   if (operation.test(q) && feedback.test(q)) return true;
+  // Spoken imperatives often put a long list of objects between the drawing
+  // request and the gesture. Match the two intents across clauses, without
+  // naming a subject or treating an isolated motion verb as a UI request.
+  const depiction = /(?:^|[，。！？；\n,;!?]|请|想|帮我|给我|需要|能否|能不能)\s*(?:画(?!家|质|面|布|展|廊)|绘制|标出|做张图|展示|可视化)/u;
+  const manipulate = /(?:让[我人]|想|能|可[以否]?|用鼠标|用手|试着|希望|手动)\s*(?:直接|自由|自己|亲手|来|再)?(?:拖|拨|调[节整]|滑[动到]|移动|改变|旋转)/;
+  if (depiction.test(q) && manipulate.test(q)) return true;
   return /(?:做|给|画|制作|生成).{0,30}(?:可调|调节|可以调|能调|交互|动态).{0,18}(?:图|演示|实验)|(?:请|想|帮|能|要|给|用|并|把).{0,14}(?:画|标出|做.{0,32}图|涂出|图上|演示|动起来|拖动|播放|可视化)|(?:图|线|标记|位置|边界|轨迹).{0,16}(?:显示|标出|联动)|(?:转动|改变|调节|调整|移动).{0,36}(?:看|比较|演示)|(?:draw|plot|animate|visuali[sz]e)\b/i.test(q);
 }
 export function spatialIntent(q) {
@@ -446,6 +452,17 @@ export function sceneAffinity(query, { editing = false, priorQuery = "" } = {}) 
         : [],
     ),
   );
+  // A fixed-endpoint bench has one degree of freedom: lens position.
+  // Only reserve this solver on positive evidence for that experiment.
+  // A screen mentioned as the unknown output does not fix its location.
+  if (hits.has("imaging") && !hits.has("imaging:parallel")) {
+    const bench = /(?:物(?:体|屏)?|蜡烛|光源|屏)[^，。！？；,.!?;]{0,13}(?:屏|物体|蜡烛|光源)[^，。！？；,.!?;]{0,8}(?:相距|间距|距离|固定|不动|相隔|保持|长|坐标)|物屏距离|(?:固定|不动)[^，。！？；,.!?;]{0,14}(?:屏|幕)|(?:屏|幕)[^，。！？；,.!?;]{0,8}(?:固定|不动|坐标)|fixed[^，。！？；,.!?;]{0,12}screen/i;
+    const lensMotion = /(?:平移|移动|调节|挪|滑动|拖动|改变|调|移|把)[^，。！？；,.!?;]{0,6}透镜|透镜[^，。！？；,.!?;]{0,8}(?:平移|移动|在[^，。！？；,.!?;]{0,6}处|位置|挪|滑动|拖动|两处)|(?:move|slide)[^，。！？；,.!?;]{0,8}lens/i;
+    if (!bench.test(q) && !lensMotion.test(q)) {
+      hits.delete("imaging");
+      if(!hits.size)return {interactive:true};
+    }
+  }
   // A generic series or tape is a possible rendering, not the law.
   // Prefer the measured x-interval or the conserved mass when both fit.
   // A pair inside parentheses belongs to a coordinate or interval. It
@@ -469,7 +486,10 @@ export function sceneAffinity(query, { editing = false, priorQuery = "" } = {}) 
   // Do not force a visual for the mere presence of one number or a unit.
   // A changing quantity plus a second condition can imply an experiment
   // without a command like “draw”. This decides the medium, never the model.
-  if (spatialIntent(q) || quantitativeView(q))return {interactive:true};
+  // NFKC expands several unit symbols (℃ → °C). Retain the literal request
+  // for intent recognition so that a normalisation cannot erase a gesture.
+  if (spatialIntent(q) || quantitativeView(q) || (q !== query && quantitativeView(query)))
+    return {interactive:true};
   if (quantified.test(q) && (gesture.test(q) && structured.test(q) || directControl.test(q)))
     return { interactive: true };
   return null;

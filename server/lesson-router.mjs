@@ -8,7 +8,7 @@ import { conceptLab, instrumentModel, diagramCandidate, readConceptScene } from 
 import { electrostaticLesson } from "./electrostatic-lesson.mjs";
 import { impactLesson } from "./impact-lesson.mjs";
 import { inclineLesson } from "./incline-lesson.mjs";
-import { instrumentIntent } from "./instrument-lesson.mjs";
+import { instrumentIntent, lacksPhysicalDimension } from "./instrument-lesson.mjs";
 import { canBuildConcept, timedPreparation } from "./lesson-policy.mjs";
 import { wantsRelatedPapers } from "./literature.mjs";
 import { provider, supportsEffort } from "./model.mjs";
@@ -72,7 +72,9 @@ export async function answer(context, entry, runtime, continued) {
   const candidate = canVisualize && !affinity?.method && !unitCircle?.render && !exact && !physics ? conceptLab(context.q,previous,model) : null;
   const knownLab = candidate && !sceneConflict(context.q,candidate.kind) ? candidate : null;
   const instrument=physics?.args?.type || physical && !knownLab && !exact && !affinity?.method && instrumentIntent(context.q,priorBench);
-  if(instrument)context={...context,labDisplay:"canvas",instrument,priorBench};
+  const needsAssembly = instrument && !physics && !priorBench && standalone && !context.history.length &&
+    affinity?.interactive && lacksPhysicalDimension(instrument, context.q);
+  if(instrument && !needsAssembly)context={...context,labDisplay:"canvas",instrument,priorBench};
   // Offline, a formatting preference must not disable the only exact solver.
   // Keep the original routing for restrictions and for cloud personalization.
   const allowsCalculus=!context.memory.length || provider==="offline" && context.memory.every(m=>

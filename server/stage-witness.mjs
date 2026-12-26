@@ -1,4 +1,5 @@
 import { fail } from "./experiment-rules.mjs";
+import { rateUnitScale } from "./scene-invariant-rates.mjs";
 
 // Audit the polygon from edge trapezoids rather than using the renderer’s triangulation.
 // A collapsed figure has zero area. A proper crossing does not define a simple region.
@@ -65,11 +66,16 @@ function rateFields(model) {
   const rates = model.readings.filter((r) => r.rateOf != null);
   if (!rates.length) return rates;
   if (model.driver.discrete) fail("rate", "离散步数不能直接作为求导变量。");
-  const keys = new Set(model.readings.map((r) => r.key));
-  for (const r of rates)
-    if (!keys.has(r.rateOf) || r.rateOf === r.key)
+  const fields = new Map(model.readings.map((r) => [r.key, r]));
+  return rates.map((r) => {
+    const state = fields.get(r.rateOf);
+    if (!state || r.rateOf === r.key)
       fail("rate", r.label + " 的 rateOf 应指向另一个实际读数。");
-  return rates;
+    const factor = rateUnitScale(state.unit, r.unit, model.driver.unit);
+    if (factor === null)
+      fail("rate", r.label + " 的单位 " + r.unit + " 与 " + state.unit + " 对 " + model.driver.unit + " 的变化率不相容。");
+    return { ...r, factor: factor ?? 1 };
+  });
 }
 
 // One set of three frames serves all rates. At a playback limit, use a
@@ -85,7 +91,7 @@ function compareRates(model, rates, state, x, current, counts) {
   // A large offset can hide small displacements in the last bits. Widen
   // the shared stencil just enough to resolve the stated speed.
   for (const r of rates) {
-    const speed = Math.abs(measured[r.key]);
+    const speed = Math.abs(measured[r.key] / r.factor);
     if (speed)
       h = Math.max(h, Math.min(span * 1e-5, (1e5 * Number.EPSILON * Math.abs(measured[r.rateOf])) / speed));
   }
@@ -108,11 +114,12 @@ function compareRates(model, rates, state, x, current, counts) {
         : side > 0
           ? l + ((l - u) * (middle - left)) / (right - left)
           : u + ((u - l) * (right - middle)) / (right - left);
-    const scale = Math.max(Math.abs(l), Math.abs(u), Math.abs(measured[r.key]));
+    const observed = measured[r.key] / r.factor;
+    const scale = Math.max(Math.abs(l), Math.abs(u), Math.abs(observed));
     const roundoff = (8 * Number.EPSILON * Math.max(Math.abs(a), Math.abs(b), Math.abs(d))) / h;
     // Do not infer a derivative across a kink or a numerically unresolved step.
     if (scale !== 0 && (roundoff > 1e-4 * scale || Math.abs(l - u) > 0.005 * scale)) continue;
-    if (Math.abs(expected - measured[r.key]) > 2e-5 * scale + roundoff)
+    if (Math.abs(expected - observed) > 2e-5 * scale + roundoff)
       fail(
         "rate",
         c.key +
@@ -123,11 +130,13 @@ function compareRates(model, rates, state, x, current, counts) {
           " 对 " +
           c.key +
           " 的变化率约 " +
-          Number(expected.toPrecision(6)) +
+          Number((expected * r.factor).toPrecision(6)) +
+          (r.unit ?? "") +
           "，" +
           r.key +
           " 显示 " +
           Number(measured[r.key].toPrecision(6)) +
+          (r.unit ?? "") +
           "。请核对导数、符号和单位。",
       );
     counts.set(r, counts.get(r) + 1);

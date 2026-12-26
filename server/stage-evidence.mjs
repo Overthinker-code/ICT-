@@ -1,3 +1,4 @@
+import { sampleVariation } from "./scene-variation.mjs";
 import { strokeContacts } from "./stage-witness.mjs";
 import { beamCaption, fmtLens } from "../labs/stage-imaging-model.mjs";
 import { sliderCrankEvidence } from "./stage-linkage.mjs";
@@ -66,6 +67,8 @@ function conclusions(input) {
     return "先由坐标对时间求导获得速度和加速度，再沿瞬时速度及其法向投影。切向分量带符号，法向给出大小；速度为零时不能用单位切向量。位移与箭头的倍率不同。";
   if (input.chain)
     return "距离从基点量起。首段方位角从 x 正向量到第一段，和目标的方位角不同；相对转角从首段量到第二段，逆时针为正。按两杆长度差的绝对值与长度和判断可达性。弯折时对照两次装配的实际肘点。越界时分清请求位置和实际末端。";
+  if (input.balance?.current?.interpolation === "linear")
+    return "相邻时刻间流入和需求都线性变化。在净流量过零处分段积分，到达容量和零下限后分别累计溢出与未供给量。供需平衡与达到上下限的时刻须分别计算。intervals 按相邻折点的梯形面积给出净流量积分 net，shortage、overflow 是该段内缺量、溢出量，逐段代回核对。";
   if (input.balance)
     return "切换时刻的读数使用切换后的进出速率，存量连续。达到容量上限后，溢出量不能记入存量。";
   if (input.optics) return "每次入射角以局部法线为准。区分两镜夹角、单次入射角和首尾光束的方向夹角。";
@@ -217,6 +220,8 @@ export function stageEvidence(lab, question = "") {
     }
   }
   if(question && model.controls.length===1 && !input.rigging && !input.optics) {
+    const variation=sampleVariation(model);
+    if(variation)evidence.variation=variation;
     const c=model.driver;
     const literals=question.slice(0,2200).normalize("NFKC").replace(/−/g,"-")
       .match(/[+-]?(?:[0-9]+(?:\.[0-9]+)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?/g)??[];
@@ -321,6 +326,21 @@ export function stageEvidence(lab, question = "") {
       reachable: rail.ranges.map(pair => pair.map(coordinate).sort((a,b) => a-b)),
       critical: rail.critical.map(coordinate),
     };
+  }
+  if (input.balance?.curves) {
+    const { current, events, curves } = input.balance;
+    // Supply the area of each signed lobe. A net integral over the entire
+    // interval loses shortages and spill when either boundary is active.
+    evidence.balance = { source: current, events };
+    if (curves.current.length <= 12) {
+      evidence.balance.intervals = curves.current.map(({ at,end,q0,q1,start }) => {
+        const amount = (end-at)*(q0+q1)/2;
+        const projected = start+amount;
+        return { at,end,start,net:amount,shortage:Math.max(0,-projected),
+          overflow:Math.max(0,projected-current.capacity),
+          remaining:Math.min(current.capacity,Math.max(0,projected)) };
+      });
+    }
   }
   return evidence;
 }

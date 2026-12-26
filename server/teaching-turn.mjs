@@ -1,3 +1,4 @@
+import { reconcileNarration } from "./narration-repair.mjs";
 import { isProgramKind } from "./scene-kinds.mjs";
 import { randomUUID } from "node:crypto";
 import { prediction } from "../labs/prediction.mjs";
@@ -75,7 +76,8 @@ import { angleRevision, throwLesson } from "./throw-lesson.mjs";
 import { connectTools, validExercise } from "./tools.mjs";
 import { translationLesson } from "./translation-lesson.mjs";
 import { openConstruction } from "./construction-menu.mjs";
-import { planConstruction, reviewConstruction } from "./scene-review.mjs";
+import { inspectInvariants } from "./scene-invariants.mjs";
+import { planConstruction, reviewConstruction, reviewLevel } from "./scene-review.mjs";
 import { runTurn } from "./turn.mjs";
 import { checkCanvasClaims } from "./visual-answer.mjs";
 import { workshopIntent, workshopSnapshot } from "./workshop.mjs";
@@ -481,6 +483,25 @@ export async function writeAnswer(context, entry, { signal, emit, checkpoint }, 
     const diagramOnly=planningDiagram && !suggestedBench && ["network","compare"].includes(visualGoal(q));
     const servers = localSolver ? enabled.filter(s=>s.builtin && s.id===(context.instrument?"physics":"math")) : needsAllTools ? enabled : diagramOnly || experiment?.figure && context.labDisplay!=="canvas" && context.scope===null
       ? enabled.filter(item=>!item.builtin) : toolsForPrompt(context);
+    // Only an isolated, explicit construction may overlap the independent
+    // reading with remote tool discovery. No files, prior work or scoped data
+    // may enter this speculative pass. Always account for it exactly once.
+    let independentPlan;
+    const prepareSpec = () => {
+      if (independentPlan || localSolver || q.length > 2200) return;
+      emit({ type: "phase", phase: "planning" });
+      independentPlan = timedPreparation(emit, "scene_spec", () => planConstruction({
+        makeTurn:createTurn, sessionId:id, question:q, signal,
+      })).catch(() => ({}));
+      lessons.push(independentPlan.then(result => result.usage));
+    };
+    const hint = context.affinity;
+    if (provider === "maas" && context.mode === "explain" && context.scope === null &&
+        context.labDisplay !== "text" && !experiment && !context.instrument && !continued && !hasPriorWork &&
+        !history.length && !studentTest && !lookup && !image && !files.length && !evidence.selected.length &&
+        !evidence.refs.length && !evidence.images.length && mayCompose(context, evidence) &&
+        !shortAnswerRequested(q) && independentExplanation(q) && hint?.interactive && openConstruction(hint))
+      prepareSpec();
     const clients = await (discovery ?? timedPreparation(emit, "mcp_discovery", () =>
       connectTools(hasPriorWork ? [] : servers, signal, { reuseDefinitions:true })));
     const sceneContext = enabled.filter((s) => ["math", "physics"].includes(s.id))
@@ -644,14 +665,7 @@ export async function writeAnswer(context, entry, { signal, emit, checkpoint }, 
       // from each other's proposed answers. Only a repair may see the
       // vocabulary of the second reading. Account for its usage even if
       // planning returns no valid tool call.
-      let independentPlan;
-      if(freeGraph && !localSolver && q.length<=2200) {
-        emit({ type: "phase", phase: "planning" });
-        independentPlan=timedPreparation(emit,"scene_spec",()=>planConstruction({
-          makeTurn:createTurn,sessionId:id,question:q,signal
-        })).catch(()=>({}));
-        lessons.push(independentPlan.then(result=>result.usage));
-      }
+      if (freeGraph) prepareSpec();
       const next = localSolver ? async observations=>({
         calls:[],finish:"stop",
         text:observations.find(o=>o.has_view)?.summary || "离线实验未能核对这组条件，问题已保留。连接模型后可以继续讲解。"
@@ -847,6 +861,9 @@ export async function writeAnswer(context, entry, { signal, emit, checkpoint }, 
           }
           const revising=previousStage && call.name===editStageTool.name;
           if (allowStage && call.server===stageTool.server && (call.name===stageTool.name||revising)) {
+            if(call.patchFailure) return {
+              summary:call.patchFailure, repairCanvas:true, error:true, status:"needs_clarification"
+            };
             if(measuredProjection && call!==plannedCall)
               return {summary:"只使用原图测到的格数核对各个视图。",status:"needs_clarification",error:true};
             if(sheetPlan && (!call.arguments?.[sheetPlan.protocol] ||
@@ -857,10 +874,27 @@ export async function writeAnswer(context, entry, { signal, emit, checkpoint }, 
               ? reviseStage(previousStage,call.arguments,q)
               : composeStage(call.arguments,undefined,sheetPlan?.kind==="draws" ? q+"\n"+transcript.excerpt : q));
             signal.throwIfAborted();
-            // No external context goes to the reviewer. Allow one semantic repair
-            // per fresh turn, and run every revision through the numerical checks.
+            // Revisions and sourced scenes have a different privacy boundary.
+            // They use local probes only. A bad revision must not be stored as
+            // a child of a working experiment or erase its control state.
+            if ((revising || !freshGraph) && result.html && result.verified?.stage?.points &&
+                result.verified.type === "dynamicScene") {
+              const start = performance.now();
+              const physical = inspectInvariants(result.verified, q);
+              emit({type:"turn-timing",stage:"scene_review",duration:performance.now()-start,
+                finish:physical.failed ? "conflict" : physical.unchecked || !physical.checked ? "unverified" : "consistent",
+                constraintChecks:physical.checked, constraintFailures:physical.failed});
+              if (physical.failed) return {summary:physical.issue,repairCanvas:true,error:true,status:"needs_clarification"};
+              if (physical.reference) result.verified.evidence.contactMotion = physical.reference;
+              if (physical.unchecked) {
+                result.verified.evidence.unchecked = physical.unchecked;
+                result.verified.solvedByConstraint = false;
+              }
+            }
+            // The tool loop allows one local delta, then a clean reconstruction.
+            // All three candidates face the same gate, including the last one.
             if(!revising && freshGraph && result.html && result.verified?.stage?.points && result.verified.type==="dynamicScene"){
-              if(reviewCount>=2)return {
+              if(reviewCount>=3)return {
                 summary:"本轮图形复核已结束。请仅据原题和已核验结果讲解。",
                 error:true,stopCanvas:true,status:"needs_clarification"
               };
@@ -873,9 +907,23 @@ export async function writeAnswer(context, entry, { signal, emit, checkpoint }, 
                 makeTurn:createTurn,sessionId:id,question:q,verified:result.verified,signal,plan,queries:call.arguments?.queries
               });
               signal.throwIfAborted();
+              const level = reviewLevel(verdict);
               emit({type:"turn-timing",stage:"scene_review",duration:performance.now()-reviewStarted,
-                finish:verdict.status, probes:verdict.tested, measurements:verdict.measurements.length,
-                lawChecks:verdict.lawChecks, lawMismatches:verdict.lawMismatches});
+                finish:level, probes:verdict.tested, measurements:verdict.measurements.length,
+                lawChecks:verdict.lawChecks, lawMismatches:verdict.lawMismatches,
+                constraintChecks:verdict.constraintChecks, constraintFailures:verdict.constraintFailures,
+                ...(call.patchCount && { patchCount:call.patchCount })});
+              if (requiresDerivation(q)) result.verified.evidence.derivation = true;
+              result.verified.evidence.reviewLevel = level;
+              if (level === "sampled") result.verified.evidence.reviewed = true;
+              else result.verified.solvedByConstraint = false;
+              if (verdict.constraints) result.verified.evidence.constraintSamples = verdict.constraints;
+              if (verdict.reference) result.verified.evidence.contactMotion = verdict.reference;
+              if (verdict.relative) result.verified.evidence.relative = verdict.relative;
+              if (verdict.unchecked) {
+                result.verified.evidence.unchecked = verdict.unchecked;
+                result.verified.solvedByConstraint = false;
+              }
               if (verdict.discrepancy) {
                 result.verified.evidence.unresolved = verdict.discrepancy;
                 result.verified.solvedByConstraint = false;
@@ -886,8 +934,7 @@ export async function writeAnswer(context, entry, { signal, emit, checkpoint }, 
                 // as the specialised solvers. Keep planning for open proofs,
                 // partial probes and unanswered questions.
                 const queries = call.arguments?.queries;
-                if (verdict.status === "consistent" && !verdict.discrepancy && !verdict.lawMismatches &&
-                    !requiresDerivation(q) &&
+                if (level === "sampled" && !requiresDerivation(q) &&
                     result.verified.verification.checked && Array.isArray(queries) &&
                     queries.length && queries.every(t => verdict.supportedReads.includes(t?.read) &&
                       verdict.measurements.some(m =>
@@ -897,16 +944,24 @@ export async function writeAnswer(context, entry, { signal, emit, checkpoint }, 
                 }
               }
               if(verdict.usage)lessons.push(Promise.resolve(verdict.usage));
+              if (verdict.unchecked && verdict.status !== "conflict" && reviewCount===1) {
+                return { summary:verdict.unchecked + " 重新构建能观察该条件的装置。",
+                  displaySummary:"关键接触或运动条件无法独立核对，正在重新构造。",
+                  repairCanvas:true, rebuildCanvas:true, error:true, status:"needs_clarification" };
+              }
               if (reviewCount === 1 && verdict.discrepancy && verdict.status !== "conflict") {
                 return { summary:verdict.discrepancy + " 重新调用 compose_scene。",
                   displaySummary:"画面与独立校验存在差异，正在复核几何和读数。",
                   repairCanvas:true, error:true, status:"needs_clarification" };
               }
               if(verdict.status==="conflict")return {
-                summary:verdict.issue+(reviewCount===1?" 只修正不符的部分，重新调用 compose_scene。":" 暂停作图，请直接按原问题讲解。"),
-                displaySummary:verdict.issue,repairCanvas:reviewCount===1,stopCanvas:reviewCount>=2,error:true,status:"needs_clarification"
+                summary:verdict.issue+(reviewCount<3?" 只修正不符的部分，重新调用 compose_scene。":" 暂停作图，请直接按原问题讲解。"),
+                displaySummary:verdict.issue,repairCanvas:reviewCount<3,stopCanvas:reviewCount>=3,error:true,status:"needs_clarification"
               };
             }
+            if(result.error && !revising && freshGraph &&
+               /重复、保留或无效|锚点 points 需要|没有影响物体或读数|超过可操作范围/.test(result.summary ?? ""))
+              result.rebuildCanvas = true;
             if(result.html)result.artifactId=storeArtifact(entry.reply,result,revising?{parentId:previousStage.id}:{});
             return result;
           }
@@ -1023,6 +1078,30 @@ export async function writeAnswer(context, entry, { signal, emit, checkpoint }, 
       });
       const planningUsage = usage;
       ({ text, closingText, results, usage, finish } = turn);
+      const singleView = results.filter(r => r.html && r.verified);
+      const arithmeticOnly = singleView.length === 0 && turn.trace?.some(t =>
+        t.name === stageTool.name && t.server === stageTool.server && !t.view);
+      if ((arithmeticOnly || singleView.length === 1 && singleView[0].verified.type === "dynamicScene") &&
+          !localSolver && !studentTest && !evidence.selected.length && !photo && !image &&
+          text && finish !== "length" && finish !== "reasoning-deadline") {
+        const start = performance.now();
+        // A streamed summary and the closing explanation are different UI
+        // parts. Only replace the latter, then persist the same final text.
+        const prose = closingText ?? text;
+        const checked = await reconcileNarration({
+          text:prose, question:q, verified:singleView[0]?.verified, arithmeticOnly, sessionId:id,
+          makeTurn:createTurn, signal,
+        });
+        if (checked.usage) lessons.push(Promise.resolve(checked.usage));
+        emit({ type:"turn-timing", stage:"narration_check", duration:performance.now()-start, ...checked.stats });
+        const notice = ["conflict","disputed"].includes(checked.stats.finish)
+          ? "\n\n**读数复核**　" + checked.notice
+          : "";
+        if ((checked.text !== prose || notice) && text.endsWith(prose)) {
+          text = text.slice(0, text.length-prose.length) + checked.text + notice;
+          if (closingText != null) closingText = checked.text + notice;
+        }
+      }
       if (planningUsage) {
         usage = Object.fromEntries(Object.entries(planningUsage).map(([key, value]) => [key, value + (usage?.[key] ?? 0)]));
       }

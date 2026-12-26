@@ -152,3 +152,43 @@ export function bindStageSymbols(input) {
   for (const r of input.readings) if (aliases.has(r.rateOf)) r.rateOf = aliases.get(r.rateOf);
   return aliases;
 }
+
+// A single-letter control may shadow Euler's constant. Rename the explicit
+// binding before compiling, including drags and stored settings. No general
+// text substitution: labels, units, scientific notation and point ids survive.
+export function bindControlNames(args) {
+  if (!Array.isArray(args.controls) || !args.controls.some(c => c?.key === "e")) return args;
+  const serialized = JSON.stringify(args);
+  let alias = "controlE";
+  while (serialized.includes(alias)) alias += "x";
+  if (alias.length > 26) throw Error("请为控制量 e 指定唯一的英文名。");
+  const token = s => typeof s === "string" ? s.replace(/\be\b/g, alias) : s;
+  const rows = (table, keys) => {
+    if (!Array.isArray(table)) return;
+    for (const row of table) {
+      if(!row || typeof row !== "object") continue;
+      for (const key of keys.split(" ")) if (Object.hasOwn(row,key)) row[key] = token(row[key]);
+    }
+  };
+  const out = structuredClone(args);
+  out.driver = token(out.driver);
+  rows(out.controls, "key");
+  rows(out.values, "expr");
+  rows(out.readings, "expr");
+  rows(out.points, "x y drag dragY ratio radius angle");
+  rows(out.objects, "x y w h dx dy r baseY angle show fill shade min max count readout");
+  rows(out.checks, "left right");
+  rows(out.system?.rows, "speed rhs");
+  for (const point of Array.isArray(out.points) ? out.points : [])
+    if (Array.isArray(point?.radii)) point.radii = point.radii.map(token);
+  for (const object of Array.isArray(out.objects) ? out.objects : [])
+    for(const field of ["vertices","halfplanes"])
+      if(Array.isArray(object?.[field]))
+        object[field]=object[field].map(row=>Array.isArray(row)?row.map(token):row);
+  for (const stop of Array.isArray(out.stops) ? out.stops : []) {
+    if (!stop?.set || !Object.hasOwn(stop.set,"e")) continue;
+    stop.set[alias]=stop.set.e;
+    delete stop.set.e;
+  }
+  return out;
+}

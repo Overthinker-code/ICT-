@@ -86,3 +86,40 @@ test("多读数共享探针，单次回放只新增两帧，八个控件不产�
   assert.equal(checkCurrentRates(model, defaults, centre).length, 2);
   assert.equal(calls, 2);
 });
+
+test("显式变化率统一驱动、原量与读数三个单位，验证和交互复核一致", () => {
+  for (const [clock, state, rate, multiplier] of [
+    ["ms", "cm", "m/s", 10],
+    ["s", "cm/s", "m/s²", 0.01],
+    ["秒", "米/秒", "厘米/秒²", 100],
+    ["ms", "km/h", "m/s^2", 1000 / 3.6],
+    ["min", "mL", "cm³/s", 1 / 60],
+    ["s", "m²", "cm^2/min", 600000],
+    ["min", "°", "rad/s", Math.PI / 10800],
+    ["h", "Wh", "kW", 0.001],
+    ["秒", "mC", "A", 0.001],
+  ]) {
+    const driver = { key: "t", unit: clock, min: 0, max: 10, value: 2 };
+    const scene = {
+      driver, controls: [driver], defaults: { t: 2 },
+      readings: [
+        { key: "value", label: "测量值", unit: state },
+        { key: "change", label: "变化率", unit: rate, rateOf: "value" },
+      ],
+      frame: ({ t }) => ({ measurements: { value: t * t, change: 2 * t * multiplier } }),
+    };
+    assert.equal(auditRates(scene).length, 1);
+    const replay = () => checkCurrentRates(scene, scene.defaults, scene.frame(scene.defaults).measurements);
+    assert.equal(replay().length, 1);
+    // The raw slope is numerically plausible but in the wrong units.
+    scene.frame = ({ t }) => ({ measurements: { value: t * t, change: 2 * t } });
+    assert.throws(() => auditRates(scene), badRate);
+    assert.throws(replay, badRate);
+  }
+});
+
+test("显式 rateOf 不能用相同数值掩盖已知量纲冲突", () => {
+  const { input } = motion("2*t", 2);
+  input.readings[1].unit = "m/s²";
+  assert.throws(() => auditRates(stageCompiler(input)), /不相容/);
+});

@@ -1,3 +1,4 @@
+import { balanceKeys, balanceTerms } from "./stage-balance-model.mjs";
 import {accumulationKeys,accumulationTerms} from "./stage-accumulation-model.mjs";
 import {imagingKeys,beamKeys,imagingTerms,imagingReadings} from "./stage-imaging-model.mjs";
 import {quotientKeys,quotientTerms,quotientReadings} from "./stage-quotient-model.mjs";
@@ -8,7 +9,8 @@ import { stageCaptions } from "./stage-captions.mjs";
 import { layerTerms, layerKeys } from "./stage-layers-model.mjs";
 import { overlapArea } from "./stage-overlap.mjs";
 import { orderConstruction, orderReadings } from "./stage-order.mjs";
-import { compileCurve } from "./stage-curve.mjs";
+import { compileCurve, compileContour } from "./stage-curve.mjs";
+import { compileClip } from "./stage-clipping.mjs";
 import { scalarCompiler } from "../math-mcp/scalar-expression.mjs";
 
 // An acyclic, data-only scene graph. The same bounded expressions drive
@@ -47,7 +49,7 @@ const links = [
   "dimension",
   "band",
 ];
-export const stageTypes = [...pointTypes, ...links, "area", "trail", "curve"];
+export const stageTypes = [...pointTypes, ...links, "area", "trail", "curve", "contour", "clip"];
 const requireList = (a, min, max, field) => {
   test(
     Array.isArray(a) && a.length >= min && a.length <= max,
@@ -59,6 +61,41 @@ export function onGrid(knob, value) {
   const step = knob.step;
   const n = step ? knob.min + Math.round((value - knob.min) / step) * step : value;
   return Math.min(knob.max, Math.max(knob.min, Number(n.toPrecision(12))));
+}
+
+// The order of the endpoints fixes the positive direction. Normalising
+// first keeps the parallel test independent of both drawing units and length.
+function direction(A, B, id) {
+  const x = B.x - A.x, y = B.y - A.y, n = Math.hypot(x, y);
+  const scale = Math.max(Math.abs(A.x), Math.abs(A.y), Math.abs(B.x), Math.abs(B.y));
+  test(n > 16 * Number.EPSILON * scale, id + " 的直线端点重合或过近，无法确定方向。");
+  return { x: x / n, y: y / n };
+}
+
+function lineCross(A, B, C, D, id) {
+  const u = direction(A, B, id), v = direction(C, D, id);
+  const det = u.x * v.y - u.y * v.x;
+  test(Math.abs(det) > 1e-12, id + " 的两直线平行、重合或夹角过小，无法稳定确定交点。");
+  const x = C.x - A.x, y = C.y - A.y;
+  const t = (x * v.y - y * v.x) / det, s = (x * u.y - y * u.x) / det;
+  // Prefer the closer defining point when one parameter is very large.
+  return Math.abs(t) <= Math.abs(s)
+    ? { x: A.x + t * u.x, y: A.y + t * u.y }
+    : { x: C.x + s * v.x, y: C.y + s * v.y };
+}
+
+function circleCross(A, B, O, r, side, id) {
+  test(within(r) && r > 0, id + " 的圆半径必须为正。");
+  test(side === 1 || side === -1, id + " 的交点分支 side 只能为 1 或 -1。");
+  const u = direction(A, B, id);
+  // Resolve the projection relative to O so a long baseline does not
+  // swamp a small chord. A tangent has one root common to both branches.
+  const a = (A.x - O.x) * u.y, b = (A.y - O.y) * u.x;
+  const d = a - b, gap = r - Math.abs(d);
+  const tol = 16 * Number.EPSILON * Math.max(r, Math.abs(a), Math.abs(b));
+  test(gap >= -tol, id + " 不可达，圆心到直线的距离大于半径。");
+  const offset = gap <= tol ? 0 : side * Math.sqrt(gap * (r + Math.abs(d)));
+  return { x: O.x + d * u.y + offset * u.x, y: O.y - d * u.x + offset * u.y };
 }
 // Cancellation is relative to the two terms of the same quantity. Never
 // apply an absolute speed cutoff to release from rest or a very short step.
@@ -126,7 +163,7 @@ export function stageCompiler(input, observeCall) {
   const keys = new Set(controls.map((k) => k.key));
   test(keys.has(input.driver), "driver 须引用一个控件。");
   const driver = controls.find((c) => c.key === input.driver);
-  for(const [family,termsFor,keys] of [[input.layers,layerTerms,layerKeys],[input.accumulation,accumulationTerms,accumulationKeys],[input.imaging,imagingTerms,input.imaging?.parallel?beamKeys:imagingKeys],[input.quotient,quotientTerms,quotientKeys],[input.trends,trendsTerms,trendsKeys],[input.levels,levelTerms,levelKeys],[input.intersections,intersectionTerms,intersectionKeys]]){
+  for(const [family,termsFor,keys] of [[input.balance?.curves ? input.balance : null,balanceTerms,balanceKeys],[input.layers,layerTerms,layerKeys],[input.accumulation,accumulationTerms,accumulationKeys],[input.imaging,imagingTerms,input.imaging?.parallel?beamKeys:imagingKeys],[input.quotient,quotientTerms,quotientKeys],[input.trends,trendsTerms,trendsKeys],[input.levels,levelTerms,levelKeys],[input.intersections,intersectionTerms,intersectionKeys]]){
     if(!family)continue;
     for (const key of keys){safeName(key);names[key]=true;}
     operations.push(s=>{
@@ -139,8 +176,14 @@ export function stageCompiler(input, observeCall) {
   }
   const values=requireList(input.values ?? [], 0, 42, "中间量 values");
   const curves = [];
-  const curveOnly = Array.isArray(input.objects) && input.objects.every(o => o?.type === "curve");
+  const curveOnly = Array.isArray(input.objects) && input.objects.every(o => ["curve","contour","clip"].includes(o?.type));
   const points=requireList(input.points, curveOnly ? 0 : 1, 44, "锚点 points");
+  // Reject conflicting point types before decomposing Cartesian points
+  // into two scalar producers, otherwise an incomplete pair hides the cause.
+  for (const p of points) {
+    const modes = [p.x != null || p.y != null, p.center, p.between, p.foot, p.cross, p.secant, p.meet, p.bounce];
+    test(modes.filter(Boolean).length === 1, p.id + " 只用一种定位约束。");
+  }
   for (const p of orderConstruction(values,points)) {
     if (!points.includes(p)) {
       add(p.key,compile(p.expr));
@@ -148,16 +191,6 @@ export function stageCompiler(input, observeCall) {
     }
     const { id } = p;
     safeName(id);
-    test(
-      (p.x != null || p.y != null ? 1 : 0) +
-        Number(!!p.center) +
-        Number(!!p.between) +
-        Number(!!p.foot) +
-        Number(!!p.meet) +
-        Number(!!p.bounce) ===
-        1,
-      id + " 只用一种定位约束。",
-    );
     if (p.drag) test(keys.has(p.drag), id + " 绑定了不存在的控件。");
     if (p.dragY)
       test(
@@ -219,6 +252,15 @@ export function stageCompiler(input, observeCall) {
         return {x:A.x+along*ux, y:A.y+along*uy};
       };
       geometric.push({id,kind:"foot",source,a,b});
+    } else if (p.cross) {
+      const [a,b,c,d] = requireList(p.cross, 4, 4, "直线交点 [A,B,C,D]").map(connected);
+      solve = (_, points) => lineCross(points[a], points[b], points[c], points[d], id);
+      geometric.push({ id, kind: "cross", a, b, c, d });
+    } else if (p.secant) {
+      const [a,b,center] = requireList(p.secant, 3, 3, "线圆交点 [A,B,圆心]").map(connected);
+      const radius = compile(p.radius), side = compile(p.side ?? 1);
+      solve = (s, points) => circleCross(points[a], points[b], points[center], radius(s), side(s), id);
+      geometric.push({ id, kind: "secant", a, b, center, radius, side });
     } else if (p.between) {
       const [a, b] = requireList(p.between, 2, 2, "分点基准").map(connected),
         ratio = compile(p.ratio ?? 0.5);
@@ -277,8 +319,23 @@ export function stageCompiler(input, observeCall) {
   const items = requireList(input.objects, 1, 64, "绘图物件 objects");
   // Named regions bind measurements to visible geometry. Resolve them before
   // readings so a shape cannot depend on the overlap that it defines.
-  const regions = new Map();
-  for (const item of items) {
+  const regions = new Map(), contours = new Map(), clips = new Map();
+  for (const [index,item] of items.entries()) {
+    if (item.type === "clip") {
+      test(clips.size < 4, "每个场景最多绘制 4 个裁剪区域。");
+      test(["at","from","to","points","vertices","param","min","max","baseY","r","angle","teeth","show"].every(k => item[k] == null),
+        "clip 由 x、y、w、h、halfplanes 定义，裁剪结果随交集自动显示。");
+      const path = compileClip(item,compile);
+      clips.set(index,path);
+      contours.set(item,path);
+    } else test(item.halfplanes == null, "halfplanes 只用于 clip。");
+    if (item.type === "contour") {
+      safeName(item.param);
+      test(contours.size - clips.size < 4, "每个场景最多绘制 4 个动态轮廓。");
+      test(["at","from","to","points","vertices","min","max","baseY","w","h","r","angle","teeth"].every(k => item[k] == null),
+        "contour 由 param、count、x、y 定义，请移除其他锚点、区间和尺寸。");
+      contours.set(item, compileContour(item, { compile, names, math, limit, globals: operands }));
+    } else test(item.count == null, "顶点数 count 只用于 contour。");
     if (item.shape == null) continue;
     test(typeof item.shape==="string" && /^[a-zA-Z][a-zA-Z0-9_]{0,30}$/.test(item.shape) &&
       !regions.has(item.shape), "区域 shape 必须是唯一的英文标识。");
@@ -286,8 +343,11 @@ export function stageCompiler(input, observeCall) {
     if(item.type==="circle") {
       const name=connected(item.at),radius=compile(item.r);
       regions.set(item.shape, s=>({type:"circle",nodes:[coordinate(s,name)],r:radius(s)}));
+    } else if (contours.has(item)) {
+      const path = contours.get(item);
+      regions.set(item.shape, s => ({ type:"area", nodes:path(s).nodes }));
     } else {
-      test(item.type==="area","只给圆盘 circle 或凸多边形 area 指定 shape。");
+      test(item.type==="area","只给圆盘 circle、多边形 area 或轮廓 contour 指定 shape。");
       const ids=requireList(item.points,3,16,"区域顶点").map(connected);
       regions.set(item.shape,s=>({type:"area",nodes:ids.map(id=>coordinate(s,id))}));
     }
@@ -296,12 +356,21 @@ export function stageCompiler(input, observeCall) {
   const readings = requireList(input.readings, 1, 9, "读数 readings");
   for (const r of orderReadings(readings)) {
     test([r.distance,r.area,r.overlap].filter(Boolean).length<=1,r.key+" 只能使用一种几何测量。");
-    if (r.overlap) {
+    if (r.region != null && !r.area) {
+      const sample = contours.get(items.find(o => o.shape === r.region));
+      test(sample && r.expr == null && r.overlap == null && r.distance == null && r.fractionOf == null,
+        "轮廓面积须由 region 单独绑定可见 contour 或 clip 的 shape。");
+      add(r.key,s => sample(s).area);
+    } else if (r.overlap) {
       const [a,b]=requireList(r.overlap,2,2,"交叠区域");
       test(a!==b && regions.has(a) && regions.has(b),"overlap 须引用两个不同的 shape 区域名。");
       test(r.expr==null,"交叠面积由图形直接测量，请移除同一读数的 expr。");
       const left=regions.get(a),right=regions.get(b);
-      add(r.key,s=>overlapArea(left(s),right(s)));
+      add(r.key,s=>{
+        const A = left(s), B = right(s);
+        if ((A.type === "area" && A.nodes.length < 3) || (B.type === "area" && B.nodes.length < 3)) return 0;
+        return overlapArea(A,B);
+      });
     } else if (r.area) {
       const ids = requireList(r.area,3,r.fractionOf ? 16 : 12,"区域顶点").map(connected);
       test(new Set(ids).size===ids.length,"区域应沿边界列出不同顶点，不必重复起点。");
@@ -375,7 +444,9 @@ export function stageCompiler(input, observeCall) {
       curve = compileCurve(item, { compile, names, math, limit, globals: operands });
       curves.push(curve);
     }
-    const refs = curve ? [] : (
+    const contour = contours.get(item);
+    if (type === "contour") safeName(item.param);
+    const refs = curve || contour ? [] : (
       type === "area"
         ? requireList(item.points, 3, 16, "填色区域")
         : links.includes(type)
@@ -391,11 +462,11 @@ export function stageCompiler(input, observeCall) {
     if (["tank", "block", "lens"].includes(type))
       test(item.w != null && item.h != null, "容器、方块和透镜需给出宽 w 和高 h。");
     if (item.shade!=null) test(type==="tank" && item.fill!=null,"颜色深浅须绑定有液位的容器。");
-    if(item.fill!=null)test(["tank","block","area"].includes(type),"液位只用于 tank，透明度用于 block 和填色区域。");
+    if(item.fill!=null)test(["tank","block","area","contour","clip"].includes(type),"液位只用于 tank，透明度用于 block 和填色区域。");
     if(item.texture!=null)test(type==="block" && item.texture==="landscape","示意图纹理需使用 block 的 landscape。");
     if (type === "rack") test(item.teeth != null, "齿条应给出配对齿轮的齿数。");
     for (const name of ["w", "h", "r", "angle", "fill", "shade", "show", "teeth"])
-      if (item[name] != null) {
+      if (item[name] != null && !(type === "clip" && (name === "w" || name === "h"))) {
         // Only visibility predicates accept comparisons. Arithmetic remains a
         // bounded grammar (no eval, no object access, no chained conditions).
         const value = item[name];
@@ -414,13 +485,13 @@ export function stageCompiler(input, observeCall) {
     return (s, points) => {
       const obj = {
         index,
-        type,
+        type: contour ? "area" : type,
         tone: item.tone,
         ...(item.texture && {texture:item.texture}),
         ...(item.tangentTo != null && {tangentTo:item.tangentTo}),
         label: caption(s, points),
         refs,
-        nodes: curve ? curve.sample(s) : refs.map((id) => points[id]),
+        nodes: contour ? contour(s).nodes : curve ? curve.sample(s) : refs.map((id) => points[id]),
       };
       for (const [f, run] of Object.entries(fields)) {
         const n = run(s);
@@ -431,6 +502,11 @@ export function stageCompiler(input, observeCall) {
           test(n >= -1e-8 && n <= 1 + 1e-8, type!=="tank" ? "不透明度必须在 0 到 1 之间。" : "液面比例必须在 0 与 1 之间，请计算溢出或放空的时刻。");
         if (f === "teeth") test(Number.isInteger(n) && n >= 4 && n <= 96, "齿数需为 4 到 96 的整数。");
         obj[f] = n;
+      }
+      if (type === "clip") {
+        if (obj.nodes.length === 0) obj.show = 0;
+        if (obj.nodes.length === 1) obj.type = "point";
+        if (obj.nodes.length === 2) obj.type = "line";
       }
       return obj;
     };
@@ -480,8 +556,9 @@ export function stageCompiler(input, observeCall) {
   // tessellate unrelated curves for these off-screen point probes. The actual
   // displayed frame and all audited frames always go through the full graph.
   const probes = curves.length ? shapes.filter((_, i) => items[i].type !== "curve") : shapes;
-  const probe = (parameters = defaults) => evaluate(parameters, probes).points;
-  return { input, frame, probe, defaults, controls, driver, geometric, readings, checks, operands, curves };
+  const probeState = (parameters = defaults) => evaluate(parameters, probes);
+  const probe = parameters => probeState(parameters).points;
+  return { input, frame, probe, probeState, defaults, controls, driver, geometric, readings, checks, operands, curves, clips };
 }
 
 // Keep fixed-width numeric frames for drawing. An impossible construction
