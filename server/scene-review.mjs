@@ -1,3 +1,5 @@
+import { checkPredicates } from "./scene-predicates.mjs";
+import { absentClass, inspectCoverage, visualTasks, wantsDiagram } from "./scene-coverage.mjs";
 import { relationFrames } from "./scene-relations.mjs";
 import { inspectInvariants, rigidMember } from "./scene-invariants.mjs";
 // The first call sees just the problem. Only the observable names, units and
@@ -21,16 +23,19 @@ const planGuide =
     "变量名和读数 key 不用 e 或 pi，以免与数学常量混淆。不要为了演示而把题给常数设成可调。controls 只列题目要变化的量或进度，readings 列出明确询问和需实时显示的 1–5 个数值，单位一致。corners 仅当题目求顶点明确的多边形面积时填该多边形的顶点数，别计周围辅助图形。其余省略该字段。",
     "每个可确定的读数在对应项加 law，填只含控件 key、数值和 +-*/^、pi、ln、sin、cos、sqrt、abs 的短算式。按读数单位代入数值。用到的命名常量需在顶层 constants 中用键值对列出数值，禁止引用其它读数。优先对用户明确提问的结果给出 law，区分变化的正方向、执行者和受作用者。若无法明确表达则省略。",
     '题中明确要求展示一组有指定形状的实体或填色区域时，另列 outlines:[{"quote":"逐字摘录含形状的连续题干","shape":"square 或 rectangle 或 triangle 或 circle","count":最少同时可见个数}]。只列明示的平面轮廓，不猜测示意符号、曲线、轨迹和立体投影。',
+    '明示图上须有的结构另列 visual:[{"quote":"题中逐字短句","need":"curve|region|arrow|turn|motion 中的一种","control":"控件key","count":1}]。分别表示完整曲线或轨迹、填色、箭头、方向转动、位置或形状变化。只给随动对象填 control。count 只计须同时显示的同类对象，转动只计实际转动的部分。不要从待求量臆测展示要求。',
     "可另交 queries:[{read:读数key,op:above或below或atLeast或atMost或min或max或at,value:数值}]。只问超限范围时填门限，离散量达到下限用 atLeast、不超过上限用 atMost，按读数单位传入门限（百分数用0到100的数值），极值不填 value，at 填操作量。tests 优先选原题指定的非零状态与边界；检查物理符号约定和数量级，set 逐一指定所有控件。没有把握的测试不要填，禁止编造数值。",
   ].join("");
 const reviewGuide =
   rules +
+  '若题设明确要求贯穿全程的几何关系，在结果 JSON 增加 predicates:[{"kind":"onLine","ids":["A","B","P"],"quote":"逐字摘录题设"}]，程序会另取不同帧复算。onLine 或 onSegment 为点 P 在直线或线段 AB 上；parallel、perpendicular、equalLength 给 [A,B,C,D] 核对两线段。角度条件优先填 angle，ids=[A,B,C,D] 表示从 A 指向 B 与从 C 指向 D 之间的无向夹角，度数范围 0 到 180。顶点可共用。固定角给 degrees 和含度数的原文，变化角给 control 和含控件名的原文。引用图上已有点名，至多四条，猜想、疑问或仅某一时刻成立的关系不要填。'+
   [
     "独立核对模型是否满足原题。把题目中的已知条件、要验证的猜想和展示要求分开。疑问句里待判断的关系允许为假，图形展示反例恰能回答问题。冲突依据只引用已知条件或明确的展示要求。先核对实际需要的测量对象、能调的量、边界状态和对照操作。再核对图中连接、初值、方向、公式、单位和可达范围。核对图的实际几何与每个读数的定义。contacts 为线段与圆的实测关系；若题设要求相切却进入圆内，应指出冲突。割线和半径允许穿入。initialXY 是初始坐标，changedXY 只列相对初始变化的点。检查初始、末态和中间状态。hypothesis 仅为备选解释，若有冲突以原话为准。sharedEdges 是全程共用两个端点的线段，核对不同标注所表示的实体在所有状态下是否确实重合。注意区别恒定读数与当前读数、极值与发生时刻。只核对原题中明确的事实。不要要求图中直接写出推导和答案。",
     "initialSet 是打开画布时的控件值，initial 仅对应此状态。题中‘当…时’‘调到…’是求值条件，允许初值不同。requestedFrames 是程序按提问中的数值回放的条件样本，其余控件保留初值。nearestDial 表示相邻滑杆刻度，读数按 set 计算。连续量可取近似刻度，不能因步长不能精确命中或未列某帧就判错。只有题设明确要求的操作不能覆盖、指定初态不符或该状态下图和读数不符时才报相应冲突。",
     "measured 是由实际作图参数独立回放的读数。核对原题指定的状态下单位、物理正方向、极限情况是否相符，特别检查图中是否缺少需移动的对象、对象间的连接和指定读数。vectors 为实际回放的箭头分量，不以标签代替方向。方向按数学坐标，x 向右、y 向上，箭头从 from 指向 to。attention 有数值时优先复核其符号与数量级。只判题设与建模的一致性，不要心算极值。",
     "geometry 是实际画出的形状，i 为 objects 从0起序号，box=[左,下,右,上]，corners 是顶点数，area 是面积，overlaps 是交叠，ends 中 gap 是端点到最近边界的距离。按这帧实测几何和 readings 核对题目要求的形状、数量、相接关系和面积比例，不能因公式正确而忽略画错图。若只有示意尺度不同不报错。",
     "motion.tiny 给出实体在驱动范围内极小的位置变化，relativeToSpan 为位移相对主体尺寸。若题意要求明显运动，按原题从头核对面积、体积、力的单位和量级。motion.ratios 为两层嵌套区域的实测百分比和显示值，只有原题用面积表示比例时才核对。无关的百分比、刻意放大缩小和真实微小运动不报错。",
+    "coverage.effects 为单独调一个控件时位置或尺寸变化的图元 moved、方向变化的图元 turned 及读数变化。flat 给出图形变化而读数不变的三组采样，核对是否过早截断，允许合理饱和。unbound 是未自动匹配的控件，检查自由度是否遗漏，允许别名。checks 按 hypothesis.visual 的顺序给出候选序号，必须对照原话检查对象身份和数量，不能用标签或数字代替图形。track.outside 是主体中心超出轨段时的控件值。允许等效画法，未采样或 omitted 标出的省略项不能判为缺失。若确实缺少原题要求展示的对象，field 填 missing。",
     "laws 是独立表达式复算的帧数，disagree>0 时须按题设重新判断该量，以 actual 为画面事实，independent 仅是第二种估算。若现有读数的方向、对象或数量级确有错误必须给出 conflict。不要因为预测值不同就断定画布错。",
     "不要求预先给出答案或证明。允许合理的示意尺度、近似、名称差异、旋转和平移。",
     '先找一个最可能违背题设的边界或操作，比较实际形状与读数。请给出简短的事实对照 {"requested":"题设核心限制","shown":"图中对应结构或数值","status":"ok"}。实物缺失、位置不符、公式与实际运动相反，或者运动时关键约束失效，均须将 status 改为 conflict 并增加 quote(逐字引用问题中相关的连续原文)、field(实际冲突点名、读数key、控件key或objects从0起序号)、reason(一句话指出不符和正确约束，不要代码和工具指令)。不确定时不报错。',
@@ -124,8 +129,9 @@ export function experimentPlan(text, question = "") {
             r.count <= 24,
         )
         .map(({ quote, shape, count }) => ({ quote, shape, count }));
+  const visual = visualTasks(p.visual, question, controls);
   return {
-    spec: { geometry: p.geometry, controls, readings },
+    spec: { geometry: p.geometry, controls, readings, ...(visual.length && { visual }) },
     ...(outlines.length && { outlines }),
     tests,
     ...(laws.length && { laws, constants }),
@@ -195,9 +201,18 @@ export function parseReview(text, question, verified) {
   // premise or explicit visual requirement before rejecting its counterexample.
   if (data?.status === "conflict" && literal(data.quote) &&
       /[？?]|是否|是不是|能否|能不能|多少|怎么求|如何求|对不对/.test(data.quote) &&
-      !/画出|绘制|拖动|标出|显示|展示|改变|调节|需要|必须|演示|动画|让.*看|要求/.test(data.quote) &&
+      !/画出|绘制|拖动|标出|显示|展示|改变|调节|需要|必须|演示|动画|让.*看|想看|要求|show|draw|plot|animate|display/i.test(data.quote) &&
       !/[。；;，,](?!.*[？?]).*\d/.test(data.quote))
     return {status:"unavailable"};
+  // Missing objects have no scene IDs. An explicit, verbatim display request
+  // can trigger one local repair, never a fatal veto of the whole drawing.
+  if (data?.status === "conflict" && data.field === "missing" && literal(data.quote) &&
+      question.includes(data.quote) && data.quote.trim().length >= 3 && literal(data.reason) &&
+      wantsDiagram(data.quote) && wantsDiagram(question)) {
+    if (!absentClass(data.quote, verified.stage.objects)) return {status: "unverified"};
+    return {status: "unverified", discrepancy: "请对照原题「" + data.quote +
+      "」补全可见结构，保留原图正确的对象和读数。"};
+  }
   const ids = [
     ...verified.controls.map((c) => c.key),
     ...verified.stage.points.map((p) => p.id),
@@ -364,6 +379,31 @@ export function requestedFrames(question, verified) {
   return frames.length ? frames : undefined;
 }
 
+// Preserve the original inventory and actual expressions. Long replay logs
+// should not inadvertently exempt the most complicated drawings from review.
+export function reviewInput(packet, budget = 18000) {
+  let input = JSON.stringify(packet);
+  if (input.length <= budget) return input;
+  const compact = { ...packet, omitted: [] };
+  for (const field of ["samples", "observations", "contacts", "geometry", "vectors",
+                       "requestedFrames", "initialXY", "sharedEdges", "measured"]) {
+    if (compact[field] == null) continue;
+    compact.omitted.push(field);
+    delete compact[field];
+    input = JSON.stringify(compact);
+    if (input.length <= budget) return input;
+  }
+  // Do not silently drop an object or cut JSON mid-expression. Keep all
+  // endpoints and identities; mark unavailable scalar definitions explicitly.
+  if (!Array.isArray(compact.points) || !Array.isArray(compact.objects)) return;
+  compact.omitted.push("point expressions", "object parameters", "expressions");
+  compact.points = compact.points.map(({id}) => id);
+  compact.objects = compact.objects.map(({type, at, from, to, points, label}) => ({type, at, from, to, points, label}));
+  delete compact.expressions;
+  input = JSON.stringify(compact);
+  if (input.length <= budget) return input;
+}
+
 async function readOnly({
   makeTurn,
   sessionId,
@@ -371,6 +411,7 @@ async function readOnly({
   verified,
   signal,
   attention,
+  coverage,
   plan,
   measurements,
   laws,
@@ -379,6 +420,7 @@ async function readOnly({
     const packet = verified && {
       question,
       attention,
+      coverage,
       geometry: geometryWitnesses(verified),
       measured: measurements,
       vectors: vectorFrames(verified),
@@ -398,16 +440,8 @@ async function readOnly({
       observations: verified.evidence.observations,
       samples: verified.evidence.samples,
     };
-    let input = packet ? JSON.stringify(packet) : question;
-    if (input.length > 18000 && packet?.requestedFrames) {
-      delete packet.samples;
-      input = JSON.stringify(packet);
-      while (input.length > 18000 && packet.requestedFrames.length) {
-        packet.requestedFrames.pop();
-        input = JSON.stringify(packet);
-      }
-    }
-    if (input.length > 18000) return {};
+    const input = packet ? reviewInput(packet) : question;
+    if (!input || input.length > 18000) return {};
     const review = makeTurn({
       sessionId,
       query: input,
@@ -493,7 +527,14 @@ export async function reviewConstruction(options) {
   // Reconstruct the kinematics from sampled positions before asking the
   // semantic reviewer. A concrete counterexample cannot be voted away.
   const invariant = inspectInvariants(verified, question);
+  let coverage;
+  try {
+    coverage = inspectCoverage(verified, plan, question);
+  } catch {
+    // Never infer a missing object from a failed replay.
+  }
   const physical = { constraintChecks: invariant.checked, constraintFailures: invariant.failed,
+    ...(coverage && { coverage: coverage.evidence }),
     ...(invariant.reference && { reference: invariant.reference }),
     ...(invariant.evidence && { constraints: invariant.evidence }) };
   if (invariant.failed) return {
@@ -502,41 +543,57 @@ export async function reviewConstruction(options) {
   };
   const outline = inspectOutlines(verified, plan?.outlines, question);
   const rod = changingRod(verified, (part) => rigidMember(part, question));
+  const rodRepair = rod && (
+    `实测杆件 objects[${rod.index}] 在 ${verified.driver} 从 ${rod.a} 调到 ${rod.b} 时长度由 ${rod.first} 变为 ${rod.next}。` +
+    "定长杆的端点必须满足距离约束，若本就允许伸缩请改用 line。"
+  );
+  // The caller can spend the first response on a measured, local fix.
+  // Never use a predicted law, a proposed outline, or a missing class alone
+  // to suppress review, and never mark the draft eligible for publication.
+  const localRepair = rodRepair ?? (coverage?.measuredRepair && coverage.discrepancy);
+  if (options.repairFirst === true && localRepair && !invariant.unchecked) {
+    options.signal?.throwIfAborted();
+    return {
+      tested: replay.tested, measurements, lawChecks, lawMismatches, supportedReads: [],
+      ...physical, status: "unverified", discrepancy: localRepair, skippedReason: "measured_geometry_repair",
+    };
+  }
   const motion = sweepEvidence(verified);
   let relative = [];
   try { relative = relationFrames(verified, measurements); } catch { /* optional drawing evidence */ }
   const attention =
     outline || rod || motion || invariant.unchecked
       ? { numeric: replay.attention, outline, rod, motion, unchecked: invariant.unchecked } : replay.attention;
-  const result = await readOnly({ ...options, laws, measurements, attention });
+  const result = await readOnly({ ...options, laws, measurements, attention, coverage: coverage?.evidence });
   const review = parseReview(result.text, question, verified);
+  let structural;
+  const predicates = json(result.text)?.predicates;
+  try {
+    structural = checkPredicates(predicates, question, verified);
+  } catch {
+    // Missing IDs, malformed proposals and singular samples are not proof.
+  }
   return {
     tested: replay.tested,
     measurements,
     lawChecks,
     lawMismatches,
     ...physical,
+    ...(structural && { structural, predicates }),
+    // Only a disagreement between two generated laws is reversible.
+    lawOnly: review.status === "consistent" && !!conflictingLaw(laws) &&
+      !structural?.issue && !structural?.failures && !rodRepair && !outline && !motion &&
+      !invariant.unchecked && !coverage?.discrepancy && !review.discrepancy,
     ...(relative.length && { relative }),
     ...(invariant.unchecked && { unchecked: invariant.unchecked }),
-    supportedReads: motion || invariant.unchecked
+    ...review,
+    supportedReads: structural?.issue || motion || invariant.unchecked || coverage?.discrepancy || review.discrepancy
       ? []
       : laws.filter((row) => row.checked >= 2 && !row.disagree).map((row) => row.field),
     discrepancy:
+      structural?.issue ??
       conflictingLaw(laws) ??
-      (rod &&
-        "实测杆件 objects[" +
-          rod.index +
-          "] 在 " +
-          verified.driver +
-          " 从 " +
-          rod.a +
-          " 调到 " +
-          rod.b +
-          " 时长度由 " +
-          rod.first +
-          " 变为 " +
-          rod.next +
-          "。定长杆的端点必须满足距离约束，若本就允许伸缩请改用 line。") ??
+      rodRepair ??
       (outline &&
         "题设「" +
           outline.quote +
@@ -546,8 +603,9 @@ export async function reviewConstruction(options) {
           outline.minimum +
           " 个，采样帧最多识别 " +
           outline.observed +
-          " 个。请按实际边界复查并补全顶点，勿用重叠副本充数。"),
-    ...review,
+          " 个。请按实际边界复查并补全顶点，勿用重叠副本充数。") ??
+      coverage?.discrepancy ??
+      review.discrepancy,
     // A reviewer's affirmative answer cannot fill a missing measurement.
     ...(invariant.unchecked && review.status !== "conflict"
       && {status:"unverified"}),

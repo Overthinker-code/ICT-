@@ -1,3 +1,4 @@
+import { expandTransition } from "./stage-transition.mjs";
 import { repairTensionVectors } from "./stage-vector-display.mjs";
 import {expandExpressions} from "./stage-subexpressions.mjs";
 // Normalize authoring syntax only. All derived declarations still go through
@@ -213,10 +214,89 @@ function bindLocals(out, anchors) {
   }
 }
 
-function rewriteExpressions(out, anchors) {
+function coordinateTokens(source, aliases) {
+  if (!aliases || typeof source !== "string") return source;
+  return source.replace(/(?<![.\w])([A-Za-z]\w*)[._]([xy])(?![.\w]|\s*\()/g,
+    (ref, id, axis) => aliases.get(id + "_" + axis) ?? ref);
+}
+
+// Point references have their own grammar. In P*gain, P is a scalar;
+// in from:P or P_x it denotes the anchor. Rename only the latter binding.
+// Do this after curve-local shadowing and before promoting scalar readings.
+function separatePointNames(out, anchors) {
+  const points = list(out.points), values = list(out.values);
+  const clashes = values.filter((v) => anchors.has(v.key));
+  if (!clashes.length || points.length !== anchors.size) return;
+  if (out.system != null && (!row(out.system) || !Array.isArray(out.system.unknowns) ||
+      Object.keys(out.system).some(k => !["unknowns", "equations", "rows"].includes(k)))) return;
+  const controls = list(out.controls), readings = list(out.readings);
+  const unknowns = list(out.system?.unknowns);
+  const declared = new Set([...unknowns, ...[...values, ...controls, ...readings].map((v) => v.key)]);
+  const occupied = new Set(JSON.stringify(out).match(/[A-Za-z]\w*/g));
+  const renamed = new Map(), coordinates = new Map();
+  for (const { key, expr } of clashes) {
+    // Ambiguous coordinate producers and conflicting declarations must
+    // remain visible to the normal compiler, including its cycle checks.
+    if (!valid(key) || key.length > 29 || /_[xy]$/.test(key) || ["e","pi"].includes(key) ||
+        !scalar(expr) || renamed.has(key) || unknowns.includes(key) || controls.some((c) => c.key === key) ||
+        readings.some((r) => r.key === key && r.expr !== key) ||
+        ["_x","_y"].some((suffix) => declared.has(key + suffix) || anchors.has(key + suffix))) return;
+    const stem = "pt" + key.slice(0, 21);
+    let alias = stem;
+    for (let i = 1; ["","_x","_y"].some((s) => occupied.has(alias + s)); i++) alias = stem + i;
+    renamed.set(key, alias);
+    occupied.add(alias);
+    for (const suffix of ["_x", "_y"]) {
+      coordinates.set(key + suffix, alias + suffix);
+      occupied.add(alias + suffix);
+    }
+  }
+  const point = (ref) => {
+    // An inline [x,y] is a pair of scalar expressions, never two point IDs.
+    if (row(ref) && Object.keys(ref).length === 1 && renamed.has(ref.id)) return { id: renamed.get(ref.id) };
+    return renamed.get(ref) ?? ref;
+  };
+  const sequence = (r, key) => {
+    if (Array.isArray(r[key])) r[key] = r[key].map(point);
+  };
+  for (const p of points) {
+    p.id = point(p.id);
+    if (p.center != null) p.center = point(p.center);
+    for (const k of ["between", "cross", "foot", "secant", "meet"]) sequence(p, k);
+  }
+  for (const o of list(out.objects)) {
+    for (const k of ["from", "to", "at"]) if (o[k] != null) o[k] = point(o[k]);
+    for (const k of ["points", "vertices", "tangentTo"]) sequence(o, k);
+    if (coordinates.has(o.readout)) o.readout = coordinates.get(o.readout);
+  }
+  for (const r of readings) for (const k of ["distance", "area", "angle"]) sequence(r, k);
+  if (out.system) {
+    // Equations keep '=' as an equation, not a standalone predicate.
+    out.system = structuredClone(out.system);
+    for (const key of ["rows", "equations"]) {
+      if (!Array.isArray(out.system[key])) continue;
+      out.system[key] = out.system[key].map((item) => {
+        if (!row(item)) return coordinateTokens(item, coordinates);
+        for (const k of ["left","right","rhs","speed","contactY"])
+          if (Object.hasOwn(item, k)) item[k] = coordinateTokens(item[k], coordinates);
+        if (Array.isArray(item.coefficients))
+          item.coefficients = item.coefficients.map((v) => coordinateTokens(v, coordinates));
+        return item;
+      });
+    }
+  }
+  for (const [id, alias] of renamed) {
+    anchors.delete(id);
+    anchors.add(alias);
+  }
+  return coordinates;
+}
+
+function rewriteExpressions(out, anchors, coordinates) {
   const need = new Set();
   function expression(s, construction = false, field = "") {
     if (typeof s !== "string" || s.length > 220) return s;
+    s = coordinateTokens(s, coordinates);
     const canonical = conditional(
       s
         .replace(/(?<![.\w])([A-Za-z]\w*)\.([xy])(?![.\w])/g, (ref, id, axis) =>
@@ -290,8 +370,43 @@ function rewriteExpressions(out, anchors) {
   }
 }
 
+// If the author supplied the full constraints and named the required outputs
+// but omitted the solve, there is no need to ask the model for a closed form.
+// Only an otherwise unbound, explicitly requested scalar may be an unknown.
+// A coefficient array without column names has no recoverable ordering.
+function completeNamedSystem(out) {
+  if (out.system != null && (!row(out.system) || Object.keys(out.system).some(k => k !== "equations"))) return;
+  const equations = out.system == null
+    ? list(out.checks).filter(c => (c.op ?? "eq") === "eq").map(({left, right}) => ({left, right}))
+    : list(out.system.equations);
+  if (equations.length < 1 || equations.length > 4) return;
+  const symbols = new Set();
+  for (const item of equations) {
+    const equation = typeof item === "string" ? item
+      : row(item) && scalar(item.left) && scalar(item.right) ? item.left + "=" + item.right : "";
+    if (!equation || equation.length > 400) return;
+    for (const match of equation.matchAll(/[a-zA-Z]\w*/g)) symbols.add(match[0]);
+  }
+  const bound = new Set([...list(out.controls), ...list(out.values)].map(v => v.key));
+  const outputs = list(out.readings);
+  const direct = r => ["area","angle","distance","fractionOf","overlap","region","rateOf"].every(k => r[k] == null);
+  for (const r of outputs) if (!direct(r) || r.expr != null && r.expr !== r.key) bound.add(r.key);
+  const missing = new Set();
+  for (const r of outputs) {
+    if (!direct(r)) continue;
+    const name = r.expr ?? r.key;
+    if (valid(name) && symbols.has(name) && !bound.has(name) && !/_[xy]$/.test(name) &&
+        !["e","pi"].includes(name)) missing.add(name);
+  }
+  if (missing.size !== equations.length) return;
+  // The original checks, inequalities and controls remain in force. Rank,
+  // affine dependence and all residuals are checked again by compileSystem.
+  out.system = { unknowns: [...missing], equations };
+}
+
 export function normalizeStage(raw) {
   if (!row(raw)) return raw;
+  if (raw.system?.transition != null) return expandTransition(raw);
   const out = { ...raw };
   for (const k of ["controls", "points", "objects", "values", "readings", "checks"]) {
     if (raw[k] == null) continue;
@@ -340,7 +455,9 @@ export function normalizeStage(raw) {
   expandExpressions(out);
   const anchors = bindAxes(out);
   bindLocals(out, anchors);
-  rewriteExpressions(out, anchors);
+  const coordinates = separatePointNames(out, anchors);
+  rewriteExpressions(out, anchors, coordinates);
+  completeNamedSystem(out);
   const replacements = repairTensionVectors(out);
   if (!replacements) return out;
   // A newly bound display readout may have to enter the construction

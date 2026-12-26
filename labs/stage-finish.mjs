@@ -77,7 +77,9 @@ export function stageFinish(ctx, { dot, segment, line }) {
   function coil(a, b, c, tint, along, len, amp) {
     // Keep the same number of turns during compression and draw the back
     // and front of one continuous wire separately, with exact end contacts.
-    const depth = Math.min(amp * 0.55, len * 0.048);
+    // Preserve the near and far arcs as the pitch opens up. A shallow
+    // projection flattens a stretched coil into a series of scallops.
+    const depth = Math.min(amp, len * 0.045);
     const turns = 9;
     const loop = (f) => {
       const angle = f * turns * Math.PI * 2;

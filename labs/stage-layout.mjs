@@ -98,7 +98,7 @@ export function arrange(captions, obstacles, view, cache = new Map()) {
 
 // One-dimensional inverse kinematics. Search the drag path, then refine
 // around the closest branch. Near a self-intersection keep the prior branch.
-export function invertPath(model, state, point, target, scale) {
+export function invertPath(model, state, point, target, scale, scaleY = scale) {
   if(model.input?.levels)return levelDrag(model.input.levels,point.id,target,scale);
   if(model.input?.intersections)return intersectionDrag(model.input.intersections,state,point.id,target,scale);
   const c = model.controls.find((k) => k.key === point.drag);
@@ -156,7 +156,7 @@ export function invertPath(model, state, point, target, scale) {
     } catch {
       return;
     }
-    const d = Math.hypot(p.x - target.x, p.y - target.y) * scale;
+    const d = Math.hypot((p.x - target.x) * scale, (p.y - target.y) * scaleY);
     const quality = d + (Math.abs(value - state[c.key]) / span) * 2.5;
     if (quality < score) {
       best = value;

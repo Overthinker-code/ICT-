@@ -1,10 +1,11 @@
 // Lower shorthand before the existing dependency solver, frame checks and
 // renderer. The editor sees the author's dimensions, never generated IDs.
 export const shapesGuide =
+  "有厚度且由两端位置决定的直条实体用 {type:band,from:端点名,to:端点名,h:正数厚度}，端点是两端面中心，要始终分离。条带自动转向伸缩，相接处复用同一点，长度读数用 distance。" +
   "矩形与半平面求交用 {type:clip,x,y,w,h,halfplanes:[[a,b,c],...],fill?}，左下角 x,y，正宽高 w,h，自动保留矩形轮廓。每行保留 ax+by≤c，法向量非零，1–8 行取交，允许交集退化为线、点或空集。" +
   "也可将任一行写成 {nearer:[A,B]} 保留离点A不远于点B的区域（垂直平分线、对折原区域、最近站点），或 {leftOf:[A,B]} 保留有向线段AB的左侧。A、B 填已声明点名，交换顺序改变保留侧。用 shape 与 region 测交集面积，无需猜交点。" +
   "可变顶点数折线区域用 {type:contour,param:局部索引名,count:顶点数,x,y,fill?}，count 为 3–128 整数常量或离散表达式。x、y 依索引 0 至 count−1 生成各顶点，沿周界直线闭合，不得自交或重复首点。fill 控制不透明度。" +
-  "area 按周界给 vertices:[[x,y],点名,…]（3–12个坐标对或已有点名，不重复起点），也可给 points 点名数组；rect 给左下角 x,y 和宽高 w,h（可随控件减到零，不能为负），不传 at。解析曲线用 {type:curve,param:局部变量名,min,max,x,y}，局部变量与其他变量不同名，只在 x,y 表达式内有效，不能用折线代替曲边。x 严格单调时可选 baseY，自动沿曲线和水平基线填色，勿另画多边形代替曲边。坐标、尺寸均可用表达式。";
+  "两函数或线与函数所围曲边区用 area 的 vertices:[交点名,交点名] 和 boundaries:[两个边界物件的从0开始的编号]，curve 的 x 须为局部参数，无交点或相切时用 show 隐藏填色。普通 area 按周界给 vertices:[[x,y],点名,…]（3–12个坐标对或已有点名，不重复起点），也可给 points 点名数组；rect 给左下角 x,y 和宽高 w,h（可随控件减到零，不能为负），不传 at。解析曲线用 {type:curve,param:局部变量名,min,max,x,y}，局部变量与其他变量不同名，只在 x,y 表达式内有效，不能用折线代替曲边。x 严格单调时可选 baseY，自动沿曲线和水平基线填色，勿另画多边形代替曲边。坐标、尺寸均可用表达式。";
 export const regionGuide =
   "用 {key,label,unit,region:区域名} 测实际面积，在对应 rect、area、contour、clip 或 circle 上给 shape:区域名。" +
   "覆盖率用 {key,overlap:[A,B],fractionOf:A,unit:'%'}，分母须是两者之一；省略单位返回比例。圆盘用 {type:circle,shape:A,at:[x,y],r}，直接参与交集；阴影自动随真实边界变动，不另画三角形代替弧线。" +
@@ -65,6 +66,28 @@ function vertexPool(input) {
     input.points.push({ id, x, y });
     return id;
   };
+}
+
+// Construct a solid from one pair of moving end-face centres. Each edge
+// follows the same anchors as the distance reading, in world units. A band
+// with coincident ends has no normal and must be remodelled, not frozen.
+function bandVertices(o, vertex, known) {
+  const { from, to, h, ...style } = o;
+  if (!known(from) || !known(to) || from === to ||
+      ["x","y","vertices","points","at","angle","w","r","dx","dy"].some(k => o[k] != null))
+    throw Error("band 用两个不同的点 from 和 to 表示端面中心，不另指定位置或方向。");
+  const thickness = scalar(h);
+  if (!Number.isFinite(thickness) || thickness<=0)
+    throw Error("band.h 需要正数厚度，不能为零或负数。");
+  const dx = "("+to+"_x-"+from+"_x)", dy = "("+to+"_y-"+from+"_y)";
+  const scale = "*"+(thickness/2)+"/hypot("+dx+","+dy+")";
+  const corner = (p, positive) => vertex([
+    p+"_x"+(positive?"-":"+")+dy+scale,
+    p+"_y"+(positive?"+":"-")+dx+scale,
+  ]);
+  return {...style, type:"area", points:[
+    corner(from,false),corner(to,false),corner(to,true),corner(from,true),
+  ]};
 }
 
 function rectangle(o, index, checks, vertex) {
@@ -243,7 +266,11 @@ export function compileShapes(input) {
   const compact = (o) =>
     endpoints.some((k) => inline(o[k])) ||
     (o.type === "area" && Array.isArray(o.points) && o.points.some(inline)) ||
+    (o.type === "area" && o.points?.length === 2) ||
     o.type === "rect" ||
+    // Transmission belts have a screen-space stroke. Only explicit world
+    // thickness requests a solid with measurable area.
+    (o.type === "band" && o.h != null) ||
     o.vertices !== undefined ||
     o.dx != null ||
     o.dy != null;
@@ -278,6 +305,10 @@ export function compileShapes(input) {
       throw Error("block/tank 的 at 是中心点，不能混用左下角 x,y。按左下角定位请用 rect 并移除 at。");
     if (o.type === "clip" && Array.isArray(o.halfplanes))
       o = { ...o, halfplanes: o.halfplanes.map(row => halfplane(row, sourcePoint)) };
+    if (o.type === "area" && o.points?.length === 2 && !o.vertices) {
+      const {points,...rest} = o;
+      o = {...rest, vertices:points};
+    }
     if (!compact(o)) return o;
     // Some generators use the point-name field for a mixed list of
     // references and coordinate pairs. Resolve only exact, lossless forms.
@@ -290,6 +321,7 @@ export function compileShapes(input) {
       for (const k of endpoints) if (inline(o[k])) o[k] = vertex(o[k]);
       if (!compact(o)) return o;
     }
+    if (o.type === "band") return bandVertices(o, vertex, sourcePoint);
     if (o.dx != null || o.dy != null) {
       const { dx, dy, from, ...style } = o;
       if (o.type !== "arrow" || o.to != null || !sourcePoint(from) || o.vertices != null)
@@ -321,6 +353,12 @@ export function compileShapes(input) {
     const conflict = rect ? ["vertices"] : ["x", "y", "w", "h"];
     if ([...conflict, "points", "at", "angle", "r", "from", "to"].some((k) => o[k] != null))
       throw Error("矩形只用左下角和宽高，普通多边形请在 vertices 与 points 中二选一。");
+    if (!rect && Array.isArray(vertices) && vertices.length === 2) {
+      const choices = input.objects.flatMap((row,i) =>
+        row.type === "line" || row.type === "curve" && row.x === row.param ? [i] : []);
+      if (o.boundaries != null || choices.length===2 && choices.some(i=>input.objects[i].type==="curve"))
+        return { ...style, type:"area", points:vertices.map(vertex), boundaries:o.boundaries ?? choices };
+    }
     if (!rect && (!Array.isArray(vertices) || vertices.length < 3 || vertices.length > 12))
       throw Error("按边界顺序提供 3 至 12 个顶点。");
     const points = rect ? rectangle(o, index, input.checks, vertex) : vertices.map(vertex);
@@ -351,7 +389,7 @@ export function compileShapes(input) {
         throw Error("面积占比无量纲，单位留空或填 %，不能兼作变化率。");
       return { ...r, area: shape.points };
     }
-    if (shape.type === "contour" || shape.type === "clip") return r;
+    if (shape.boundaries || shape.type === "contour" || shape.type === "clip") return r;
     if (shape.type === "circle") return { ...field, expr: "pi*(" + scalar(shape.r) + ")^2" };
     return { ...field, area: shape.points };
   });

@@ -146,3 +146,11 @@ test("单张转写仅在题意和输出方式均允许时聚焦纯计算场景",
   assert.equal(sheetAffinity("解这道题",{...source,excerpt:"三阶 B+ 树的查询路径",observations:["查询 42"]}),null);
   assert.equal(sheetAffinity("解这道题",{...source,excerpt:"小正方体按以下三视图堆叠，最少要多少个？",observations:["主视图高度 1、2，右视图高度 2、2"]}).protocol,"projections");
 });
+
+test("区分画面里的事件提醒和只要解题提示", () => {
+  const q="用滑块拖动观测点从 0 到 10，看距离的变化，越界时给提示";
+  assert.equal(sceneAffinity(q)?.interactive,true);
+  assert.equal(sceneAffinity(q+"。只给提示，不要直接作答"),null);
+  assert.equal(sceneAffinity("只给提示，画布不用了"),null);
+  assert.equal(sceneAffinity(q+"，不要画图"),null);
+});

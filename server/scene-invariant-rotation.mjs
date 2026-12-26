@@ -10,6 +10,15 @@ const free =
 const reversed =
   /顺时针.{0,3}为正|镜像|从背面|反面看|屏幕坐标|向下为正|向左为正|[xy]轴向[下左]|\bclockwise positive|y[- ]down/i;
 const axis = /轴向|透光轴|光轴|主轴方向|轴线|竖直轴|水平轴|垂直轴|偏振方向|传输轴|polarization axis/i;
+// A rigid attachment can lie inside or outside the contact circle. Only
+// a material marker, never an independent arm, inherits the hub's turn.
+export function attachedMarker(question, item) {
+  if (!marker.test(item.label) || free.test(question) || free.test(item.label)) return false;
+  const text = question + " " + item.label;
+  return !/不(?:随|与|跟)|独立|悬摆|铰接|可转动|自由摆|不固定|可伸缩|伸缩杆|相对于|hinge|pivoted|telescop/i.test(text) &&
+    /固连|固接|刚性连接|固定[于在到]|随.{0,5}转|同轴同速|焊接|焊死|rigidly|fixed to|rotates? with/i.test(text);
+}
+
 const angleUnit = (v) => inSI(v.unit, "rad");
 const wrap = (a, period) => a - period * Math.round(a / period);
 const rounded = (a) => Number(a.toPrecision(6));
@@ -96,7 +105,7 @@ function checkRotor(stage, rows, record, i, count, q, onMarker) {
       radius = radii[0];
     if (
       radius < tol * rotor[0].r ||
-      radius > (1 + tol) * rotor[0].r ||
+      (radius > (1 + tol) * rotor[0].r && !attachedMarker(q, item)) ||
       radii.some((r) => Math.abs(r - radius) > tol * radius)
     )
       continue;

@@ -1,7 +1,10 @@
+import { transitionGuide } from "./stage-transition.mjs";
+import { transitionSpec } from "../labs/stage-transition.mjs";
 import { auditOperands } from "./plot-domain.mjs";
 import { eliminate } from "../labs/stage-linear.mjs";
 
 export const systemGuide = [
+  transitionGuide,
   '给出原始线性约束即可。未知量1–4个，每个对应一条独立方程。示例 {unknowns:["u","v"],equations:["m*u+v=F","u-v=2"]}。显式写 *，未知量只可一次出现于每项，不可互乘或作分母。系数、右侧可含控件及已知量，拖动时重新求解。解直接用于 values、points、readings，勿重复定义。',
   "也可将 equations 换为 rows:[{coefficients:[按未知量顺序的系数],rhs:右端},...]。平面刚体的未知量依序为水平速度和逆时针角速度时，一行可简写 {contactY:相对中心的有向高度,speed:接触处水平速度}。上正下负，向右为正，单位须统一。",
 ].join("");
@@ -157,7 +160,13 @@ function checkRank(matrix, controls) {
   }
 }
 
-export function compileSystem(input, { unknowns, rows, equations }) {
+export function compileSystem(input, { unknowns, rows, equations, transition }) {
+  if (transition != null) {
+    if (unknowns != null || rows != null || equations != null)
+      throw Error("transition 不可与额外联立方程并用。");
+    input.transition = transitionSpec(transition);
+    return;
+  }
   if (rows != null && equations != null) throw Error("联立方程只需提供 rows 或 equations 中的一种。");
   rows ??= equations;
   if (

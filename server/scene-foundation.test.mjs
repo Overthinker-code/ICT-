@@ -268,3 +268,51 @@ test("长表达式重复片段复用中间量，多参数极值按原顺序成�
   assert.equal(data.values[2].expr, "hypot(p+1,2)");
   assert.ok(data.values[0].expr.length < expr.length);
 });
+
+test("建模和独立读题并发，首轮不读取预测公式；工具直接返回可核验的图", async () => {
+  let requests=0, reads=0;
+  const proposal={...graph(),queries:[{read:"u",op:"at",value:5}]};
+  const draft=compileFoundation(proposal,question);
+  assert.ok(draft.drawable);
+  assert.deepEqual(draft.model.queries,proposal.queries);
+  const next=maasTurn({
+    query:question,history:[],memory:[],tools:[stageTool],
+    sceneFocus:{
+      construct:true,interactive:true,method:"compose_scene",
+      get independentPlan(){ reads++;return {plan:{spec:{geometry:"仅供复查"}}}; },
+    },
+  },async(_,init)=>{
+    requests++;
+    const {tools,messages}=JSON.parse(init.body);
+    assert.equal(tools.length,1);
+    assert.ok(!JSON.stringify(messages).includes("仅供复查"));
+    assert.match(messages[0].content,/原始方程/);
+    return Response.json({choices:[{finish_reason:"tool_calls",message:{tool_calls:[{
+      id:"initial",type:"function",function:{name:tools[0].function.name,arguments:JSON.stringify(proposal)}
+    }]}}]});
+  });
+  const first=await next([],{planCanvas:true,note:"生成可交互画布",solveFirst:true});
+  assert.equal(requests,1);
+  assert.equal(reads,0);
+  assert.equal(first.calls[0].name,"compose_scene");
+  assert.equal(composeStage(first.calls[0].arguments).verified.values.u.value,1.5);
+});
+
+test("非法数理输入留作修复诊断，不能当可复用的场景", () => {
+  const bad=compileFoundation({title:"invalid",system:{transition:{matrix:[[]]}}});
+  assert.equal(bad?.rejected,true);
+  assert.ok(!bad?.model&&!bad?.drawable);
+});
+
+test("仅复杂的结构化修复使用较长输出预算", async () => {
+  const limits=[];
+  for (const constructionDraft of [false,true]) {
+    const turn=maasTurn({query:question,history:[],memory:[],tools:[],standaloneText:true,lesson:true,
+      lessonGuide:"结构化记录",constructionDraft}, async (_,init)=>{
+        limits.push(JSON.parse(init.body).max_tokens);
+        return Response.json({choices:[{finish_reason:"stop",message:{content:"{}"}}]});
+      });
+    await turn([]);
+  }
+  assert.deepEqual(limits,[2048,4096]);
+});

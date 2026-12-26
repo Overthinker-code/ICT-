@@ -468,3 +468,20 @@ export function queryStage(verified, queries) {
   }
   return results.filter(row => row && agreesWithFrames(row, frames));
 }
+
+// A transfer system is authored as a compact matrix. Only the graph already
+// audited by scanStage has controls, dimensions and the private mass operator.
+export function evaluateTransitionQueries(input, queries) {
+  if (!input?.transition) return [];
+  return queryStage({ stage: input, controls: input.controls, driver: input.driver }, queries);
+}
+
+// Numeric detents cannot rule out off-grid oscillation. A rail with stationary
+// ends and an affine marker is certified across its entire continuous range
+// by the two endpoints. A missing polynomial is not a zero polynomial.
+export function affineTravel(model,rail,body) {
+  if (!rail?.from || !rail.to || !body?.at || model.controls.length !== 1) return false;
+  const coeffs = polynomials(model);
+  const bounded = (id,n) => ["_x","_y"].every(axis => coeffs.get(id+axis)?.values.length <= n);
+  return bounded(rail.from,1) && bounded(rail.to,1) && bounded(body.at,2);
+}

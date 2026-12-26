@@ -1,5 +1,7 @@
 import { repairRotorMarkers } from "./stage-rotation-repair.mjs";
 import { normalizeStage } from "./stage-recovery.mjs";
+import { repairEnvelope, envelopeRestored } from "./stage-envelope.mjs";
+import { evaluateTransitionQueries } from "./stage-query.mjs";
 import { compileSystem, systemGuide } from "./stage-system.mjs";
 import { recoverEquations } from "./stage-equation-repair.mjs";
 import { bindStageSymbols, bindControlNames, unmeasuredOutput } from "./stage-symbols.mjs";
@@ -36,8 +38,10 @@ import { compileRayPath, hingedMirrors } from "./stage-optics.mjs";
 import { compileLinkage, linkageGuide, prepareLinkage } from "./stage-linkage.mjs";
 import { balanceGuide, compileBalance } from "./stage-balance.mjs";
 import { clockModel } from "./stage-clock.mjs";
+import { spanAlternative } from "./stage-spans.mjs";
+import { mirrorAlternative } from "./stage-vectors.mjs";
 import { locateEvents, includeEvents, eventsGuide } from "./stage-events.mjs";
-import { assumesRolling, completeMotionGeometry } from "./scene-invariants.mjs";
+import { assumesRolling, completeMotionGeometry, rigidMember } from "./scene-invariants.mjs";
 import { scanStage } from "./stage-audit.mjs";
 import { buildConceptArtifact } from "./concept-artifact.mjs";
 
@@ -54,6 +58,10 @@ export const stageTool = {
     properties: {
       title: { type: "string" },
       unit: { type: "string", description: "图中长度单位" },
+      axes: {
+        type: "object",
+        description: '仅用于两个不同量的坐标图，按轴分别定标。{x:{label,unit},y:{label,unit}}，只用 point/line/area/guide/curve/arrow/trail。空间装置和几何图省略。',
+      },
       optics: {
         type: "object",
         description:
@@ -97,7 +105,7 @@ export const stageTool = {
         "总计至多 44 个锚点 {id,x,y,drag?}，包括隐式坐标和矩形角点。x,y 取数或表达式。也可将 x,y 换成 {center:点名,radius,angle} 或 {between:[点名,点名],ratio}、{foot:[源点,A,B]} 求垂足、{cross:[A,B,C,D]} 取直线 AB 与 CD 交点、{secant:[A,B,圆心点名],radius,side:1或-1} 取直线与圆交点（从垂足沿 A 到 B 为正，允许相切），或两圆交点 {meet:[点名,点名],radii:[杆长,杆长],side:1或-1}。A 等均填点名。drag 填改变这个点位置的控件 key。",
       ),
       objects: rows(
-        "1–64 个物件 {type,label?,tone?,readout?}。直线段与圆相切时，在线段上声明 tangentTo:[圆心点名,...]，切点须在线段上。标注动态量时 label 只给名称，readout 给控件或读数的 key，点坐标给 @xy。不要把初值写死在标签中。加以下定位与尺寸字段。tone 可选 jade blue amber rose ink mist。point pin ball source 用 at:点名；circle wheel gear 用 at,r,angle?,teeth?；block tank lens 用 at 为中心,w,h,angle?。tank 用 fill 表达液位占高，用 shade 表达颜色深浅，二者独立，均在0–1。体积不变时 fill 固定，浓度、温度等用 shade 表达。block、area、rect 的 fill 只表示填充不透明度。图片淡入淡出用 block,texture:'landscape',fill 逐帧联动；line guide rod rope spring arrow ray track dimension band 用 from,to，填点名或 [x,y]。arrow 推荐 {from:点名,dx,dy} 按向量画，或用独立终点 to。直滑道和杆的端点距离须等于标称长度。时间轴须覆盖目标事件，到达终点后位置和速度按同一阶段处理；rack 为齿条，需 from,to,r,teeth，后两项取自配对齿轮；" + shapesGuide + "trail 用 at 示运动轨迹。show? 表达式>0才显示。",
+        "1–64 个物件 {type,label?,tone?,readout?}。虚线 dashed:true。rod 只画定长刚杆，绳索 rope、弹簧 spring、变量间距 line。直线段与圆相切时，在线段上声明 tangentTo:[圆心点名,...]，切点须在线段上。标注动态量时 label 只给名称，readout 仅给控件、读数或已定义中间量的 key，中间量须有明确 label，点坐标给 @xy。不要把初值写死在标签中。加以下定位与尺寸字段。tone 可选 jade blue amber rose ink mist。point pin ball source 用 at:点名；circle wheel gear 用 at,r,angle?,teeth?；block tank lens 用 at 为中心,w,h,angle?。tank 用 fill 表达液位占高，用 shade 表达颜色深浅，二者独立，均在0–1。体积不变时 fill 固定，浓度、温度等用 shade 表达。block、area、rect 的 fill 只表示填充不透明度。图片淡入淡出用 block,texture:'landscape',fill 逐帧联动；line guide rod rope spring arrow ray track dimension band 用 from,to，填点名或 [x,y]。arrow 推荐 {from:点名,dx,dy} 按向量画，或用独立终点 to。直滑道和杆的端点距离须等于标称长度。时间轴须覆盖目标事件，到达终点后位置和速度按同一阶段处理；rack 为齿条，需 from,to,r,teeth，后两项取自配对齿轮；" + shapesGuide + "trail 用 at 示运动轨迹。show? 表达式>0才显示。",
       ),
       readings: rows(
         "1–9 个 {key,label,unit,expr} 、{key,label,unit,distance:[点名,点名]} 或 {key,label,unit,area:[按周界依次列点名]}。量三点夹角用 {key,label,unit:'°'或'rad',angle:[A,B,C]}，B为顶点，读取BA与BC间的无向小角，端点不得与B重合，不另传expr。" + regionGuide + "两区域交集面积直接用 {key,label,unit,overlap:[区域名1,区域名2]}，不得再传 expr。在 objects 中两个实际 circle、rect 或凸多边形 area 各填唯一英文 shape，保持可见，程序逐帧计算并高亮相交部分。速度等变化率另加 rateOf:被求导的读数名，按 driver 差分核验。",
@@ -128,7 +136,7 @@ function rowList(value, key, keys) {
 }
 const numeric = (x) => (typeof x === "string" && x.trim() && Number.isFinite(+x) ? +x : x);
 const series = (args, k, fields) => rowList(args[k], k, fields.split(" "));
-const objectFields = "type shape tangentTo from to at points vertices x y dx dy param count halfplanes min max baseY w h r angle teeth fill shade show label tone readout texture";
+const objectFields = "type boundaries dashed role material shape tangentTo from to at points vertices x y dx dy param count halfplanes min max baseY w h r angle teeth fill shade show label tone readout texture";
 const readingFields = "key label unit expr distance angle area region fractionOf overlap rateOf";
 const toneNames = ["jade", "blue", "amber", "rose", "ink", "mist"];
 
@@ -205,6 +213,7 @@ function resolveProtocol(raw, previous, question) {
   return raw.optics?.angles ? hingedMirrors(raw.optics) : compileRolling(raw, question);
 }
 function describeProtocol(input) {
+  if(input.transition) return {system:{transition:input.transition},stops:input.stops};
   if(input.rigging?.spec)return {...input.rigging.spec,unit:input.unit,stops:input.stops};
   const { stops, unit, points, objects, values, readings } = input;
   if (input.optics)
@@ -234,24 +243,95 @@ function describeProtocol(input) {
   const type = protocolFields.find((k) => input[k]);
   return type ? { [type]: input[type], stops } : {
     points, objects, values, readings, stops, unit,
+    ...(input.axes && { axes: input.axes }),
     ...(input.checks?.length && { checks: input.checks }),
   };
 }
 export function stageLab(args, previous, question = "") {
+  let lab;
   try {
-    return buildStage(args, previous, question);
+    lab = buildStage(args, previous, question);
   } catch (error) {
     // Never silently rewrite a saved experiment, a dedicated protocol or a
     // model whose explicit constraints cannot be solved. Retry at most once.
     if (previous || !error.message?.startsWith("约束未满足：")) throw error;
     const candidate = recoverEquations(args);
     if (!candidate) throw error;
-    const lab = buildStage(candidate, previous, question);
+    lab = buildStage(candidate, previous, question);
     lab.repairedSource = candidate;
     lab.verification.solvedOutputs = candidate.system.unknowns;
-    return lab;
   }
+  if (!previous && lab.input.objects.some(o => o.type === "arrow")) {
+    try {
+      const mirror = mirrorAlternative(lab.repairedSource ?? args, lab.input, question);
+      if (mirror) {
+        const adjusted = buildStage(mirror.source, undefined, question);
+        if (mirror.verify(adjusted.input)) {
+          adjusted.repairedSource = mirror.source;
+          adjusted.verification.directionRestored = true;
+          if (lab.verification.solvedOutputs) adjusted.verification.solvedOutputs = lab.verification.solvedOutputs;
+          return adjusted;
+        }
+      }
+    } catch { /* retain the draft for independent direction checks */ }
+  }
+  // Only retarget static solids when their original dimensions prove a
+  // unique chain of moving end faces. Never alter an existing user edit.
+  if (!previous && !lab.repairedSource && lab.input.shapeSource &&
+      Array.isArray(args.objects) && args.objects.some(o => o?.type === "rect")) {
+    try {
+      const span = spanAlternative(args, lab.input, question);
+      if (span) {
+        const candidate = buildStage(span.source, undefined, question);
+        if (span.verify(candidate.input)) {
+          candidate.repairedSource = span.source;
+          candidate.verification.spanRestored = true;
+          return candidate;
+        }
+      }
+    } catch { /* keep the original graph for independent review */ }
+  }
+  if (!previous && !lab.repairedSource && lab.input.objects.some(o => o.type === "track")) {
+    // Optional local repair. Any ambiguity leaves the original review
+    // evidence intact, rather than treating an exception as a correction.
+    try {
+      const candidate = repairEnvelope(args,lab.input,question);
+      if (candidate) {
+        const repaired = buildStage(candidate,undefined,question);
+        if (envelopeRestored(lab.input,repaired.input,question)) {
+          repaired.repairedSource = candidate;
+          repaired.verification.adjustedRail = true;
+          return repaired;
+        }
+      }
+    } catch { /* defer to independent review */ }
+  }
+  return lab;
 }
+// Presentation metadata cannot change the mechanics. A flexible link may
+// only replace a misdeclared rod when *both* the object and the problem
+// unambiguously describe an adjustable cord. Never discard a length check.
+function stageObject({ dashed, role, material, ...o }, question) {
+  const label = text(o.label, 22);
+  if (o.type === "rod" && !rigidMember(o, question) &&
+      /^(?:[上下左右前后]|第[一二三四五六七八九]根)?(?:轻质|轻|细)?绳(?:索|子)?[A-Za-z0-9]*$/.test(label) &&
+      /(?:调节|调整|改变|调短|调长|缩短|延长|收放).{0,6}绳长|绳长.{0,4}(?:可调|可变)/.test(question) &&
+      !/不可伸长|不可伸缩|定长|绳长不变|长度固定/.test(question))
+    o.type = "rope";
+  return {
+    ...o, label, tone: toneNames.includes(o.tone) ? o.tone : undefined,
+    ...(dashed === true && { dashed: true }),
+    ...(o.type === "line" && typeof role === "string" && { role: text(role, 16) }),
+    ...(o.type === "line" && typeof material === "string" && { material: text(material, 16) }),
+  };
+}
+
+function chartAxes(axes) {
+  const axis = (a) => ({ label: text(a?.label, 16), unit: text(a?.unit, 12) });
+  const x = axis(axes?.x), y = axis(axes?.y);
+  return x.label && y.label ? { axes: { x, y } } : {};
+}
+
 function buildStage(args, previous, question) {
   if (!args || typeof args !== "object" || JSON.stringify(args).length > 26000)
     throw Error("请精简场景数据。");
@@ -278,14 +358,13 @@ function buildStage(args, previous, question) {
   }));
   const input = {
     ...(protocol ? { [protocol]: args[protocol] } : {}),
+    ...chartAxes(args.axes),
     unit: spatialUnit(args.unit),
     driver: args.driver ?? controls[0]?.key,
     controls,
     values: series(args, "values", "key expr"),
     points: series(args, "points", "id x y foot cross secant between ratio center radius angle meet radii side drag dragY"),
-    objects: objects.map(
-      (o) => ({ ...o, label: text(o.label, 22), tone: toneNames.includes(o.tone) ? o.tone : undefined }),
-    ),
+    objects: objects.map((o) => stageObject(o, question)),
     readings: series(args, "readings", readingFields).map((r) => ({
       ...r,
       label: text(r.label, 24, r.key),
@@ -468,13 +547,17 @@ export function composeStage(args, previous, question = "") {
     };
   }
   const evidence = stageEvidence(lab, describeProtocol(lab.input).points ? question : "");
+  if (lab.input.transition && lab.verification.checked && lab.verification.ok !== false) {
+    const answers = evaluateTransitionQueries(lab.input, args.queries);
+    if (answers.length) evidence.answers = answers;
+  }
   lab.opening = stageOpening(lab.input, { ...evidence, displayQuestion:question, displayInitial:lab.initial });
   const artifact = buildConceptArtifact(lab);
   const { input, initial, verification } = lab;
   // A task with replayed numeric witnesses can use the same one-pass
   // narration as the closed solvers. A free drawing or a self-reported
   // algebraic identity alone is not such a witness.
-  const measured = verification.checked && (input.events?.length>0 ||
+  const measured = verification.checked && (!!input.transition || input.events?.length>0 ||
     input.readings.some(r=>r.rateOf || r.overlap || r.area || r.region) || input.points.some(p=>p.foot) && input.readings.some(r=>r.distance));
   const needsReasoning = requiresDerivation(question);
   const visible = stageReadings(input, initial);
@@ -490,6 +573,7 @@ export function composeStage(args, previous, question = "") {
     detail: { guidance },
   }));
   artifact.displaySummary =
+    input.transition ? input.transition.labels.length+" 个状态 · 已逐步复算流向与总量" :
     input.projections ? (input.projections.source.top ? "三视图联动" : "正视与右视联动")+" · 最少 "+input.projections.minimum+" 块 · 最多 "+input.projections.maximum+" 块" :
     input.trends ? input.trends.source.series.length+" 组 · "+input.trends.x.length+" 项观测 · "+(input.trends.source.patience ? (input.trends.stop ? "第 "+input.trends.stop+" 项首次停止" : "未触发早停") : "逐项同步对照") :
     input.layers ? "线性 RGB · 已核对各层可见权重和合成通道" :

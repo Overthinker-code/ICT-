@@ -1,3 +1,5 @@
+import { stageAxes, chartView, chartPoints, chartStatus } from "./stage-axes.mjs";
+import { transferPick, transferStatus } from "./stage-transition-view.mjs";
 import { readingText } from "./reading-text.mjs";
 import { cameraBlend } from "./stage-finish.mjs";
 import { layersScene } from "./stage-layers.mjs";
@@ -18,6 +20,32 @@ import { trendsScene } from "./stage-trends.mjs";
 import { railMotion, railLocus } from "./stage-chain.mjs";
 
 const format = readingText;
+
+// Apply display precision to the named values in saved stop captions, but
+// keep exact thresholds, formulae, event targets and slider settings intact.
+export function displayStops(input) {
+  const escape = text => String(text).replace(/[.*+?^$()|[\]\\]/g, "\\$&");
+  const scalar = "([+−-]?(?:\\d+(?:\\.\\d*)?|\\.\\d+)(?:[eE][+−-]?\\d+)?)";
+  const fields = [...input.controls, ...input.readings].filter(f => f.label).map(({ label, unit = "" }) => ({
+    pattern: new RegExp(escape(label) + "(\\s*≈\\s*|\\s+)" + scalar + "\\s*" + escape(unit) +
+      "(?=$|[。；，、：,;）)！!?？])", "g"),
+    label, unit,
+  }));
+  const render = text => {
+    if (!text) return text;
+    for (const { pattern, label, unit } of fields) {
+      text = text.replace(pattern, (raw, gap, token) => {
+        const value = Number(token.replaceAll("−", "-"));
+        if (!Number.isFinite(value)) return raw;
+        const suffix = unit && !/^[%％°]/.test(unit) ? " " + unit : unit;
+        return label + gap + format(value) + suffix;
+      });
+    }
+    return text;
+  };
+  return input.stops.map(stop => ({ ...stop, title: render(stop.title), note: render(stop.note) }));
+}
+
 function riggingStatus(law, {vars,measurements}) {
   if (law.system==="fixedPulley") {
     const {speed:v,origin}=pulleyMotion(law,vars[law.time]);
@@ -194,7 +222,10 @@ export function mechanicalScene(lab) {
   const { input } = scene,
     model = stageCompiler(input),
     driver = model.driver;
-  const movable = input.points.filter((p) => p.drag);
+  const axes = stageAxes(input);
+  let coordinates = true;
+  const rendered = axes ? { ...input, points: chartPoints(input) } : input;
+  const movable = rendered.points.filter((p) => p.drag);
   const cache = new Map(),
     handles = [];
   let view,
@@ -273,7 +304,7 @@ export function mechanicalScene(lab) {
     false,
     tools,
   );
-  measureButton.hidden = !!(input.balance || input.levels);
+  measureButton.hidden = !!(input.balance || input.levels || input.transition || axes);
   let midpoint = false;
   const s = input.slider;
   const compareMid = s && s.offset !== null && Math.abs(2*s.offset-s.source.length)>1e-8*s.source.length &&
@@ -339,7 +370,36 @@ export function mechanicalScene(lab) {
     false,
     tools,
   );
-  let linked;
+  let coordinateButton, aspectButton;
+  if (axes?.magnified) {
+    aspectButton = button("等比例查看", () => {
+      axes.magnified = !axes.magnified;
+      aspectButton.textContent = axes.magnified ? "等比例查看" : "放大纵轴";
+      cache.clear();
+      set({});
+    }, false, tools);
+  }
+  if (axes) {
+    zoomButton.hidden = true;
+    coordinateButton = button("显示坐标", () => {
+      coordinates = !coordinates;
+      coordinateButton.setAttribute("aria-pressed", String(coordinates));
+      set({});
+    }, false, tools);
+    coordinateButton.setAttribute("aria-pressed", "true");
+  }
+  let linked, flowFocus;
+  if (input.transition) {
+    zoomButton.hidden = true;
+    // Keyboard alternative to pointing at a destination in the canvas.
+    const cycle = button("逐项看来源", () => {
+      stop();
+      const index = flowFocus?.startsWith("R") ? Number(flowFocus.slice(1)) + 1 : 0;
+      flowFocus = index < input.transition.labels.length ? "R" + index : undefined;
+      set({ turn: state.turn || 1 });
+    }, false, tools);
+    cycle.title = "依次查看各状态的来源，再按一次恢复全部流带";
+  }
   const draw = lab.canvasView(stage, (ctx, width, height) => {
     if (!(width > 1 && height > 1) || !shot) return;
     const { start, target } = travel ?? {};
@@ -363,13 +423,14 @@ export function mechanicalScene(lab) {
     if (drag) drag.frame = frame;
     // A slider, unlike a point marker, extends up to 20 px beyond either
     // end of a vertical or oblique rail. Keep it clear of the controls.
-    view = frameView(camera(frame, width, height, focus, zoom, rail ? Math.min(height * .23, 66) : undefined));
+    view = axes ? chartView(input.bounds, width, height, axes, coordinates)
+      : frameView(camera(frame, width, height, focus, zoom, rail ? Math.min(height * .23, 66) : undefined));
     const labels = paintStage(ctx, view, shot, {
-      input,
+      input: rendered,
       cache,
       paths,
       selected,
-      highlighted:linked?.index,
+      highlighted:input.transition ? flowFocus : linked?.index,
       midpoint,
       locus: overview && locus,
       dragging: drag?.id,
@@ -399,7 +460,7 @@ export function mechanicalScene(lab) {
   });
   const canvas = stage.querySelector("canvas");
   canvas.dataset.minHeight = "288";
-  if (lab.metricBlocks && mist() && !input.field && !input.levels && !input.intersections) {
+  if (lab.metricBlocks && mist() && !input.transition && !input.field && !input.levels && !input.intersections) {
     linked = linkReadings(input, canvas, lab.metricBlocks, stageTone, () => {
       if (shot && stage.isConnected) draw(state);
     });
@@ -412,7 +473,8 @@ export function mechanicalScene(lab) {
   stage.parentElement.insertBefore(snap, lab.status);
   const cues = {},
     buttons = [];
-  for (const [i, item] of input.stops.entries()) {
+  const stops = displayStops(input);
+  for (const [i, item] of stops.entries()) {
     const key = "stop" + i;
     cues[key] = () => ({ ...item.set });
     const b = button(
@@ -503,6 +565,11 @@ export function mechanicalScene(lab) {
       at.y += drag.offset.y;
     }
     if (drag.dragY) {
+      if (axes && drag.x === drag.drag && drag.y === drag.dragY) {
+        const [cx,cy] = [drag.drag, drag.dragY].map(key => model.controls.find(c => c.key === key));
+        set({ [cx.key]: onGrid(cx, at.x), [cy.key]: onGrid(cy, at.y) });
+        return;
+      }
       if (input.field) {
         set(snapFieldProbe(input.field, at, view.scale));
         return;
@@ -510,7 +577,12 @@ export function mechanicalScene(lab) {
       set({ [drag.drag]: at.x, [drag.dragY]: at.y });
       return;
     }
-    const v = invertPath(model, state, drag, at, view.scale);
+    if (axes && (drag.x === drag.drag || drag.y === drag.drag)) {
+      const axis = model.controls.find(c => c.key === drag.drag);
+      set({ [axis.key]: onGrid(axis, drag.x === axis.key ? at.x : at.y) });
+      return;
+    }
+    const v = invertPath(model, state, drag, at, view.scale, view.scaleY);
     const c = model.controls.find((c) => c.key === drag.drag);
     set({ [c.key]: c.discrete ? onGrid(c, v) : v });
   };
@@ -523,6 +595,16 @@ export function mechanicalScene(lab) {
       ruler && (input.span || input.field || rail) ?
       input.points.filter(p => shot.objects.some(o => o.refs.includes(p.id))) : input.points;
     let P = pointAt(e, ruler ? livePoints : movable);
+    if (!P && input.transition) {
+      const { key, turn } = transferPick(view, shot, input.transition, pos(e));
+      stop();
+      if (turn != null) set({ turn });
+      else {
+        flowFocus = flowFocus === key ? undefined : key;
+        set({});
+      }
+      return;
+    }
     if (ruler) {
       stop();
       if (measure.length >= 2) measure = [];
@@ -601,7 +683,13 @@ export function mechanicalScene(lab) {
       midpoint = false;
       overview = false;
       zoom = 1;
-      selected = focus = undefined;
+      selected = focus = flowFocus = undefined;
+      if (aspectButton) {
+        axes.magnified = true;
+        aspectButton.textContent = "等比例查看";
+      }
+      coordinates = true;
+      coordinateButton?.setAttribute("aria-pressed", "true");
       linked?.reset();
       cache.clear();
       set(scene.defaults);
@@ -658,7 +746,8 @@ export function mechanicalScene(lab) {
             format(Math.hypot(P[0].x - P[1].x, P[0].y - P[1].y)) +
             (input.unit ? " " + input.unit : "") +
             "。再点一次可重新测量。"
-        : (input.rigging?.law && riggingStatus(input.rigging.law,shot)) || (input.levels && levelStatus(input.levels,shot)) || (input.intersections && intersectionsStatus(input.intersections,shot)) || (input.field && fieldStatus(input.field, shot)) || (rail && railStatus(input, shot)) || (input.slider && sliderStatus(input,shot)+(midpoint?" 对照中点 M 到原点的距离恒为 "+format(input.slider.source.length/2)+input.unit+"。":"")) || (input.span && spanStatus(input, shot)) || input.stops[index]?.note || (transfer && transmissionStatus(input, shot)) ||
+        : (axes && chartStatus(axes, shot, movable, selected, stops[index]?.note)) ||
+          (input.transition && transferStatus(input.transition, shot, flowFocus)) || (input.rigging?.law && riggingStatus(input.rigging.law,shot)) || (input.levels && levelStatus(input.levels,shot)) || (input.intersections && intersectionsStatus(input.intersections,shot)) || (input.field && fieldStatus(input.field, shot)) || (rail && railStatus(input, shot)) || (input.slider && sliderStatus(input,shot)+(midpoint?" 对照中点 M 到原点的距离恒为 "+format(input.slider.source.length/2)+input.unit+"。":"")) || (input.span && spanStatus(input, shot)) || stops[index]?.note || (transfer && transmissionStatus(input, shot)) ||
           (input.flight && shot.vars.h === 0
             ? "出口贴地，没有空中飞行段。"
             : input.flight && shot.measurements.head === 0

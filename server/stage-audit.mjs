@@ -1,3 +1,5 @@
+import { checkAxisClaims } from "./stage-vectors.mjs";
+import { transitionAudit } from "./stage-transition.mjs";
 import { vectorDisplayProbe } from "./stage-vector-display.mjs";
 import { verifyLayers } from "./stage-layers.mjs";
 import { verifyAccumulation } from "./stage-accumulation.mjs";
@@ -42,7 +44,7 @@ function auditModel(input) {
     contours.set(i, areas);
   }
   const angles = input.readings.filter(r => r.angle);
-  return { ...model, contours, angles, bindings: stageBindings(input), regions: measuredRegions(input) };
+  return { ...model, verifyTransfer: input.transition && transitionAudit(input.transition), contours, angles, bindings: stageBindings(input), regions: measuredRegions(input) };
 }
 
 // Check signed triangle area directly, without using the construction's
@@ -125,6 +127,19 @@ function inspectGeometry(model, { vars: s, points, objects }) {
     }
   }
   if (model.angles.length) inspectAngles(model.angles,points,s);
+  for (const obj of objects) if (obj.integral != null) {
+    const item = model.input.objects[obj.index];
+    const areas = model.readings.filter(r => !r.fractionOf && !r.overlap && !r.rateOf &&
+      (item.readout === r.key || r.region && r.region === item.shape || /^(?:.*面积|area)$/i.test(r.label)));
+    const linked = areas.find(r => item.readout === r.key || r.region && r.region === item.shape)
+      ?? (areas.length === 1 && model.input.objects.filter(o => o.type==="area").length === 1 ? areas[0] : null);
+    if (linked && !linked.region && !linked.area && !linked.distance &&
+        /面积|area/i.test(linked.label) && !/有向|带符号|signed/i.test(linked.label)) {
+      const calculated = obj.integral;
+      if (Math.abs(s[linked.key]-calculated)>1e-7+1e-5*Math.max(Math.abs(s[linked.key]),calculated))
+        fail("area","曲边区域积分与" + linked.label + "不符，请检查交点或面积公式。");
+    }
+  }
   inspectAreas(model.regions,points,s,objects);
   if (model.readings.some(r => r.overlap)) inspectOverlaps(model.input,objects,s);
   for (const [index, sample] of model.clips) {
@@ -166,6 +181,7 @@ function inspectFrame(model, p) {
     );
   }
   inspectGeometry(model, shot);
+  model.verifyTransfer?.(shot);
   if (shot.objects.some(o => o.tangentTo)) strokeContacts(shot.objects);
   if(model.input.layers) verifyLayers(model.input.layers,shot);
   if(model.input.accumulation) verifyAccumulation(model.input.accumulation,shot);
@@ -244,6 +260,7 @@ export function checkStageFrame(input, p, m) {
     ...geometryChecks(model),
     ...(model.angles.length ? ["三点夹角独立复算"] : []),
     ...(model.regions.length?["区域边界与面积复算"]:[]),
+    ...(model.verifyTransfer ? ["状态转移逆向复算", "总量守恒与流向核对"] : []),
     ...model.bindings.rules,
     ...model.checks.map((c) => c.label),
   );
@@ -455,6 +472,7 @@ function curveDomainCheck(curve, controls) {
 // bodies look stationary. Replays still verify every incoming frame.
 export function scanStage(input, defaults) {
   const model = auditModel(input);
+  checkAxisClaims(model);
   const probeCrossing = crossingProbe(model);
   const vectors = vectorDisplayProbe(input);
   if (defaults) for (const c of model.controls) same(c.key, defaults[c.key], c.value);
@@ -620,6 +638,7 @@ export function scanStage(input, defaults) {
     ...(model.regions.length?["区域边界与面积复算"]:[]),
     ...checkEvents(input,model),
     ...auditRates(model),
+    ...(model.verifyTransfer ? ["状态转移逆向复算", "总量守恒与流向核对"] : []),
     ...model.bindings.rules,
     ...model.checks.map((c) => c.label),
   ];

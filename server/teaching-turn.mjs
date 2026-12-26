@@ -1,4 +1,4 @@
-import { applyFoundation, planFoundation } from "./scene-foundation.mjs";
+import { applyFoundation, compileFoundation, planFoundation } from "./scene-foundation.mjs";
 import { canSolveApart, groundedSolution, solveApart } from "./scene-solution.mjs";
 import { reconcileNarration } from "./narration-repair.mjs";
 import { isProgramKind } from "./scene-kinds.mjs";
@@ -79,6 +79,7 @@ import { connectTools, validExercise } from "./tools.mjs";
 import { translationLesson } from "./translation-lesson.mjs";
 import { openConstruction } from "./construction-menu.mjs";
 import { inspectInvariants } from "./scene-invariants.mjs";
+import { regressedGeometry, repeatedEstimate } from "./scene-predicates.mjs";
 import { planConstruction, reviewConstruction, reviewLevel } from "./scene-review.mjs";
 import { runTurn } from "./turn.mjs";
 import { checkCanvasClaims } from "./visual-answer.mjs";
@@ -773,9 +774,10 @@ export async function writeAnswer(context, entry, { signal, emit, checkpoint }, 
         if (scheduleSolution && !solution && options.planCanvas && !observations.length) {
           solution = solveApart({makeTurn:createTurn,question:q,sessionId:id,signal,emit});
           lessons.push(solution.usage);
-          const proposal = await planFoundation({makeTurn:createTurn,question:q,sessionId:id,signal,emit});
-          if (proposal?.usage) lessons.push(Promise.resolve(proposal.usage));
-          foundation=proposal?.model;
+          // The first typed scene IS the proposal. Compile its equations with
+          // stageLab before rendering. Keep both independent passes in flight;
+          // do not ask the model to serialize the same scene twice.
+          options = {...options, solveFirst:true};
         }
         if (options.planCanvas && foundation)
           options = {...options,foundation,expandModel:args=>applyFoundation(args,foundation)};
@@ -795,7 +797,7 @@ export async function writeAnswer(context, entry, { signal, emit, checkpoint }, 
         if (derived) return next(observations, { ...options, derived });
         return next(observations, options);
       };
-      let reviewCount=0;
+      let reviewCount=0, disputedDraft;
       const turn = photoSpringReview && !photoSpring ? {
         text: "原图有几处数据仍需确认：" + photoSpringReview.labels.join("、")
           + "。请补一张清晰的局部图，或把这些数值写出来，我再继续建模和推导。",
@@ -939,12 +941,18 @@ export async function writeAnswer(context, entry, { signal, emit, checkpoint }, 
                 signal.throwIfAborted();
                 const reviewStarted=performance.now();
                 const verdict=await reviewConstruction({
-                  makeTurn:createTurn,sessionId:id,question:q,verified:result.verified,signal,plan,queries:args?.queries
+                  makeTurn:createTurn,sessionId:id,question:q,verified:result.verified,signal,plan,queries:args?.queries,
+                  repairFirst:reviewCount===1 && buildAttempts===0 && !restore
                 });
                 signal.throwIfAborted();
                 const level = reviewLevel(verdict);
                 emit({type:"turn-timing",stage:"scene_review",duration:performance.now()-reviewStarted,
                   finish:level, probes:verdict.tested, measurements:verdict.measurements.length,
+                  ...(verdict.structural && { geometricProbes: verdict.structural.tests, geometricMisses: verdict.structural.failures }),
+                  ...(verdict.skippedReason && {skippedReason:verdict.skippedReason}),
+                  ...(result.verified.verification.directionRestored && { directionRestored:true }),
+                  ...(result.verified.verification.spanRestored && {spanRestored:true}),
+                  ...(result.verified.verification.adjustedRail && {adjustedRail:true}),
                   lawChecks:verdict.lawChecks, lawMismatches:verdict.lawMismatches,
                   constraintChecks:verdict.constraintChecks, constraintFailures:verdict.constraintFailures,
                   ...(call.patchCount && { patchCount:call.patchCount })});
@@ -979,14 +987,35 @@ export async function writeAnswer(context, entry, { signal, emit, checkpoint }, 
                   }
                 }
                 if(verdict.usage)lessons.push(Promise.resolve(verdict.usage));
-                if (verdict.unchecked && verdict.status !== "conflict" && reviewCount===1) {
+                // A scoped edit may be too narrow to recover the missing
+                // mechanism. Give the clean rebuild the real counterexample
+                // instead of publishing an unchecked edit as a success.
+                const canRebuild = !restore && reviewCount < 3 && buildAttempts < 2;
+                if (!restore && canRebuild && verdict.lawOnly) {
+                  if (repeatedEstimate(disputedDraft?.verdict,verdict)) {
+                    // Both attempts already measured the same discrepancy.
+                    // Keep the uncertainty visible to the answer cross-check.
+                    emit({type:"turn-timing",stage:"scene_selection",duration:0,finish:"repeat-estimate"});
+                    return result;
+                  }
+                  disputedDraft = { result, args, verdict };
+                } else if (!restore && !canRebuild && disputedDraft && regressedGeometry(
+                    disputedDraft.result.verified, result.verified, q, verdict)) {
+                  // Keep its unresolved status and matching tool arguments.
+                  // Selecting the earlier geometry never certifies its values.
+                  call.arguments=disputedDraft.args;
+                  emit({type:"turn-timing",stage:"scene_selection",duration:0,finish:"retained-geometry"});
+                  return disputedDraft.result;
+                }
+                if (verdict.unchecked && verdict.status !== "conflict" && canRebuild) {
                   return { summary:verdict.unchecked + " 重新构建能观察该条件的装置。",
                     displaySummary:"关键接触或运动条件无法独立核对，正在重新构造。",
                     repairCanvas:true, rebuildCanvas:true, error:true, status:"needs_clarification" };
                 }
-                if (reviewCount === 1 && verdict.discrepancy && verdict.status !== "conflict") {
+                if (canRebuild && verdict.discrepancy && verdict.status !== "conflict") {
                   return { summary:verdict.discrepancy + " 重新调用 compose_scene。",
                     displaySummary:"画面与独立校验存在差异，正在复核几何和读数。",
+                    ...(reviewCount>1 && {rebuildCanvas:true}),
                     repairCanvas:true, error:true, status:"needs_clarification" };
                 }
                 if(verdict.status==="conflict")return {
@@ -994,15 +1023,26 @@ export async function writeAnswer(context, entry, { signal, emit, checkpoint }, 
                   displaySummary:verdict.issue,repairCanvas:reviewCount<3,stopCanvas:reviewCount>=3,error:true,status:"needs_clarification"
                 };
               }
+              // Reuse algebra only when the full model failed to compile and
+              // substituting bare anchors actually passes the numeric probes.
+              // A rejected physical/semantic model must never seed its own fix.
+              if (scheduleSolution && result.error && !reviewCount && !buildAttempts && !restore &&
+                  args?.points?.length && args?.objects?.length) {
+                try {
+                  const partial = compileFoundation(args, q);
+                  if (partial?.model && !partial.drawable) foundation = partial;
+                } catch {
+                  // Malformed graphs take the ordinary clean-rebuild path.
+                }
+              }
               if(result.error && !revising && freshGraph &&
-                 /重复、保留或无效|锚点 points 需要|没有影响物体或读数|超过可操作范围/.test(result.summary ?? ""))
+                 /重复、保留或无效|锚点 points 需要|绘图物件 objects 需要|没有影响物体或读数|超过可操作范围|events.key 只能引用|极值只填|区域内顶点不能重复|按边界顺序提供|请简化表达式|驱动参数 .+ 改变后物体没有响应/.test(result.summary ?? ""))
                 result.rebuildCanvas = true;
               return result;
             };
             let result = await assess(call.arguments);
-            // The original solved graph may survive a bad patch or redraw.
-            // Restore it only through the same checks as every other proposal.
-            // The turn may have skipped a duplicate rejected draft.
+            // The last recovery must pass exactly the original acceptance gate.
+            // Count duplicate rejected attempts skipped by the turn controller.
             buildAttempts = Math.max(buildAttempts, invalidStages) + 1;
             if (!revising && freshGraph && buildAttempts >= 3 && result.error &&
                 reviewCount<3 && scheduleSolution && !repairSpent) {
@@ -1016,12 +1056,11 @@ export async function writeAnswer(context, entry, { signal, emit, checkpoint }, 
                   call.arguments=alternate;
                 }
               };
-              if(foundation?.drawable)await restore(foundation.model);
               if(result.error && reviewCount<3 && !result.stopCanvas) {
                 progress({message:"按校验结果重新求解，复查图形和读数"});
                 const repaired=await planFoundation({
                   question:q, sessionId:id, signal, makeTurn:createTurn, emit,
-                  repair:{draft:call.arguments, issue:result.summary, reference:independentAnswer}
+                  repair:{draft:call.arguments, issue:result.summary, reference:independentAnswer ?? solution?.repairReference()}
                 });
                 if(repaired.usage)lessons.push(Promise.resolve(repaired.usage));
                 if(repaired.model?.drawable)await restore(repaired.model.model);

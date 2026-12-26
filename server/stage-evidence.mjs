@@ -1,3 +1,4 @@
+import { transitionEvidence } from "./stage-transition.mjs";
 import { lessonReading } from "./scene-narration.mjs";
 import { sampleVariation } from "./scene-variation.mjs";
 import { strokeContacts } from "./stage-witness.mjs";
@@ -23,6 +24,8 @@ function vector(pt) {
   return [rounded(pt.x), rounded(pt.y)];
 }
 function conclusions(input) {
+  if (input.transition)
+    return "初值为第 0 步。行向量 v 每步更新为 vT，T 的行是来源、列是目标。各流带表示上一步来源量乘以转移比例。byStep 从初值起按 order 排列。eventual 由各吸收态首达方程独立求解，勿作某一有限步的读数。";
   if(input.rigging?.law?.system==="fixedPulley")return "以重物向下为正。两物体位移大小相等、方向相反。重物加速度 a=(M−m)g/(M+m)，重物位移 v₀t+at²/2，绳张力 T=M(g−a)=m(g+a)。";
   if(input.rigging?.law?.system==="springSupport")return "接触后才有弹力。总弹力是每根弹簧的 k·max(压下量−起始间隙,0) 之和，分段斜率为已接触弹簧的刚度之和。";
   if (input.layers) return input.layers.law;
@@ -182,6 +185,10 @@ export function stageEvidence(lab, question = "") {
   }));
   const move = input.points.filter((p) => p.drag).map(({ id, drag, dragY }) => ({ id, drag, dragY }));
   const evidence = { law: conclusions(input), initial: snapshot(defaults), observations, dragHandles: move };
+  if (input.transition) {
+    evidence.transition = transitionEvidence(input.transition, model);
+    return evidence;
+  }
   // A numeric readout alone cannot distinguish a point moving along a
   // guide from a changing value attached to a fixed point. Replay the
   // actual model at the same settings the learner can visit. Limit this
@@ -353,17 +360,26 @@ const clean = (x) =>
 
 export function stageOpening(input, evidence) {
   const fmt = lessonReading(evidence.displayQuestion);
+  const endpoint = x => {
+    const text = fmt(x);
+    return Number(text) === x ? text : "约 " + text;
+  };
   const pair = (xy) => "(" + xy.map(fmt).join(", ") + ")";
+  if (input.transition)
+    return "左边是上一步的分布，右边是这一步的结果。流带越宽，转移量越大。拖动下方圆点，看看同一行的量从哪些状态汇入。";
   const located=input.stops?.find(s=>s.event);
   if(located) {
     const c=input.controls.find(k=>k.key===input.driver);
     const f=input.readings.find(k=>k.key===located.event.key);
     const {value,op}=located.event;
+    // The solver may land one ulp off an exact root. Report the verified
+    // target at equality; never round an unrelated small measurement away.
+    const displayed = op === "first" && located.event.target === 0 && Math.abs(value) < 1e-12 ? 0 : value;
     const threshold = {atLeast:"不低于", atMost:"不高于", above:"超过", below:"低于"}[op];
     const action = threshold ? "首次"+threshold+located.event.target+clean(f.unit) :
       op==="first"?"达到目标":op==="min"?"取到采样低点":"取到采样高点";
-    return "沿"+clean(c.label)+"从 "+c.min+clean(c.unit)+" 到 "+c.max+clean(c.unit)+" 观察，"+
-      clean(f.label)+"在 "+located.set[c.key]+clean(c.unit)+(threshold?" 这一档":" 附近")+action+"，约为 "+fmt(value)+clean(f.unit)+"。";
+    return "沿"+clean(c.label)+"从 "+endpoint(c.min)+clean(c.unit)+" 到 "+endpoint(c.max)+clean(c.unit)+" 观察，"+
+      clean(f.label)+"在 "+fmt(located.set[c.key])+clean(c.unit)+(threshold?" 这一档":" 附近")+action+"，约为 "+fmt(displayed)+clean(f.unit)+"。";
   }
   if(input.rigging?.law){
     const law=input.rigging.law;
@@ -530,7 +546,8 @@ export function stageOpening(input, evidence) {
           : "")
       );
   }
-  const fields = input.readings.filter((r) => r.key !== c.key);
+  const fields = input.readings.filter((r) => r.key !== c.key &&
+    !(r.expr === c.key && r.label === c.label && r.unit === c.unit));
   const label = (r, at) => {
     const value = at === read ? evidence.displayInitial?.[r.key] ?? at[r.key] : at[r.key];
     const text = fmt(value);
@@ -577,7 +594,7 @@ export function stageOpening(input, evidence) {
         "把" +
         clean(c.label) +
         "调到 " +
-        other.set[c.key] +
+        endpoint(other.set[c.key]) +
         clean(c.unit) +
         " 时，" +
         label(field, other.read) +
@@ -590,7 +607,7 @@ export function stageOpening(input, evidence) {
     "为 " +
     c.value +
     clean(c.unit) +
-    "，" +
+    (fields.length ? "，" : "") +
     fields
       .slice(0, 2)
       .map((r) => label(r, read))

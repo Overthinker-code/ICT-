@@ -328,6 +328,22 @@ const contracts = [
 ];
 const stop =
   /别画|不画图|不出图|只(?:用|要|需)?(?:纯)?文字|(?:不要|不做|不用|不需|无需).{0,5}(?:图|画|交互|演示)|只(?:给|列|输出|要)(?:结论|答案|步骤|表格|公式|代码)|不要(?:画|图|演示|可视化|直接)|不用(?:画|图|动画|实验)|缺什么|缺哪些|给提示|是否(?:充分|足够)|能否确定|请(?:编写|写出)(?:代码|程序)|伪代码|复杂度|text.only|no (?:plot|chart|graph)/i;
+// A local omission ("skip drawing the auxiliary lines") does not
+// cancel a separate positive manipulation request. Keep the original
+// request intact for generation, including the excluded element.
+function declinesScene(query) {
+  // A conditional UI notification is part of the experiment, unlike
+  // asking the tutor for a hint. Preserve any separate opt-out clause.
+  query = query.replace(/(?:时|之后|以后|一旦|若|当|则|就)(?:请|自动|在图上|在图中|及时|立即|要|就|能|再){0,3}给提示/g, "显示提醒");
+  if (!stop.test(query)) return false;
+  const parts = query.split(/[，,。；;！!？?\n]/u).map(s=>s.trim());
+  const local = /^(?:但|但是|只是|另外|也)?(?:不要|不用|无需|不必|别)(?:再)?(?:画出?|绘制|显示|标出)(?!任何|所有|全部|图形?$|东西|画布|交互|动画|实验|演示|可视化|了|啦|吧|啊)[^，。；！？]{2,24}$/;
+  const rest=parts.filter(s=>!local.test(s));
+  if (rest.length===parts.length || rest.some(s=>stop.test(s))) return true;
+  return !rest.some(s=>/拖动|滑块|联动|调到|可交互|切换/.test(s)) ||
+    !rest.some(s=>/绘制|演示|画出|画一|画布|展示|作图|动画/.test(s));
+}
+
 const gesture =
   /拖动|拖到|拖一|拖拽|手动|滑块|滑动|拉到|把.{0,15}改[为到成]|换成|调[成到低高]|能调|可调|可交互|交互式|联动|逐(?:个|帧|次|拍|步|秒|格|段)|一步[步一]|点亮|动画|演示|回放|播放|滑给|移动|带着变|切换|[Ss]tep.by.step|animate|interactive|slider|drag/i;
 // Explicit user gestures (e.g. "a button to reverse the order") are a
@@ -394,7 +410,7 @@ const incompatible = {
 // An explicit request to depict the interaction of several quantities can
 // stand alone without a recognised subject, special unit or known exercise.
 export function quantitativeView(q) {
-  if(stop.test(q) || q.length>2200 || (q.match(/\d+(?:\.\d+)?/g)??[]).length<2)return false;
+  if(declinesScene(q) || q.length>2200 || (q.match(/\d+(?:\.\d+)?/g)??[]).length<2)return false;
   // Accept an input range or a direct manipulation coupled with a requested
   // observation. Neither the discipline nor the name of the quantity matters.
   const operation = /(?:拖|调|拨|滑|拉|平移|挪动|改变|移动|拖拽)\s*(?:[A-Za-zα-ω]|.{1,10}(?:到|从|变|大小|位置|高度|角度))|(?:从|在|让|把).{0,32}\d.{0,8}(?:到|至|~|～|—).{0,15}(?:拖|调|变|滑|移|选)/i;
@@ -423,7 +439,7 @@ export function spatialIntent(q) {
 const traceRepresentations = new Set(["trace:arrange", "trace:series", "trace:cycle", "trace:grid"]);
 
 export function sceneAffinity(query, { editing = false, priorQuery = "" } = {}) {
-  if (!query || query.length > 2200 || stop.test(query)) return null;
+  if (!query || query.length > 2200 || declinesScene(query)) return null;
   const q = query
     .replace(/([a-zA-Z)])([²³⁴⁵⁶⁷⁸⁹])/g, "$1^$2")
     .normalize("NFKC")
@@ -516,7 +532,7 @@ export function sceneAffinity(query, { editing = false, priorQuery = "" } = {}) 
 // A transcript may narrow a pure local calculation, never opt in to
 // retrieval, external calls, or editing an existing experiment.
 export function sheetAffinity(question, source) {
-  if (source?.sourceType!=="diagram_transcript" || stop.test(question))return null;
+  if (source?.sourceType!=="diagram_transcript" || declinesScene(question))return null;
   const plan=sceneAffinity([source.excerpt,...source.observations].join("\n"));
   return ["levels","projections","intersections","quotient","imaging"].includes(plan?.protocol) || plan?.protocol==="discrete"&&plan.kind==="draws" ? plan : null;
 }

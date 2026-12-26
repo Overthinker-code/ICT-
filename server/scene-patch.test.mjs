@@ -369,3 +369,30 @@ test("连接丢失只消耗当前修复机会，重建再次断开时保留独�
   await assert.rejects(runRepair(new TypeError("fetch failed", { cause: { code: "ERR_INVALID_URL" } })), /fetch failed/);
   await assert.rejects(runRepair(new DOMException("已取消", "AbortError")), /已取消/);
 });
+
+test("局部补齐缺失锚点、连接和读数，原控件、测量和守恒检查一起复算", () => {
+  const base = graph();
+  base.values[0].expr = "h";
+  const edit = retry(base);
+  const delta = {
+    points: [{append:true, id:"D", x:0, y:"s"}],
+    objects: [{append:true, type:"line", from:"D", to:"B"}],
+    readings: [{append:true, key:"height", unit:"cm", label:"高", distance:["A","D"]}],
+  };
+  const fixed = edit.expand(call(delta));
+  assert.equal(fixed.patchCount, 3);
+  assert.deepEqual(fixed.arguments.checks,base.checks);
+  assert.deepEqual(fixed.arguments.queries,base.queries);
+  const calc = stageCompiler(stageLab(fixed.arguments).input);
+  for (const h of [1,3,5]) {
+    const m = calc.frame({h}).measurements;
+    assert.equal(m.height,h);
+    assert.equal(m.dist,Math.hypot(4,h));
+  }
+  for (const id of ["h","s","D","B","dist","constructor","pi"]) {
+    const bad = edit.expand(call({...delta, points:[...delta.points,{append:true,id,x:1,y:2}]}));
+    assert.ok(bad.patchFailure,id);
+    assert.deepEqual(bad.arguments,{});
+  }
+  assert.deepEqual(edit.expand(call(delta)),fixed);
+});

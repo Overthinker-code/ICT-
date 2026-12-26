@@ -4,7 +4,7 @@ import { normalizeStage } from "./stage-recovery.mjs";
 // Only use the author's complete coupled system. Never select a convenient
 // subset of equations or infer an equation from a label or a sample.
 const generic = new Set(
-  "title unit driver controls points objects values readings checks stops events".split(" "),
+  "title unit axes driver controls points objects values readings checks stops events queries".split(" "),
 );
 const tokens = /(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?|[A-Za-z]\w*|[^\s]/g;
 const terms = (expr) => String(expr).match(tokens) ?? [];

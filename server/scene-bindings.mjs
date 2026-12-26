@@ -4,6 +4,17 @@ import { queryStage } from "./stage-query.mjs";
 import { scalarCompiler } from "../math-mcp/scalar-expression.mjs";
 import { onGrid, stageCompiler } from "../labs/stage-model.mjs";
 
+export const greek = {
+  θ: "theta",
+  α: "alpha",
+  β: "beta",
+  γ: "gamma",
+  ω: "omega",
+  φ: "phi",
+  Δ: "Delta",
+  λ: "lambda",
+};
+
 export const measurementUnit = (s) =>
   String(s ?? "")
     .normalize("NFKC")
@@ -195,10 +206,29 @@ export function compareLaws(plan, verified) {
     max: Math.max,
     hypot: Math.hypot,
   });
-  const c = model.driver;
-  const positions = [c.value, c.min, c.max, ...[0.25, 0.5, 0.75].map((t) => c.min + (c.max - c.min) * t)];
-  const frames = [...new Set(positions.map((t) => onGrid(c, t)))].map((t) => {
-    const set = { ...model.defaults, [c.key]: t };
+  // A single sweep along the driver cannot expose a missing interaction
+  // (products often vanish on the default slice). Keep cost linear in
+  // the number of controls, and never project one control into another.
+  const settings = new Map();
+  function add(patch) {
+    const set = { ...model.defaults, ...patch };
+    settings.set(JSON.stringify(set), set);
+  }
+  add({});
+  const xs = model.controls;
+  for (const c of xs) {
+    const fractions = c === model.driver ? [0,.25,.5,.75,1] : [0,.37,1];
+    for (const t of fractions) add({[c.key]: onGrid(c,c.min+t*(c.max-c.min))});
+  }
+  if (xs.length > 1) {
+    for (const shift of [0,1,2,3]) {
+      add(Object.fromEntries(xs.map((c,i)=>{
+        const u = (shift + 3*i) % 4;
+        return [c.key, onGrid(c,c.min + [0,.27,1,.73][u]*(c.max-c.min))];
+      })));
+    }
+  }
+  const frames = Array.from(settings.values(), set => {
     return {
       set,
       vars: {

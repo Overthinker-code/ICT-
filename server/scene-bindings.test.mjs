@@ -184,3 +184,22 @@ test("Tiny SI magnitudes cannot hide orders-of-magnitude errors in the independe
   const bad = compareLaws(input, graph)[0];
   assert.equal(bad.disagree, bad.checked);
 });
+
+test("交叉复算同时改变独立控件，发现仅沿默认轴核验遗漏的耦合项", () => {
+  const controls = [
+    {key:"u",label:"水平距离",unit:"m",value:0,min:-4,max:4,step:.1},
+    {key:"v",label:"竖直距离",unit:"m",value:0,min:-5,max:5,step:.1},
+  ];
+  const stage = {
+    controls, driver:"u",
+    points:[{id:"A",x:0,y:0},{id:"B",x:"u",y:"v"}],
+    objects:[{type:"point",at:"A"},{type:"point",at:"B"}],
+    readings:[{key:"s",unit:"m²",label:"面积",expr:"u^2+v^2"}],
+  };
+  const law = {spec:{controls,readings:stage.readings},laws:[{read:"s",expr:"(u+v)^2"}]};
+  const [bad]=compareLaws(law,{stage,controls,driver:"u"});
+  assert.ok(bad.disagree>=2 && bad.example.set.u*bad.example.set.v!==0);
+  assert.ok(bad.checked<=13);
+  stage.readings[0].expr="u^2+v^2+2*u*v";
+  assert.equal(compareLaws(law,{stage,controls,driver:"u"})[0].disagree,0);
+});

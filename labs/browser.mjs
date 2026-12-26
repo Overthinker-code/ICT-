@@ -1,4 +1,4 @@
-import { readingText } from "./reading-text.mjs";
+import { readingText, transitionText } from "./reading-text.mjs";
 import { sendWidgetAction } from "./actions.mjs";
 import { rangeGrid } from "./range-grid.mjs";
 import { challengeFor } from "./challenges.mjs";
@@ -43,6 +43,7 @@ export function mountLab(maker) {
       const result=scene.input?.motion && Math.abs(exact)<1e-12 ? 0 : exact;
       if(scene.kind==="freeSurface"&&(key==="period"||key==="elapsed"))text.parentElement.hidden=!state.slosh;
       let output=Number.isFinite(result)?(unit==="元" && Math.abs(result)>=0.01 ? result.toFixed(2) : readingText(result))+ (unit?" "+unit:""):"—";
+      if(scene.input?.transition)output=transitionText(scene.input.transition,result);
       if(scene.input?.imaging&&key==="focused")output=result?"是":"否";
       if(scene.input?.imaging&&key==="v"&&!Number.isFinite(result))output="无穷远";
       if(scene.input?.quotient&&key==="x"&&!readings.defined)output=scene.input.quotient.display.excluded;

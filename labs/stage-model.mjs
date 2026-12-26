@@ -1,3 +1,4 @@
+import { transitionOperator } from "./stage-transition.mjs";
 import { balanceKeys, balanceTerms } from "./stage-balance-model.mjs";
 import {accumulationKeys,accumulationTerms} from "./stage-accumulation-model.mjs";
 import {imagingKeys,beamKeys,imagingTerms,imagingReadings} from "./stage-imaging-model.mjs";
@@ -9,6 +10,7 @@ import { stageCaptions } from "./stage-captions.mjs";
 import { layerTerms, layerKeys } from "./stage-layers-model.mjs";
 import { overlapArea } from "./stage-overlap.mjs";
 import { orderConstruction, orderReadings } from "./stage-order.mjs";
+import { compileRibbon } from "./stage-ribbon.mjs";
 import { compileCurve, compileContour } from "./stage-curve.mjs";
 import { compileClip } from "./stage-clipping.mjs";
 import { linearOperators } from "./stage-linear.mjs";
@@ -118,6 +120,7 @@ export function stageCompiler(input, observeCall) {
     geometric = [];
   const operands = [];
   const functions = { ...math, ...linearOperators() };
+  if (input.transition) functions.massAt = transitionOperator(input.transition);
   const compile = scalarCompiler(names, limit, (op, tokens) => operands.push([op, tokens]), functions, observeCall);
   const safeName = (key) =>
     test(
@@ -321,8 +324,15 @@ export function stageCompiler(input, observeCall) {
   const items = requireList(input.objects, 1, 64, "绘图物件 objects");
   // Named regions bind measurements to visible geometry. Resolve them before
   // readings so a shape cannot depend on the overlap that it defines.
+  const ribbons = [];
   const regions = new Map(), contours = new Map(), clips = new Map();
   for (const [index,item] of items.entries()) {
+    if (item.type === "area" && item.boundaries != null) {
+      test(contours.size < 4, "曲边区域过多。");
+      const ribbon = compileRibbon(item, items, { compile, names, math, limit, globals: operands });
+      ribbons.push({ index, ribbon, item });
+      contours.set(item, ribbon);
+    }
     if (item.type === "clip") {
       test(clips.size < 4, "每个场景最多绘制 4 个裁剪区域。");
       test(["at","from","to","points","vertices","param","min","max","baseY","r","angle","teeth","show"].every(k => item[k] == null),
@@ -502,17 +512,33 @@ export function stageCompiler(input, observeCall) {
         ...(item.tangentTo != null && {tangentTo:item.tangentTo}),
         label: caption(s, points),
         refs,
-        nodes: contour ? contour(s).nodes : curve ? curve.sample(s) : refs.map((id) => points[id]),
+        nodes: curve ? curve.sample(s) : refs.map((id) => points[id]),
       };
       for (const [f, run] of Object.entries(fields)) {
         const n = run(s);
         test(within(n, 1e9), "第 " + (index + 1) + " 个物件的 " + f + " 无效。");
+        if (f === "r" && n === 0 && type === "circle" &&
+            !item.shape && !Number.isFinite(+item.r) &&
+            !items.some(o => o.tangentTo?.includes?.(item.at))) {
+          obj.type = "point";
+          continue;
+        }
         if (["w", "h", "r"].includes(f)) test(n > 0, "第 " + (index + 1) + " 个物件的尺寸必须为正。");
         if (f === "shade") test(n>=-1e-8 && n<=1+1e-8,"颜色深浅须归一化到 0 到 1。");
         if (f === "fill")
           test(n >= -1e-8 && n <= 1 + 1e-8, type!=="tank" ? "不透明度必须在 0 到 1 之间。" : "液面比例必须在 0 与 1 之间，请计算溢出或放空的时刻。");
         if (f === "teeth") test(Number.isInteger(n) && n >= 4 && n <= 96, "齿数需为 4 到 96 的整数。");
         obj[f] = n;
+      }
+      if (contour) {
+        if (item.boundaries && obj.show != null && obj.show <= 0) return obj;
+        const path = contour(s);
+        obj.nodes = path.nodes;
+        if (item.boundaries) obj.integral = path.area;
+      }
+      if (curve && obj.nodes.length === 1) {
+        test(!curveOnly, "曲线作为唯一主体时参数范围不可退化。");
+        obj.show = 0;
       }
       if (type === "clip") {
         if (obj.nodes.length === 0) obj.show = 0;
@@ -537,8 +563,35 @@ export function stageCompiler(input, observeCall) {
       vars[c.key] = value;
     }
     for (const run of operations) run(vars, points);
-    const objects = draw.map((build) => build(vars, points)).filter((o) => o.show == null || o.show > 0);
+    const drawn = draw.map((build) => build(vars, points));
+    const objects = drawn.filter((o) => o.show == null || o.show > 0);
     const measurements = Object.fromEntries(readings.map(({ key }) => [key, vars[key]]));
+    for (const { index, ribbon, item } of ribbons) {
+      if (objects.some(o => o.index === index)) continue;
+      const [a,b] = item.points;
+      if (points[a].x !== points[b].x || points[a].y !== points[b].y) continue;
+      const dots = drawn.filter(o => o.type==="point" && item.points.includes(o.refs[0]));
+      if (ribbon.intersects(vars)) {
+        // Two simple roots coalesce. A shared endpoint needs one marker
+        // even when a positive-area show predicate hides both.
+        if (dots.length===2) {
+          const [one, other]=dots;
+          if (!objects.includes(one)) objects.push({...one,show:1});
+          if (objects.includes(other)) objects.splice(objects.indexOf(other),1);
+        }
+      } else {
+        for (const dot of dots) if (objects.includes(dot)) objects.splice(objects.indexOf(dot),1);
+        // A clamped square root provides a finite drawing anchor only.
+        // Do not report its fake coordinates to the student or coach.
+        const coords = item.points.flatMap(id => {
+          const p = input.points.find(q=>q.id===id);
+          return [p.x, p.y, id+"_x", id+"_y"].filter(v => typeof v==="string");
+        });
+        const hidden = readings.filter(r => coords.includes(r.expr??r.key) &&
+          /交点|交界|intersection|root/i.test(r.label)).map(r=>r.key);
+        if (hidden.length) absent.set(measurements, [...(absent.get(measurements)??[]),...hidden]);
+      }
+    }
     // Older hoists used a direct sum. Correct only a verified zero event
     // whose stored expression also falls inside its own rounding bound.
     const law = input.rigging?.law;
@@ -574,7 +627,13 @@ export function stageCompiler(input, observeCall) {
 
 // Keep fixed-width numeric frames for drawing. An impossible construction
 // has no height, area or foot: do not forward placeholder zeroes to the tutor.
+const absent = new WeakMap();
 export function stageReadings(input, readings){
+  if (absent.has(readings)) {
+    const visible = { ...readings };
+    for (const key of absent.get(readings)) delete visible[key];
+    return visible;
+  }
   if(input.slider && readings.gap>0)return {width:readings.width,gap:readings.gap};
   if(input.imaging)return imagingReadings(readings);
   if(input.quotient)return quotientReadings(readings);

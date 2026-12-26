@@ -33,7 +33,7 @@ function requests(input) {
     const { op, target } = row;
     const isBound = inequalities.has(op);
     if ((!isBound && !["min", "max", "first"].includes(op)) ||
-        (op === "first" || isBound ? !Number.isFinite(target) : target != null))
+        (op === "first" || isBound ? !Number.isFinite(target) : target != null && !Number.isFinite(target)))
       issue("极值只填 min 或 max；首次相等用 first，离散档位上下界用 atLeast、atMost、above 或 below，给出 target。");
     return { field, op, target };
   });
@@ -169,6 +169,11 @@ export function locateEvents(input, model) {
     const { field, op, target } = goal;
     const x = search(xs, measure, goal, c.discrete),
       value = measure(x)[field.key];
+    // Some clients also give an expected extremum. Treat that as an
+    // extra assertion, not as an alternate meaning of min/max.
+    if (target != null && (op === "min" || op === "max") &&
+        Math.abs(value - target) > goalTolerance(xs.map(t => measure(t)[field.key]), target))
+      issue(field.label + " 的实测极值与指定目标不一致。请核对公式或改为首次达到事件。");
     const what = inequalities.has(op) ? inequalities.get(op) + fmt(target) + field.unit :
       op === "first" ? "首次达到" : op === "min" ? "较小值" : "较大值";
     return {

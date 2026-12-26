@@ -4,9 +4,10 @@ import { variationClaim } from "./scene-variation.mjs";
 // quantity + state, or a closed arithmetic equality. Never infer a setting
 // from the answer we are testing. A skipped claim is not a passed check.
 import { directionClaims } from "./narration-direction.mjs";
+import { discreteClaims } from "./narration-steps.mjs";
 import { stageCompiler, stageReadings } from "../labs/stage-model.mjs";
 import { scalarCompiler } from "../math-mcp/scalar-expression.mjs";
-import { measurementUnit, unitScale } from "./scene-bindings.mjs";
+import { measurementUnit, unitScale, greek } from "./scene-bindings.mjs";
 import { chineseNumber } from "./experiment-input.mjs";
 import { stripCanvasCues } from "../shared/canvas-lesson.mjs";
 
@@ -82,16 +83,6 @@ function scale(from, to) {
   if (b === "km/h") return unitScale(a, "m/s") * 3.6 || undefined;
   return unitScale(a, b);
 }
-const greek = {
-  θ: "theta",
-  α: "alpha",
-  β: "beta",
-  γ: "gamma",
-  ω: "omega",
-  φ: "phi",
-  Δ: "Delta",
-  λ: "lambda",
-};
 function normalize(s) {
   return s
     .replace(/²/g, "^2")
@@ -644,6 +635,16 @@ export function checkNarration(text, verified, { arithmeticOnly = false } = {}) 
         dimension(field.unit) !== dimension(c.q.unit)
       )
         add(c, field.label, field.value, field.unit, set, source, true);
+    }
+  }
+  // A Markdown row on its own lacks its field names and settings. Keep
+  // these witnesses separate from local arithmetic edits to a single line.
+  if (!arithmeticOnly && result.conflicts.length < 3) {
+    const context = { normalize, quantity, scale, replay: sceneReplay(verified) };
+    for (const { conflict, ...witness } of discreteClaims(text, verified, context)) {
+      result.checked++;
+      result.witnesses.push(witness);
+      if (conflict && result.conflicts.length < 3) result.conflicts.push(witness);
     }
   }
   if (result.conflicts.length)

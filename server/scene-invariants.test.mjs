@@ -973,3 +973,42 @@ test("head-to-tail, degenerate and unrelated triples are not a known vector cone
   v.stage.points[2].y = 0;
   assert.equal(inspectInvariants(v, q).checked, 0);
 });
+
+test("共点力图省略唯一已知重力时，从题设恢复载荷并用单位向量独立求解", () => {
+  const q="重为 0.08 kN 的物体保持静止。";
+  const v=build(
+    [{id:"O",x:"s",y:0},{id:"P",x:"s-3",y:4},{id:"Q",x:"s+6",y:8}],
+    [{type:"arrow",from:"O",to:"P",label:"u"},{type:"arrow",from:"O",to:"Q",readout:"v"}],
+    control,
+    [{key:"u",label:"张力一",unit:"N",expr:"50"},{key:"v",label:"拉力二",unit:"N",expr:"50"}],
+  );
+  const ok=inspectInvariants(v,q);
+  assert.ok(ok.checked>0 && !ok.failed);
+  v.stage.readings[0].expr="25";
+  v.stage.readings[1].expr="25";
+  assert.match(inspectInvariants(v,q).issue,/向下重力 80 N.*解得 u=50 N，v=50 N/);
+  for(const suffix of ["另有 20 N 的拉力。","判断失去平衡时刻。","计入摩擦。","向下为正。"])
+    assert.equal(inspectInvariants(v,q+suffix).failed,0);
+  v.stage.objects[0].from="P";
+  assert.equal(inspectInvariants(v,q).failed,0);
+});
+
+test("固连标记的力臂独立于滚动接触半径，保持转动方向与固定距离", () => {
+  for (const arm of [0.35, 1.2, 3.1, 7.75]) {
+    for (const direction of [-1, 1]) {
+      for (const wrong of [true, false]) {
+        const v = pose({ slope: -0.23, flip: true, direction, wrong, belt: 0.25 });
+        const point = v.stage.points[3];
+        for (const key of ["x", "y"])
+          point[key] = point[key].replaceAll("2*sin(", arm + "*sin(").replaceAll("2*cos(", arm + "*cos(");
+        v.stage.objects[2].label = "指针";
+        const audit = inspectInvariants(v, "纯滚动，指针与圆盘固连。");
+        assert.ok(audit.evidence?.noSlipMark > 2, JSON.stringify(audit));
+        assert.equal(!!audit.failed, wrong);
+        if (wrong) assert.match(audit.issue, /固连点/);
+        for (const desc of ["独立转动的指针", "铰接且可相对转动", "参考线", "不随轮转动的指针"])
+          assert.equal(inspectInvariants(v, "纯滚动，" + desc).failed, 0);
+      }
+    }
+  }
+});

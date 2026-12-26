@@ -9,8 +9,9 @@ import {
   displacementClaims,
   centreClaims,
 } from "./scene-invariant-extent.mjs";
+import { forceLinks, checkLinks } from "./stage-vectors.mjs";
 import { rateChecks } from "./scene-invariant-rates.mjs";
-import { rotationChecks } from "./scene-invariant-rotation.mjs";
+import { attachedMarker, rotationChecks } from "./scene-invariant-rotation.mjs";
 import { sourceRelations, inSI } from "./scene-invariant-relations.mjs";
 import { onGrid, stageCompiler } from "../labs/stage-model.mjs";
 
@@ -573,11 +574,15 @@ function rolling(rows, i, faces, record, notes, verified, question, references) 
   // A point that always identifies the current place of contact is not a
   // material point. A rotating, constant-radius spoke or trail is testable.
   const centerId = disk.refs[0];
-  const marks = new Set();
+  const marks = new Set(), attached = new Set();
   for (const o of rows[0].objects.values()) {
     if (o.type === "trail") marks.add(o.refs[0]);
-    if (["line", "rod"].includes(o.type) && o.refs.includes(centerId))
-      marks.add(o.refs.find((id) => id !== centerId));
+    if (["line", "rod", "arrow"].includes(o.type) && o.refs.includes(centerId)) {
+      const tip = o.refs.find((id) => id !== centerId);
+      const rigid = tip && attachedMarker(question, o) && rows.every(row => row.objects.has(o.index));
+      if (rigid) attached.add(tip);
+      if (rigid || o.type !== "arrow") marks.add(tip);
+    }
   }
   // Some renderers draw a single coloured dot with no radius line.
   // Require a material-mark label or an explicit polar attachment, a
@@ -603,9 +608,14 @@ function rolling(rows, i, faces, record, notes, verified, question, references) 
     const vectors = rows.map((row, k) =>
       row.visible.has(id) ? sub(row.points[id], disks[k].nodes[0]) : undefined,
     );
+    // Contact imposes a rotation about the centre. The contact radius
+    // determines that rotation, but a material point keeps its own offset.
+    const fixed = attached.has(id);
+    const distance = fixed && vectors[0] ? norm(vectors[0]) : r;
     if (
-      vectors.some((v) => !v || !small(norm(v) - r, r)) ||
-      vectors.every((v) => small(norm(sub(v, vectors[0])), r))
+      distance <= r * 1e-7 ||
+      vectors.some((v) => !v || !small(norm(v) - distance, distance)) ||
+      (!fixed && vectors.every((v) => small(norm(sub(v, vectors[0])), r)))
     )
       continue;
     for (let k = 1; k < rows.length; k++) {
@@ -614,11 +624,11 @@ function rolling(rows, i, faces, record, notes, verified, question, references) 
       record(
         "noSlipMark",
         rows[k].set,
-        small(norm(sub(actual, expected)), r)
+        small(norm(sub(actual, expected)), distance)
           ? undefined
           : proof +
               `无滑动要求接触点相对轨道速度为零。由 objects[${i}] 轮心相对轨道的位移解得有向转角 ${round(turns[k])} rad（逆时针为正），` +
-              `轮缘点 ${id} 相对轮心应为 (${round(expected.x)},${round(expected.y)})，实测 (${round(actual.x)},${round(actual.y)})。` +
+              `${fixed ? "固连点" : "轮缘点"} ${id} 相对轮心应为 (${round(expected.x)},${round(expected.y)})，实测 (${round(actual.x)},${round(actual.y)})。` +
               "按起始半径向量旋转，再加轮心平移，同时更新轨迹与读数。",
       );
     }
@@ -917,10 +927,38 @@ function forceSet(verified, question) {
   });
   if (bound.every(Boolean) && new Set(bound.map((s) => s.key)).size === n) return bound;
 }
-function balance(forces, row, record, measure) {
+// In a free-body diagram the only omitted load may be explicitly supplied
+// in the question. Recover that load from the source, never from a model
+// estimate or the apparent scale of a decorative vector.
+function supportedWeight(verified, q) {
+  if (!/静止|静力|平衡|缓慢|准静态|匀速/.test(q) ||
+      /是否平衡|不平衡|失去平衡|能否平衡|弹簧|加速|摩擦|转动|浮力|阻力|外力|推力|磁场|电场|摆动|滑轮|变为|改为|变重|变轻|三维|投影|分量|分解|向下为正|坐标系/.test(q)) return;
+  const weights = [...q.normalize("NFKC").matchAll(/(\d+(?:\.\d+)?)\s*(kN|mN|N|牛顿?)(?![A-Za-z/·])/g)];
+  if(weights.length!==1 || !/(?:重力?|重量|重为|重力为|重量为|载荷|荷重|负荷|载重)(?:为|是|约|大小为)?\s*$/.test(weights[0].input.slice(0,weights[0].index))) return;
+  const [,amount,u]=weights[0];
+  const load=Number(amount)*(u==="牛"?1:inSI(u,"N"));
+  if(!Number.isFinite(load)||load<=0)return;
+  const {objects,readings}=verified.stage;
+  const forces=[];
+  let origin;
+  for(const [i,o] of objects.entries()){
+    if(o.type!=="arrow")continue;
+    if (!o.from || (origin && origin!==o.from)) return;
+    origin=o.from;
+    const field=readings.find(r=>r.key===(o.readout || o.label));
+    const scale=field && inSI(field.unit,"N");
+    const role=field?.label??"";
+    if(!scale || !/张力|拉力|支撑力|支持力|绳力|反力|tension|reaction/i.test(role) ||
+       /分量|分力|合力|差|比|水平|竖直分|最大|最小|变化|上限/.test(role))return;
+    forces.push({i,key:field.key,scale});
+  }
+  if(forces.length<2 || new Set(forces.map(f=>f.key)).size!==forces.length)return;
+  return {forces,load};
+}
+function balance(forces, row, record, measure, load = 0) {
   const loads = [];
-  let sum = { x: 0, y: 0 },
-    magnitude = 0;
+  let sum = { x: 0, y: -load },
+    magnitude = load;
   for (const { i, key, scale } of forces) {
     const line = row.objects.get(i),
       f = row.vars[key] * scale;
@@ -969,6 +1007,7 @@ function balance(forces, row, record, measure) {
   record(
     "forceBalance",
     row.set,
+    (load ? "计入题设给出的向下重力 " + round(load) + " N。" : "") +
     "按箭头方向和力的读数复算，合力是 (" +
       round(sum.x) +
       "," +
@@ -1100,6 +1139,7 @@ export function inspectInvariants(verified, question = "") {
   if (roll)
     result.unchecked =
       "无滑动条件尚未独立核实。请画出相切且不穿入的支撑面，在同一参考系表示支撑与轮心的相对运动、附着在轮上的标记和真实转向。";
+  const links = forceLinks(verified.stage);
   const bars = objects.some((o) => rigidMember(o, question));
 
   const counts = {};
@@ -1118,6 +1158,7 @@ export function inspectInvariants(verified, question = "") {
     const supports = hasSupports(objects);
     const checkSource = sourceRelations(verified, question);
     const forces = forceSet(verified, question);
+    const weighted = !forces && supportedWeight(verified, question);
     const scale = staticScale(verified.stage, question);
     const moments = !forces && verticalMoments(verified, question, scale);
     const rates = rateChecks(verified, question);
@@ -1128,12 +1169,14 @@ export function inspectInvariants(verified, question = "") {
 
     if (
       !roll &&
+      !links.length &&
       !bars &&
       !supports &&
       !centres &&
       !subjects &&
       !checkSource &&
       !forces &&
+      !weighted &&
       !moments &&
       !rates &&
       !bearing &&
@@ -1157,12 +1200,14 @@ export function inspectInvariants(verified, question = "") {
     }
     for (const base of sweeps) {
       const rows = states(model, base);
+      checkLinks(links,rows,record);
       if (bars) rigid(rows, record, question);
       if (supports) inspectExtents(rows, question, record, undefined, verified.stage);
       subjects?.(rows, record);
       centres?.(rows, record);
       if (forces)
         for (const row of rows) balance(forces, row, record, /平衡/.test(question) ? scale : undefined);
+      if (weighted) for (const row of rows) balance(weighted.forces, row, record, undefined, weighted.load);
       if (moments) for (const row of rows) moments(row, record);
       if (vectors) for (const row of rows) vectorDirection(vectors, row, record);
       bearing?.(rows, record);

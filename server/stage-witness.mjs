@@ -314,7 +314,7 @@ export function auditRates(model) {
 // Bind by explicit readout or an unambiguous matching name, never by colour,
 // list index, or guessing that all areas must refer to the same polygon.
 export function measuredRegions(input) {
-  const regions = input.objects.filter((o) => o.type === "area");
+  const regions = input.objects.filter((o) => o.type === "area" && !o.boundaries);
   const name = (s) =>
     (s ?? "")
       .normalize("NFKC")

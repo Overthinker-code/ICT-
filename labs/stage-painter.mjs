@@ -1,3 +1,5 @@
+import { drawAxes } from "./stage-axes.mjs";
+import { paintTransition } from "./stage-transition-view.mjs";
 import { readingText } from "./reading-text.mjs";
 import { curveBands } from "./stage-curve.mjs";
 import { alignedLabels, stageFinish } from "./stage-finish.mjs";
@@ -55,7 +57,38 @@ const ranks = {
   ray: 4,
 };
 
+// Line is a geometric constraint, while its painted material can be more
+// specific. Keep the solver's segment and the original object index intact.
+// Only a complete object name is evidence. A force or a dimension that
+// mentions the same object must not inherit its material.
+const strokes = new Map([
+  ["spring", "spring"], ["coil", "spring"], ["弹簧", "spring"],
+  ["rod", "rod"], ["linkage", "rod"], ["连杆", "rod"], ["刚杆", "rod"],
+  ["rope", "rope"], ["绳", "rope"], ["绳索", "rope"],
+  ["track", "track"], ["rail", "track"], ["导轨", "track"],
+]);
+const partName = /^(?:[上下左右前后内外]|水平|竖直|斜|左上|右上|左下|右下|第[一二三四五六七八九\d]+根|[A-Z])?(?:轻质|轻|细|理想|刚性)?(弹簧|刚杆|连杆|绳索|绳|导轨)(?:\s*[A-Za-z]?\d*|[一二三四五六七八九])$/;
+const englishPart = /^(?:(?:upper|lower|top|bottom|left|right|inner|outer|light|rigid)\s+)?(spring|rod|rope|track|rail)(?:\s*[a-z]?\d*)$/i;
+const annotation = /原长|长度|形变|伸长|压缩量|延长|作用线|中线|轴线|参考|辅助|示意线|方向|分量|受力|弹力|拉力|压力|势能|力矩|速度|刻度|尺寸|劲度|系数|力$|\b(?:length|force|extension|axis|guide|energy|velocity|dimension)\b/i;
+export function stageStroke(item, source = item) {
+  if (item.type !== "line" || source.type !== "line" || source.tangentTo || item.tangentTo) return item;
+  const label = String(source.label ?? "").trim();
+  if (annotation.test(label)) return item;
+  const names = [source.role, source.material].filter(v => v != null && v !== "");
+  let type;
+  if (names.length) {
+    const hints = names.map(v => strokes.get(String(v).trim().toLowerCase()));
+    if (!hints[0] || hints.some(t => t !== hints[0])) return item;
+    type = hints[0];
+  } else {
+    const match = partName.exec(label) ?? englishPart.exec(label);
+    if (match) type = strokes.get(match[1].toLowerCase());
+  }
+  return type ? { ...item, type } : item;
+}
+
 export function paintStage(ctx, view, shot, { input, paths, cache, measure, selected, highlighted, dragging, locus, midpoint: showMidpoint }) {
+  if(input.transition)return paintTransition(ctx,view,shot,input.transition,highlighted);
   if(input.levels)return paintLevels(ctx,view,shot,{input,dragging});
   if(input.intersections)return paintIntersections(ctx,view,shot,{input,measure,cache,dragging});
   if (input.field) return paintField(ctx, view, shot, { input, measure, cache, dragging });
@@ -201,6 +234,21 @@ export function paintStage(ctx, view, shot, { input, paths, cache, measure, sele
     }
     ctx.restore();
   }
+  // A conditional line on an existing directed edge is hidden under the
+  // thicker arrow. Carry its colour through to the stroke and arrowhead.
+  // Compare ordered endpoint identities, never incidental pixel overlap.
+  function edgeHighlights(visible) {
+    const lines = visible.filter(o => o.type === "line" && o.tone && !o.label &&
+      input.objects?.[o.index]?.show != null && !input.objects[o.index].dashed);
+    if (!lines.length) return;
+    const active = new Map();
+    for (const o of visible) {
+      if (o.type !== "arrow" || input.objects?.[o.index]?.dashed || input.vectorDisplay?.length) continue;
+      const matches = lines.filter(line => line.refs[0] === o.refs[0] && line.refs[1] === o.refs[1]);
+      if (matches.length) active.set(o.index, [...new Set(matches.map(line => tones[line.tone][0]))]);
+    }
+    return active;
+  }
   function drawLink(o, a, b, c, tint) {
     const u = b.x - a.x,
       v = b.y - a.y,
@@ -288,7 +336,7 @@ export function paintStage(ctx, view, shot, { input, paths, cache, measure, sele
     } else if (o.type === "rope") segment(a, b, c, 2.7);
     else if (o.type === "spring") {
       const k = 18,
-        amp = Math.min(8, len * 0.17);
+        amp = Math.min(finish ? 10 : 8, len * 0.17);
       if (finish) {
         finish.coil(a, b, c, tint, along, len, amp);
         if (o.label && Math.abs(a.x - b.x) < .5) footings.set(o.index, a.y > b.y ? a : b);
@@ -308,14 +356,37 @@ export function paintStage(ctx, view, shot, { input, paths, cache, measure, sele
         if (finish) finish.ray(a, b, c, along);
         else segment(a, b, c + "21", 7);
       }
-      segment(a, b, c, o.type === "arrow" ? 2.8 : 1.9);
-      arrow(a, rail ? along(Math.max(0, 1 - 18 / len)) : o.type === "arrow" ? b : along(0.61), c);
+      const colours = activeEdges?.get(o.index);
+      if (colours) {
+        c = colours[0];
+        segment(a, b, c + "26", 11);
+        segment(a, b, c, 4.5);
+        // A shared edge can carry several active paths. Keep the first
+        // colour continuous and show the others as interleaved dashes.
+        if (colours.length > 1) {
+          ctx.save();
+          for (let k = 1; k < colours.length; k++) {
+            ctx.lineDashOffset = -12 * k;
+            segment(a, b, colours[k], 4.5, [10, 12 * colours.length - 10]);
+          }
+          ctx.restore();
+        }
+      } else segment(a, b, c, o.type === "arrow" ? 2.8 : 1.9, input.objects?.[o.index]?.dashed === true ? [7,5] : []);
+      // On directed graphs the vertex hides an arrow drawn at its tip.
+      // Keep direction and weight on the edge, clear of adjacent vertices.
+      if (edgeNodes && o.type === "arrow" && o.refs.every(id => edgeNodes.has(id)) && len > 62)
+        arrow(a, along(0.72), c, colours ? 15 : 12);
+      else arrow(a, rail ? along(Math.max(0, 1 - 18 / len)) : o.type === "arrow" ? b : along(0.61), c);
     } else if (o.type === "band") segment(a, b, c + "45", 12);
-    else segment(a, b, c, 2);
+    else segment(a, b, c, 2, input.objects?.[o.index]?.dashed === true ? [7,5] : []);
+    if (view.chart && o.type === "line" && len > 55 && o.label?.replace(/\s/g,"") === o.refs.join("→"))
+      arrow(a, along(.66), c, 8);
     const spring = o.type === "spring", rod = o.type === "rod";
     const clearance = finish ? (rod ? 17 : spring ? 22 : 6) : (rod ? 11 : 6);
     if (o.type !== "guide" && o.type !== "band") avoidLine(a, b, clearance);
-    if (o.type === "arrow" && !rail)
+    if (edgeNodes && o.type === "arrow" && o.refs.every(id => edgeNodes.has(id)) && len > 62)
+      label(o.index, o.label, along(0.43), c, 7, 2, n);
+    else if (o.type === "arrow" && !rail)
       label(o.index, o.label, b, c, 5, 2, { x:u / len, y:v / len });
     else label(o.index, o.label, center, c, spring || (finish && rod) ? 9 : 4);
   }
@@ -562,7 +633,7 @@ export function paintStage(ctx, view, shot, { input, paths, cache, measure, sele
     // comes from the shaft, independent of the nut's translated position.
     const pitch = source.pitch * scale, lead = pitch * source.starts;
     const phase = -vars.winding * vars.axial / (2 * Math.PI);
-    const x0 = origin.x + lead * (phase - Math.floor(phase));
+    const x0 = screen({ x: 0, y: 0 }).x + lead * (phase - Math.floor(phase));
     const ridge = i => {
       const x = x0 + i * pitch;
       return Array.from({ length: 25 }, (_, k) => ({
@@ -627,38 +698,47 @@ export function paintStage(ctx, view, shot, { input, paths, cache, measure, sele
     [0,"#eff6fb"], [.5,"#fcfeff"], [1,"#eaf3f8"],
   ]) ?? "#fbfdfd";
   ctx.fillRect(0, 0, w, h);
-  const unit = niceScale(scale),
-    grid = (scale * unit) / 2;
-  const origin = screen({ x: 0, y: 0 });
-  ctx.fillStyle = finish ? "#4c708e35" : "#c7d9d7";
-  for (let x = ((origin.x % grid) + grid) % grid; x < w; x += grid)
-    for (let y = ((origin.y % grid) + grid) % grid; y < h; y += grid) {
-      ctx.fillRect(x - 0.7, y - 0.7, 1.4, 1.4);
+  if (view.chart) {
+    drawAxes(ctx, view, objects, { segment, arrow });
+    for (const p of input.points) {
+      if (!p.drag || (dragging && dragging !== p.id)) continue;
+      const target = screen(shot.points[p.id]);
+      line([{ x:view.chart.l, y:target.y },target,{ x:target.x, y:view.chart.b }], "#3d83b192", 1.2, [4,4]);
     }
-  if (input.unit) {
-    const left = 16,
-      right = 16 + grid * 2,
-      y = h - 15;
-    ctx.font = "500 11px" + font;
-    ctx.fillStyle = "#476568";
-    ctx.textAlign = "left";
-    const length = round(unit) + " " + input.unit;
-    const bw = Math.max(grid * 2, ctx.measureText(length).width) + 16;
-    box({ x: 7, y: h - 43, w: bw, h: 39 }, 5, "#fbfdfde6");
-    objects.push({ x: 7, y: h - 43, w: bw, h: 39, weight: 8 });
-    ctx.fillStyle = "#476568";
-    ctx.textBaseline = "alphabetic";
-    ctx.fillText(length, left, y - 6);
-    line(
-      [
-        { x: left, y: y - 2 },
-        { x: left, y },
-        { x: right, y },
-        { x: right, y: y - 2 },
-      ],
-      "#60787b",
-      1.25,
-    );
+  } else {
+    const unit = niceScale(scale),
+      grid = (scale * unit) / 2;
+    const origin = screen({ x: 0, y: 0 });
+    ctx.fillStyle = finish ? "#4c708e35" : "#c7d9d7";
+    for (let x = ((origin.x % grid) + grid) % grid; x < w; x += grid)
+      for (let y = ((origin.y % grid) + grid) % grid; y < h; y += grid) {
+        ctx.fillRect(x - 0.7, y - 0.7, 1.4, 1.4);
+      }
+    if (input.unit) {
+      const left = 16,
+        right = 16 + grid * 2,
+        y = h - 15;
+      ctx.font = "500 11px" + font;
+      ctx.fillStyle = "#476568";
+      ctx.textAlign = "left";
+      const length = round(unit) + " " + input.unit;
+      const bw = Math.max(grid * 2, ctx.measureText(length).width) + 16;
+      box({ x: 7, y: h - 43, w: bw, h: 39 }, 5, "#fbfdfde6");
+      objects.push({ x: 7, y: h - 43, w: bw, h: 39, weight: 8 });
+      ctx.fillStyle = "#476568";
+      ctx.textBaseline = "alphabetic";
+      ctx.fillText(length, left, y - 6);
+      line(
+        [
+          { x: left, y: y - 2 },
+          { x: left, y },
+          { x: right, y },
+          { x: right, y: y - 2 },
+        ],
+        "#60787b",
+        1.25,
+      );
+    }
   }
   if (input.profile && input.profile.source.kind !== "lift") {
     const {
@@ -811,7 +891,7 @@ export function paintStage(ctx, view, shot, { input, paths, cache, measure, sele
     if(!shot.measurements.gap)segment(screen(shot.points.O),screen({x:shot.points.B.x/2,y:shot.points.A.y/2}),"#32699b8c",1.6,[2,3]);
   }
   if (input.transmission) drawTransmission(input.transmission);
-  const visible = input.transmission ? [] : shot.objects.slice();
+  const visible = input.transmission ? [] : shot.objects.map(o => stageStroke(o, input.objects?.[o.index]));
   // Paint below the axes, reference lines and other curves. Reuse the
   // samples used for the stroke so there is no second grid or pixel seam.
   for (const o of visible) {
@@ -886,6 +966,11 @@ export function paintStage(ctx, view, shot, { input, paths, cache, measure, sele
       if (fit > 1 && Number.isFinite(fit)) for (const index of indices) gains.set(index, fit);
     }
   }
+  const activeEdges = edgeHighlights(visible);
+  const edgeNodes = !input.vectorDisplay?.length &&
+    visible.every(o => ["point", "line", "arrow"].includes(o.type)) &&
+    input.objects?.some(o => o.type === "line" && o.show != null) &&
+    new Set(visible.filter(o => o.type === "point").map(o => o.refs[0]));
   for (const o of visible.sort((a, b) => rank(a) - rank(b))) {
     const nodes = o.nodes.map(screen),
       p = nodes[0];
@@ -894,7 +979,7 @@ export function paintStage(ctx, view, shot, { input, paths, cache, measure, sele
     if (o.type === "curve") {
       ctx.save();
       ctx.lineJoin = ctx.lineCap = "round";
-      line(nodes, c, 2.2);
+      line(nodes, c, 2.2, input.objects?.[o.index]?.dashed === true ? [7,5] : []);
       ctx.restore();
       // Distribute obstacles by screen length, independently of the sampling
       // density near bends. Keep label cost bounded on long paths.
@@ -995,6 +1080,11 @@ export function paintStage(ctx, view, shot, { input, paths, cache, measure, sele
     else if (o.type === "point") dot(p, 4.6, c, "#fff", 1.8);
     else r = drawSolid(o, p, c, tint);
     if (!o.w && o.type !== "circle") objects.push(rect(p, r * 2, r * 2));
+    if (view.chart?.showCoordinates && o.type === "point" && !input.objects?.[o.index]?.readout) {
+      const {x,y}=o.nodes[0];
+      label(o.index, (o.label ? o.label+"  " : "")+"("+round(x)+", "+round(y)+")", p, c, r, 3);
+      continue;
+    }
     const example = rail && o.refs[0] === "J" && (!shot.vars.reachable || shot.vars.singular);
     label(o.index, example ? o.label + "（示意）" : o.label, p, rail && o.refs[0] === "T" ? sliderColor : c, r, 2);
   }

@@ -9,7 +9,7 @@ const identifiers = (source) =>
 // Interpolate in parameter order. Distance to the chord alone misses jumps
 // along the chord, e.g. a step on a vertical line. The off-centre probe avoids
 // accepting a sine that happens to vanish at every dyadic sample.
-function tessellate(point, { min, max }, fill) {
+function tessellate(point, { min, max }, fill, graph) {
   const grid = Array.from({ length: seedCount + 1 }, (_, i) =>
     i === seedCount ? max : min + ((max - min) * i) / seedCount,
   );
@@ -25,13 +25,16 @@ function tessellate(point, { min, max }, fill) {
     return Math.max(...vs) - Math.min(...vs);
   };
   const tolerance = Math.max(span("x"), span("y"), 1e-9) / 2048;
+  // A graph can be much wider than it is tall. Bound vertical error in
+  // ordinate space too, so a moving corner survives axis magnification.
+  const ordinateTolerance = graph ? Math.max(tolerance / 1e5, span("y") / 2048) : tolerance;
   const nodes = [seeds[0]];
   function segment(lo, hi, a, b, depth) {
     const middle = lo + (hi - lo) / 2;
     const mid = point(middle);
     const inaccurate = (p, f) =>
       Math.abs(p.x - (a.x + f * (b.x - a.x))) > tolerance ||
-      Math.abs(p.y - (a.y + f * (b.y - a.y))) > tolerance;
+      Math.abs(p.y - (a.y + f * (b.y - a.y))) > ordinateTolerance;
     if (nodes.length >= nodeLimit) throw Error("曲线变化过快，请缩小参数范围或分段绘制。");
     const f = 0.3819660112501051;
     const refine = inaccurate(mid, 0.5);
@@ -76,7 +79,7 @@ export function compileCurve(item, context) {
   function range(vars) {
     const min = lower(vars),
       max = upper(vars);
-    if (!finite(min) || !finite(max) || !(min < max))
+    if (!finite(min) || !finite(max) || min > max || (min === max && (fixed || item.baseY != null)))
       throw Error("曲线需要有限的参数范围，满足 -10⁹ ≤ min < max ≤ 10⁹。");
     return { min, max };
   }
@@ -88,17 +91,18 @@ export function compileCurve(item, context) {
     const signature = [bounds.min, bounds.max, ...keys.map((key) => vars[key])];
     if (previous && signature.every((v, i) => Object.is(v, previous[i]))) return path;
     const state = Object.create(vars);
-    path = tessellate(
-      (value) => {
+    const evaluate = (value) => {
         state[param] = value;
         const p = { x: x(state), y: y(state) };
         if (!finite(p.x) || !finite(p.y))
           throw Error("曲线坐标未定义或越界，请检查 " + param + "=" + value + " 附近的定义域。");
         return Object.freeze(p);
-      },
-      bounds,
-      item.baseY != null,
-    );
+    };
+    // A moving arc can legitimately collapse to its start at the first
+    // instant. Still evaluate the point to expose domain errors.
+    path = bounds.min === bounds.max
+      ? Object.freeze([evaluate(bounds.min)])
+      : tessellate(evaluate, bounds, item.baseY != null, item.x === param);
     previous = signature;
     return path;
   }
@@ -113,7 +117,8 @@ export function compileCurve(item, context) {
           at: (vars, value) => x(Object.assign(Object.create(vars), { [param]: value })),
         }
       : null;
-  return { param, operands, range, sample, fixed, abscissa };
+  const ordinate = (vars, value) => y(Object.assign(Object.create(vars), { [param]: value }));
+  return { param, operands, range, sample, fixed, abscissa, ordinate };
 }
 
 // A contour samples ONLY its integer indices. A fractional index is neither

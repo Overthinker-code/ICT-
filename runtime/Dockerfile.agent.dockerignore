@@ -65,9 +65,18 @@
 !server/stage-vector-display.mjs
 !labs/stage-order.mjs
 !labs/stage-clipping.mjs
+!labs/stage-ribbon.mjs
+!labs/stage-axes.mjs
 !labs/stage-curve.mjs
 !labs/stage-overlap.mjs
+!server/narration-steps.mjs
+!server/scene-predicates.mjs
 !server/scene-review.mjs
+!server/scene-coverage.mjs
+!server/stage-spans.mjs
+!server/stage-vectors.mjs
+!server/stage-envelope.mjs
+!server/stage-transition.mjs
 !server/scene-relations.mjs
 !server/scene-variation.mjs
 !server/narration-check.mjs
@@ -141,6 +150,8 @@
 !labs/models.mjs
 !labs/scene-audit.mjs
 !labs/stage-model.mjs
+!labs/stage-transition.mjs
+!labs/stage-transition-view.mjs
 !labs/stage-linear.mjs
 !labs/reading-text.mjs
 !labs/trace-topo-model.mjs

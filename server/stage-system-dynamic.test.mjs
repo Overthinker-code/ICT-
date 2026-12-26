@@ -261,3 +261,50 @@ test("初态恰好满足的错误公式在后续档位暴露后仍可重建，�
   data.values[2].expr = "m/(m+1)";
   assert.equal(stageLab(data).repairedSource, undefined);
 });
+
+test("附加测量问题不会阻断联立方程修复，原问题与约束均保持不变", () => {
+  const data = mismatchedScene();
+  data.queries = [{ op: "at", value: 3, read: "u" }];
+  const lab = stageLab(data);
+  assert.deepEqual(lab.verification.solvedOutputs, ["u", "v"]);
+  assert.deepEqual(lab.repairedSource.queries, data.queries);
+  assert.deepEqual(lab.input.checks, data.checks);
+  close(stageCompiler(lab.input).frame({ m: 3 }).measurements.u, 2.75);
+});
+
+test("约束已齐而漏给求解式时，按未绑定的具名读数补出唯一方程组", () => {
+  for (const useChecks of [true, false]) {
+    const data = mismatchedScene();
+    data.values = [data.values[0]];
+    if (!useChecks) {
+      data.system = { equations: ["m*u+v=F", "u-v=2"] };
+      data.checks = data.checks.slice(2);
+    }
+    const before = structuredClone(data);
+    const lab = stageLab(data);
+    assert.deepEqual(data, before);
+    for (const given of data.checks) assert.ok(lab.input.checks.some(c => c.label === given.label));
+    for (const m of [1, 2.2, 3.9, 5]) {
+      const {measurements, points} = stageCompiler(lab.input).frame({m});
+      close(points.A.x, 2 + m / (m + 1));
+      close(measurements.v, m / (m + 1));
+    }
+  }
+});
+
+test("漏列名的系数矩阵、几何测量、秩亏或非线性条件均不能猜解", () => {
+  for (const edit of [
+    d => d.checks.splice(1, 1),
+    d => d.checks[1].left = "m*u+v",
+    d => d.checks[1].left = "u*v",
+    d => d.readings[0].distance = ["O", "A"],
+    d => d.system = {equations: [{coefficients:[1,1],rhs:4},{coefficients:[1,-1],rhs:2}]},
+    d => d.checks[2].right = 1,
+    d => d.values.push({key:"u",expr:"m"}),
+  ]) {
+    const data = mismatchedScene();
+    data.values = [data.values[0]];
+    edit(data);
+    assert.throws(() => stageLab(data));
+  }
+});

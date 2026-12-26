@@ -24,7 +24,9 @@ export const editStageTool = {
     properties: {
       version: { type: "string" },
       title: schema.title,
+      axes: schema.axes,
       balance: schema.balance,
+      transition: { type: "object", description: "仅在状态转移图中更新 initial、matrix、steps 或 start。修改矩阵时可改用 row:{index:来源行下标从0起,shares:[对应行完整比例]}。其他条件和当前观察步将保留。" },
       discrete: schema.discrete,
       affine: schema.affine,
       layers:schema.layers,
@@ -93,6 +95,7 @@ export function editGuide(prior) {
     if (prior.kind === "traceScene") return { trace: activeTraceSource(prior) };
     for (const key of ["layers", "transmission", "trends", "slider", "span", "accumulation", "helix", "imaging", "quotient", "levels", "intersections", "projections", "field", "flight", "profile", "motion"])
       if (input[key]) return { [key]: input[key].source, unit };
+    if (input.transition) return { transition: input.transition };
     if (input.optics?.angles) return { optics: { angles: input.optics.angles } };
     if(input.rigging?.spec)return {...input.rigging.spec,unit};
     if(input.rigging?.source){
@@ -103,7 +106,7 @@ export function editGuide(prior) {
     if (input.assembly) return { linkage: assemblyDefinition(input.assembly), unit };
     if (input.chain) return { chain: input.chain, unit };
     if (balance) return { balance: balance.current };
-    return { driver, controls, points, objects: objects?.map((o,index)=>({...o,index})), values, unit, checks, readings };
+    return { ...(input.axes && { axes:input.axes }), driver, controls, points, objects: objects?.map((o,index)=>({...o,index})), values, unit, checks, readings };
   }
   const data = source();
   return (
@@ -191,6 +194,23 @@ export function reviseStage(prior, change, question) {
     if (prior.kind === "traceScene")
       return composeStage({ title, trace: updateTrace(prior, change, question) }, prior, question);
     if (change.trace) return invalid("离散过程需要另建场景。");
+    if (input.transition || Object.hasOwn(change, "transition")) {
+      const patch = change.transition, base = input.transition;
+      if (!base || !patch || typeof patch !== "object" || !Object.keys(patch).length ||
+          Object.keys(change).some(k => !["title","version","transition"].includes(k)) ||
+          Object.keys(patch).some(k => !["initial","matrix","row","steps","start"].includes(k)))
+        return invalid("只更新状态转移图中的初值、比例和步数。");
+      const { row, ...changes } = patch;
+      const next = { ...base, ...changes };
+      if (row !== undefined) {
+        if ("matrix" in changes || !Number.isInteger(row?.index) || row.index < 0 || row.index >= base.labels.length ||
+            !Array.isArray(row.shares))
+          return invalid("请提供来源行号和该行的完整比例，不要同时改动整个矩阵。");
+        next.matrix = base.matrix.map((v,i) => i === row.index ? row.shares : v);
+      }
+      if (!("start" in changes)) next.start = Math.min(next.steps, state?.turn ?? base.start);
+      return composeStage({ title, system: { transition: next } }, prior, question);
+    }
     for(const key of ["hoist","springBed"]){
       if(!Object.hasOwn(change,key)) continue;
       const base=input.rigging?.spec?.[key], patch=change[key];
@@ -377,6 +397,7 @@ export function reviseStage(prior, change, question) {
     if (
       ![
         "driver",
+        "axes",
         "controls",
         "values",
         "points",
@@ -411,6 +432,7 @@ export function reviseStage(prior, change, question) {
     const updated = {
       ...base,
       title,
+      ...((change.axes || input.axes) && { axes:{...input.axes,...change.axes} }),
       events: change.events ?? base.events,
       stops: change.stops,
       driver: change.driver ?? base.driver,
