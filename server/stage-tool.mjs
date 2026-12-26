@@ -30,6 +30,7 @@ import { compileRayPath, hingedMirrors } from "./stage-optics.mjs";
 import { compileLinkage, linkageGuide, prepareLinkage } from "./stage-linkage.mjs";
 import { compileBalance } from "./stage-balance.mjs";
 import { clockModel } from "./stage-clock.mjs";
+import { locateEvents, includeEvents, eventsGuide } from "./stage-events.mjs";
 import { scanStage } from "./stage-audit.mjs";
 import { buildConceptArtifact } from "./concept-artifact.mjs";
 
@@ -89,17 +90,18 @@ export const stageTool = {
       driver: { type: "string", description: "播放时实际驱动物体变化的控件 key" },
       values: rows("可选，依次命名中间量 {key,expr}。"),
       points: rows(
-        "锚点 {id,x,y,drag?}。x,y 取数或表达式。也可将 x,y 换成 {center:点名,radius,angle} 或 {between:[点名,点名],ratio} 或两圆交点 {meet:[点名,点名],radii:[杆长,杆长],side:1或-1}。drag 填改变这个点位置的控件 key。",
+        "锚点 {id,x,y,drag?}。x,y 取数或表达式。也可将 x,y 换成 {center:点名,radius,angle} 或 {between:[点名,点名],ratio} 、{foot:[源点,直线端点,直线端点]} 求垂足，或两圆交点 {meet:[点名,点名],radii:[杆长,杆长],side:1或-1}。drag 填改变这个点位置的控件 key。",
       ),
       objects: rows(
-        "每项 {type,label?,tone?,readout?}。标注动态量时 label 只给名称，readout 给控件或读数的 key，点坐标给 @xy。不要把初值写死在标签中。加以下定位与尺寸字段。tone 可选 jade blue amber rose ink mist。point pin ball source 用 at:点名；circle wheel gear 用 at,r,angle?,teeth?；block tank lens 用 at 为中心,w,h,angle?。只有 tank 与 block 可填 fill 表达式，0–1 分别表示液面占高与不透明度。图片淡入淡出用 block,texture:'landscape',fill 逐帧联动；line guide rod rope spring arrow ray track dimension band 用 from,to 两个点名。arrow 须有独立终点，坐标用起点加矢量分量。直滑道和杆的端点距离须等于标称长度。时间轴须覆盖目标事件，到达终点后位置和速度按同一阶段处理；rack 为齿条，需 from,to,r,teeth，后两项取自配对齿轮；area 用 points 点名数组；trail 用 at 示运动轨迹。show? 表达式>0才显示。",
+        "每项 {type,label?,tone?,readout?}。直线段与圆相切时，在线段上声明 tangentTo:[圆心点名,...]，切点须在线段上。标注动态量时 label 只给名称，readout 给控件或读数的 key，点坐标给 @xy。不要把初值写死在标签中。加以下定位与尺寸字段。tone 可选 jade blue amber rose ink mist。point pin ball source 用 at:点名；circle wheel gear 用 at,r,angle?,teeth?；block tank lens 用 at 为中心,w,h,angle?。tank 用 fill 表达液位占高，用 shade 表达颜色深浅，二者独立，均在0–1。体积不变时 fill 固定，浓度、温度等用 shade 表达。block 的 fill 只表示不透明度。图片淡入淡出用 block,texture:'landscape',fill 逐帧联动；line guide rod rope spring arrow ray track dimension band 用 from,to 两个点名。arrow 须有独立终点，坐标用起点加矢量分量。直滑道和杆的端点距离须等于标称长度。时间轴须覆盖目标事件，到达终点后位置和速度按同一阶段处理；rack 为齿条，需 from,to,r,teeth，后两项取自配对齿轮；area 用 points 点名数组；trail 用 at 示运动轨迹。show? 表达式>0才显示。",
       ),
       readings: rows(
-        "1–9 个 {key,label,unit,expr} 或 {key,label,unit,distance:[点名,点名]}，由同一组状态得出。",
+        "1–9 个 {key,label,unit,expr} 、{key,label,unit,distance:[点名,点名]} 或 {key,label,unit,area:[按周界依次列点名]}。两区域交集面积直接用 {key,label,unit,overlap:[区域名1,区域名2]}，不得再传 expr。在 objects 中两个实际 circle 或凸多边形 area 各填唯一英文 shape，保持可见，程序逐帧计算并高亮相交部分。速度等变化率另加 rateOf:被求导的读数名，按 driver 差分核验。",
       ),
       checks: rows(
         "约束或守恒关系 {label,left,op,right}，op 为 eq ge le，左右各为合法数式，应在全区间成立。",
       ),
+      events: rows(eventsGuide),
       stops: rows("2–4 个关键时刻 {title,set:{参数名:数},note}，解释物体此时的变化。"),
     },
   },
@@ -253,11 +255,11 @@ export function stageLab(args, previous, question = "") {
     driver: args.driver ?? controls[0]?.key,
     controls,
     values: series(args, "values", "key expr"),
-    points: series(args, "points", "id x y between ratio center radius angle meet radii side drag dragY"),
-    objects: series(args, "objects", "type from to at points w h r angle teeth fill show label tone readout texture").map(
+    points: series(args, "points", "id x y foot between ratio center radius angle meet radii side drag dragY"),
+    objects: series(args, "objects", "type shape tangentTo from to at points w h r angle teeth fill shade show label tone readout texture").map(
       (o) => ({ ...o, label: text(o.label, 22), tone: toneNames.includes(o.tone) ? o.tone : undefined }),
     ),
-    readings: series(args, "readings", "key label unit expr distance").map((r) => ({
+    readings: series(args, "readings", "key label unit expr distance area overlap rateOf").map((r) => ({
       ...r,
       label: text(r.label, 24, r.key),
       unit: text(r.unit, 14),
@@ -289,9 +291,9 @@ export function stageLab(args, previous, question = "") {
       },
       controls: series(raw, "controls", "key label unit min max step value discrete"),
       values: series(raw, "values", "key expr"),
-      points: series(raw, "points", "id x y between ratio center radius angle meet radii side drag dragY"),
-      objects: series(raw, "objects", "type from to at points w h r angle teeth fill show label tone readout texture"),
-      readings: series(raw, "readings", "key label unit expr distance"),
+      points: series(raw, "points", "id x y foot between ratio center radius angle meet radii side drag dragY"),
+      objects: series(raw, "objects", "type shape tangentTo from to at points w h r angle teeth fill shade show label tone readout texture"),
+      readings: series(raw, "readings", "key label unit expr distance area overlap rateOf"),
       checks: series(raw, "checks", "label left right op"),
     };
   }
@@ -302,11 +304,35 @@ export function stageLab(args, previous, question = "") {
   const normalized = (v) => typeof v === "string"
     ? v.trim().replace(/\s*([+*/^(),-])\s*/g, "$1")
     : v;
-  const formulas = new Map(input.values.map((v) => [v.key, normalized(v.expr)]));
-  for (const r of input.readings) {
-    if (!r.distance && formulas.has(r.key) && normalized(r.expr) === formulas.get(r.key)) r.expr = r.key;
-    if (r.expr === r.key && controls.some((c) => c.key === r.key)) r.key = "read" + r.key;
+  // Point coordinates have public names such as P_x. If a model declared
+  // that exact coordinate as an intermediate and then used it for P, keep
+  // one producer. External dependants still see P_x. Never guess which of
+  // two different expressions the author intended, or break a real cycle.
+  const coords = new Map();
+  for (const p of input.points) for (const axis of ["x","y"])
+    if (typeof p.id==="string" && p[axis]!=null) coords.set(p.id+"_"+axis,[p,axis]);
+  const inline = new Map();
+  for(const v of input.values) {
+    const pair=coords.get(v.key);
+    if(!pair) continue;
+    const [p,axis]=pair;
+    if(inline.has(v.key) || v.expr==null || (normalized(p[axis])!==v.key && normalized(p[axis])!==normalized(v.expr)))
+      throw Error(v.key+" 已由点坐标定义，请为其他量换一个名称。");
+    p[axis]=v.expr;
+    inline.set(v.key, normalized(v.expr));
   }
+  input.values=input.values.filter(v=>!inline.has(v.key));
+  const formulas = new Map(input.values.map((v) => [v.key, normalized(v.expr)]));
+  for(const [key,expr] of inline)formulas.set(key,expr);
+  const aliases = new Map();
+  for (const r of input.readings) {
+    if (!r.distance && !r.area && !r.overlap && formulas.has(r.key) && normalized(r.expr) === formulas.get(r.key)) r.expr = r.key;
+    if (r.expr === r.key && controls.some((c) => c.key === r.key)) {
+      aliases.set(r.key,"read"+r.key);
+      r.key = aliases.get(r.key);
+    }
+  }
+  for(const r of input.readings)if(aliases.has(r.rateOf))r.rateOf=aliases.get(r.rateOf);
   if (!protocol && !args.optics) {
     const stops = prepareRigging(input, series(args, "stops", "title set note"), previous, question, !!prescribedRig?.spec?.springBed);
     if(prescribedRig){
@@ -344,6 +370,10 @@ export function stageLab(args, previous, question = "") {
         set: { [c.key]: x },
         note: "观察物体位置和读数的变化。",
       }));
+  }
+  if (args.events!=null) {
+    input.events=series(args,"events","key op target").map(e=>({...e,key:aliases.get(e.key)??e.key}));
+    input.stops=includeEvents(input.stops,locateEvents(input,model),model);
   }
   const { bounds, primary, verification, initial } = scanStage(input, defaults);
   input.bounds = bounds;
@@ -409,10 +439,16 @@ export function composeStage(args, previous, question = "") {
       error: true,
     };
   }
-  const evidence = stageEvidence(lab);
+  const evidence = stageEvidence(lab, describeProtocol(lab.input).points ? question : "");
   lab.opening = stageOpening(lab.input, evidence);
   const artifact = buildConceptArtifact(lab);
   const { input, initial, verification } = lab;
+  // A task with replayed numeric witnesses can use the same one-pass
+  // narration as the closed solvers. A free drawing or a self-reported
+  // algebraic identity alone is not such a witness.
+  const measured = verification.checked && (input.events?.length>0 ||
+    input.readings.some(r=>r.rateOf || r.overlap || r.area) || input.points.some(p=>p.foot) && input.readings.some(r=>r.distance));
+  const needsReasoning = /推导|证明|详细|逐步|分步|严谨|多种方法|完整过程|逐式|prove|derive|in detail|step by step/i.test(question);
   const visible = stageReadings(input, initial);
   const values = Object.fromEntries(
     input.readings
@@ -449,7 +485,7 @@ export function composeStage(args, previous, question = "") {
     type: lab.kind,
     evidence,
     solvedByConstraint:
-      !!(input.optics || input.rigging?.spec || protocolFields.some((k) => input[k])) &&
+      !!(input.optics || input.rigging?.spec || protocolFields.some((k) => input[k]) || measured && !needsReasoning) &&
       (!input.field || input.field.complete) &&
       !/详细推导|严谨证明|证明题|逐式|prove|derive in detail/i.test(question),
     controls: input.controls,

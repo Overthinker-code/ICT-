@@ -1,3 +1,4 @@
+import { strokeContacts } from "./stage-witness.mjs";
 import { beamCaption, fmtLens } from "../labs/stage-imaging-model.mjs";
 import { sliderCrankEvidence } from "./stage-linkage.mjs";
 import { verifiedWindow, windowComparisons } from "./stage-accumulation.mjs";
@@ -73,7 +74,52 @@ function conclusions(input) {
     return "核对机架、主动杆与从动杆。仅在能闭合的角区间转动，到共线边界时说明哪两个交点重合。";
   return "读数由同一组参数求得。若使用几何约束，请指出哪一条约束在操作中保持不变。";
 }
-export function stageEvidence(lab) {
+// Describe edges, not "short side"/"long side" guesses. For a circular
+// mask the minimum distance is to the finite segment, not its supporting line.
+function boundaryEvidence(input,shot){
+  const regions=shot.objects.filter(o=>input.objects[o.index].shape);
+  const name=o=>input.objects[o.index].shape;
+  const result=[];
+  for(const reading of input.readings){
+    if(!reading.overlap || result.length>=2)continue;
+    const pair=regions.filter(o=>reading.overlap.includes(name(o)));
+    const circle=pair.find(o=>o.type==="circle");
+    const polygon=pair.find(o=>o.type==="area");
+    if(!circle || !polygon)continue;
+    const center=circle.nodes[0];
+    const edges=polygon.nodes.map((p,i)=>{
+      const j=(i+1)%polygon.nodes.length;
+      const q=polygon.nodes[j], x=q.x-p.x, y=q.y-p.y;
+      const length=Math.hypot(x,y);
+      const t=length ? Math.min(1,Math.max(0,((center.x-p.x)*x+(center.y-p.y)*y)/(length*length))) : 0;
+      const nearest=Math.hypot(p.x-center.x+t*x,p.y-center.y+t*y);
+      const farthest=Math.max(Math.hypot(p.x-center.x,p.y-center.y),Math.hypot(q.x-center.x,q.y-center.y));
+      const tol=64*Number.EPSILON*Math.max(circle.r,nearest,farthest);
+      const contact=nearest>circle.r+tol?"未接触":Math.abs(circle.r-nearest)<=tol?"刚接触":
+        circle.r>=farthest-tol?"整段覆盖":"部分覆盖";
+      return {edge:[polygon.refs[i],polygon.refs[j]],length:rounded(length),nearest:rounded(nearest),contact,
+        midpoint:[rounded(p.x+x/2),rounded(p.y+y/2)]};
+    });
+    const lengths=edges.map(e=>e.length);
+    const low=Math.min(...lengths),high=Math.max(...lengths);
+    if(high>low)for(const e of edges){
+      if(e.length===low)e.rank="最短边";
+      if(e.length===high)e.rank="最长边";
+    }
+    result.push({read:reading.key,region:name(polygon),center:vector(center),radius:rounded(circle.r),edges});
+  }
+  return result;
+}
+
+function compactContact({ read, center, radius, edges }) {
+  return { read, center, radius, edges: edges.map(e => [e.edge.join("–"), e.length, e.nearest, e.contact]) };
+}
+
+// A question can name an interior setting which isn't the initial state,
+// an endpoint or an extremum. Replay small numeric candidates with the same
+// compiler as the canvas. These are conditional observations, never inferred
+// initial conditions. Keep specialised instruments on their own evidence path.
+export function stageEvidence(lab, question = "") {
   const { input, defaults } = lab;
   const model = stageCompiler(input);
   function snapshot(p) {
@@ -125,11 +171,71 @@ export function stageEvidence(lab) {
   }
   const observations = input.stops.map((s, index) => ({
     index: index + 1,
+    ...(s.event && {event:s.event}),
     set: s.set,
     ...snapshot({ ...defaults, ...s.set }),
   }));
   const move = input.points.filter((p) => p.drag).map(({ id, drag, dragY }) => ({ id, drag, dragY }));
   const evidence = { law: conclusions(input), initial: snapshot(defaults), observations, dragHandles: move };
+  // A numeric readout alone cannot distinguish a point moving along a
+  // guide from a changing value attached to a fixed point. Replay the
+  // actual model at the same settings the learner can visit. Limit this
+  // extra context to the free-graph path and to small diagrams.
+  if (question && input.objects.some(o => ["circle", "wheel"].includes(o.type))) {
+    const initial = strokeContacts(model.frame(defaults).objects, true);
+    if (initial.length) evidence.initial.contacts = initial;
+    for (const stop of observations.slice(0, 5)) {
+      const contacts = strokeContacts(model.frame({ ...defaults, ...stop.set }).objects, true);
+      if (contacts.length && JSON.stringify(contacts) !== JSON.stringify(initial)) stop.contacts = contacts;
+    }
+  }
+  if (question && input.points.length <= 12) {
+    const positions = (set) => {
+      const { points } = model.frame({ ...defaults, ...set });
+      return Object.fromEntries(input.points.map(({ id }) => [id, vector(points[id])]));
+    };
+    const initial = positions({});
+    evidence.initial.xy = initial;
+    for (const sample of observations.slice(0, 5)) {
+      const changed = Object.entries(positions(sample.set)).filter(
+        ([id, [x, y]]) => x !== initial[id][0] || y !== initial[id][1],
+      );
+      sample.changedXY = Object.fromEntries(changed);
+    }
+  }
+  if(input.readings.some(r=>r.overlap)){
+    const boundaries=boundaryEvidence(input,model.frame(defaults));
+    if (boundaries.length) {
+      evidence.initial.boundaries = boundaries;
+      // Include contacts for presets too: a value already covered by a stop
+      // is deliberately skipped when replaying literals below.
+      for (const stop of observations.slice(0, 5)) {
+        const frame = model.frame({ ...defaults, ...stop.set });
+        stop.contact = boundaryEvidence(input, frame).map(compactContact);
+      }
+    }
+  }
+  if(question && model.controls.length===1 && !input.rigging && !input.optics) {
+    const c=model.driver;
+    const literals=question.slice(0,2200).normalize("NFKC").replace(/−/g,"-")
+      .match(/[+-]?(?:[0-9]+(?:\.[0-9]+)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?/g)??[];
+    const settings = new Set([defaults[c.key], ...observations.map(o=>o.set[c.key])]);
+    const samples=[];
+    for (const literal of literals) {
+      const x=Number(literal);
+      if (!Number.isFinite(x)||x<c.min||x>c.max||settings.has(x)) continue;
+      if (c.discrete && Math.abs((x-c.min)/c.step-Math.round((x-c.min)/c.step))>1e-7) continue;
+      settings.add(x);
+      const set = {[c.key]:x};
+      const sample={set,read:snapshot(set).read};
+      if(evidence.initial.boundaries) {
+        sample.contact = boundaryEvidence(input, model.frame(set)).map(compactContact);
+      }
+      samples.push(sample);
+      if(samples.length===5)break;
+    }
+    if(samples.length)evidence.samples=samples;
+  }
   if(input.rigging?.law) {
     const law=input.rigging.law;
     evidence.rigging={...law};
@@ -225,6 +331,15 @@ const clean = (x) =>
 const fmt = (x) => (Math.abs(x) < 1e-11 ? 0 : Number(x.toPrecision(6)));
 const pair = (xy) => "(" + xy.map(fmt).join(", ") + ")";
 export function stageOpening(input, evidence) {
+  const located=input.stops?.find(s=>s.event);
+  if(located) {
+    const c=input.controls.find(k=>k.key===input.driver);
+    const f=input.readings.find(k=>k.key===located.event.key);
+    const {value,op}=located.event;
+    const action=op==="first"?"达到目标":op==="min"?"取到采样低点":"取到采样高点";
+    return "沿"+clean(c.label)+"从 "+fmt(c.min)+clean(c.unit)+" 到 "+fmt(c.max)+clean(c.unit)+" 观察，"+
+      clean(f.label)+"在 "+fmt(located.set[c.key])+clean(c.unit)+" 附近"+action+"，约为 "+fmt(value)+clean(f.unit)+"。";
+  }
   if(input.rigging?.law){
     const law=input.rigging.law;
     if(law.system==="fixedPulley"){

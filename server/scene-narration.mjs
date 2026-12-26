@@ -61,6 +61,15 @@ export function narrationGuide(verified, guide = coreGuide) {
     return guide+"从首个探针和横线出发逐段说明交点，按 levels 中的边界与开区间逐一核对。筛选指定根数时先保留 count 等于目标的每一项，合并相邻范围时不能填入被排除的点。重合段有无穷多个解，空心点本身不取值。";
   if (verified.type === "dynamicScene" && verified.evidence?.projections)
     return guide+"heights 每行按从左到右的顺序排列，第一行是前排。先核对题给空格，topGiven 为真时，所有表中为 0 的位置必须与 initial.projected.top 一致，不能再次翻转。再核对正面列高、侧面排高。witnesses 是极值例子，同一格兼顾等高的行和列只计一次。initial.projected.count 是初始搭法的块数，切换后画布会实时对照。ways 是全部搭法数，minimumWays 是最少块数的搭法数，waysAtCount 是该块数的搭法数。若有 arrangements，问恰好几块时按 count 筛选后逐排列出，否则解释逐排计数，区分块数种类和搭法总数。可以点选搭法、调整格子，不要把内部组合编号说成操作控件。";
+  if (verified.type==="dynamicScene" && verified.evidence?.initial?.boundaries)
+    return guide+"按 samples 里与题设相符的 set 对应读数讲解。contact.edges 每行依次是边、边长、圆心到边的最近距离、接触情况。用位置与具体边长指明是哪条边，避免笼统称呼长边短边。不要把圆心到边的距离当成边长。初始状态见 initial.boundaries。区分相切与越过，边界相等时已接触。覆盖部分的面积来自实际图形求交。结合几何推导，与相应 read 值核对。";
+  if (verified.type==="dynamicScene" && verified.stage?.points && verified.evidence?.observations)
+    return guide + [
+      "按原题逐问说明。先写题设关系和适用区间，用一个已实测的状态把关系代进去核对，再解释能看到的变化。",
+      "观测中 set、read 一一对应。initial.xy 为初始坐标，changedXY 只列相对初始移动的点；结合坐标区分位置、方向和变化率，别把标注当运动。",
+      "samples 来自候选取值，只引用与题目所问变量、单位相符的数据。优先答指定状态；不另编数值举例。交叠只计公共区域。event 是数值定位，不能代替推导。",
+      "检查等号两边数值和符号。不重复换算，不猜颜色或按钮作用；若操作范围不够，明确哪些结论依靠推导。",
+    ].join("");
   if (verified.type === "dynamicScene")
     return (
       guide +

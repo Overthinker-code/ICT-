@@ -391,6 +391,20 @@ const incompatible = {
   optics: /坐标|端点|半透|焦距|凸|凹/,
   "trace:scan": /反转核|翻转(?:权重|卷积核)|有填充|非零填充|填充为\s*[1-9]/,
 };
+// An explicit request to depict the interaction of several quantities can
+// stand alone without a recognised subject, special unit or known exercise.
+export function quantitativeView(q) {
+  if(stop.test(q) || q.length>2200 || (q.match(/\d+(?:\.\d+)?/g)??[]).length<2)return false;
+  return /(?:做|给|画|制作|生成).{0,30}(?:可调|调节|可以调|能调|交互|动态).{0,18}(?:图|演示|实验)|(?:请|想|帮|能|要|给|用|并|把).{0,14}(?:画|标出|做.{0,32}图|涂出|图上|演示|动起来|拖动|播放|可视化)|(?:图|线|标记|位置|边界|轨迹).{0,16}(?:显示|标出|联动)|(?:转动|改变|调节|调整|移动).{0,36}(?:看|比较|演示)|(?:draw|plot|animate|visuali[sz]e)\b/i.test(q);
+}
+export function spatialIntent(q) {
+  const data=q.match(/\d+(?:\.\d+)?/g);
+  if(!data || !structured.test(q))return false;
+  const motion=/沿|方向|位置|距离|移动|滑动|行驶|行进|旋转|转动|速[率度]|每秒|[米秒度]|[cmk]?m\b|\bs\b|投影|轨道|运动|相[切交]|垂直|动态|轨迹|覆盖|\bmotion\b/i;
+  const observe=/观察|展示|看看|演示|动画|怎么动|怎么变|动起来|模拟|能拖|可拖|调.{0,12}(?:角|速|方向|距离)|随.{1,10}变|画出|比较|变化|滑动|拖动|联动|animate|demonstrate|visuali[sz]e/i;
+  return motion.test(q) && observe.test(q);
+}
+
 export function sceneAffinity(query, { editing = false, priorQuery = "" } = {}) {
   if (!query || query.length > 2200 || stop.test(query)) return null;
   const q = query
@@ -444,6 +458,9 @@ export function sceneAffinity(query, { editing = false, priorQuery = "" } = {}) 
   }
   // For an open request let the planner choose the discipline and tool.
   // Do not force a visual for the mere presence of one number or a unit.
+  // A changing quantity plus a second condition can imply an experiment
+  // without a command like “draw”. This decides the medium, never the model.
+  if (spatialIntent(q) || quantitativeView(q))return {interactive:true};
   if (quantified.test(q) && (gesture.test(q) && structured.test(q) || directControl.test(q)))
     return { interactive: true };
   return null;

@@ -52,7 +52,7 @@ import { bindFiles, libraryCall, libraryTools, selectEvidence } from "./material
 import { activityTopic, explicitGuidance, preferredStyle, studyTopic } from "./memory.mjs";
 import { createTurn, provider, supportsEffort } from "./model.mjs";
 import { editStageTool, stageCandidate, editGuide, reviseStage } from "./stage-revision.mjs";
-import { sceneAffinity, sheetAffinity, stagePrompt } from "./scene-affinity.mjs";
+import { sceneAffinity, sheetAffinity, stagePrompt, spatialIntent, quantitativeView } from "./scene-affinity.mjs";
 import { composeStage, stageTool } from "./stage-tool.mjs";
 import { diagramSource, singleSheetQuestion, solveDiagram, transcribeDiagram } from "./question-vision.mjs";
 import { subjectMenu } from "./subject-menu.mjs";
@@ -74,6 +74,7 @@ import {
 import { angleRevision, throwLesson } from "./throw-lesson.mjs";
 import { connectTools, validExercise } from "./tools.mjs";
 import { translationLesson } from "./translation-lesson.mjs";
+import { planConstruction, reviewConstruction } from "./scene-review.mjs";
 import { runTurn } from "./turn.mjs";
 import { checkCanvasClaims } from "./visual-answer.mjs";
 import { workshopIntent, workshopSnapshot } from "./workshop.mjs";
@@ -635,12 +636,28 @@ export async function writeAnswer(context, entry, { signal, emit, checkpoint }, 
         !independentExplanation(q) && !translationRequest(q) ? "尊重用户对提示、出题或暂不揭晓的要求，别提前给出解答。只询问缺失条件时直接给出简短的缺项。" : "",
       ];
       const hintInstruction = context.mode === "hint" ? "分层提示：只给下一步提示并等待作答。" : "";
+      const freshGraph=focus && !sheetPlan && !previousStage && !history.length && !evidence.selected.length &&
+        !photo && !image && !experiment && !files.length;
+      const freeGraph=freshGraph && focus.interactive && (spatialIntent(q) || quantitativeView(q));
+      // The checker and builder start from the same user question, never
+      // from each other's proposed answers. Only a repair may see the
+      // vocabulary of the second reading. Account for its usage even if
+      // planning returns no valid tool call.
+      let independentPlan;
+      if(freeGraph && !localSolver && q.length<=2200) {
+        emit({ type: "phase", phase: "planning" });
+        independentPlan=timedPreparation(emit,"scene_spec",()=>planConstruction({
+          makeTurn:createTurn,sessionId:id,question:q,signal
+        })).catch(()=>({}));
+        lessons.push(independentPlan.then(result=>result.usage));
+      }
       const next = localSolver ? async observations=>({
         calls:[],finish:"stop",
         text:observations.find(o=>o.has_view)?.summary || "离线实验未能核对这组条件，问题已保留。连接模型后可以继续讲解。"
       }) : createTurn({
         sessionId: id,
-        sceneFocus:focus,
+        sceneFocus:freshGraph && (focus.protocol || freeGraph)
+          ? {...focus,construct:true,spatial:spatialIntent(q),independentPlan}:focus,
         ...(experiment?.figure && !clients.menu.length && !needsAllTools && !files.length && !image && !hasPriorWork &&
           {lessonGuide:"你是绘语的学习助手。根据随问题附带的画布快照回答这个具体疑问。按要求换例子或核对已选模块，结合当前读数解释最直接的原因，再给一个可复验的操作。权重和输出已由程序按当前参数算好，只有明确要求推导时才展开算式。不要重讲整节课，不要编造图外数值。数学式用 $...$。"}),
         standaloneText: servers.length < enabled.length && !clients.menu.length,
@@ -731,6 +748,7 @@ export async function writeAnswer(context, entry, { signal, emit, checkpoint }, 
           ...(lookup ? [literatureTool] : []),
         ],
       });
+      let reviewCount=0;
       const turn = photoSpringReview && !photoSpring ? {
         text: "原图有几处数据仍需确认：" + photoSpringReview.labels.join("、")
           + "。请补一张清晰的局部图，或把这些数值写出来，我再继续建模和推导。",
@@ -838,6 +856,30 @@ export async function writeAnswer(context, entry, { signal, emit, checkpoint }, 
               ? reviseStage(previousStage,call.arguments,q)
               : composeStage(call.arguments,undefined,sheetPlan?.kind==="draws" ? q+"\n"+transcript.excerpt : q));
             signal.throwIfAborted();
+            // No external context goes to the reviewer. Allow one semantic repair
+            // per fresh turn, and run every revision through the numerical checks.
+            if(!revising && freshGraph && result.html && result.verified?.stage?.points && result.verified.type==="dynamicScene"){
+              if(reviewCount>=2)return {
+                summary:"本轮图形复核已结束。请仅据原题和已核验结果讲解。",
+                error:true,stopCanvas:true,status:"needs_clarification"
+              };
+              reviewCount++;
+              progress({message:"对照题设、画面对象和关键读数"});
+              const plan=(await independentPlan)?.plan;
+              signal.throwIfAborted();
+              const reviewStarted=performance.now();
+              const verdict=await reviewConstruction({
+                makeTurn:createTurn,sessionId:id,question:q,verified:result.verified,signal,plan
+              });
+              signal.throwIfAborted();
+              emit({type:"turn-timing",stage:"scene_review",duration:performance.now()-reviewStarted,
+                finish:verdict.status,probes:verdict.tested});
+              if(verdict.usage)lessons.push(Promise.resolve(verdict.usage));
+              if(verdict.status==="conflict")return {
+                summary:verdict.issue+(reviewCount===1?" 只修正不符的部分，重新调用 compose_scene。":" 暂停作图，请直接按原问题讲解。"),
+                displaySummary:verdict.issue,repairCanvas:reviewCount===1,stopCanvas:reviewCount>=2,error:true,status:"needs_clarification"
+              };
+            }
             if(result.html)result.artifactId=storeArtifact(entry.reply,result,revising?{parentId:previousStage.id}:{});
             return result;
           }

@@ -6,6 +6,8 @@ import {levelKeys,levelTerms,levelReadings} from "./stage-levels.mjs";
 import { intersectionKeys,intersectionTerms,intersectionReadings } from "./stage-intersections.mjs";
 import { stageCaptions } from "./stage-captions.mjs";
 import { layerTerms, layerKeys } from "./stage-layers-model.mjs";
+import { overlapArea } from "./stage-overlap.mjs";
+import { orderConstruction, orderReadings } from "./stage-order.mjs";
 import { scalarCompiler } from "../math-mcp/scalar-expression.mjs";
 
 // An acyclic, data-only scene graph. The same bounded expressions drive
@@ -134,15 +136,20 @@ export function stageCompiler(input, observeCall) {
       }
     });
   }
-  for (const { key, expr } of requireList(input.values ?? [], 0, 42, "中间量 values"))
-    add(key, compile(expr));
-  for (const p of requireList(input.points, 1, 44, "锚点 points")) {
+  const values=requireList(input.values ?? [], 0, 42, "中间量 values");
+  const points=requireList(input.points, 1, 44, "锚点 points");
+  for (const p of orderConstruction(values,points)) {
+    if (!points.includes(p)) {
+      add(p.key,compile(p.expr));
+      continue;
+    }
     const { id } = p;
     safeName(id);
     test(
       (p.x != null || p.y != null ? 1 : 0) +
         Number(!!p.center) +
         Number(!!p.between) +
+        Number(!!p.foot) +
         Number(!!p.meet) +
         Number(!!p.bounce) ===
         1,
@@ -197,6 +204,18 @@ export function stageCompiler(input, observeCall) {
         return { x: base.x + r * Math.cos(a), y: base.y + r * Math.sin(a) };
       };
       geometric.push({ id, kind: "orbit", center, radius, angle });
+    } else if (p.foot) {
+      const [source,a,b] = requireList(p.foot,3,3,"垂足 [源点,直线端点,直线端点]").map(connected);
+      solve = (_,points) => {
+        const P=points[source], A=points[a], B=points[b];
+        const dx=B.x-A.x, dy=B.y-A.y;
+        const norm=Math.hypot(dx,dy);
+        test(norm>1e-12, id+" 的投影基线退化为一点。");
+        const ux=dx/norm, uy=dy/norm;
+        const along=(P.x-A.x)*ux+(P.y-A.y)*uy;
+        return {x:A.x+along*ux, y:A.y+along*uy};
+      };
+      geometric.push({id,kind:"foot",source,a,b});
     } else if (p.between) {
       const [a, b] = requireList(p.between, 2, 2, "分点基准").map(connected),
         ratio = compile(p.ratio ?? 0.5);
@@ -236,12 +255,11 @@ export function stageCompiler(input, observeCall) {
       };
       geometric.push({ id, kind: "meet", a, b, r1, r2, side });
     } else {
-      const x = compile(p.x),
-        y = compile(p.y);
-      solve = (s) => ({ x: x(s), y: y(s) });
+      // orderConstruction already compiled the Cartesian scalar producers.
+      solve = (s) => ({ x: s[id + "_x"], y: s[id + "_y"] });
     }
     anchors.add(id);
-    for (const suffix of ["_x", "_y"]) {
+    if (p.x == null && p.y == null) for (const suffix of ["_x", "_y"]) {
       safeName(id + suffix);
       names[id + suffix] = true;
     }
@@ -253,9 +271,45 @@ export function stageCompiler(input, observeCall) {
       s[id + "_y"] = P.y;
     });
   }
+  const items = requireList(input.objects, 1, 64, "绘图物件 objects");
+  // Named regions bind measurements to visible geometry. Resolve them before
+  // readings so a shape cannot depend on the overlap that it defines.
+  const regions = new Map();
+  for (const item of items) {
+    if (item.shape == null) continue;
+    test(typeof item.shape==="string" && /^[a-zA-Z][a-zA-Z0-9_]{0,30}$/.test(item.shape) &&
+      !regions.has(item.shape), "区域 shape 必须是唯一的英文标识。");
+    test(item.show==null, "测量区域须全程可见。");
+    if(item.type==="circle") {
+      const name=connected(item.at),radius=compile(item.r);
+      regions.set(item.shape, s=>({type:"circle",nodes:[coordinate(s,name)],r:radius(s)}));
+    } else {
+      test(item.type==="area","只给圆盘 circle 或凸多边形 area 指定 shape。");
+      const ids=requireList(item.points,3,16,"区域顶点").map(connected);
+      regions.set(item.shape,s=>({type:"area",nodes:ids.map(id=>coordinate(s,id))}));
+    }
+  }
+  function coordinate(s,id) { return {x:s[id+"_x"],y:s[id+"_y"]}; }
   const readings = requireList(input.readings, 1, 9, "读数 readings");
-  for (const r of readings) {
-    if (r.distance) {
+  for (const r of orderReadings(readings)) {
+    test([r.distance,r.area,r.overlap].filter(Boolean).length<=1,r.key+" 只能使用一种几何测量。");
+    if (r.overlap) {
+      const [a,b]=requireList(r.overlap,2,2,"交叠区域");
+      test(a!==b && regions.has(a) && regions.has(b),"overlap 须引用两个不同的 shape 区域名。");
+      test(r.expr==null,"交叠面积由图形直接测量，请移除同一读数的 expr。");
+      const left=regions.get(a),right=regions.get(b);
+      add(r.key,s=>overlapArea(left(s),right(s)));
+    } else if (r.area) {
+      const ids = requireList(r.area,3,12,"区域顶点").map(connected);
+      test(new Set(ids).size===ids.length,"区域应沿边界列出不同顶点，不必重复起点。");
+      // Fan triangulation relative to the first vertex, stable under large translations.
+      add(r.key,s=>{
+        const [o]=ids, dx=k=>s[k+"_x"]-s[o+"_x"], dy=k=>s[k+"_y"]-s[o+"_y"];
+        let twice=0;
+        for(let i=2;i<ids.length;i++)twice+=dx(ids[i-1])*dy(ids[i])-dy(ids[i-1])*dx(ids[i]);
+        return Math.abs(twice)/2;
+      });
+    } else if (r.distance) {
       const [a, b] = requireList(r.distance, 2, 2, "距离").map(connected);
       add(r.key, (s) => Math.hypot(s[a + "_x"] - s[b + "_x"], s[a + "_y"] - s[b + "_y"]));
     } else if (r.expr === r.key && Object.hasOwn(names, r.key) && !keys.has(r.key)) {
@@ -263,7 +317,6 @@ export function stageCompiler(input, observeCall) {
     } else add(r.key, compile(r.expr));
   }
   test(new Set(readings.map((r) => r.key)).size === readings.length, "读数名不能重复。");
-  const items = requireList(input.objects, 1, 64, "绘图物件 objects");
   const bindCaption = stageCaptions(input);
   const shapes = items.map((item, index) => {
     const { type } = item;
@@ -279,10 +332,11 @@ export function stageCompiler(input, observeCall) {
     if (["circle", "gear", "wheel", "rack"].includes(type)) test(item.r != null, "轮与圆环需给出正半径 r。");
     if (["tank", "block", "lens"].includes(type))
       test(item.w != null && item.h != null, "容器、方块和透镜需给出宽 w 和高 h。");
+    if (item.shade!=null) test(type==="tank" && item.fill!=null,"颜色深浅须绑定有液位的容器。");
     if(item.fill!=null)test(type==="tank" || type==="block","液位只用于 tank，透明度只用于 block。");
     if(item.texture!=null)test(type==="block" && item.texture==="landscape","示意图纹理需使用 block 的 landscape。");
     if (type === "rack") test(item.teeth != null, "齿条应给出配对齿轮的齿数。");
-    for (const name of ["w", "h", "r", "angle", "fill", "show", "teeth"])
+    for (const name of ["w", "h", "r", "angle", "fill", "shade", "show", "teeth"])
       if (item[name] != null) {
         // Only visibility predicates accept comparisons. Arithmetic remains a
         // bounded grammar (no eval, no object access, no chained conditions).
@@ -291,6 +345,13 @@ export function stageCompiler(input, observeCall) {
           name === "show" && typeof value === "string" && /[=<>!]/.test(value) && !value.includes("select");
         fields[name] = compile(predicate ? "select(" + value + ",1,0)" : value);
       }
+    if (item.tangentTo != null) {
+      test(["line", "rod", "band", "rope", "ray"].includes(type), "相切约束需要直线段。");
+      const targets = requireList(item.tangentTo, 1, 4, "tangentTo");
+      test(new Set(targets).size === targets.length && targets.every(id =>
+        typeof id === "string" && items.filter(o => (o.type === "circle" || o.type === "wheel") && o.at === id).length === 1),
+        "每个相切目标须用唯一的圆心点名指明。");
+    }
     const caption = bindCaption(item);
     return (s, points) => {
       const obj = {
@@ -298,6 +359,7 @@ export function stageCompiler(input, observeCall) {
         type,
         tone: item.tone,
         ...(item.texture && {texture:item.texture}),
+        ...(item.tangentTo != null && {tangentTo:item.tangentTo}),
         label: caption(s, points),
         refs,
         nodes: refs.map((id) => points[id]),
@@ -306,6 +368,7 @@ export function stageCompiler(input, observeCall) {
         const n = run(s);
         test(within(n, 1e9), "第 " + (index + 1) + " 个物件的 " + f + " 无效。");
         if (["w", "h", "r"].includes(f)) test(n > 0, "第 " + (index + 1) + " 个物件的尺寸必须为正。");
+        if (f === "shade") test(n>=-1e-8 && n<=1+1e-8,"颜色深浅须归一化到 0 到 1。");
         if (f === "fill")
           test(n >= -1e-8 && n <= 1 + 1e-8, type==="block" ? "不透明度必须在 0 到 1 之间。" : "液面比例必须在 0 与 1 之间，请计算溢出或放空的时刻。");
         if (f === "teeth") test(Number.isInteger(n) && n >= 4 && n <= 96, "齿数需为 4 到 96 的整数。");
@@ -347,7 +410,9 @@ export function stageCompiler(input, observeCall) {
         within(l) &&
           within(r) &&
           (check.op === "eq" ? Math.abs(l - r) <= t : check.op === "ge" ? l >= r - t : l <= r + t),
-        "约束未满足：" + check.label,
+        "约束未满足：" + check.label + (Number.isFinite(l) && Number.isFinite(r)
+          ? "，左侧 "+Number(l.toPrecision(7))+"，右侧 "+Number(r.toPrecision(7))+"。"
+          : "，表达式未定义。若为比例约束，请使用等价乘积式并核对零点，不要删除约束。"),
       );
     }
     return { vars, points, measurements, objects };

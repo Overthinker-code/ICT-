@@ -1,6 +1,7 @@
 import { recordInvocation } from "./execution-log.mjs";
 import { isProgramKind } from "./scene-kinds.mjs";
 import { planningGuide, narrationGuide } from "./scene-narration.mjs";
+import { constructionMenu, constructionGuide } from "./construction-menu.mjs";
 import { focusedDefinitions } from "./scene-affinity.mjs";
 import { checkPlotInstructions, plotGuidance } from "./plot-interaction.mjs";
 import {areaCheckFor,checkedAreaText,checkedLinkageText} from "./constructed-audit.mjs";
@@ -337,8 +338,8 @@ export function maasTurn(context, fetcher = fetch) {
           ? narrationGuide(activeViews[0].verified, sheet ? lessonGuide : undefined) : "";
         // Keep the question, transcript and learner's own directives, but
         // retire the planning-only tool request once the figure exists.
-        const lessonMessages = sheet && tutor
-          ? [...initial.slice(1, -1), { role:"user", content: buildPrompt(learnerInstructions) }]
+        const lessonMessages = (sheet || activeViews[0]?.verified?.type==="dynamicScene") && tutor
+          ? [...initial.slice(1, -1), { role:"user", content: buildPrompt(sheet ? learnerInstructions : answerInstructions) }]
           : initial.slice(1);
         return [
           ...(tutor ? [{role:"system",content:tutor}, ...lessonMessages] : initial),
@@ -473,10 +474,22 @@ export function maasTurn(context, fetcher = fetch) {
       // selected tutor one full pass instead of restarting a second long turn.
       body.max_tokens = standaloneText && lessonGuide && effort==="max" ? 12288 : 8192;
     }
+    let constructionOnly = false;
     if (planCanvas) {
-      if (!observations.length && sceneFocus?.method && body.tools && !note)
-        body.tools = focusedDefinitions(sceneFocus, definitions, functions);
-      if (body.tools && body.tools!==definitions && !lessonGuide && !sources && !image && !images.length)
+      const fresh = !observations.length && body.tools && (!note || sceneFocus?.construct);
+      const correcting = body.tools && observations.length>0 && observations.length<=2 &&
+        observations.every(o=>o.error && o.server==="visual" && o.tool==="compose_scene") &&
+        messages.some(m=>m.role==="assistant" && m.tool_calls?.length);
+      const open = (fresh || correcting) && !lessonGuide && !sources && !image && !images.length &&
+        constructionMenu(sceneFocus,definitions,functions,correcting);
+      if (open) {
+        constructionOnly = true;
+        body.tools=open;
+        const spec=(correcting || note) && (await sceneFocus.independentPlan)?.plan?.spec;
+        const hypothesis=spec ? "\n独立提取的候选变量如下，仅供核对，不取代题设。自由构造使用相同 key 与单位，缺少的可补充。"+JSON.stringify(spec) : "";
+        body.messages=[{role:"system",content:constructionGuide},...initial.slice(1,-1),userMessage((answerInstructions||"")+hypothesis),...messages.slice(initial.length)];
+      } else if (fresh && sceneFocus?.method) body.tools = focusedDefinitions(sceneFocus,definitions,functions);
+      if (!open && body.tools && body.tools!==definitions && !lessonGuide && !sources && !image && !images.length)
         body.messages=[{role:"system",content:planningGuide},...messages.slice(1)];
       body.max_tokens = 5000;
       if (provider === "maas" && supportsEffort && body.tools && tools.some(tool => /^(?:math|physics)_(?:build|revise)$/.test(tool.name)))
@@ -650,6 +663,9 @@ export function maasTurn(context, fetcher = fetch) {
                   firstTextMs = Date.now() - started;
                   clearTimeout(firstTextDeadline);
                 }
+                // A graph planner can describe the schema instead of calling
+                // the function. Never stream that private draft as an answer.
+                if (constructionOnly && event.type === "text") return;
                 if (checkParagraphs && event.type === "text") checkedText(event.text);
                 else if(!inspectLesson || event.type!=="text") emit?.(event);
               }
@@ -732,6 +748,10 @@ export function maasTurn(context, fetcher = fetch) {
     const choice = packet.choices?.[0],
       msg = choice?.message;
     if (!msg) throw Error("模型暂未返回可用的回答");
+    if (constructionOnly && !msg.tool_calls?.length && ["stop", "length", "tool_calls", undefined].includes(choice.finish_reason)) {
+      // The turn controller owns the bounded retry and text-only fallback.
+      return { calls: [], text: "", finish: "invalid-tool", timing: timing(), usage: packet.usage };
+    }
     const content = typeof msg.content === "string" ? msg.content : "";
     const text = (linkage ? checkedLinkageText(content,linkage)
       : areaProof ? checkedAreaText(content,areaProof)

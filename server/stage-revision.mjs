@@ -55,6 +55,7 @@ export const editStageTool = {
       readings: schema.readings,
       driver: schema.driver,
       objects: { ...schema.objects, description: "用原图 index（从0开始）更新对象。移除只传 index 与 remove:true。新增用 append:true。同一箭头或点不要叠加。名称用 label，可变量用 readout 指向读数或控件的 key。" },
+      events: schema.events,
       stops: schema.stops,
       checks: schema.checks,
     },
@@ -132,7 +133,7 @@ function mergeRows(old, patches, field) {
     // A changed construction replaces the old alternative, retaining
     // unrelated properties (e.g. a draggable handle) on the same point.
     const merged = { ...old[i] };
-    if (field === "id" && ["center", "meet", "between", "reach", "x", "y"].some((k) => k in patch)) {
+    if (field === "id" && ["center", "meet", "between", "foot", "reach", "x", "y"].some((k) => k in patch)) {
       const xy = ("x" in patch || "y" in patch) && "x" in merged;
       if (!xy)
         for (const k of [
@@ -143,6 +144,7 @@ function mergeRows(old, patches, field) {
           "side",
           "radii",
           "between",
+          "foot",
           "ratio",
           "reach",
           "x",
@@ -150,8 +152,12 @@ function mergeRows(old, patches, field) {
         ])
           delete merged[k];
     }
-    if ("distance" in patch) delete merged.expr;
-    if ("expr" in patch) delete merged.distance;
+    if (["distance","area","overlap","expr"].some(k=>k in patch)) {
+      delete merged.expr;
+      delete merged.distance;
+      delete merged.area;
+      delete merged.overlap;
+    }
     result[i] = { ...merged, ...patch };
   }
   return result;
@@ -370,6 +376,7 @@ export function reviseStage(prior, change, question) {
         "points",
         "readings",
         "objects",
+        "events",
         "stops",
         "checks",
         "optics",
@@ -398,6 +405,7 @@ export function reviseStage(prior, change, question) {
     const updated = {
       ...base,
       title,
+      events: change.events ?? base.events,
       stops: change.stops,
       driver: change.driver ?? base.driver,
       checks: change.checks ?? base.checks,

@@ -233,6 +233,7 @@ export async function runTurn({
     constructed = undefined;
     let admitted = 0,
       advanced = false,
+      stopCanvas = false,
       repairable = false,
       solvedMathCanvas = false;
     for (const call of response.calls) {
@@ -254,6 +255,12 @@ export async function runTurn({
       let status = "done";
       const started = Date.now();
       if (result) status = "cached";
+      else if (stopCanvas && modelledCanvas.test(call.name)) {
+        // Finish every call ID in this batch, without publishing a later
+        // unchecked scene after the reviewer closed the repair window.
+        status = "skipped";
+        result = { error: true, summary: "本轮已停止建模，请按原问题讲解。" };
+      }
       else if (failedTools.has(key)) {
         status="skipped";
         result={error:true, summary:"同一组建模条件已被拒绝，未重复执行。"+failedTools.get(key)};
@@ -311,6 +318,7 @@ export async function runTurn({
         invalidStages++;
         if(n>=2)rejectedRepeat=true;
       }
+      if (result.error && result.stopCanvas === true && call.server === "visual") stopCanvas = true;
       repairable ||= result.repairCanvas === true || result.failure === "invalid-input";
       const entry = {
         ...action,
@@ -402,7 +410,7 @@ export async function runTurn({
         targets: lessonTargets.map(({ label, detail }) => ({ label, guidance: detail?.guidance })),
       };
     }
-    final = canvasAnswer || !advanced || count >= maxCalls || step === toolSteps || invalidStages >= 3 || rejectedRepeat;
+    final = stopCanvas || canvasAnswer || !advanced || count >= maxCalls || step === toolSteps || invalidStages >= 3 || rejectedRepeat;
     if ((requestCanvas || finishCanvas) && !reading && !final && (!repaired || (invalidStages>0 && repairCount<2)) && repairable && !observations.some(item => item.has_view)) {
       repairNext = true;
       repaired = true;

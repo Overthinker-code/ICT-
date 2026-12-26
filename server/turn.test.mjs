@@ -35,6 +35,50 @@ test("画布通过校验后立刻准备讲解，确定性结构错误优先快�
   live = applyTurnEvent(live, { type: "canvas-lesson", artifact: "verified", pending: false, steps: [{ title: "入轨" }] });
   assert.deepEqual(live.canvasGuides.verified, { pending: false, steps: [{ title: "入轨" }] });
 });
+test("连续两次题意冲突后只进入正文，同批剩余画布保留回执且不执行", async () => {
+  for (const batched of [false, true]) {
+    const calls = ["1", "2", "3"].map(id => ({
+      id, server: "visual", name: "compose_scene", arguments: { title: id },
+    }));
+    const executed = [];
+    const result = await runTurn({
+      requestCanvas: true, signal: new AbortController().signal, describe: () => "建模",
+      next: (observations, options) => {
+        if (!observations.length) return { calls: batched ? calls : calls.slice(0,1) };
+        if (observations.length === 1) {
+          assert.equal(options.planCanvas,true);
+          return {calls:[calls[1]]};
+        }
+        assert.equal(options.final,true);
+        assert.equal(options.planCanvas,false);
+        assert.deepEqual(observations.map(o=>o.callId),batched ? ["1","2","3"] : ["1","2"]);
+        return {calls:[],text:"按原题求解。"};
+      },
+      execute: ({id}) => {
+        executed.push(id);
+        return {error:true,summary:"冲突 "+id,repairCanvas:id==="1",stopCanvas:id==="2"};
+      },
+    });
+    assert.deepEqual(executed,["1","2"]);
+    assert.deepEqual(result.results,[]);
+    if (batched) assert.equal(result.trace.at(-1).status,"skipped");
+  }
+});
+test("重复采样的图形不能自动关闭讲解推理", async () => {
+  await runTurn({
+    requestCanvas:true, finishCanvas:true, signal:new AbortController().signal, describe:()=>"建模",
+    execute:()=>({
+      server:"visual",summary:"观察初始值",scene:{type:"dynamicScene"},verification:{ok:true},
+      html:"<svg/>",artifactId:"figure",verified:{comparedFrames:2},
+    }),
+    next: (observations,options)=>{
+      if (!observations.length) return {calls:[{id:"1",server:"visual",name:"compose_scene",arguments:{}}]};
+      assert.equal(options.canvasAnswer,true);
+      assert.equal(options.verifiedExplanation,false);
+      return {calls:[],text:"说明理由。"};
+    },
+  });
+});
 test("超量批次与重复调用收束，每个调用 ID 仍收到对应结果", async () => {
   const calls = Array.from({ length: 12 }, (_, i) => call("a" + i, i + 1));
   const executed = [],

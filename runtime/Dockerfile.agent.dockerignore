@@ -62,6 +62,12 @@
 !server/rigging-suspension.mjs
 !server/rigging-shared.mjs
 !server/stage-helix.mjs
+!labs/stage-order.mjs
+!labs/stage-overlap.mjs
+!server/scene-review.mjs
+!server/construction-menu.mjs
+!server/stage-events.mjs
+!server/stage-witness.mjs
 !server/stage-imaging.mjs
 !server/stage-bindings.mjs
 !server/quantity-audit.mjs

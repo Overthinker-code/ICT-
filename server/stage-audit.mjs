@@ -25,8 +25,11 @@ import { verifyBalance } from "./stage-balance.mjs";
 import { stageBindings } from "./stage-bindings.mjs";
 import { fail, result, same } from "./experiment-rules.mjs";
 
+import { checkEvents } from "./stage-events.mjs";
+import { auditRates, checkCurrentRates, strokeContacts, inspectAreas, measuredRegions } from "./stage-witness.mjs";
+
 function auditModel(input) {
-  return { ...stageCompiler(input), bindings: stageBindings(input) };
+  return { ...stageCompiler(input), bindings: stageBindings(input), regions: measuredRegions(input) };
 }
 
 // Back-substitute constraints in Cartesian coordinates independently of how
@@ -43,6 +46,11 @@ function inspectGeometry(model, { vars: s, points }) {
       same(g.id + " 轨道半径", distance, g.radius(s), g.radius(s));
       if (distance > 1e-9)
         same(g.id + " 相位", (Math.cos(g.angle(s)) * dx + Math.sin(g.angle(s)) * dy) / distance, 1);
+    } else if (g.kind==="foot") {
+      const S=points[g.source], u=B.x-origin.x, v=B.y-origin.y;
+      const scale=(u*u+v*v)+Math.hypot(u,v)*Math.hypot(S.x-P.x,S.y-P.y);
+      same(g.id+" 垂足与基线共线",dx*v-dy*u,0,scale);
+      same(g.id+" 投影方向正交",(S.x-P.x)*u+(S.y-P.y)*v,0,scale);
     } else if (g.kind === "between") {
       const x = B.x - origin.x,
         y = B.y - origin.y,
@@ -57,6 +65,7 @@ function inspectGeometry(model, { vars: s, points }) {
         fail("branch", g.id + " 的装配方向发生翻转。");
     }
   }
+  inspectAreas(model.regions,points,s);
   for (const r of model.readings) {
     if (!r.distance) continue;
     const [a, b] = r.distance.map((id) => points[id]);
@@ -80,6 +89,7 @@ function inspectFrame(model, p) {
     );
   }
   inspectGeometry(model, shot);
+  if (shot.objects.some(o => o.tangentTo)) strokeContacts(shot.objects);
   if(model.input.layers) verifyLayers(model.input.layers,shot);
   if(model.input.accumulation) verifyAccumulation(model.input.accumulation,shot);
   if(model.input.helix) verifyHelix(model.input.helix,shot,model.input);
@@ -153,7 +163,9 @@ export function checkStageFrame(input, p, m) {
     "动态场景 · 当前状态",
     "控件范围",
     "读数复算",
+    ...checkCurrentRates(model, p, shot.measurements),
     ...(model.geometric.length ? ["几何约束回代"] : []),
+    ...(model.regions.length?["区域边界与面积复算"]:[]),
     ...model.bindings.rules,
     ...model.checks.map((c) => c.label),
   );
@@ -249,7 +261,7 @@ function different(a, b) {
     return (
       o.index !== next.index ||
       o.nodes.some((p, j) => !close(p.x, next.nodes[j].x) || !close(p.y, next.nodes[j].y)) ||
-      ["angle", "fill", "r", "w", "h", "teeth"].some((k) => !close(o[k] ?? 0, next[k] ?? 0))
+      ["angle", "fill", "shade", "r", "w", "h", "teeth"].some((k) => !close(o[k] ?? 0, next[k] ?? 0))
     );
   });
 }
@@ -373,6 +385,9 @@ export function scanStage(input, defaults) {
     ...(input.balance ? ["分段收支与容量回代"] : []),
     ...(domainChecks ? ["表达式定义域"] : []),
     ...(model.geometric.length ? ["几何约束回代"] : []),
+    ...(model.regions.length?["区域边界与面积复算"]:[]),
+    ...checkEvents(input,model),
+    ...auditRates(model),
     ...model.bindings.rules,
     ...model.checks.map((c) => c.label),
   ];
