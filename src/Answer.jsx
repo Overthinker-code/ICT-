@@ -2,56 +2,12 @@ import React, { useState, useMemo } from "react";
 import Markdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import remarkMath from "remark-math";
-import rehypeKatex from "rehype-katex";
+import { answerMathPlugins } from "./answer-math.mjs";
 import { Check, Copy, WrapText } from "lucide-react";
 import "katex/dist/katex.min.css";
 import "./answer-math.css";
 import { bindCanvasCues, copyAnswerText, prepareMarkdown, streamingTail } from "./markdown.js";
 
-// Reserve room during fraction layout. The stylesheet keeps the visible rule thin.
-const fractionMacros = {
-  "\\frac": "\\genfrac{}{}{0.115em}{}{#1}{#2}",
-  "\\dfrac": "\\genfrac{}{}{0.115em}{0}{#1}{#2}",
-  "\\tfrac": "\\genfrac{}{}{0.115em}{1}{#1}{#2}",
-};
-
-// KaTeX exposes two representations for accessibility. Keep a single TeX
-// source for copy, including Unicode superscripts and unexpanded macros.
-const errorColor="#66534a";
-function decorateMath() {
-  function visit(node) {
-    const classes=node.properties?.className;
-    const display=classes?.includes("katex-display");
-    const failed=classes?.includes("katex-error");
-    if(display || failed || classes?.includes("katex")){
-      const math=display?node.children[0]:node;
-      const semantics=math.children[0]?.children?.[0]?.children?.[0];
-      const tex=failed?node.children[0]?.value:semantics?.children?.find(el=>el.tagName==="annotation")?.children?.[0]?.value;
-      if(!tex)return;
-      // Unknown commands can have an error-coloured MathML fragment rather
-      // than the katex-error class. Never guess what an unknown symbol meant.
-      function unsupported(el){
-        return el.tagName==="mstyle" && (el.properties.mathcolor??el.properties.mathColor)===errorColor
-          && el.children[0]?.children?.[0]?.value?.startsWith("\\")
-          || el.children?.some(unsupported);
-      }
-      if(failed || unsupported(semantics)){
-        node.tagName="formula-invalid";
-        node.properties={"data-tex":tex};
-        node.children=[];
-      }else if(display){
-        node.tagName="formula-block";
-        node.properties={"data-tex":tex};
-      }else{
-        node.properties["data-tex"]=tex;
-        if(tex.length>28 || /\\(?:[dt]?frac|begin|sqrt|boxed)/.test(tex))node.properties["data-flexible"]="true";
-      }
-      return;
-    }
-    node.children?.forEach(visit);
-  }
-  return visit;
-}
 function FormulaBlock({children,"data-tex":source}) {
   const [feedback,setFeedback]=useState("");
   React.useEffect(()=>{
@@ -182,21 +138,7 @@ export default function Answer({
       <Markdown
         skipHtml
         remarkPlugins={[remarkGfm, remarkMath, bindCanvasCues]}
-        rehypePlugins={[
-          [
-            rehypeKatex,
-            {
-              trust: false,
-              maxExpand: 500,
-              maxSize: 30,
-              strict: "ignore",
-              throwOnError: false,
-              errorColor,
-              macros: {...fractionMacros},
-            },
-          ],
-          decorateMath,
-        ]}
+        rehypePlugins={answerMathPlugins()}
         components={{
           "formula-block":FormulaBlock,
           "formula-invalid":InvalidFormula,
